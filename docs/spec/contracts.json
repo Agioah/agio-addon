@@ -1,0 +1,864 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agio.local/docs/spec/contracts.json",
+  "title": "Agio Canonical Contracts",
+  "description": "Canonical internal events, domain schemas (Agio/Core/Contracts.lua) and the external provider contract (Agio/Adapters/MarketProviderAdapter.lua).",
+  "version": "1.0.0",
+  "sources": {
+    "luaContracts": "Agio/Core/Contracts.lua",
+    "characterIdentity": "Agio/Core/Characters.lua",
+    "marketProvider": "Agio/Adapters/MarketProviderAdapter.lua",
+    "inventory": "Agio/Core/Inventory.lua (capture in Agio/Data/InventoryCapture.lua)",
+    "lootFeed": "Agio_Farm/Core/LootFeed.lua",
+    "farmHistory": "Agio_Farm/Core/FarmHistory.lua"
+  },
+  "characterIdentity": {
+    "luaModule": "Agio.Characters",
+    "contractWrappers": {
+      "normalize": "Agio.Contracts.NormalizeCharacter(target)",
+      "isSelf": "Agio.Contracts.IsSelfCharacter(target, me)",
+      "canMail": "Agio.Contracts.CanMailCharacter(target, opts)"
+    },
+    "normalization": {
+      "inputs": [
+        "Name",
+        "Name-Realm",
+        "Name - Realm",
+        "Name Surname (Forever UnitName compound name)"
+      ],
+      "steps": [
+        "trim leading/trailing whitespace",
+        "collapse internal whitespace",
+        "case-fold ASCII and UTF-8 accented letters",
+        "treat the first hyphen as the name/realm separator",
+        "keep the current realm key (or ruleset key on Forever) for comparison",
+        "read UnitName('player') second return as surname when it is not the realm name"
+      ]
+    },
+    "functions": {
+      "Agio.Characters.NormalizeIdentity": "returns { name, nameKey, realm, realmKey, faction, far, isAddress } or nil",
+      "Agio.Characters.IsSelf": "boolean; true for every spelling of the connected character",
+      "Agio.Characters.CanMailTo": "boolean, reason; rejects empty, self, other faction/region/realm and unknown strict metadata",
+      "Agio.Characters.GetAlts": "always excludes self; mailEligible = true also requires same realm and faction"
+    },
+    "selfRecipientReason": "self",
+    "mailBlockedReason": "self_recipient"
+  },
+  "inventoryContract": {
+    "status": "implemented",
+    "description": "Owned stock per character. Implemented offline (core store and capture, preference, event, every reader, accounting column and card, offline tests); the in-game checks are pending. Spec: docs/spec/01-CORE-API.md, section 'Inventory contract (Agio.Inventory)'.",
+    "luaModule": "Agio.Inventory",
+    "storage": {
+      "key": "AgioDB.inventory",
+      "schema": 1,
+      "characterKey": "Agio.Characters registry key (Name@realmKey); the record guid is kept, and the snapshot moves with a re-keyed record at login",
+      "itemKeys": "numeric itemID in the store; normalized to 'i:<id>' by Agio.ItemKey.Normalize at the API",
+      "maxDistinctItemsPerSource": 1000,
+      "pruneSourceAfterDays": 90
+    },
+    "sources": {
+      "persisted": ["bags", "bank", "mail", "auction"],
+      "transient": [],
+      "staleAfterDays": {
+        "bags": 3,
+        "bank": 14,
+        "mail": 3,
+        "auction": 1
+      }
+    },
+    "preference": {
+      "key": "inventorySources",
+      "page": "data",
+      "kind": "table of booleans (booleanMap)",
+      "default": {
+        "bags": true,
+        "bank": true,
+        "mail": true,
+        "auction": true
+      },
+      "status": "implemented"
+    },
+    "capture": {
+      "debounceSec": 0.5,
+      "rereadIntervalSec": 2,
+      "bagEvents": [
+        "PLAYER_LOGIN",
+        "PLAYER_ENTERING_WORLD",
+        "BAG_UPDATE",
+        "BAG_UPDATE_DELAYED"
+      ],
+      "bankEventsWhileOpen": [
+        "PLAYERBANKSLOTS_CHANGED",
+        "BAG_UPDATE",
+        "BAG_UPDATE_DELAYED"
+      ],
+      "auctionEvents": ["OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED"],
+      "liveLoggedInCharacter": {
+        "bags": "C_Item.GetItemCount(id, false) (backpack, bag slots and reagent bag)",
+        "bank": "C_Item.GetItemCount(id, true, false, true) minus bags (bank and reagent bank)"
+      },
+      "countMismatchCheck": {
+        "sampleSize": 25,
+        "examples": 5,
+        "logs": ["inventory.count_mismatch", "inventory.count_match"]
+      },
+      "bankOnlyWhileOpen": true,
+      "mailOnlyWhileOpen": true,
+      "combatDeferredSources": ["bank", "mail", "auction"],
+      "mailOverPageIncomplete": true,
+      "soldAuctionsCounted": false
+    },
+    "api": {
+      "GetCount": "(itemKey, opts{ scope = character|account, charKey, sources }) -> number|nil, status{ missing, stale, complete }; nil when no selected source contributes",
+      "GetTotals": "(opts{ scope, charKey, sources, itemKeys }) -> table<itemKey, units>; units only, no price; the logged-in character bags and bank are read live for itemKeys (else its snapshot items)",
+      "GetBreakdown": "(itemKey, opts) -> rows { charKey, source, count, ts, ageSec, complete, stale, enabled }; the logged-in character bags and bank rows are live",
+      "GetCharacters": "() -> { { charKey, name, realm, ts, sources } }",
+      "Subscribe": "(fn) -> fn({ charKey, source }) on INVENTORY_CHANGED",
+      "ForgetCharacter": "(charKey) -> boolean; called by Agio.Characters.Forget",
+      "ValueUnits (Agio.PriceEngine)": "(totals, opts) -> copper; multiplies units by Agio.PriceEngine.GetReference only; an item without a reference counts 0"
+    },
+    "guarantees": [
+      "account count equals the sum of the character counts for the same sources",
+      "a character count never exceeds the account count for the same sources",
+      "a source never captured adds nothing and is reported as missing, never as 0",
+      "a stale or incomplete source keeps its last values and is reported, never hidden",
+      "the read functions touch only memory and SavedVariables, except the live C_Item.GetItemCount read of the logged-in character bags and bank"
+    ],
+    "forbiddenDirectReads": [
+      "Agio.MarketProvider.GetOwnedTotals or any market-data provider read for stock",
+      "C_Item.GetItemCount outside Agio.Client (the client's count is read through Agio.Client.GetItemCount, by Agio.Inventory only)",
+      "Agio.AH.Post.ScanSellableBags for displayed counts (slot actions excepted)",
+      "GetContainerItemInfo for displayed counts (slot actions excepted: posting, capture, mail free-slot checks)"
+    ],
+    "pendingReaders": [],
+    "logging": {
+      "module": "inventory",
+      "events": [
+        "inventory.capture",
+        "inventory.changed",
+        "inventory.source_skipped",
+        "inventory.start_skipped",
+        "inventory.released",
+        "inventory.count_match",
+        "inventory.count_mismatch",
+        "inventory.pruned",
+        "inventory.forget"
+      ],
+      "neverLogged": [
+        "registry keys",
+        "names",
+        "realms",
+        "GUIDs",
+        "item names",
+        "mail senders or subjects"
+      ]
+    }
+  },
+  "lootFeedContract": {
+    "status": "implemented",
+    "description": "The player's loot, one complete record per loot event (items and money), announced once as LOOT_RECORDED for its consumer, the farm session (items and money); the core accounting does not read it. Chat-based, as MoneyLooter reads it. Spec: docs/spec/01-CORE-API.md, section 'Public Namespace' (Agio.LootFeed).",
+    "luaModule": "Agio.LootFeed",
+    "event": "LOOT_RECORDED",
+    "payload": [
+      "kind",
+      "itemKey",
+      "itemId",
+      "link",
+      "qty",
+      "copper",
+      "source",
+      "context",
+      "time"
+    ],
+    "record": {
+      "kind": "'item' | 'money'",
+      "itemKey": "item only: 'i:<id>'",
+      "itemId": "item only: numeric item id",
+      "link": "item only: item link",
+      "qty": "item only: units",
+      "copper": "money only: copper of the coins",
+      "source": "'chat' (item line) | 'wallet' (wallet change since the checkpoint) | 'text' (coins of the loot text, when the wallet gives no change)",
+      "context": "'fishing' | 'chat'",
+      "time": "time() when the event was read"
+    },
+    "clientEvents": [
+      "CHAT_MSG_LOOT",
+      "CHAT_MSG_MONEY",
+      "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+      "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+      "TRADE_SHOW",
+      "TRADE_CLOSED"
+    ],
+    "notCounted": [
+      "crafted items",
+      "lines whose owner is another player",
+      "battle pets",
+      "lines that match no self loot text",
+      "money lines whose coins cannot be read",
+      "pushed items while a merchant, mailbox, banker, guild banker, auctioneer, black market auctioneer, trade partner or trade is open"
+    ],
+    "functions": {
+      "Agio.LootFeed.ParseItemLine": "text -> link, qty, kind ('looted' | 'pushed' | 'crafted'), or nil",
+      "Agio.LootFeed.ParseMoneyLine": "text -> copper, or nil",
+      "Agio.LootFeed.Attach": "registers the client listeners once, at ready (the Agio_Farm addon is the module switch); idempotent",
+      "Agio.LootFeed.IsAttached": "boolean; true once the client listeners are registered"
+    }
+  },
+  "farmHistoryContract": {
+    "status": "implemented",
+    "description": "Archive of the loot sessions the player ends. Spec: docs/spec/01-CORE-API.md, section 'Public Namespace' (Agio.FarmHistory), and docs/spec/09-FARM.md.",
+    "luaModule": "Agio.FarmHistory",
+    "storage": {
+      "key": "AgioDB.farmHistory",
+      "schema": 1,
+      "retention": "the dataRetention window: 30D to 365D (default 365D) or forever",
+      "items": "packed 'itemID:qty:value' entries separated by ';' (copper values); only 'i:<id>' keys are packed"
+    },
+    "writers": ["Agio_Farm (Agio.FarmSession.Reset)"],
+    "readers": ["Agio (Farmeo tab)"],
+    "functions": {
+      "Agio.FarmHistory.Append": "archives one session; returns the record with its unpacked items, or nil when the session has no start time",
+      "Agio.FarmHistory.Prune": "drops the sessions that started more than the dataRetention window before now (runs at login; forever keeps all)",
+      "Agio.FarmHistory.GetSessions": "(range, nowSec) -> session rows without items, newest first",
+      "Agio.FarmHistory.GetSessionItems": "(id) -> { itemKey, qty, value } list, most valuable first",
+      "Agio.FarmHistory.GetDailySummary": "(range, nowSec) -> one row per local day, oldest first",
+      "Agio.FarmHistory.GetPeriodSummary": "(range, nowSec) -> totals of the period"
+    }
+  },
+  "events": {
+    "namespace": "Agio.Contracts.EVENTS",
+    "bus": "Agio.Events",
+    "names": {
+      "ACCOUNTING_UPDATED": {
+        "value": "ACCOUNTING_UPDATED",
+        "description": "Emitted when accounting ledger, item aggregates, or character/daily gold snapshots change."
+      },
+      "FULL_SCAN_STATE": {
+        "value": "FULL_SCAN_STATE",
+        "description": "Emitted on Auction House full scan lifecycle transitions and progress updates."
+      },
+      "FULL_SCAN_FINISHED": {
+        "value": "FULL_SCAN_FINISHED",
+        "description": "Emitted once at the end of every Full Scan with { outcome = done|empty|timeout|failed, items, durationSec, source = own|external }."
+      },
+      "OFFER_COLUMNS_CHANGED": {
+        "value": "OFFER_COLUMNS_CHANGED",
+        "description": "Emitted when configured offer table columns or ordering are updated."
+      },
+      "AH_LAYOUT_RESET": {
+        "value": "AH_LAYOUT_RESET",
+        "description": "Emitted when Auction House frame layout or geometry is reset to defaults."
+      },
+      "ITEM_INFO_UPDATED": {
+        "value": "ITEM_INFO_UPDATED",
+        "description": "Emitted when asynchronous item metadata (name, quality, icon) resolves."
+      },
+      "PROFESSION_REAGENTS_SEARCH": {
+        "value": "PROFESSION_REAGENTS_SEARCH",
+        "description": "Emitted to trigger an AH reagent search from the Professions craft profit overlay."
+      },
+      "CONFIG_CHANGED": {
+        "value": "CONFIG_CHANGED",
+        "description": "Emitted when a AgioDB configuration setting is modified."
+      },
+      "INVENTORY_CHANGED": {
+        "value": "INVENTORY_CHANGED",
+        "description": "Emitted by Agio.Inventory when a stored owned-stock source changes, as { charKey, source } (source = bags|bank|mail|auction), when the inventorySources preference changes (source = config), or when a character is forgotten (source = forget)."
+      },
+      "ITEM_INFO_LOADED": {
+        "value": "ITEM_INFO_LOADED",
+        "description": "Emitted by Agio.ItemInfo when the client reports an item that ItemInfo.Request asked for (payload: itemID)."
+      },
+      "FARM_SESSION_CHANGED": {
+        "value": "FARM_SESSION_CHANGED",
+        "description": "Emitted by the Agio_Farm session, at most every 0.25 s and with a trailing emission, carrying its snapshot: state, elapsedSeconds, money, itemsValue, total, goldPerHour, itemCount, priciest, recent, items (copper numbers)."
+      },
+      "LOOT_RECORDED": {
+        "value": "LOOT_RECORDED",
+        "description": "Emitted by Agio.LootFeed once per loot event of the player, items and money (payload: the record described in lootFeedContract)."
+      },
+      "LOG_ADDED": {
+        "value": "LOG_ADDED",
+        "description": "Emitted when a new structured log entry is appended to the ring buffer."
+      }
+    }
+  },
+  "$defs": {
+    "Item": {
+      "title": "Item",
+      "description": "Normalized UI/domain item descriptor returned by Agio.Contracts.MakeItem(raw).",
+      "type": "object",
+      "required": [
+        "id",
+        "key",
+        "itemKey",
+        "name",
+        "quality",
+        "icon",
+        "isCommodity",
+        "pendingInfo",
+        "minPrice",
+        "totalQuantity"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Numeric WoW itemID resolved via Agio.ItemKey.ToID."
+        },
+        "key": {
+          "type": ["string", "null"],
+          "pattern": "^[ip]:[0-9]+$",
+          "description": "Normalized canonical item key (e.g. 'i:2589', 'p:123')."
+        },
+        "itemKey": {
+          "type": ["object", "null"],
+          "description": "WoW AuctionHouse ItemKey table (defaults to { itemID = id } when id is known).",
+          "properties": {
+            "itemID": { "type": "integer", "minimum": 1 },
+            "itemLevel": { "type": "integer", "minimum": 0 },
+            "itemSuffix": { "type": "integer", "minimum": 0 },
+            "battlePetSpeciesID": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": true
+        },
+        "name": {
+          "type": "string",
+          "default": "Objeto",
+          "description": "Resolved item display name."
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1,
+          "description": "WoW item quality enum (0=Poor .. 5=Legendary)."
+        },
+        "icon": {
+          "type": ["integer", "string"],
+          "default": 134400,
+          "description": "Texture fileID or path; defaults to 134400 (INV_Misc_QuestionMark)."
+        },
+        "isCommodity": {
+          "type": "boolean",
+          "default": false
+        },
+        "pendingInfo": {
+          "type": "boolean",
+          "default": false
+        },
+        "minPrice": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Minimum buyout unit price in copper."
+        },
+        "totalQuantity": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Total available auction quantity."
+        }
+      }
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Normalized auction search offer (commodity or non-commodity) returned by Agio.Contracts.MakeOffer(raw).",
+      "type": "object",
+      "required": [
+        "id",
+        "auctionID",
+        "itemID",
+        "key",
+        "price",
+        "qty",
+        "ownerCount",
+        "isMine",
+        "mineQty",
+        "isCommodity",
+        "seller",
+        "isFlipSweep",
+        "maxTotalCost"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": ["integer", "string", "null"],
+          "description": "Optional row or offer identifier."
+        },
+        "auctionID": {
+          "type": ["integer", "null"],
+          "description": "WoW auctionID for non-commodity listings."
+        },
+        "itemID": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "key": {
+          "type": ["string", "null"],
+          "pattern": "^[ip]:[0-9]+$"
+        },
+        "price": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Unit buyout price in copper (floored integer >= 0)."
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Offer stack/listing quantity (floored integer >= 1)."
+        },
+        "ownerCount": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Number of distinct sellers at this price tier."
+        },
+        "isMine": {
+          "type": "boolean",
+          "default": false
+        },
+        "mineQty": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "isCommodity": {
+          "type": "boolean",
+          "default": false
+        },
+        "seller": {
+          "type": ["string", "null"],
+          "description": "Seller name when available."
+        },
+        "isFlipSweep": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when the offer represents a multi-tier flip sweep action."
+        },
+        "maxTotalCost": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "Optional upper bound total cost in copper for safe/sweep buys (nil if <= 0 or NaN/Inf)."
+        }
+      }
+    },
+    "PricePointPriceMode": {
+      "title": "PricePoint (Price Mode)",
+      "description": "Daily price series chart point returned by Agio.Contracts.MakePricePoint(raw) when primary/secondary are absent.",
+      "type": "object",
+      "required": ["day", "label", "minBuyout", "market", "historical"],
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "type": ["integer", "null"],
+          "description": "UTC day number floor(unix_ts / 86400)."
+        },
+        "label": {
+          "type": ["string", "null"],
+          "description": "Optional X-axis display label."
+        },
+        "minBuyout": {
+          "type": ["number", "null"],
+          "description": "Minimum buyout price in copper."
+        },
+        "market": {
+          "type": ["number", "null"],
+          "description": "Market value price in copper."
+        },
+        "historical": {
+          "type": ["number", "null"],
+          "description": "Historical reference price in copper."
+        }
+      }
+    },
+    "PricePointDualGoldMode": {
+      "title": "PricePoint (Dual-Gold Mode)",
+      "description": "Dual-series gold/cashflow chart point returned by Agio.Contracts.MakePricePoint(raw) when primary or secondary is non-nil.",
+      "type": "object",
+      "required": ["label", "primary", "secondary"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+          "default": "",
+          "description": "X-axis bucket label."
+        },
+        "primary": {
+          "type": "number",
+          "default": 0,
+          "description": "Primary series value in copper (e.g. income or total gold)."
+        },
+        "secondary": {
+          "type": "number",
+          "default": 0,
+          "description": "Secondary series value in copper (e.g. expense or baseline)."
+        }
+      }
+    },
+    "PricePoint": {
+      "title": "PricePoint",
+      "description": "Polymorphic chart point produced by Agio.Contracts.MakePricePoint(raw) supporting price mode and dual-gold mode.",
+      "oneOf": [
+        { "$ref": "#/$defs/PricePointPriceMode" },
+        { "$ref": "#/$defs/PricePointDualGoldMode" }
+      ]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Canonical persistent accounting ledger entry returned by Agio.Contracts.MakeLedgerEntry(raw).",
+      "type": "object",
+      "required": [
+        "ts",
+        "day",
+        "char",
+        "kind",
+        "itemKey",
+        "name",
+        "qty",
+        "unitPrice",
+        "total",
+        "deposit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix epoch timestamp in seconds."
+        },
+        "day": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "UTC day number floor(ts / 86400)."
+        },
+        "char": {
+          "type": "string",
+          "minLength": 1,
+          "default": "Player-Realm",
+          "description": "Character identifier in '<Char>-<Realm>' format."
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "default": "unknown",
+          "examples": [
+            "sale",
+            "vendor_sale",
+            "buy",
+            "vendor_buy",
+            "expire",
+            "cancel",
+            "repair",
+            "mail_postage",
+            "taxi",
+            "quest",
+            "mail_gold",
+            "expense_other",
+            "income_other",
+            "unknown"
+          ],
+          "description": "Transaction kind."
+        },
+        "itemKey": {
+          "type": "string",
+          "description": "Normalized accounting key (e.g. 'i:2589', 'p:123', 'name:Repair Bill', or '')."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name or fallback key for the ledger row."
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "unitPrice": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Unit price in copper."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total amount in copper (defaults to unitPrice * qty)."
+        },
+        "deposit": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "AH deposit paid in copper."
+        }
+      }
+    },
+    "ExternalHistorySeedItem": {
+      "title": "ExternalHistorySeedItem",
+      "description": "Per-item entry inside Agio.ExternalHistorySeed.items. No producer exists in this repository; the addon does not read this table.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "soldPerDay": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Estimated daily sales volume rounded to 2 decimals."
+        },
+        "vendorSell": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "NPC vendor sell price in copper."
+        },
+        "vendorBuy": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Unit NPC vendor purchase price in copper."
+        },
+        "days": {
+          "type": "object",
+          "description": "Map of integer UTC dayKey (floor(unix_ts / 86400)) to packed 'min;mkt;hist' copper string.",
+          "propertyNames": {
+            "pattern": "^[0-9]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9]*;[0-9]*;[0-9]*$"
+          }
+        }
+      }
+    },
+    "ExternalHistorySeed": {
+      "title": "ExternalHistorySeed",
+      "description": "Global Lua table Agio.ExternalHistorySeed. No producer exists in this repository; the addon does not read this table.",
+      "type": "object",
+      "required": ["meta", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": ["source", "houseKey", "generatedAt", "days"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "string",
+              "const": "forever-ah.com"
+            },
+            "houseKey": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Forever-AH house key (5=Horde, 2=Alliance, 8=Neutral, 17=Unified)."
+            },
+            "generatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "description": "ISO-8601 UTC generation timestamp (YYYY-MM-DDTHH:MM:SSZ)."
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365,
+              "description": "Requested historical lookback window in days."
+            }
+          }
+        },
+        "items": {
+          "type": "object",
+          "description": "Map keyed by 'i:<itemID>'.",
+          "propertyNames": {
+            "pattern": "^i:[0-9]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ExternalHistorySeedItem"
+          }
+        }
+      }
+    },
+    "MarketProviderBlock": {
+      "title": "MarketProviderBlock",
+      "description": "Retired runtime block contract: no producer or reader exists in the repository.",
+      "type": "object",
+      "required": ["tag", "scope", "downloadTime", "fields", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "tag": {
+          "type": "string",
+          "enum": [
+            "AUCTIONDB_NON_COMMODITY_DATA",
+            "AUCTIONDB_NON_COMMODITY_SCAN_STAT",
+            "AUCTIONDB_NON_COMMODITY_HISTORICAL",
+            "AUCTIONDB_REGION_STAT",
+            "AUCTIONDB_REGION_SALE",
+            "AUCTIONDB_REGION_HISTORICAL",
+            "AUCTIONDB_COMMODITY_DATA",
+            "AUCTIONDB_COMMODITY_SCAN_STAT",
+            "AUCTIONDB_COMMODITY_HISTORICAL"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "description": "Realm or region identifier string passed as realmOrRegion."
+        },
+        "downloadTime": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix epoch timestamp from meta.downloadTime."
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string" },
+          "description": "Column header list (index 1 is item key; remaining map via FIELD_MAP: minBuyout->minBuyout, marketValue->market, marketValueRecent->recent, historical->historical, numAuctions->numAuctions, regionMarketValue->regionMarket, regionHistorical->regionHistorical, regionSale->regionSale, regionSoldPerDay->regionSoldPerDay [scaled x100], regionSalePercent->regionSalePercent [scaled x1000])."
+        },
+        "rows": {
+          "type": "object",
+          "description": "Map of normalized item key ('i:<id>' or raw pet/item key) to base-32 encoded integer tuples.",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "ProviderAccountingImportOutput": {
+      "title": "ProviderAccountingImportOutput",
+      "description": "AgioDB.accounting table produced offline by the external provider accounting import tool from TradeSkillMaster.lua internalData CSV blocks (r@<Realm>@internalData@csvSales|csvBuys|csvExpense|csvIncome|csvExpired|csvCancelled and s@<Char> - <Faction> - <Realm>@internalData@goldLog).",
+      "type": "object",
+      "required": ["ledger", "items", "goldByChar", "goldDaily"],
+      "additionalProperties": false,
+      "properties": {
+        "ledger": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": { "$ref": "#/$defs/LedgerEntry" },
+          "description": "Chronologically sorted ledger capped at MAX_LEDGER_ENTRIES (2000)."
+        },
+        "items": {
+          "type": "object",
+          "description": "Per-item accounting aggregates keyed by normalized itemKey ('i:<id>' or 'p:<id>').",
+          "propertyNames": {
+            "pattern": "^[ip]:[0-9]+$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "boughtQty",
+              "boughtTotal",
+              "avgCost",
+              "soldQty",
+              "soldTotal"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "boughtQty": { "type": "integer", "minimum": 0 },
+              "boughtTotal": { "type": "integer", "minimum": 0 },
+              "avgCost": { "type": "integer", "minimum": 0 },
+              "soldQty": { "type": "integer", "minimum": 0 },
+              "soldTotal": { "type": "integer", "minimum": 0 },
+              "lastBuyPrice": { "type": "integer", "minimum": 0 },
+              "lastBuyAt": { "type": "integer", "minimum": 1 },
+              "lastSoldPrice": { "type": "integer", "minimum": 0 },
+              "lastSoldAt": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "goldByChar": {
+          "type": "object",
+          "description": "Latest known gold snapshot per '<Char>-<Realm>'.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["copper", "updatedAt"],
+            "additionalProperties": false,
+            "properties": {
+              "copper": { "type": "integer", "minimum": 0 },
+              "updatedAt": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "goldDaily": {
+          "type": "object",
+          "description": "Carry-forward daily total gold map keyed by integer UTC day number.",
+          "propertyNames": {
+            "pattern": "^[0-9]+$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["total", "chars"],
+            "additionalProperties": false,
+            "properties": {
+              "total": { "type": "integer", "minimum": 0 },
+              "chars": {
+                "type": "object",
+                "additionalProperties": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ProviderData": {
+      "title": "ProviderData",
+      "description": "Retired external provider data block. No file of this name or producer exists in the repository; not read by the addon (see docs/spec/02-HISTORY365-MARKET-PROVIDER.md).",
+      "type": "object",
+      "properties": {
+        "runtimeBridge": { "$ref": "#/$defs/MarketProviderBlock" },
+        "accountingImport": {
+          "$ref": "#/$defs/ProviderAccountingImportOutput"
+        }
+      },
+      "additionalProperties": false
+    },
+    "InventorySource": {
+      "title": "InventorySource",
+      "description": "One owned-stock source of one character, stored in AgioDB.inventory.chars[<registry key>].sources.",
+      "type": "object",
+      "required": ["ts", "complete", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds of this source's last capture."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "false for a partial capture (unreadable slot, dropped secret value, mailbox over its page, budget)."
+        },
+        "items": {
+          "type": "object",
+          "description": "Map of numeric itemID to units. Zero counts are never stored.",
+          "propertyNames": { "pattern": "^[0-9]+$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "InventorySnapshot": {
+      "title": "InventorySnapshot",
+      "description": "Owned stock of one character, stored in AgioDB.inventory.chars. A source never captured is absent, never zero.",
+      "type": "object",
+      "required": ["ts", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds of the last change of any source."
+        },
+        "guid": {
+          "type": ["string", "null"],
+          "description": "Client GUID of the character, used to find a re-keyed record."
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bags": { "$ref": "#/$defs/InventorySource" },
+            "bank": { "$ref": "#/$defs/InventorySource" },
+            "mail": { "$ref": "#/$defs/InventorySource" },
+            "auction": { "$ref": "#/$defs/InventorySource" }
+          }
+        }
+      }
+    }
+  }
+}

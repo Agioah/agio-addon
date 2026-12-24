@@ -1,0 +1,1281 @@
+---@meta
+-- The Agio global namespace: every field the addon assigns or reads on `Agio` (addons/Agio/Core/Init.lua), with the
+-- sub-namespaces as classes named after their path (AgioKit, AgioThemeText). Hand-maintained from the code.
+-- A `function` field has no signature yet, an `unknown` field has no type yet, and a namespace that the code defines as
+-- its own class (TWAHApi, TWEnums, ...) is `table` here: the code class owns its fields. Type a field when its code is changed.
+
+---@class AgioNS
+---@field Accounting AgioAccounting
+---@field AccountingWindow AgioAccountingWindow
+---@field AccountingItems AgioAccountingItems
+---@field AccountingLabels AgioAccountingLabels
+---@field AccountingLedger AgioAccountingLedger
+---@field AddonsAdapter AgioAddonsAdapter
+---@field BagLock AgioBagLock
+---@field AH AgioAH
+---@field Deals AgioDeals
+---@field AuctionApi unknown
+---@field AuctionatorBridge unknown
+---@field AuctionMail AgioAuctionMail
+---@field AuctionScanner AgioAuctionScanner
+---@field CalcAHFee function
+---@field CalcAHNet function
+---@field Characters AgioCharacters
+---@field ClearLog function
+---@field Config AgioConfig
+---@field ConfigSchema TWConfigSchema
+---@field Contracts AgioContracts
+---@field CraftQueue table
+---@field dashboardTabs AgioDashboardTabs
+---@field DataRetention AgioDataRetention
+---@field db AgioDb
+---@field DEV_MODE unknown
+---@field DEV_REQUEST table|nil
+---@field DevTools table
+---@field Disenchant AgioDisenchant
+---@field DisenchantLearning AgioDisenchantLearning
+---@field DisenchantYields AgioDisenchantYields
+---@field RecipeItems AgioRecipeItems
+---@field PrebuiltLists table
+---@field Enums table
+---@field Events AgioEvents
+---@field FarmHistory AgioFarmHistory
+---@field FarmSession AgioFarmSession
+---@field FarmWidget AgioFarmWidget
+---@field FastLoot unknown
+---@field FlushLog function
+---@field GetLogDays function
+---@field GetLogs function
+---@field GridColumns AgioGridColumns
+---@field HandleSlashCommand unknown
+---@field History365 AgioHistory365
+---@field HistoryCodec AgioHistoryCodec
+---@field historyDB AgioHistoryStoreData
+---@field HistoryStore AgioHistoryStore
+---@field HistoryWanted AgioHistoryWanted
+---@field HouseLatest AgioHouseLatest
+---@field Inventory AgioInventory
+---@field InventoryCapture unknown
+---@field InventoryStatus AgioInventoryStatus
+---@field InventoryValue AgioInventoryValue
+---@field IsNeutralAH function
+---@field Client AgioClient
+---@field ItemCatalog AgioItemCatalog
+---@field ItemIds AgioItemIds
+---@field ItemInfo AgioItemInfo
+---@field ItemKey AgioItemKey
+---@field ItemMatch table
+---@field Json unknown
+---@field Kit AgioKit
+---@field LocalTime AgioLocalTime
+---@field Log fun(level: string, mod: string, evt: string, msg: string, data?: table, duration?: number, op?: string)
+---@field LOG_DAY_MAX unknown
+---@field LOG_DAYS_KEPT unknown
+---@field LOG_RING_MAX unknown
+---@field LogCodec table
+---@field logDB unknown
+---@field LootAlert AgioLootAlert
+---@field LootFeed AgioLootFeed
+---@field lua unknown
+---@field MarketProvider AgioMarketProvider
+---@field PackedRow AgioPackedRow
+---@field Pricebook AgioPricebook
+---@field moduleRegistry AgioModuleRegistry
+---@field ErrorReport AgioErrorReport
+---@field Guard fun(mod: string, evt: string, fn: function|nil): function|nil
+---@field Modules AgioModules
+---@field MODULES table
+---@field moduleSlashCommands table
+---@field moduleSlashGates table
+---@field moduleSlashHelp table
+---@field Money AgioMoney
+---@field Motion AgioMotion
+---@field NativePanels AgioNativePanels
+---@field NewOp function
+---@field OnReady function
+---@field PlayerSkills AgioPlayerSkills
+---@field OpenTiming AgioOpenTiming
+---@field Prewarm AgioPrewarm
+---@field PriceDownload AgioPriceDownload
+---@field PriceEngine AgioPriceEngine
+---@field PriceFeed AgioPriceFeed
+---@field PriceLatest AgioPriceLatest
+---@field PriciestAnim AgioPriciestAnim
+---@field Print unknown
+---@field PROF_DB AgioPROF_DB
+---@field Professions unknown
+---@field QA AgioQA
+---@field QA_CaptureRedesignMatrix function
+---@field RegisterSlashCommand function
+---@field SafeCall fun(mod: string, evt: string, fn: function, ...: unknown): boolean, ...
+---@field SniperSelection AgioSniperSelection
+---@field Sounds AgioSounds
+---@field Strings AgioStrings
+---@field Sync AgioSync
+---@field Theme AgioTheme
+---@field ThemeData table
+---@field ThemeIcons table
+---@field toc function
+---@field UI table
+---@field VendorItems AgioVendorItems
+---@field VERSION string
+---@field Welcome AgioWelcome
+
+---@type AgioNS
+Agio = nil
+
+---@class AgioAccounting
+---@field GetGoldSeries function
+---@field Store fun(): table
+---@field RecordBuy function
+---@field RecordSale function
+---@field RecordGoldSnapshot function
+---@field SeedItemNames unknown
+
+---@class AgioAccountingWindow
+---@field Build fun(acc: table, opts: table|nil): table
+---@field Characters fun(acc: table, nowSec: number|nil): table[]
+---@field CategoryOf fun(kind: string): string
+---@field CharacterName fun(key: string): string
+---@field ItemRows fun(rows: table[]): table[]
+---@field TopRows fun(items: table[]): table[]
+---@field SalePrices fun(rows: table[], itemKey: string): number[]
+---@field Totals fun(rows: table[]): table
+---@field Counts fun(rows: table[]): table
+---@field Period fun(key: string|nil): table
+---@field Money fun(copper: number|nil, signed: boolean|nil): string
+
+---@class AgioAccountingItems
+---@field Get function
+---@field Keys function
+---@field NewStats function
+---@field Pack function
+---@field Remove function
+---@field Set function
+---@field UnsoldUnits function
+
+---@class AgioAccountingLabels
+---@field DefaultFor function
+---@field DisplayName function
+---@field Text function
+
+---@class AgioAccountingLedger
+---@field Append function
+---@field CachedDays function
+---@field Changed function
+---@field Compact function
+---@field DayEntries function
+---@field DayKeys function
+---@field Entries AgioAccountingLedgerEntries
+---@field EntriesBetween function
+---@field EntriesOfKind function
+---@field ItemKeys function
+---@field Purge function
+---@field Push function
+---@field RemoveWhere function
+---@field Release function
+---@field ResetForTests function
+
+---@class AgioAccountingLedgerEntries
+---@field compact unknown
+
+---@class AgioAddonsAdapter
+---@field IsEnabled function
+---@field IsInstalled function
+---@field ListInstalled function
+---@field Load function
+---@field Metadata function
+---@field SetEnabled function
+
+---@class AgioBagLock
+---@field RegisterProvider fun(id: string, checkFn: fun(itemID: number): boolean): boolean
+---@field IsLocked fun(itemID: any): boolean
+---@field GetLockedBy fun(itemID: any): string|nil
+---@field InstallHooks fun(): boolean
+---@field ResetForTests fun()
+
+---@class AgioAH
+---@field Api table
+---@field Buy table
+---@field CanReadBags function
+---@field CanReadOwnedAuctions function
+---@field DetectOpenHouse function
+---@field Gate table
+---@field GetBusyKind function
+---@field GetContainerItemInfo function
+---@field GetContainerNumSlots function
+---@field GetOpenHouse function
+---@field GetOpenHouseKey function
+---@field GetOwnedList function
+---@field HandleClosed function
+---@field HandleShow function
+---@field HasFullCommoditySearchResults function
+---@field HasFullItemSearchResults function
+---@field IsAHOpen function
+---@field IsBrowse fun(): boolean
+---@field IsBusy function
+---@field IsOtherHouseOpen function
+---@field IsPurchaseHeld function
+---@field LastBagIndex function
+---@field MakeItemKey function
+---@field PlayerHouseKey function
+---@field Post table
+---@field PostLedger AgioAHPostLedger
+---@field Purchase table
+---@field Query table
+---@field Refresh table
+---@field ResetForTests function
+---@field ScanSellableBags unknown
+---@field SetBrowse fun(on: boolean): boolean
+
+---@class AgioAHPostLedger
+---@field DropHeldPost function
+---@field GetKnownDeposit function
+---@field HoldCancel function
+---@field HoldPost function
+
+---@class AgioDeals
+---@field Hidden AgioDealsHidden
+---@field Model AgioDealsModel
+---@field Strings AgioDealsStrings
+
+---@class AgioDealsHidden
+---@field GetHidden function
+---@field Hide function
+---@field IsHidden function
+---@field Unhide function
+
+---@class AgioDealsModel
+---@field Availability function
+---@field DEFAULT_SORT unknown
+---@field DirectionReady function
+---@field Directions function
+---@field EnabledDirections function
+---@field Filter function
+---@field OpenDirection function
+---@field OpenKind function
+---@field Sort function
+---@field StartBuild function
+---@field SyncPresent function
+---@field UpdateKeys function
+
+---@class AgioDealsStrings
+---@field AgeText function
+---@field DirectionLabel function
+---@field T function
+
+---@class AgioAuctionMail
+---@field IsSender function
+---@field IsSubject function
+---@field MatchSubject function
+
+---@class AgioAuctionScanner
+---@field CanFullScan function
+---@field COOLDOWN_SEC unknown
+---@field GetFullScanStatus function
+---@field StartFullScan function
+---@field StartPassiveScan unknown
+---@field TIMEOUT_SEC unknown
+
+---@class AgioCharacters
+---@field AccountingKey function
+---@field CanMailTo function
+---@field CaptureProfessions function
+---@field ClearProfessionCooldown function
+---@field FoldIdentity function
+---@field NormalizeRealmKey fun(realm: string|nil): string|nil
+---@field MailTarget function
+---@field Forget function
+---@field GetAll fun(opts?: table): table
+---@field GetAlts unknown
+---@field GetCooldownRemaining function
+---@field GetCurrent function
+---@field GetCurrentKey function
+---@field GetFollow function
+---@field GetProfessionCooldown function
+---@field GetProfessionData function
+---@field GetProfessions function
+---@field IdentityProbe function
+---@field IsSelf function
+---@field NormalizeIdentity function
+---@field PROFESSIONS_EVENT unknown
+---@field RegisterCurrent unknown
+---@field Remove function
+---@field RESOLVED_EVENT unknown
+---@field RulesetOf function
+---@field SetFollow function
+---@field SetProfessionCooldown function
+
+---@class AgioConfig
+---@field AddModuleSchema function
+---@field Get fun(key: string): unknown
+---@field GetCategoryCopy function
+---@field GetHiddenMailItems function
+---@field GetHiddenSellItems function
+---@field GetHiddenTopSellers function
+---@field GetLayout AgioConfigGetLayout
+---@field GetTooltipLineCatalog function
+---@field GetTooltipLineOrder function
+---@field h unknown
+---@field HiddenItemSet function
+---@field HideMailItem function
+---@field HideSellItem function
+---@field HideTopSeller function
+---@field index unknown
+---@field Init function
+---@field IsMailItemHidden function
+---@field IsSellItemHidden unknown
+---@field IsTopSellerHidden function
+---@field ChangeSniperSelection fun(change: fun(sel: table): table)
+---@field MoveTooltipLine function
+---@field open unknown
+---@field point unknown
+---@field relPoint unknown
+---@field ResetTooltipLines function
+---@field RestoreAllHiddenSellItems function
+---@field RestoreAllTopSellers function
+---@field RestoreModuleSchemasForTests function
+---@field SaveLayout function
+---@field Set fun(key: string, value: unknown)
+---@field SetCategoryCopy function
+---@field Store AgioConfigStore
+---@field TakeModuleSchemasForTests function
+---@field UnhideMailItem function
+---@field UnhideSellItem function
+---@field UnhideTopSeller function
+---@field w unknown
+---@field x unknown
+---@field y unknown
+
+---@class AgioConfigGetLayout
+---@field open unknown
+
+---@class AgioConfigSchema
+---@field AddModuleFields function
+---@field BY_KEY AgioConfigSchemaBY_KEY
+---@field CheckModuleFields function
+---@field choices unknown
+---@field EXCLUSIVE_GROUPS unknown
+---@field Field function
+---@field FIELDS unknown
+---@field GetExclusiveGroup function
+---@field MODULE_FIELDS unknown
+---@field MODULE_ORDER unknown
+---@field SetModules function
+---@field TOOLTIP_LINES unknown
+
+---@class AgioConfigSchemaBY_KEY
+---@field default unknown
+---@field farmValueMode AgioConfigSchemaBY_KEYFarmValueMode
+---@field key unknown
+---@field page unknown
+---@field uiAccent AgioConfigSchemaBY_KEYUiAccent
+---@field uiLanguage AgioConfigSchemaBY_KEYUiLanguage
+
+---@class AgioConfigSchemaBY_KEYFarmValueMode
+---@field choices unknown
+
+---@class AgioConfigSchemaBY_KEYUiAccent
+---@field choices unknown
+
+---@class AgioConfigSchemaBY_KEYUiLanguage
+---@field choices unknown
+
+---@class AgioConfigStore
+---@field accounting table
+---@field mailAlts table
+---@field mailAltBoxes table
+---@field mailFavorites table
+---@field mailFriendChars table
+---@field mailHiddenContacts table
+---@field mailHistory table
+---@field mailRecents table
+
+---@class AgioContracts
+---@field EVENTS AgioContractsEVENTS
+---@field MakeItem function
+---@field MakeLedgerEntry function
+---@field MakeOffer function
+
+---@class AgioContractsEVENTS
+---@field ACCOUNTING_UPDATED unknown
+---@field AH_AUCTION_CANCELLED unknown
+---@field AH_AUCTION_POSTED unknown
+---@field AH_BUY_COMPLETED unknown
+---@field AH_LAYOUT_RESET unknown
+---@field CHARACTER_FORGOTTEN unknown
+---@field BAG_LOCK_CHANGED unknown
+---@field CONFIG_CHANGED unknown
+---@field DISENCHANT_CLEARED unknown
+---@field DISENCHANT_RECORDED unknown
+---@field FARM_SESSION_CHANGED unknown
+---@field FULL_SCAN_FINISHED unknown
+---@field FULL_SCAN_STATE unknown
+---@field HOUSE_PRICES_UPDATED unknown
+---@field PRICEBOOK_PUBLISHED unknown
+---@field INVENTORY_CHANGED unknown
+---@field ITEM_INFO_LOADED unknown
+---@field LANGUAGE_CHANGED unknown
+---@field LOOT_RECORDED unknown
+---@field MAIL_CLIENT_CALL_BEGIN unknown
+---@field MAIL_CLIENT_CALL_END unknown
+---@field MAIL_TAKE_CAPTURE unknown
+---@field OFFER_COLUMNS_CHANGED unknown
+---@field SYNC_STATE_CHANGED unknown
+
+---@class AgioDashboardTabs
+---@field addLive function
+---@field list unknown
+---@field seq unknown
+
+---@class AgioDb
+---@field accountCharacters table
+---@field accounting unknown
+---@field expiredMails table
+---@field forgottenCharacters table
+---@field goldByChar unknown
+---@field goldDaily table
+---@field goldMoves table
+---@field houseFullScan table
+---@field houseLatest table
+---@field inventory AgioDbInventory
+---@field items table
+---@field latestPrices table
+---@field ledger unknown
+---@field ledgerDays table
+---@field profQueue table
+---@field profMatChecked table
+---@field mailAlts table
+---@field mailAltBoxes table
+---@field mailAutoRefreshOver50 unknown
+---@field mailFavorites table
+---@field mailFriendChars table
+---@field mailHiddenContacts table
+---@field mailHistory table
+---@field mailRecents table
+---@field mailThrottleSec unknown
+---@field point unknown
+---@field relPoint unknown
+---@field shoppingLists function
+---@field soldMails table
+---@field tooltipLineOrder unknown
+---@field uiAccent unknown
+---@field uiAnimationsEnabled unknown
+---@field uiFontOffset unknown
+---@field uiToastsEnabled unknown
+---@field vendorSold table
+---@field welcomeStatus any
+---@field windowLayout AgioDbWindowLayout
+---@field ahCategoryCopy table|nil
+---@field x unknown
+---@field y unknown
+
+---@class AgioDbInventory
+---@field chars table
+
+---@class AgioDbWindowLayout
+---@field ah_buy? table
+---@field ah_offers? table
+---@field dashboard unknown
+---@field farmWidget any
+---@field toast? table
+
+---@class AgioDisenchant
+---@field Band function
+---@field Describe AgioDisenchantDescribe
+---@field Key function
+
+---@class AgioDisenchantDescribe
+---@field skill unknown
+---@field state unknown
+---@field value unknown
+
+---@class AgioDisenchantLearning
+---@field Clear function
+---@field GetGroup function
+---@field Summary function
+
+---@class AgioRecipeItems
+---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
+
+---@class AgioDisenchantYields
+---@field bands unknown
+---@field build unknown
+---@field excluded unknown
+---@field materialNames unknown
+---@field materials unknown
+---@field rows unknown
+---@field skillRules unknown
+
+---@class AgioEvents
+---@field Emit fun(name: string, ...: unknown)
+---@field On fun(name: string, fn: function)
+---@field RegisterWoWEvent fun(eventName: string, fn: function)
+
+---@class AgioFarmHistory
+---@field Append AgioFarmHistoryAppend
+---@field GetPeriodSummary function
+---@field GetSessionItems function
+---@field GetSessions function
+
+---@class AgioFarmHistoryAppend
+---@field copper unknown
+---@field id unknown
+---@field kind unknown
+---@field link unknown
+---@field qty unknown
+---@field source unknown
+
+---@class AgioFarmSession
+---@field GetSnapshot AgioFarmSessionGetSnapshot
+---@field GetState function
+---@field Pause function
+---@field RecordingState function
+---@field Reset function
+---@field Resume function
+---@field RevalueItems fun(keys: string[]|nil): integer
+---@field Start function
+---@field UnitValue function
+
+---@class AgioFarmSessionGetSnapshot
+---@field itemKey unknown
+
+---@class AgioFarmWidget
+---@field AlertToast function
+---@field FrameForTests fun(): Frame|nil
+---@field IsShown function
+---@field ModeOf fun(value: any): string
+---@field SetMode fun(mode: string)
+---@field Show function
+---@field StateForTests fun(): table
+---@field Toggle function
+
+---@class AgioPriciestAnim
+---@field Bind function
+---@field NewPlayer function
+---@field Offset function
+---@field Play function
+---@field Plan function
+---@field STYLE_IDS string[]
+---@field StyleOf function
+
+---@class AgioGridColumns
+---@field AlignAfter function
+---@field AlignOf function
+---@field Catalog function
+---@field DefaultAlign function
+---@field DefaultOrder function
+---@field DefaultVisible function
+---@field FixedKey function
+---@field GetOrder function
+---@field IsVisible function
+---@field Justify function
+---@field Keys function
+---@field Movable function
+---@field OrderAfter function
+---@field Register function
+---@field VisibilityAfter function
+---@field Visible function
+
+---@class AgioHistory365
+---@field EnsureDB function
+---@field FlushHourly function
+---@field GetSeries function
+---@field MarkViewed function
+---@field RecordLiveMin function
+---@field RecordScan function
+---@field RecordSnapshot function
+
+---@class AgioHistoryCodec
+---@field DAILY_RETENTION_DAYS unknown
+---@field Merge function
+---@field MergeRecords function
+---@field Pack function
+---@field PackMarket function
+---@field ReadItem function
+---@field Retain function
+---@field SCHEMA unknown
+---@field Unpack function
+---@field UnpackMarket function
+---@field WriteItem function
+
+-- A saved store may lack a table (an older save, or a store set by a test): History.EnsureDB adds it on every call.
+---@class AgioHistoryStoreData
+---@field hourly table?
+---@field meta table?
+---@field prices table?
+---@field viewed table?
+
+---@class AgioHistoryStore
+---@field BuildRelevance function
+---@field CHANGED_EVENT unknown
+---@field Ensure function
+---@field HourKey function
+---@field InvalidateRelevance function
+---@field IsRelevant function
+---@field MarkRelevant function
+---@field RegisterRelevance function
+---@field TodayKey function
+
+---@class AgioHistoryWanted
+---@field CountViewDays function
+---@field IsRequested function
+---@field MarkRequested function
+---@field MarkViewed function
+---@field ViewDaySet function
+
+---@class AgioHouseLatest
+---@field ExportActiveRows function
+---@field Get function
+---@field GetAbsentAt function
+---@field GetFullScanAt function
+---@field Keys fun(houseKey: string, anyOnly: boolean|nil): string[]
+---@field MarkFullScan function
+---@field Notify function
+---@field RecordFor function
+---@field RouteAbsent function
+---@field RouteReading function
+
+---@class AgioPriceFeed
+---@field ClearLive fun(reason: string)
+---@field FlushForTests function
+---@field Live fun(): table<string, number>
+---@field Publish fun(prices: table<string, number>, source: string)
+---@field SwapForTests function
+---@field Subscribe fun(name: string, opts: AgioPriceFeedOptions)
+
+---@class AgioInventory
+---@field BUDGET unknown
+---@field CompareBagsBank function
+---@field ForgetCharacter unknown
+---@field GetBreakdown function
+---@field GetCharacters function
+---@field GetCount AgioInventoryGetCount
+---@field GetTotals function
+---@field Subscribe function
+---@field WriteSource unknown
+
+---@class AgioInventoryGetCount
+---@field at unknown
+---@field awaitingConfirm boolean
+---@field duration unknown
+---@field key unknown
+---@field qty unknown
+---@field unitPrice unknown
+
+---@class AgioInventoryStatus
+---@field Notes function
+---@field SourceName function
+
+---@class AgioInventoryValue
+---@field Read AgioInventoryValueRead
+
+---@class AgioInventoryValueRead
+---@field characters unknown
+---@field total unknown
+
+---@class AgioItemCatalog
+---@field answered unknown
+---@field ClientBuild function
+---@field contentBefore unknown
+---@field FindByName function
+---@field Get function
+---@field icon unknown
+---@field IsAuctionable function
+---@field IsDisenchantable function
+---@field IsIndexReady function
+---@field IsStackable function
+---@field IsStored fun(source: any): boolean
+---@field key unknown
+---@field keyBefore unknown
+---@field Kind function
+---@field name unknown
+---@field pattern unknown
+---@field Peek fun(source: any): table|nil
+---@field Prioritize fun(source: any): boolean
+---@field quality unknown
+---@field SearchNames function
+---@field Seed function
+---@field sig unknown
+
+---@class AgioItemIds
+---@field accountBound unknown
+---@field Decode function
+---@field noDisenchant unknown
+---@field order unknown
+
+---@class AgioItemInfo
+---@field ToID fun(source: any): number|nil
+---@field ValidIcon fun(val: any): number|string|nil
+---@field attempts unknown
+---@field auctionID unknown
+---@field bidAmount unknown
+---@field buyoutAmount unknown
+---@field buyoutPrice unknown
+---@field cancelled unknown
+---@field collapsed unknown
+---@field count unknown
+---@field DEFAULT_ICON unknown
+---@field hyperlink unknown
+---@field IconCandidates function
+---@field iconFileID unknown
+---@field InstantIcon function
+---@field IsAuctionable function
+---@field isBound unknown
+---@field isCommodity unknown
+---@field IsNonStackable function
+---@field itemID unknown
+---@field itemKey unknown
+---@field itemLink unknown
+---@field itemName unknown
+---@field KnownName unknown
+---@field MaxStack function
+---@field Name function
+---@field quality unknown
+---@field Quality function
+---@field quantity unknown
+---@field Request function
+---@field RequestSpread function
+---@field Resolve function
+---@field ResolveIcon function
+---@field saleStatus unknown
+---@field stackCount unknown
+---@field status unknown
+---@field timeLeftSeconds unknown
+---@field timeout unknown
+---@field waitedSec unknown
+
+---@class AgioClient
+---@field Has fun(name: string): boolean
+---@field GetItemInfo fun(source: number|string): any
+---@field GetItemInfoInstant fun(source: number|string): any
+---@field GetItemNameByID fun(itemID: number): string|nil
+---@field GetItemIconByID fun(itemID: number): number|nil
+---@field GetItemQualityByID fun(itemID: number): number|nil
+---@field GetItemLinkByID fun(itemID: number): string|nil
+---@field GetItemLinkOf fun(itemID: number): string|nil
+---@field GetItemCount fun(itemID: number, ...: any): number|nil
+---@field GetItemClassInfo fun(classID: number): string|nil
+---@field GetItemSubClassInfo fun(classID: number, subClassID: number): string|nil
+---@field RequestLoadItemDataByID fun(itemID: number)
+---@field Time fun(): number
+---@field ServerTime fun(): number
+
+---@class AgioItemKey
+---@field GenericLabel function
+---@field GetName function
+---@field IsPlaceholderName function
+---@field Normalize function
+---@field NormalizeAccounting function
+---@field NumberLabel function
+---@field Same function
+---@field ToID function
+
+-- The vertical scroll bar Kit.CreateSlimScrollBar returns (the track the core gives its methods).
+---@class AgioSlimScrollBar: Frame
+---@field SetRange fun(self: AgioSlimScrollBar, total: integer, visible: integer)
+---@field GetOffset fun(self: AgioSlimScrollBar): number
+---@field SetOffset fun(self: AgioSlimScrollBar, offset: number, silent?: boolean)
+---@field GetMaxOffset fun(self: AgioSlimScrollBar): number
+
+-- The icon control Kit.CreateIgnoreButton returns: a Button with the fields the control sets on it.
+---@class AgioIgnoreButton: Button
+---@field _tooltip string
+---@field _icon Texture
+---@field _glowTex Texture
+
+---@class AgioKit
+---@field CloseModal function
+---@field CloseOpenModal fun(reason: string|nil): boolean
+---@field CreateIgnoreButton function
+---@field CreateInlineNumber function
+---@field CreateProgressBar function
+---@field CreateRoundCheck function
+---@field CreateRoundDot function
+---@field CreateSegmented function
+---@field CreateSwitch fun(parent: Frame, opts: { checked: boolean|nil, onChange: fun(checked: boolean)|nil }|nil): AgioConfigSwitch
+---@field CreateSlimScrollBar function
+---@field CreateSlimScrollFrame function
+---@field FitButtonToLabels function
+---@field GetGridHeaderAlign function
+---@field GetGridTextAlign function
+---@field GetModalFrame fun(): Frame|nil
+---@field GetVisibleToastFrame fun(): Frame|nil
+---@field ClearToasts fun()
+---@field HideItemTooltip function
+---@field Icons AgioKitIcons
+---@field LabelsWidth function
+---@field Notify fun(message: string, kind?: string, duration?: number, opts?: table)
+---@field IsToastAnchorUnlocked fun(): boolean
+---@field SetToastAnchorUnlocked fun(unlocked: boolean, silent?: boolean)
+---@field ResetToastAnchor function
+---@field ShowItemTooltip function
+---@field ShowModal function
+---@field ShowRefusal function
+---@field ShowRefusalModal function
+---@field StopButtonWait function
+---@field ToggleToastAnchor function
+
+---@class AgioKitIcons
+---@field blocked unknown
+---@field minus unknown
+---@field person_blocked unknown
+---@field plus unknown
+---@field sort_arrow unknown
+
+---@class AgioLocalTime
+---@field DateText function
+---@field DayOf function
+---@field DurationText function
+---@field HourText function
+---@field NormalizePeriod fun(period: string|nil): string
+---@field OffsetSec function
+---@field PeriodCutoff function
+---@field PeriodDays function
+---@field TimeText function
+
+---@class AgioLootAlert
+---@field Test function
+
+---@class AgioLootFeed
+---@field IsAttached function
+
+---@class AgioMarketProvider
+---@field DebugTables fun(): table<string, table>
+---@field GetActiveRegionRuleset function
+---@field GetActiveSeriesId function
+---@field GetAllItemKeys function
+---@field GetItemPrices AgioMarketProviderGetItemPrices
+---@field SeriesIdOf function
+---@field typical unknown
+
+---@class AgioMarketProviderGetItemPrices
+---@field longTerm unknown
+---@field lowest unknown
+---@field typical unknown
+
+---@class AgioModuleRegistry
+---@field byKey unknown
+---@field menu unknown
+---@field menuByKey unknown
+---@field menuSeq integer|nil
+---@field pageKeys unknown
+---@field slashNames unknown
+---@field specs unknown
+
+---@class AgioErrorReport
+---@field WEBSITE string
+---@field MAX_LETTERS integer
+---@field ERROR_COUNT integer
+---@field STACK_LINES integer
+---@field LINE_MAX integer
+---@field OTHER_ADDONS string[]
+---@field Build fun(facts: table|nil, labels: table|nil): string
+---@field Sanitize fun(text: string|nil, secrets: string[]|nil, marks: table|nil): string
+---@field StackLines fun(stack: string|nil): string[]
+---@field Collect fun(labels: table|nil): table
+
+---@class AgioModules
+---@field SyncPresent fun(): boolean
+---@field Catalog function
+---@field Each function
+---@field Enabled fun(addon: string): boolean
+---@field Has AgioModulesHas
+---@field Installed function
+---@field MinimapAction function
+---@field MinimapMenuEntries function
+---@field RegisterMinimapMenuEntry fun(spec: table): boolean
+---@field Register fun(spec: table)
+---@field SetEnabled fun(addon: string, enable: boolean)
+
+---@class AgioModulesHas
+---@field goldByChar unknown
+
+---@class AgioMoney
+---@field SignColor fun(positive: boolean): string
+---@field BreakEven function
+---@field CanAfford function
+---@field CaretAfterDigits fun(shown: string, digitsAfter: number): number
+---@field ClampCopper function
+---@field COLORS unknown
+---@field CountDigits fun(text: string): number
+---@field CurrentCutPct function
+---@field CutAmount function
+---@field CutPctFor function
+---@field Format fun(copper: number, showSign?: boolean, plain?: boolean): string
+---@field FormatCompact fun(copper: number, showSign?: boolean, plain?: boolean): string
+---@field FormatGold fun(copper: number, plain?: boolean): string
+---@field FromParts function
+---@field GroupThousands function
+---@field LETTERS unknown
+---@field MAX_COPPER number
+---@field MAX_GOLD unknown
+---@field MAX_SUBUNIT unknown
+---@field NetAfterCut function
+---@field PlayerCopper function
+---@field ReadTypedAmount function
+---@field ToParts function
+
+---@class AgioMotion
+---@field AnimationsEnabled function
+---@field Blink function
+---@field CancelProgress function
+---@field FadeIn function
+---@field FadeOut function
+---@field IsProgressing function
+---@field IsSuppressed function
+---@field Progress function
+---@field Pulse function
+---@field RestAlpha function
+---@field Reveal function
+---@field SetPulse function
+---@field SetSuppressed function
+---@field SlideY function
+---@field Stop function
+---@field StopBlink function
+---@field TickForTests function
+
+---@class AgioNativePanels
+---@field Park function
+---@field Unpark function
+
+---@class AgioPlayerSkills
+---@field Professions function
+---@field Rank function
+
+---@class AgioOpenTiming
+---@field WATCH_SEC number
+---@field Begin fun()
+---@field Mark fun(name: string)
+---@field CountFrame fun(elapsed: number, watched: number): boolean
+---@field Watch fun()
+---@field StepsText fun(measure: table|nil): string
+---@field Last fun(): table|nil
+---@field ResetForTests fun()
+
+---@class AgioPrewarm
+---@field Run function
+
+---@class AgioPackedRow
+---@field Cached fun(row: any, ncols: integer|nil): table|nil
+---@field Clear fun()
+---@field Decode fun(row: any, ncols: integer|nil): table|nil
+---@field DebugTable fun(): table
+---@field Field fun(row: any, pos: integer): number|string|nil
+
+---@class AgioPricebook
+---@field Get fun(kind: string): table|nil
+---@field ResetForTests fun()
+---@field Set fun(kind: string, tbl: any): boolean
+
+---@class AgioPriceEngine
+---@field BuildHourlySeries function
+---@field buy unknown
+---@field EnsureHistory function
+---@field FormatDemandDaily function
+---@field FormatDemandHourly function
+---@field GetAvailability unknown
+---@field GetBisLevelingClasses function
+---@field GetBisLevelingItemIds function
+---@field GetBisLevelingItemIdsForClasses function
+---@field GetCostValue function
+---@field GetDemand function
+---@field GetHouseItemKeys function
+---@field GetHousePrices function
+---@field GetHouseQuote function
+---@field GetHouseReference function
+---@field GetHousesAvailability function
+---@field GetHouseStats function
+---@field GetKnownItemKeys fun(): string[]
+---@field GetPrice AgioPriceEngineGetPrice
+---@field GetReference function
+---@field GetSellValue function
+---@field GetSeries function
+---@field GetTopSellers function
+---@field GetVendorInfo AgioPriceEngineGetVendorInfo
+---@field HasPricebookHistory function
+---@field IsHistoryAllItems function
+---@field ProviderAgeDays fun(): number|nil
+---@field sell unknown
+---@field ValueUnits function
+---@field VendorVsAuction function
+---@field WarmTopSellers function
+
+---@class AgioPriceEngineGetPrice
+---@field longTerm unknown
+
+---@class AgioPriceEngineGetVendorInfo
+---@field sell unknown
+
+---@class AgioPriceLatest
+---@field day unknown
+---@field Get AgioPriceLatestGet
+---@field Keys fun(): string[]
+---@field PassiveDay function
+---@field Publish function
+---@field Reset function
+---@field SeriesOf function
+---@field SetPassiveDay function
+
+---@class AgioPriceLatestGet
+---@field day unknown
+---@field lowest unknown
+
+---@class AgioPROF_DB
+---@field RecipeData unknown
+---@field Recipes unknown
+---@field VendorPrices unknown
+
+---@class AgioQA
+---@field Capture table
+---@field CaptureCode table
+---@field CaptureRequest table
+---@field CaptureFrame table
+---@field CaptureSubject fun(): table|nil
+---@field SubjectRegistered fun(): boolean
+---@field ClientItems table
+---@field ClientClock table
+---@field ClientProfessions table
+---@field PrototypeSamples table
+---@field MainFrame fun(): table|nil
+---@field active unknown
+---@field AHView unknown
+---@field Catalog unknown
+---@field Close function
+---@field HoldMotion function
+---@field SyncMotion function
+---@field Count function
+---@field Dismiss function
+---@field Fixtures unknown
+---@field FlatColours AgioQAFlatColours
+---@field FlatPalette table
+---@field LoadState function
+---@field Memory AgioQAMemory
+---@field MemoryWindow table
+---@field Open function
+---@field Prototype AgioQAPrototype
+---@field Refresh function
+---@field Rerun function
+---@field Restore function
+---@field RunTest function
+---@field SaveState function
+---@field Step function
+---@field Teardown function
+---@field Text function
+---@field Window unknown
+
+---@class AgioQAFlatColours
+---@field Active fun(): string|nil
+---@field Apply fun(variation: string): boolean
+---@field Restore fun(): boolean
+
+---@class AgioQAPrototype
+---@field CanScale fun(): boolean
+---@field Enter fun(swap: fun(owner: table, key: string, value: any)): integer
+---@field Fit fun(frame: table)
+---@field Restore fun()
+---@field UnitPixels fun(): integer|nil
+
+---@class AgioQAMemory
+---@field Cancel fun()
+---@field EstimateSize fun(value: any, visited: table|nil): number
+---@field IsRunning fun(): boolean
+---@field Open fun()
+---@field Report fun(opts: { onProgress: fun(objects: integer)|nil, onDone: fun(lines: string[]|nil, err: string|nil)|nil }|nil): table|nil
+
+---@class AgioThemeWindows
+---@field Register fun(key: string, def: { close: fun()|nil, relayout: fun()|nil, keep: boolean|nil, frame: table|nil }): table
+---@field Opened fun(key: string): boolean
+---@field Frames fun(): table[]
+
+---@class AgioThemeIcons
+---@field Apply function
+---@field Bind function
+---@field BindFavorite fun(tex: table|nil, isFav: boolean)
+---@field Get fun(name: string): table|nil
+---@field Textures unknown
+
+---@class AgioThemeTabs
+---@field Layout function
+---@field Row function
+
+---@class AgioThemeHeading
+---@field Metrics fun(): table
+---@field SetTitle fun(fs: FontString, textOf: fun(): string)
+---@field Place fun(host: Frame, title: FontString, sub: FontString|Frame, x: number)
+
+---@class AgioThemeText
+---@field Caps fun(text: string): string
+---@field MiddleY fun(role: string): number
+---@field Apply function
+---@field ApplyAll function
+---@field Create function
+---@field Fit function
+---@field FitButton function
+---@field Measure function
+---@field OnFontsChanged function
+---@field Refresh function
+---@field RefreshLanguage unknown
+---@field Register function
+---@field RunLayouts function
+---@field SetComposed function
+---@field SetItalic function
+---@field SetOffset function
+---@field Upper function
+
+---@class AgioThemeTitleBar
+---@field ContentY function
+---@field Bottom fun(): number
+---@field Height function
+---@field LeftOfClose function
+---@field Place function
+---@field Value function
+
+---@class AgioThemeButton: Button
+---@field _label FontString
+---@field Fit fun(self: AgioThemeButton)
+---@field Restyle fun(self: AgioThemeButton)
+---@field _fallbackLabel FontString|nil
+---@field _twPinnedWidth number|nil
+---@field _twSmallClose boolean|nil
+---@field _twCloseSize number|nil
+---@field _twTabPosition string|nil
+---@field _key string|nil
+---@field _range string|nil
+---@field _agioConfirmOk boolean|nil
+---@field _variant string|nil
+---@field _role string|nil
+---@field _hover boolean|nil
+---@field _active boolean|nil
+---@field _minWidth number|nil
+---@field SetText fun(self: AgioThemeButton, text: any)
+
+---@class AgioThemeCreateButton: AgioThemeButton
+
+---@class AgioThemeShellButton: Button
+---@field _icon Texture
+---@field _agioClose boolean|nil
+
+---@class AgioThemeNativeButton: Button
+---@field _icon Texture
+
+---@class AgioSounds
+---@field Entries function
+---@field Label function
+---@field OrDefault function
+---@field Play function
+
+---@class AgioStrings
+---@field ClientPattern function
+---@field Lang fun(): string
+---@field ClientText function
+---@field Entry function
+---@field Fold function
+---@field Live function
+---@field Register fun(namespace: string, tbl: table)
+---@field Resolve function
+---@field SourceOf function
+---@field SyncLanguage function
+---@field T fun(namespace: string, key: string, ...: unknown): string
+
+---@class AgioSync
+---@field IsPresent function
+---@field OnFeatureChange function
+---@field ShowMissingPopup fun(featureKey: string|nil): boolean
+---@field State function
+
+---@class AgioTheme
+---@field PaintItemIcon fun(box: Frame, quality: number|nil, art: Texture|nil)
+---@field ColorCode fun(token: string): string
+---@field Heading AgioThemeHeading
+---@field AccentKey fun(): string
+---@field ActiveKey fun(): string
+---@field Button table
+---@field Choice table
+---@field Color fun(tex: Texture, key: string, r?: number|table, g?: number, b?: number, a?: number)
+---@field Column table
+---@field CreateButton fun(parent: Frame, opts: table): AgioThemeCreateButton
+---@field CreateText fun(parent: Region, role: string, size?: number|string, layer?: string): FontString
+---@field Dialog table
+---@field SkinFormat table the agio-skin text (Theme/SkinFormat.lua, #244)
+---@field Skins table the skins: installed, imported, registered at load (Theme/Skins.lua, #244)
+---@field Enum fun(token: string): string|nil
+---@field Fields table
+---@field FitButton function
+---@field FitText function
+---@field FontFor function
+---@field Gradient fun(token: string): table|nil
+---@field Generation fun(): number
+---@field Get fun(token: string, alpha?: number): number, number, number, number
+---@field HasAccentChoice fun(): boolean
+---@field Hover function
+---@field Icon fun(tex: Texture, name: string, token?: string)
+---@field Icons AgioThemeIcons
+---@field LastColour fun(skin: string): string|nil
+---@field IsTemplate function
+---@field LookPicker table
+---@field MeasureText function
+---@field Menu table
+---@field Mute function
+---@field Nav table
+---@field Navigation fun(): string
+---@field NotifyChange fun(reason?: string)
+---@field Num fun(token: string): number
+---@field OnChange fun(fn: fun(tokens: table, reason: string|nil))
+---@field OnConfigChanged fun(key: string): boolean
+---@field OnFontsChanged function
+---@field Own fun<T>(owner: table|nil, part: T): T
+---@field Paint fun(frame: Frame, role: string, opts?: table)
+---@field Panels table
+---@field Parts table
+---@field QualityColor function
+---@field RefreshFonts function
+---@field RememberColour fun()
+---@field ForgetLastColours fun()
+---@field Region fun(frame: Frame, name: string, layer?: string, sublevel?: number): Texture|nil
+---@field Selection fun(tex: Texture, strength?: number)
+---@field Skin fun(): string
+---@field SkinColours fun(skin: string): string[]
+---@field SkinOf fun(colour: string|nil): string
+---@field SetActive fun(frame: Frame, active: boolean): boolean
+---@field SetBackdrop function
+---@field SetBackgroundAlpha fun(frame: Frame, alpha: number): boolean
+---@field SetOpaque fun(on: boolean)
+---@field IsOpaque fun(): boolean
+---@field SetOwnOpacity fun(frame: Frame)
+---@field TransparencyFactors fun(): number, number, number
+---@field SetButtonActive function
+---@field SetFontOffset function
+---@field SetTabActive function
+---@field SetTextColor function
+---@field SetTextInsets function
+---@field Stripe fun(tex: Texture, even: any, evenAlpha?: number, oddAlpha?: number, r?: number, g?: number, b?: number)
+---@field Shape table
+---@field Table table
+---@field Tabs AgioThemeTabs
+---@field Text AgioThemeText
+---@field Tint function
+---@field TitleBar AgioThemeTitleBar
+---@field Toast table
+---@field Token fun(token: string, alpha?: number): table
+---@field Tooltip table
+---@field Variation fun(): string
+---@field WithColour fun(colour: string|nil, fn: fun(): any): boolean, any
+---@field VariationData fun(): table
+---@field Window table
+---@field Windows AgioThemeWindows
+---@field _RepaintAll fun()
+
+---@class AgioVendorItems
+---@field GetBuyPrice function
+
+---@class AgioWelcomeForTests
+---@field frame fun(): Frame|nil
+---@field goTo fun(index: integer)
+---@field step fun(): integer
+
+---@class AgioWelcome
+---@field Close fun()
+---@field ForTests AgioWelcomeForTests
+---@field IsShown fun(): boolean
+---@field Open fun(reason: string): boolean

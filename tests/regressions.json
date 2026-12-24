@@ -1,0 +1,50 @@
+{
+  "issues": {
+    "#57": {
+      "title": "Buy non-stackable item auctions one auction per click",
+      "tests": [
+        "ah_buy_nonstackable.lua",
+        "ah_buy_modes.lua",
+        "ah_buy_mode_parity.lua",
+        "purchase_entry.lua"
+      ]
+    },
+    "#58": {
+      "title": "Audit and fix popup messages and modal contracts",
+      "tests": [
+        "ah_ask_qa2.lua",
+        "ah_buy_rules.lua",
+        "ah_buy_stacks.lua",
+        "ah_request_priority.lua",
+        "ah_sell_sniper_texts.lua",
+        "buy_gold_check.lua",
+        "config_schema.lua",
+        "farm_ui.lua",
+        "post_cancel_entry.lua",
+        "sync_presence.lua"
+      ]
+    },
+    "#62": {
+      "title": "Show SYNC badges and popup for Sync-gated features",
+      "tests": [
+        "sync_gated_features.lua",
+        "ah_browse.lua",
+        "item_finder.lua",
+        "minimap_menu.lua",
+        "sniper_bis_leveling.lua"
+      ]
+    },
+    "#102": {
+      "title": "Open AH with quick buy list, direct new group buttons and default group",
+      "tests": [
+        "quick_buy_list.lua",
+        "quick_buy_list_layout.lua",
+        "quick_buy_list_load.lua"
+      ]
+    },
+    "#129": {
+      "title": "Open AH Buy tab behind QA modal and frame modal subject",
+      "tests": ["qa_tester.lua"]
+    }
+  }
+}

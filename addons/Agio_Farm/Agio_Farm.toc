@@ -1,0 +1,32 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Farm
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Optional farm addon: the player's own loot and money, valued on Agio prices; the farm history of the data retention window and the Farming tab
+## Version: 0.18.0-beta2
+## X-Agio-Module: farm
+## X-Agio-Order: 70
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+## SavedVariables: AgioFarmDB
+
+Core\FarmHistory.lua
+Core\FarmSession.lua
+Core\LootFeed.lua
+Core\Sounds.lua
+Core\LootAlert.lua
+UI\PriciestAnim.lua
+UI\FarmWidget.lua
+UI\FarmTab.lua
+UI\ConfigFarmPage.lua

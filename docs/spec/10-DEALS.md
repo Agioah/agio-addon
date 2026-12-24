@@ -1,0 +1,169 @@
+# 10 - Deals (`Agio_Deals`)
+
+## Scope
+
+`Agio_Deals` is the optional cross-house Deals addon (`Agio_Deals/Agio_Deals.toc`, `## Dependencies: Agio`,
+`## OptionalDeps: Agio_AH`). It lists the items that are worth buying in one auction house and reselling in the other, on the
+house prices that Agio reads. Nothing is bought and nothing is written to the saved data: the window only lists the trades, and
+a click loads the item in the open Auction House.
+
+Files:
+
+- `Core/DealsModel.lua`: `Agio.Deals.Model`, the rules (rows, directions, currency, age, filters, sort). Pure logic.
+- `Core/DealsStrings.lua`: `Agio.Deals.Strings`, the texts of the module (the `deals` namespace) and the composed texts
+  (direction label, age text).
+- `UI/DealsWindow.lua`: `Agio.UI.DealsWindow`, the window.
+- `Deals.lua`: the entry point. It registers the `/agio deals` subcommand and listens for `HOUSE_PRICES_UPDATED`.
+
+The options are in the configuration window, page Deals (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`). The module switch is the
+addon itself, like every module (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`).
+
+## Entry points
+
+- `/agio deals` opens or closes the window. No chat output: a failure shows an error toast.
+- The Deals page of the configuration window (`/agio config`).
+
+## Prices and houses
+
+- Every price is read through `Agio.PriceEngine`. The module reads no other price source.
+- The house data is the one the Agio Sync app writes. `Model.Availability()` reads `PriceEngine.GetHousesAvailability()`:
+  the sync connection, the three houses (Horde, Alliance and Blackwater) and the age of the file.
+- A direction lists rows only when the sync is connected and both houses of that direction are in the file.
+- The houses are named for the player's faction: the faction house is "Horde" or "Alliance" and the neutral house is
+  "Blackwater".
+
+## Directions
+
+A direction is a pair of houses. There are two:
+
+| Key              | Buy at            | Sell at           | Label (example)      |
+| ---------------- | ----------------- | ----------------- | -------------------- |
+| `neutral_to_own` | Blackwater        | the faction house | `Blackwater → Horde` |
+| `own_to_neutral` | the faction house | Blackwater        | `Horde → Blackwater` |
+
+- The label is built from the house names and a chevron texture (`Media/chevron_right.png`) drawn inline at the text height. The
+  game font has no arrow character, so the arrow is never a text character.
+- Both directions are on by default. The configuration window can turn each one off, but never the last one on
+  (`Model.CanDisableDirection`); a refused change is logged as `config.direction_refused`.
+- When only one direction is on, the route picker of the window lists only that direction.
+
+## Rows
+
+Each row is one item and one direction.
+
+- **Buy price:** the lowest reading of the source house. An item with no buy price has no row.
+- **Sell price:** in the destination house, the lower of the lowest listed price and the typical price when the house has active
+  listings; the typical price alone when it has none. An item with no sell price has no row. The row keeps which one it used
+  (`sellSource`: `lowest` or `typical`).
+- **Net:** the sell price after the cut of the destination house (`Money.CutPctFor` / `Money.NetAfterCut`).
+- **Profit:** net minus buy price. **Margin:** profit divided by buy price.
+- **Sales:** the units sold per day in the destination house (`salesPerDay`, unknown when the house has no sales data).
+- **Age:** the older of the two prices' exact ages.
+- The deposit is not deducted from the profit. The window footer says so.
+- **Only current prices.** A row is listed only when both its buy price and its sell price have an exact age of **3 hours or less**
+  (`Model.MAX_AGE_SEC`). A price with no exact time (only a day, or no date) is not current, so its row is not listed.
+- A row is marked stale when the price engine marks its buy lowest, or its sell lowest when the row sells at the lowest,
+  as stale. A stale age cell is drawn in the warning tone, and the tooltip says the data is older than 12 hours.
+
+### Building the rows
+
+- The rows are built in steps by a timer (`C_Timer`): at most 300 keys and about 8 ms per step, so the client does not stall.
+  Without a timer (the offline tests) the build runs at once.
+- A build is cancelled when the window closes. A failed build logs an error and keeps the rows built so far.
+- Only the rows with a profit above 0 are kept by the build.
+
+## Filters and kinds
+
+- **Section** (the three sections of the window, labels `Componentes`, `Equipamiento` and `Otros`): `Componentes` keeps the
+  Trade Goods, `Equipamiento` the weapons and armor, and `Otros` every other item. The kind comes from `Agio.ItemCatalog.Kind`.
+  An item whose kind is not known yet is in no section until the client answers; the window filters again on `ITEM_INFO_LOADED`.
+- **Only items with sales** (`dealsOnlyWithSales`): keeps the rows whose destination house sells units (`salesPerDay` above 0). The
+  preference is set in the configuration window; the window only reads it. It is not a control of the window.
+
+## The window
+
+- A standalone window (`AgioDealsFrame`), built on the shell engine (`Theme.Window.Create`, key `deals`) and titled
+  "Deals". It opens at 940 × 560 and resizes between 780 × 460 and 1400 × 900 (`Theme.Window.SIZES.deals`); its position
+  and size are saved in `windowLayout.deals`.
+- **Sections:** the three sections are the shell navigation, in this order: `Componentes`, `Equipamiento` and `Otros`. The
+  navigation follows the window navigation setting (tabs by default; side bar or icon bar). The icon bar's short labels are
+  `Comp.`, `Equipo` and `Otros`, and the full name is its tooltip. Each section shows the count of its rows in the navigation.
+- **Route:** the route is the minimal picker in the subtitle, as the period of Accounting. It reads as underlined text with a
+  chevron, followed by the count: `<route> · N objetos`, always plural (`· 1 objetos` for one row). Its tooltip is "Cambiar la ruta"; its menu has
+  the header "Ruta" and one entry per direction that is on. Choosing a route rebuilds the rows and the counts at once. There is no
+  route control in the title bar.
+- **On open** the window shows the direction from `dealsOpenDirection` (a direction that is off reads as the first one on), the
+  section from `dealsOpenKind` (default `Otros`) and the sales filter from `dealsOnlyWithSales`. It then builds the rows.
+- **Live preferences:** while the window is open, a change of the directions updates the route picker (a direction that is
+  switched off is replaced by the first one on) and a change of the sales filter applies at once. A change of the opening
+  direction or section applies at the next open.
+- **Title bar:** the SYNC badge (accent while Agio Sync runs, warning when it is stopped) and, while an Auction House is open,
+  the refresh icon, left of the close button.
+- **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch`, and `;` separates
+  several searches.
+- **Columns:** the item (its icon and name; the name is fixed and first), then the shown columns of the `deals` grid in their saved
+  order (`dealsColumns`, `dealsColumnOrder`): `Buy`, `Sell`, `Net`, `Profit`, `Margin`, `Sales` and `Age`. Column widths are computed by
+  the addon; a player cannot resize a column. The column chooser is the Columns section of the Deals page of the configuration window.
+- **Sorting:** the default is profit, descending. A header click sorts by that column; a second click reverses it. The sort is a
+  session state and returns to the default when the window closes.
+- **Age text:** `now` when the age is under one minute; `%d min` (for example `35 min`) under one hour; `%d hrs` (for example `2 hrs`)
+  under one day; `%d d` from one day on. The age is measured from the price's own time, not from the window.
+- **Warnings** (one line under the search box):
+  - the Agio Sync app is not connected: an empty state explains how to install and open it, then `/reload`;
+  - the sync is stopped: `Agio Sync is stopped. Latest data: <age> old.` (or without the age when it is unknown);
+  - the house data is more than one day old.
+- **Footer status** (the shell's status line): `<route> · N ignorados` with the ignored items, live (it follows an ignore or a
+  restore); `Actualizando precios: i/n` while a price refresh runs; `Sin Agio Sync` without the add-on.
+- **Deposit note:** "The deposit is not included in the profit." under the list. The empty state says there are no profitable items
+  in the direction.
+- **Selection and click:** the first click on a row selects it (its aside shows the detail). A second click on the selected row loads
+  the item in the Auction House window when `Agio_AH` is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast asks the player to
+  open the Auction House. The window never buys. A new route clears the selection; a filter that hides the row leaves the aside empty.
+- **Aside** (the shell's side panel): without a selection it says "Elige un objeto para ver su detalle"; with one it shows the item
+  (icon and name), the profit (`GANANCIA`, signed) with the margin and the sales per day (`sin ventas` when unknown), a chart of the
+  lowest published price over the last 7 days (`GetSeries`, the price engine's real series), the buy price in the source house with
+  its age, the sell price in the destination house with its age (the sell line says whether it is the lowest or the typical price),
+  the net after the house cut (`Money.CutPctFor`), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
+  the lowest price of each house (`GetHousePrices`, `Sin precio` when a house has none). Its buttons: "Buscar en la Subasta" (the
+  same as a second click on the row) and "Ignorar" (the same as the row's icon; the selection clears). Nothing in the aside is
+  estimated: every value is a price or a count the addon holds.
+- **Tooltip:** the item tooltip (`Kit.ShowItemTooltip`) plus one line that says where the sell price comes from: the lowest listed
+  price or the typical price (no active listings).
+- **Refresh of the open house:** a refresh icon in the title bar, left of the close button, and is shown only while
+  a faction or the neutral Auction House is open and `Agio_AH` is loaded. A click starts a `PriceRefresh` run (owner `deals`) over
+  the items on screen (the first `PriceRefresh.CAP`, 50, as the Buy tab), in batches, through the auction gate: the Auction
+  House window's browse answer writes each price into
+  `HouseLatest` for the open house, and `HOUSE_PRICES_UPDATED` recomputes the rows. A second click stops it; a Full Scan, the
+  Sniper or another price refresh makes it wait or refuses it. It never scans automatically and never blocks a purchase.
+- **Live updates:** `HOUSE_PRICES_UPDATED` updates the rows the window shows. The window decides which keys to recompute (`Model.UpdateKeys`).
+- **Escape:** the window is registered for Escape through `Theme.Window.RegisterEscClose` (the same deferred path as the Mail
+  window): inside combat the registration waits for `PLAYER_REGEN_ENABLED`. The shell does not register it by itself (`escape = false`).
+- **Theme:** the window is built on the theme engine (`Theme.Window`, `Theme.Nav`, `Theme.Choice`, `Theme.Button`, `Theme.Fields`, `Theme.Text`). Its colours follow
+  the active skin and accent.
+
+## Logs
+
+Module `deals` through `Agio.Log`:
+
+- `window.shown` (info: direction, section, sales filter), `window.section` (debug: the section chosen), `window.selected`
+  (debug: a row selected or cleared, no item id),
+  `window.ignored_view` (debug: the ignored view switched), `window.refused` (info, when Agio Sync is absent);
+- `rows.built` (info, at the end of a build), `rows.cancelled` (debug), `rows.build_failed` (error, with the rows built so far);
+- `refresh.started` (info: house, items, started or waiting) and `refresh.stopped` (info: its reason);
+- `config.direction_refused` (warn) when a write would turn off the last direction.
+
+Logs carry item ids and counts, never names.
+
+## Tests
+
+- `tests/deals_model.lua`: the rules (rows, the sell source, the cut, the 3-hour rule, the directions, the filters, the sort).
+- `tests/deals_window.lua`: the window: the three sections as the shell navigation, the size (940 × 560, the bounds of
+  `Theme.Window.SIZES`), the route picker in the subtitle (its tooltip, its menu with the header "Ruta", only the routes on, a
+  route chosen in the menu rebuilds the rows and the count), the count text (always plural), the on-open preferences, the live
+  updates, the sales filter, the age text, the arrow texture, the rows with prices at most 3 hours old, and the refresh button
+  (shown only with an Auction House open, the batch of the items on screen, the second click that stops it, and the footer status
+  with the progress while it runs), the footer status with the ignored count, the first click that selects a row and the second
+  that opens it, the aside (its empty state, its detail, its search and ignore buttons), and the ESC registration in combat.
+- `tests/deals_config_page.lua`: the Deals page of the configuration window (the direction switches, the last-direction rule,
+  the open options, the sales filter).
+- `tests/grid_columns.lua`: the column chooser and the order shared with the other grids.

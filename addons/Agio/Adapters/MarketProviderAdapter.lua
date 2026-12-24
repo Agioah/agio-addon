@@ -1,0 +1,1785 @@
+local _, ns = ...
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+
+-- Agio.MarketProvider: the price source of Agio. It reads only the Agio Sync pricebook that the Agio Sync app
+-- writes into the addon folders: pricebook_active.lua, pricebook_status.lua and pricebook_extras.lua (Agio_Prices),
+-- pricebook_history.lua (Agio_History) and pricebook_houses.lua (Agio_Houses). Each table is read from the registry
+-- (Agio.Pricebook, Core/Pricebook.lua); the core namespace field is the fallback for the offline tests. Nothing else is a
+-- price source. The item rows and the house rows are either tables or packed strings (Core/PackedRow.lua): every row is
+-- read through Agio.PackedRow, by its type, so both forms of an Agio Sync table read the same.
+local Bridge = {}
+Agio.MarketProvider = Bridge
+local PackedRow = Agio.PackedRow
+
+-- Series of the local price history: one realm scope and one region scope of the logged-in character. Set by RefreshScopes.
+local active = {}        -- { realm, region, faction, realmName, portal, ruleset, rulesetSource, realmReason, regionReason }
+local scopesDirty = true
+local warnedUnresolved = false
+local allKeysCache = nil
+local dataVersion = 0    -- bumped with every refresh of the active scopes (see GetDataVersion)
+-- Caches derived from the loaded pricebook table; keyed by that table, so a new ns.PricebookData is read at once.
+local pricebookCache = { pb = nil, cols = nil, count = nil }
+
+local function NormalizeKey(k)
+	return Agio.ItemKey and Agio.ItemKey.Normalize(k) or nil
+end
+
+-- Case, accent and space folding for scope names, through the core's identity folding.
+---@param value any
+---@return string|nil
+local function Fold(value)
+	local folded = Agio.Characters and Agio.Characters.FoldIdentity and Agio.Characters.FoldIdentity(value) or nil
+	return folded and (folded:gsub("%s+", "")) or nil
+end
+
+-- Lower case, trimmed, with the spaces inside a word turned into hyphens ('Hardcore Horde' -> 'hardcore-horde').
+---@param value string
+---@return string
+local function Slug(value)
+	local s = value:lower():gsub("^%s+", ""):gsub("%s+$", "")
+	return (s:gsub("%s+", "-"))
+end
+
+-- Faction and realm of the logged-in character, read from the core's character registry.
+---@return table { faction, realm, ruleset }
+local function ReadIdentity()
+	local characters = Agio.Characters
+	if not characters or type(characters.GetCurrent) ~= "function" then
+		return {}
+	end
+	local me = characters.GetCurrent()
+	return {
+		faction = me.faction,
+		realm = me.realm,
+		ruleset = characters.RulesetOf and characters.RulesetOf(me.realm) or nil,
+	}
+end
+
+-- The rulesets of Forever, by lower-case name, with their written form. A realm name that names none of them gives none.
+local KNOWN_RULESETS = {
+	["hardcore"] = "Hardcore",
+	["roleplay pvp"] = "Roleplay PvP",
+	["roleplay"] = "Roleplay",
+	["pvp"] = "PvP",
+	["normal"] = "Normal",
+}
+
+-- The ruleset codes of the Agio Sync app (desktop/src-tauri/src/detect.rs, RULESETS): the lower-case name of the ruleset,
+-- with a space inside the name turned into '_' ('Roleplay PvP' -> 'roleplay_pvp'). The price series and the history
+-- header use these codes, so the addon and the app name the same series.
+local RULESET_CODES = {
+	["normal"] = "normal",
+	["pvp"] = "pvp",
+	["roleplay"] = "roleplay",
+	["roleplay pvp"] = "roleplay_pvp",
+	["hardcore"] = "hardcore",
+}
+
+---@param ruleset string|nil  a ruleset name ('Roleplay PvP') or code
+---@return string|nil code  the app's code, nil for a name Forever does not have
+local function RulesetCode(ruleset)
+	if type(ruleset) ~= "string" then
+		return nil
+	end
+	return RULESET_CODES[ruleset:lower():match("^%s*(.-)%s*$")]
+end
+
+-- The ruleset from the game rules: Hardcore, Roleplay PvP, Roleplay, PvP or Normal. Returns nil and a reason when the
+-- rules API is missing or a value is not a boolean.
+---@return string|nil ruleset, string|nil reason
+local function ReadRulesetFromGameRules()
+	local gameRules = _G.C_GameRules
+	local gameRule = type(_G.Enum) == "table" and _G.Enum.GameRule or nil
+	if type(gameRules) ~= "table" or type(gameRules.IsGameRuleActive) ~= "function"
+		or type(gameRule) ~= "table" or gameRule.HardcoreRuleset == nil
+		or gameRule.RPRuleset == nil or gameRule.PvPRuleset == nil then
+		return nil, "rules_unavailable"
+	end
+	local function Active(ruleId)
+		local ok, value = Agio.SafeCall("provider", "rules.active", gameRules.IsGameRuleActive, ruleId)
+		if ok and type(value) == "boolean" then
+			return value
+		end
+		return nil
+	end
+	local hardcore = Active(gameRule.HardcoreRuleset)
+	local rp = Active(gameRule.RPRuleset)
+	local pvp = Active(gameRule.PvPRuleset)
+	if hardcore == nil or rp == nil or pvp == nil then
+		return nil, "rules_unknown"
+	end
+	if hardcore then
+		return "Hardcore", nil
+	end
+	if rp and pvp then
+		return "Roleplay PvP", nil
+	end
+	if rp then
+		return "Roleplay", nil
+	end
+	if pvp then
+		return "PvP", nil
+	end
+	return "Normal", nil
+end
+
+-- Ruleset of the logged-in character. The game rules come first; only when C_GameRules is unavailable is the
+-- ruleset read from the realm name. Returns nil and a reason when neither is certain.
+---@param identity table
+---@return string|nil ruleset, string|nil source, string|nil reason
+local function ReadRuleset(identity)
+	if not identity.faction and not identity.realm then
+		return nil, nil, "identity_pending"
+	end
+	local ruleset, reason = ReadRulesetFromGameRules()
+	if ruleset then
+		return ruleset, "game_rules", nil
+	end
+	if reason == "rules_unavailable" then
+		local known = identity.ruleset and KNOWN_RULESETS[identity.ruleset:lower()] or nil
+		if known then
+			return known, "realm_name", nil
+		end
+		return nil, "realm_name", "ruleset_unknown"
+	end
+	return nil, "game_rules", reason
+end
+
+-- The client's portal ("US", "EU", "KR", "TW"), upper-cased, read through the "Portal" CVar. nil when the client does
+-- not report it.
+---@return string|nil
+local function ReadPortal()
+	local getCVar = _G.GetCVar
+	if type(getCVar) ~= "function" and _G.C_CVar and type(_G.C_CVar.GetCVar) == "function" then
+		getCVar = _G.C_CVar.GetCVar
+	end
+	if type(getCVar) ~= "function" then
+		return nil
+	end
+	local ok, value = Agio.SafeCall("provider", "read.portal", getCVar, "Portal")
+	if not ok or type(value) ~= "string" then
+		return nil
+	end
+	local portal = value:match("^%s*(%a+)%s*$")
+	return portal and portal:upper() or nil
+end
+
+-- Realm scope '<Ruleset>-<Faction>' of the character. nil with the reason when faction or ruleset is not certain.
+---@param faction string|nil
+---@param ruleset string|nil
+---@param rulesetReason string|nil
+---@return string|nil scope, string|nil reason
+local function ResolveRealm(faction, ruleset, rulesetReason)
+	if rulesetReason == "identity_pending" then
+		return nil, "identity_pending"
+	end
+	if not faction then
+		return nil, "faction_unknown"
+	end
+	if not ruleset then
+		return nil, rulesetReason or "ruleset_unknown"
+	end
+	return ruleset .. "-" .. faction, nil
+end
+
+-- Region scope 'Forever-<PORTAL>', or 'Forever-HC-<PORTAL>' on Hardcore. nil with the reason when the portal or the
+-- ruleset (Hardcore or not) is not known.
+---@param portal string|nil
+---@param hardcore boolean|nil
+---@param rulesetReason string|nil
+---@return string|nil scope, string|nil reason
+local function ResolveRegion(portal, hardcore, rulesetReason)
+	if hardcore == nil then
+		return nil, rulesetReason or "ruleset_unknown"
+	end
+	if not portal then
+		return nil, "portal_unknown"
+	end
+	return (hardcore and "Forever-HC-" or "Forever-") .. portal, nil
+end
+
+-- Recomputes the active realm and region scopes. Called lazily after a change of the identity or the portal, on login
+-- (Agio.OnReady) and by Bridge.RefreshScopes.
+local function RefreshScopes()
+	scopesDirty = false
+	dataVersion = dataVersion + 1
+	local identity = ReadIdentity()
+	local portal = ReadPortal()
+	local ruleset, rulesetSource, rulesetReason = ReadRuleset(identity)
+	local hardcore = nil
+	if ruleset then
+		hardcore = Fold(ruleset) == "hardcore"
+	end
+	local realm, realmReason = ResolveRealm(identity.faction, ruleset, rulesetReason)
+	local region, regionReason = ResolveRegion(portal, hardcore, rulesetReason)
+	active = {
+		realm = realm,
+		region = region,
+		faction = identity.faction,
+		realmName = identity.realm,
+		portal = portal,
+		ruleset = ruleset,
+		rulesetSource = rulesetSource,
+		realmReason = realmReason,
+		regionReason = regionReason,
+	}
+	Agio.Log("debug", "provider", "scope.resolved", "Active scopes resolved", {
+		realmKnown = realm ~= nil,
+		region = region or "none",
+		ruleset = ruleset or "none",
+		rulesetSource = rulesetSource or "none",
+		realmReason = realmReason,
+		regionReason = regionReason,
+		faction = identity.faction,
+		portal = portal,
+	})
+	if (not realm or not region) and realmReason ~= "identity_pending" and not warnedUnresolved then
+		warnedUnresolved = true
+		Agio.Log("warn", "provider", "scope.unresolved", "Active price scope cannot be determined; pricebook values stay nil", {
+			realmReason = realmReason,
+			regionReason = regionReason,
+			ruleset = ruleset or "none",
+			rulesetSource = rulesetSource or "none",
+			faction = identity.faction,
+			portal = portal,
+		})
+	end
+end
+
+local function EnsureScopes()
+	if scopesDirty then
+		RefreshScopes()
+	end
+end
+
+-- ---------------------------------------------------------------------------
+-- Agio Sync pricebook (pricebook_active.lua, pricebook_status.lua, pricebook_history.lua)
+-- ---------------------------------------------------------------------------
+
+-- The addon namespace field of each Agio Sync table: the fallback when the registry has no table of that kind.
+local PUBLISHED_FIELD = {
+	active = "PricebookData",
+	status = "PricebookClientStatus",
+	extras = "PricebookExtras",
+	history = "PricebookHistory",
+	houses = "PricebookHouses",
+}
+
+--- The Agio Sync table of one kind: the registry's, published by its addon, else the core namespace field (the offline
+--- tests inject the tables there). nil while neither has it.
+---@param kind string  "active" | "status" | "extras" | "history" | "houses"
+---@return table|nil
+local function Published(kind)
+	local registry = Agio.Pricebook
+	local tbl = registry and registry.Get(kind) or nil
+	if type(tbl) == "table" then
+		return tbl
+	end
+	local field = ns and PUBLISHED_FIELD[kind]
+	local fallback = type(ns) == "table" and field and ns[field] or nil
+	if type(fallback) == "table" then
+		return fallback
+	end
+	return nil
+end
+
+local function GetPricebookData()
+	return Published("active")
+end
+
+-- Column name -> position, from items.columns of the pricebook (schema 2: lowest, typical, longTerm, salesPerDay,
+-- listings, asOfDay, recent). Read once per loaded pricebook.
+local function GetPricebookColumns(pb)
+	if pricebookCache.pb == pb and pricebookCache.cols then
+		return pricebookCache.cols
+	end
+	local cols = pb and pb.items and pb.items.columns
+	if type(cols) ~= "table" then
+		return nil
+	end
+	local idx = {}
+	for i = 1, #cols do
+		idx[cols[i]] = i
+	end
+	pricebookCache = { pb = pb, cols = idx, count = nil }
+	return idx
+end
+
+-- Days since 1970-01-01 (UTC) of a "YYYY-MM-DD" text: the day key of the pricebook. nil for any other text.
+---@param text any
+---@return number|nil
+local function DayKeyOfIso(text)
+	if type(text) ~= "string" then
+		return nil
+	end
+	local y, m, d = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+	if not y then
+		return nil
+	end
+	y, m, d = tonumber(y), tonumber(m), tonumber(d)
+	if m < 1 or m > 12 or d < 1 or d > 31 then
+		return nil
+	end
+	-- Civil date to day count, proleptic Gregorian calendar, the year starting in March.
+	if m <= 2 then
+		y = y - 1
+	end
+	local era = math.floor(y / 400)
+	local yoe = y - era * 400
+	local mp = (m + 9) % 12
+	local doy = math.floor((153 * mp + 2) / 5) + d - 1
+	local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+	return era * 146097 + doe - 719468
+end
+
+-- The pricebook row of an item key ("i:<id>" or "i:<id>:<suffix>"): the values of the columns it has, nil for a column
+-- without a value. A random-enchant suffix reads its own "<id>:<suffix>" row first and falls back to the item's blended
+-- "<id>" row, so an older pricebook without suffix rows keeps working.
+---@param itemKey string
+---@return table|nil
+local function ReadPricebookItem(itemKey)
+	local pb = GetPricebookData()
+	local data = pb and pb.items and pb.items.data
+	if type(data) ~= "table" then
+		return nil
+	end
+	---@cast pb -nil -- data is read from pb: a table here, so pb is set
+	local idStr, suffixStr
+	if type(itemKey) == "string" then
+		idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
+		if not idStr then
+			idStr = itemKey:match("^i:(%d+)")
+		end
+	end
+	if not idStr then
+		return nil
+	end
+	local row
+	local suffix = tonumber(suffixStr)
+	if suffix and suffix > 0 then
+		row = data[idStr .. ":" .. tostring(math.floor(suffix))]
+	end
+	row = row or data[tonumber(idStr)] or data[idStr]
+	local idx = GetPricebookColumns(pb)
+	if not idx then
+		return nil
+	end
+	row = PackedRow.Cached(row, #pb.items.columns)
+	if type(row) ~= "table" then
+		return nil
+	end
+	local noVal = tonumber(pb.no_value) or 0
+	local function positive(colName)
+		local pos = idx[colName]
+		local v = pos and tonumber(row[pos]) or nil
+		if v and v > noVal then
+			return v
+		end
+		return nil
+	end
+	return {
+		lowest = positive("lowest"),
+		typical = positive("typical") or positive("recent"),
+		recent = positive("recent"),
+		longTerm = positive("longTerm"),
+		listings = positive("listings"),
+		salesPerDay = positive("salesPerDay"),
+		-- The row's dates: asOfHour (UTC hour key, the exact time of the row) and asOfDay (its UTC day key, else the
+		-- pricebook's as_of_date). Nil when the pricebook gives neither.
+		asOfHour = positive("asOfHour"),
+		asOfDay = positive("asOfDay") or DayKeyOfIso(pb.as_of_date),
+	}
+end
+
+local function CountPricebookItems(pb)
+	if pricebookCache.pb == pb and pricebookCache.count ~= nil then
+		return pricebookCache.count
+	end
+	local data = pb and pb.items and pb.items.data
+	local n = 0
+	if type(data) == "table" then
+		for _ in pairs(data) do
+			n = n + 1
+		end
+	end
+	pricebookCache = { pb = pb, cols = pricebookCache.pb == pb and pricebookCache.cols or nil, count = n }
+	return n
+end
+
+---@return table|nil
+function Bridge.GetClientStatus()
+	return Published("status")
+end
+
+--- True when the loaded Agio Sync pricebook has at least one item row.
+---@return boolean
+function Bridge.HasActivePricebook()
+	local pb = GetPricebookData()
+	return pb ~= nil and CountPricebookItems(pb) > 0
+end
+
+--- Reads an extra dataset published by Agio Sync in pricebook_extras.lua (`ns.PricebookExtras.datasets[key]`)
+--- whether or not the app runs now. Returns nil when Agio Sync never wrote it.
+---@param key string
+---@return table|nil
+function Bridge.GetExtraDataset(key)
+	if type(key) ~= "string" or key == "" then
+		return nil
+	end
+	local extras = Published("extras")
+	if not extras then
+		return nil
+	end
+	local datasets = extras.datasets
+	if type(datasets) ~= "table" then
+		return nil
+	end
+	local ds = datasets[key]
+	if type(ds) ~= "table" then
+		return nil
+	end
+	return ds
+end
+
+--- Deduplicated, sorted positive item IDs of one raw list, or nil when it is not a list with usable entries.
+---@param raw any
+---@return integer[]|nil
+local function NormalizeBisIdList(raw)
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local seen = {}
+	local out = {}
+	for i = 1, #raw do
+		local id = math.floor(tonumber(raw[i]) or 0)
+		if id > 0 and not seen[id] then
+			seen[id] = true
+			out[#out + 1] = id
+		end
+	end
+	if #out == 0 then
+		return nil
+	end
+	return out
+end
+
+--- Classes of the `bis_leveling` dataset with their item IDs, or nil when the dataset has no class metadata.
+--- The provider may publish `class_item_ids` (token -> ids) and an optional ordered `classes` list (id, token). A malformed
+--- class entry is ignored, and a dataset without classes keeps the flat `item_ids` path (see GetBisLevelingItemIds).
+---@return table[]|nil { { token, id, itemIds, itemCount }, ... }
+function Bridge.GetBisLevelingClasses()
+	local ds = Bridge.GetExtraDataset("bis_leveling")
+	local byToken = ds and ds.class_item_ids
+	if type(byToken) ~= "table" then
+		return nil
+	end
+	---@cast ds -nil -- byToken is read from ds: a table here, so ds is set
+	local classes = {}
+	local consumed = {}
+	local meta = ds.classes
+	if type(meta) == "table" then
+		for i = 1, #meta do
+			local entry = meta[i]
+			local token = type(entry) == "table" and tostring(entry.token or entry.file or "") or ""
+			if token ~= "" and not consumed[token] then
+				local ids = NormalizeBisIdList(byToken[token])
+				if ids then
+					consumed[token] = true
+					classes[#classes + 1] = {
+						token = token,
+						id = tonumber(entry.id),
+						itemIds = ids,
+						itemCount = #ids,
+					}
+				end
+			end
+		end
+	end
+	-- A dataset without the ordered list still works: its class keys are read in a stable alphabetical order.
+	local leftovers = {}
+	for token in pairs(byToken) do
+		if type(token) == "string" and token ~= "" and not consumed[token] then
+			leftovers[#leftovers + 1] = token
+		end
+	end
+	table.sort(leftovers)
+	for i = 1, #leftovers do
+		local token = leftovers[i]
+		local ids = NormalizeBisIdList(byToken[token])
+		if ids then
+			classes[#classes + 1] = { token = token, itemIds = ids, itemCount = #ids }
+		end
+	end
+	if #classes == 0 then
+		return nil
+	end
+	return classes
+end
+
+--- Deduplicated integer item IDs of the `bis_leveling` dataset, or nil when it is missing or empty. When the dataset
+--- carries classes but no flat list, the flat list is built from the class IDs.
+---@return integer[]|nil
+function Bridge.GetBisLevelingItemIds()
+	local ds = Bridge.GetExtraDataset("bis_leveling")
+	local out = NormalizeBisIdList(ds and ds.item_ids)
+	if out then
+		return out
+	end
+	local classes = Bridge.GetBisLevelingClasses()
+	if not classes then
+		return nil
+	end
+	local seen = {}
+	local union = {}
+	for i = 1, #classes do
+		local ids = classes[i].itemIds
+		for j = 1, #ids do
+			local id = ids[j]
+			if not seen[id] then
+				seen[id] = true
+				union[#union + 1] = id
+			end
+		end
+	end
+	if #union == 0 then
+		return nil
+	end
+	table.sort(union)
+	return union
+end
+
+--- Deduplicated item IDs of the classes whose token is not explicitly false in `denyMap`. nil when the dataset has no
+--- class metadata (the caller falls back to the flat list). An empty table means every class is disabled.
+---@param denyMap table|nil token -> false for a disabled class
+---@return integer[]|nil
+function Bridge.GetBisLevelingItemIdsForClasses(denyMap)
+	local classes = Bridge.GetBisLevelingClasses()
+	if not classes then
+		return nil
+	end
+	local seen = {}
+	local out = {}
+	for i = 1, #classes do
+		local cls = classes[i]
+		if type(denyMap) ~= "table" or denyMap[cls.token] ~= false then
+			for j = 1, #cls.itemIds do
+				local id = cls.itemIds[j]
+				if not seen[id] then
+					seen[id] = true
+					out[#out + 1] = id
+				end
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Optional external desktop-app fallback (TradeSkillMaster_AppHelper / TSM_API)
+-- ---------------------------------------------------------------------------
+-- Agio Sync always wins when it has a price for an item. When Sync lacks an item, this adapter reads the data of
+-- TradeSkillMaster_AppHelper, then the TSM_API surface. The AppHelper file loads before the login and carries every house
+-- of the region, so its blocks wait in extBlocks until the character's house is known; only that house is parsed. The blocks
+-- of the other faction's house wait until that house is asked for. The file has no neutral house.
+
+local EXT_SURFACE_NAME = "TSM_API"
+local EXT_ADDON_NAME = "TradeSkillMaster"
+local EXT_SUPPORTED_SOURCES = {
+	dbminbuyout = true,
+	dbmarket = true,
+	dbhistorical = true,
+	dbregionsaleavg = true,
+	dbregionmarketavg = true,
+	vendorsell = true,
+	destroy = true,
+	smartavgbuy = true,
+}
+
+local extBlocks = {} ---@type { tag: string, scope: string, data: string }[]  blocks not parsed yet
+local extRows = {} ---@type table<string, table>  "i:<id>" -> { lowest, typical, recent, longTerm, listings, salesPerDay }
+local extOther = nil ---@type { house: string, blocks: table[], rows: table|nil, downloadTime: number }|nil  the other faction's house
+local extDownloadTime = 0 -- newest downloadTime of the price blocks of the character's house
+local appHelperHookWrapper = nil
+
+-- Blocks named after a house ("Normal-Horde").
+local EXT_REALM_TAGS = {
+	AUCTIONDB_NON_COMMODITY_DATA = true,
+	AUCTIONDB_NON_COMMODITY_SCAN_STAT = true,
+	AUCTIONDB_NON_COMMODITY_HISTORICAL = true,
+}
+
+-- Prices of a region-wide house, named after the region ("Forever-US").
+local EXT_COMMODITY_TAGS = {
+	AUCTIONDB_COMMODITY_DATA = true,
+	AUCTIONDB_COMMODITY_SCAN_STAT = true,
+	AUCTIONDB_COMMODITY_HISTORICAL = true,
+}
+
+-- Demand of the region. The blocks with the region's average prices are not read: they are not the price of any house.
+local EXT_REGION_TAGS = {
+	AUCTIONDB_REGION_SALE = true,
+}
+
+-- The desktop app writes the units sold per day multiplied by this number.
+local EXT_SOLD_PER_DAY_SCALE = 1000
+
+-- A number of the payload (base 32). tonumber reads 32 bits only, so a longer token is read in two halves.
+---@param tok string|nil
+---@return number|nil
+local function ParseBase32(tok)
+	if type(tok) ~= "string" then
+		return nil
+	end
+	if #tok <= 6 then
+		return tonumber(tok, 32)
+	end
+	local low, high = tonumber(tok:sub(-6), 32), tonumber(tok:sub(1, -7), 32)
+	return low and high and (low + high * 2 ^ 30) or nil
+end
+
+-- Reads one block into `into`. A row with a modifier ("i:285282::i1", an item level) is another price than the plain item
+-- and is left out: the plain item has its own row.
+---@param data string
+---@param into table<string, table>
+---@return number rows, number downloadTime
+local function ParseBlock(data, into)
+	local downloadTime = tonumber(data:match("downloadTime%s*=%s*(%d+)")) or 0
+	local fields = data:match("fields%s*=%s*(%b{})")
+	local rows = data:match("data%s*=%s*(%b{})")
+	if not fields or not rows then
+		return 0, 0
+	end
+	local names = {}
+	for name in fields:gmatch('"([^"]+)"') do
+		names[#names + 1] = name
+	end
+	if names[1] ~= "itemString" then
+		return 0, 0
+	end
+	local count = 0
+	for item, values in rows:gmatch('{"?([^,"{}]+)"?,([^{}]+)}') do
+		local id = item:match("^i:(%d+)$") or item:match("^(%d+)$")
+		if id then
+			local key = "i:" .. id
+			local entry = into[key] or {}
+			local col = 1
+			for token in values:gmatch("[^,]+") do
+				col = col + 1
+				local name, value = names[col], ParseBase32(token)
+				if value and value > 0 then
+					if name == "minBuyout" then
+						entry.lowest = value
+					elseif name == "marketValue" then
+						entry.typical = value
+					elseif name == "marketValueRecent" then
+						entry.recent = value
+					elseif name == "historical" then
+						entry.longTerm = value
+					elseif name == "numAuctions" then
+						entry.listings = value
+					elseif name == "regionSoldPerDay" then
+						entry.salesPerDay = value / EXT_SOLD_PER_DAY_SCALE
+					end
+				end
+			end
+			if next(entry) ~= nil then
+				into[key] = entry
+				count = count + 1
+			end
+		end
+	end
+	return count, downloadTime
+end
+
+-- Parses the waiting blocks of the character's house and region, and drops the others. Does nothing until the house is
+-- known: a block is never read for a house that is only guessed.
+local function EnsureExternal()
+	if #extBlocks == 0 then
+		return
+	end
+	EnsureScopes()
+	if not active.realm then
+		return
+	end
+	local blocks = extBlocks
+	extBlocks = {}
+	local startMs = type(_G.debugprofilestop) == "function" and _G.debugprofilestop() or nil
+	local house, region = Fold(active.realm), Fold(active.region)
+	local otherFaction = active.faction == "Horde" and "Alliance" or "Horde"
+	local otherScope = active.ruleset and Fold(active.ruleset .. "-" .. otherFaction) or nil
+	local other = { house = otherFaction:lower(), blocks = {}, rows = nil, downloadTime = 0 }
+	local rows, used = 0, 0
+	for i = 1, #blocks do
+		local block = blocks[i]
+		local isHouse = EXT_REALM_TAGS[block.tag] == true
+		local wanted = isHouse and house or region
+		if wanted ~= nil and Fold(block.scope) == wanted then
+			local count, downloadTime = ParseBlock(block.data, extRows)
+			rows = rows + count
+			used = used + 1
+			if count > 0 and not EXT_REGION_TAGS[block.tag] then
+				extDownloadTime = math.max(extDownloadTime, downloadTime)
+			end
+		elseif isHouse and otherScope ~= nil and Fold(block.scope) == otherScope then
+			other.blocks[#other.blocks + 1] = block
+		end
+	end
+	extOther = #other.blocks > 0 and other or nil
+	allKeysCache = nil
+	dataVersion = dataVersion + 1
+	local durMs = startMs and math.max(0, _G.debugprofilestop() - startMs) or nil
+	Agio.Log("info", "provider", "external.app.parsed", "Desktop-app prices of the active house read", {
+		house = active.realm,
+		region = active.region or "none",
+		blocks = #blocks,
+		used = used,
+		rows = rows,
+		downloadTime = extDownloadTime,
+	}, durMs)
+end
+
+--- Keeps one block of the TradeSkillMaster_AppHelper file. It is parsed once the character's house is known.
+---@param tag string
+---@param scope string  the house ("Normal-Horde") or the region ("Forever-US") of the block
+---@param data string  the block, as the desktop app wrote it
+---@return boolean kept
+function Bridge.IngestExternalAppData(tag, scope, data)
+	if type(scope) ~= "string" or type(data) ~= "string"
+		or not (EXT_REALM_TAGS[tag] or EXT_COMMODITY_TAGS[tag] or EXT_REGION_TAGS[tag]) then
+		return false
+	end
+	extBlocks[#extBlocks + 1] = { tag = tag, scope = scope, data = data }
+	return true
+end
+
+--- Installs or wraps _G.TSM_APPHELPER_LOAD_DATA so both TradeSkillMaster and Agio receive AppHelper payloads.
+---@return boolean
+function Bridge.InstallExternalAppHook()
+	local prev = rawget(_G, "TSM_APPHELPER_LOAD_DATA")
+	if prev == appHelperHookWrapper and type(prev) == "function" then
+		return true
+	end
+	appHelperHookWrapper = function(tag, realmOrRegion, data)
+		if type(prev) == "function" then
+			Agio.SafeCall("provider", "external.app.forward", prev, tag, realmOrRegion, data)
+		end
+		Agio.SafeCall("provider", "external.app.ingest", Bridge.IngestExternalAppData, tag, realmOrRegion, data)
+	end
+	_G.TSM_APPHELPER_LOAD_DATA = appHelperHookWrapper
+	return true
+end
+
+local function ParseExtItemID(item)
+	if type(item) == "number" then
+		return item > 0 and math.floor(item) or nil
+	end
+	if type(item) ~= "string" then
+		return nil
+	end
+	local id = item:match("^i:(%d+)$") or item:match("item:(%d+)") or item:match("^(%d+)$")
+	local num = id and tonumber(id) or nil
+	return num and num > 0 and math.floor(num) or nil
+end
+
+local function PositiveCopper(v)
+	local n = tonumber(v)
+	if n and n > 0 then
+		return math.floor(n + 0.5)
+	end
+	return nil
+end
+
+local function HasExternalApi()
+	local loaded = _G.C_AddOns and _G.C_AddOns.IsAddOnLoaded and _G.C_AddOns.IsAddOnLoaded(EXT_ADDON_NAME)
+	if loaded == nil and _G.IsAddOnLoaded then
+		loaded = _G.IsAddOnLoaded(EXT_ADDON_NAME)
+	end
+	if loaded then
+		return true
+	end
+	local root = _G[EXT_SURFACE_NAME]
+	return type(root) == "table" and not root._isAgioBridge
+end
+
+-- The row of one item of the file, in the shape of GetItemPrices. fromApp marks it: its age is the age of the file, so the
+-- history dates it with that and not with today.
+---@param entry table|nil
+---@param downloadTime number
+---@return table|nil
+local function ExternalRow(entry, downloadTime)
+	if not entry then
+		return nil
+	end
+	local priced = downloadTime > 0 and (entry.lowest or entry.typical or entry.recent or entry.longTerm)
+	return {
+		lowest = entry.lowest,
+		typical = entry.typical or entry.recent,
+		recent = entry.recent,
+		longTerm = entry.longTerm,
+		salesPerDay = entry.salesPerDay,
+		listings = entry.listings,
+		asOfDay = priced and math.floor(downloadTime / 86400) or nil,
+		asOfHour = priced and math.floor(downloadTime / 3600) or nil,
+		source = "provider",
+		fromApp = true,
+	}
+end
+
+local function ReadExternalAppItem(key)
+	EnsureExternal()
+	return ExternalRow(extRows[key], extDownloadTime)
+end
+
+-- The rows of the other faction's house and their download time. Its blocks are parsed the first time that house is read.
+---@param houseKey string
+---@return table<string, table>|nil rows, number downloadTime
+local function OtherHouseRows(houseKey)
+	EnsureExternal()
+	local other = extOther
+	if not other or other.house ~= houseKey then
+		return nil, 0
+	end
+	if not other.rows then
+		other.rows = {}
+		for i = 1, #other.blocks do
+			local count, downloadTime = ParseBlock(other.blocks[i].data, other.rows)
+			if count > 0 then
+				other.downloadTime = math.max(other.downloadTime, downloadTime)
+			end
+		end
+		Agio.Log("debug", "provider", "external.app.other_house", "Desktop-app prices of the other faction's house read", {
+			house = houseKey,
+			blocks = #other.blocks,
+			downloadTime = other.downloadTime,
+		})
+		other.blocks = {}
+	end
+	return other.rows, other.downloadTime
+end
+
+---@param houseKey string
+---@param key string
+---@return table|nil
+local function ReadExternalOtherHouse(houseKey, key)
+	local rows, downloadTime = OtherHouseRows(houseKey)
+	return rows and ExternalRow(rows[key], downloadTime) or nil
+end
+
+--- The newest downloadTime (unix seconds) of the desktop-app prices of the character's house, or 0.
+---@return number
+function Bridge.GetExternalDownloadTime()
+	EnsureExternal()
+	return extDownloadTime
+end
+
+--- Returns a sorted array of the item keys ("i:<id>") of the desktop-app data.
+---@return string[]
+function Bridge.GetExternalItemKeys()
+	EnsureExternal()
+	local out = {}
+	for key in pairs(extRows) do
+		out[#out + 1] = key
+	end
+	table.sort(out)
+	return out
+end
+
+local function ReadExternalApiItem(key)
+	if not HasExternalApi() then
+		return nil
+	end
+	local root = _G[EXT_SURFACE_NAME]
+	if type(root) ~= "table" or type(root.GetCustomPriceValue) ~= "function" then
+		return nil
+	end
+	local id = ParseExtItemID(key)
+	if not id then
+		return nil
+	end
+	local itemStr = "i:" .. tostring(id)
+	local function Query(src)
+		local ok, val = Agio.SafeCall("provider", "external.price", root.GetCustomPriceValue, src, itemStr)
+		if ok and type(val) == "number" and val > 0 then
+			return val
+		end
+		return nil
+	end
+	local lowest = PositiveCopper(Query("DBMinBuyout"))
+	local typical = PositiveCopper(Query("DBMarket"))
+	local longTerm = PositiveCopper(Query("DBHistorical"))
+	local sold = Query("DBRegionSoldPerDay")
+	if not (lowest or typical or longTerm or sold) then
+		return nil
+	end
+	return {
+		lowest = lowest,
+		typical = typical,
+		longTerm = longTerm,
+		salesPerDay = sold,
+		source = "provider",
+		fromApp = true,
+	}
+end
+
+local function ReadExternalItem(key)
+	local row = ReadExternalAppItem(key)
+	if row and (row.lowest or row.typical or row.longTerm) then
+		return row
+	end
+	-- The file has no price of this house for the item (at most the region's demand): the other addon may have one.
+	local api = ReadExternalApiItem(key)
+	if not api then
+		return row and row.salesPerDay and row or nil
+	end
+	api.salesPerDay = api.salesPerDay or (row and row.salesPerDay) or nil
+	return api
+end
+
+--- Installs the TSM_API compatibility surface unless TradeSkillMaster is already loaded.
+---@return boolean installed
+function Bridge.InstallExternalApiBridge()
+	if HasExternalApi() then
+		if Agio.Log then
+			Agio.Log("info", "provider", "external.bridge.skip", "External auction addon is loaded; compatibility bridge disabled")
+		end
+		return false
+	end
+
+	local api = { _isAgioBridge = true }
+	function api.ToItemString(item)
+		local id = ParseExtItemID(item)
+		return id and ("i:" .. tostring(id)) or nil
+	end
+	function api.IsCustomPriceValid(priceSource)
+		if type(priceSource) ~= "string" then
+			return false
+		end
+		return EXT_SUPPORTED_SOURCES[priceSource:lower():match("^%s*(.-)%s*$")] == true
+	end
+	function api.GetCustomPriceValue(priceSource, itemString)
+		local AuctionApi = Agio.AuctionApi
+		if not AuctionApi or type(priceSource) ~= "string" then
+			return nil
+		end
+		local key = priceSource:lower():match("^%s*(.-)%s*$")
+		if not key or not EXT_SUPPORTED_SOURCES[key] then
+			return nil
+		end
+		local id = ParseExtItemID(itemString)
+		if not id then
+			return nil
+		end
+		if key == "vendorsell" then
+			return AuctionApi.VendorPrice(id)
+		end
+		if key == "destroy" then
+			return AuctionApi.DisenchantPrice(id)
+		end
+		return AuctionApi.Price(id)
+	end
+	_G[EXT_SURFACE_NAME] = api
+	if Agio.Log then
+		Agio.Log("info", "provider", "external.bridge.installed", "External price API compatibility bridge installed")
+	end
+	return true
+end
+
+-- Prices of an item from the pricebook: { lowest, typical, recent, longTerm, listings, salesPerDay, asOfHour, asOfDay,
+-- source }, or nil when the pricebook has no price or demand for it. Every value is nil when the pricebook has none for
+-- that field. asOfHour is the UTC hour key of the row (nil without the column); asOfDay is its UTC day key, else the day of
+-- the pricebook's as_of_date. Falls back to optional external desktop-app data when Agio Sync has no row for the item; such
+-- a row carries fromApp = true.
+---@param itemKey string|number|table
+---@return table|nil
+function Bridge.GetItemPrices(itemKey)
+	local key = NormalizeKey(itemKey)
+	if not key then
+		return nil
+	end
+	local row = ReadPricebookItem(key)
+	if row and (row.lowest or row.typical or row.longTerm or row.salesPerDay) then
+		row.source = "provider"
+		return row
+	end
+	return ReadExternalItem(key)
+end
+
+-- ---------------------------------------------------------------------------
+-- Agio Sync houses (pricebook_houses.lua, ns.PricebookHouses): the neutral and the faction houses of the region
+-- ---------------------------------------------------------------------------
+
+-- Region and ruleset of the active scopes as the houses file names them ("us.normal", "us.roleplay_pvp"). nil while the
+-- region or the ruleset is unresolved.
+---@return string|nil
+function Bridge.GetActiveRegionRuleset()
+	EnsureScopes()
+	local code = RulesetCode(active.ruleset)
+	local region = nil
+	if type(active.region) == "string" then
+		region = active.region:match("^Forever%-HC%-(%u%u)$") or active.region:match("^Forever%-(%u%u)$")
+	end
+	if not code or not region then
+		return nil
+	end
+	return Slug(region) .. "." .. code
+end
+
+local warnedHousesScope = false
+
+-- The loaded houses file when it is for the active region and ruleset, else nil. A file of another market is never read
+-- (its prices would not be this realm's); the mismatch is logged once.
+---@return table|nil
+local function HousesBook()
+	local book = Published("houses")
+	if type(book) ~= "table" or type(book.houses) ~= "table" or next(book.houses) == nil then
+		return nil
+	end
+	local scope = Bridge.GetActiveRegionRuleset()
+	if not scope then
+		return nil
+	end
+	local fileScope = tostring(book.region) .. "." .. tostring(book.ruleset)
+	if fileScope ~= scope then
+		if not warnedHousesScope then
+			warnedHousesScope = true
+			Agio.Log("warn", "provider", "houses.scope", "Pricebook houses are of another region or ruleset: not read", {
+				fileScope = fileScope,
+				activeScope = scope,
+			})
+		end
+		return nil
+	end
+	return book
+end
+
+-- ---------------------------------------------------------------------------
+-- The own house: the faction of the active pricebook. Its prices come from the active pricebook rows, so the own house
+-- never needs the houses file (an older Agio Sync may still write its block there: the active row wins).
+-- ---------------------------------------------------------------------------
+
+--- The house key of the active pricebook ('horde' or 'alliance': series.faction of its header), nil without a header. With no
+--- pricebook at all it is the character's faction: its prices come from the desktop-app data then.
+---@return string|nil
+local function OwnHouseKey()
+	local pb = GetPricebookData()
+	if not pb then
+		EnsureScopes()
+		return active.faction and Slug(active.faction) or nil
+	end
+	local series = pb.series
+	if type(series) ~= "table" or type(series.faction) ~= "string" then
+		return nil
+	end
+	local key = Slug(series.faction)
+	return key ~= "" and key or nil
+end
+
+---@param houseKey any
+---@return boolean
+local function IsOwnHouse(houseKey)
+	local own = OwnHouseKey()
+	return own ~= nil and type(houseKey) == "string" and Slug(houseKey) == own
+end
+
+--- The figures of one item in the active pricebook, else in the desktop-app data, in the shape of a house row (GetHouseItemPrices). nil without a price.
+---@param itemKey string|number|table
+---@return table|nil
+local function ActiveHousePrices(itemKey)
+	local key = NormalizeKey(itemKey)
+	local row = key and ReadPricebookItem(key) or nil
+	if row and not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
+		row = nil
+	end
+	row = row or (key and ReadExternalAppItem(key)) or nil
+	if not row or not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
+		return nil
+	end
+	return {
+		lowest = row.lowest,
+		typical = row.typical,
+		longTerm = row.longTerm,
+		recent = row.recent,
+		salesPerDay = row.salesPerDay,
+		listings = row.listings,
+		asOfDay = row.asOfDay,
+		asOfHour = row.asOfHour,
+	}
+end
+
+-- ---------------------------------------------------------------------------
+-- Houses on demand: the other houses' prices are in the Agio_Houses addon (pricebook_houses.lua). It is loaded the first
+-- time another house is read, once per session, and before the first read at login when Agio_Deals is on. A tooltip
+-- loads it only through EnsureHouses, and only for a house other than the own one, which never loads it.
+-- ---------------------------------------------------------------------------
+
+local HOUSES_ADDON = "Agio_Houses"
+-- A failed load (Agio_Houses missing or disabled) is not retried in this session: one warn, then the other houses stay off
+-- until the next reload. A published houses file (Agio_Houses loaded by anyone) clears it.
+local housesUnavailable = false
+-- The login preload waits this long after the player enters the world (seconds).
+local HOUSES_PRELOAD_DELAY_S = 10
+local preloadScheduled = false
+
+---@return number  milliseconds of the client's profiler clock (0 when the client has none)
+local function ProfileMs()
+	if type(_G.debugprofilestop) == "function" then
+		return _G.debugprofilestop()
+	end
+	return 0
+end
+
+--- Loads Agio_Houses when the houses file is not published yet. True when it is published afterwards. A load is logged with
+--- its duration; a failure is one warn, and no other attempt is made in this session.
+---@param reason string  who needs the other houses, for the log
+---@return boolean
+local function EnsureHouses(reason)
+	if Published("houses") ~= nil then
+		return true
+	end
+	if housesUnavailable then
+		return false
+	end
+	local addons = Agio.AddonsAdapter
+	if not addons or type(addons.Load) ~= "function" then
+		housesUnavailable = true
+		Agio.Log("warn", "pricebook", "houses.load.failed", "The addon list is missing: the other houses stay off", {
+			addon = HOUSES_ADDON,
+			reason = reason,
+		})
+		return false
+	end
+	local started = ProfileMs()
+	local loaded = addons.Load(HOUSES_ADDON)
+	local ms = math.floor(ProfileMs() - started + 0.5)
+	if loaded and Published("houses") ~= nil then
+		Agio.Log("info", "pricebook", "houses.load", "Other houses' prices loaded on demand", {
+			addon = HOUSES_ADDON,
+			reason = reason,
+		}, ms)
+		return true
+	end
+	housesUnavailable = true
+	Agio.Log("warn", "pricebook", "houses.load.failed", "Other houses' prices did not load: they stay off until a reload", {
+		addon = HOUSES_ADDON,
+		reason = reason,
+		loaded = loaded == true,
+	}, ms)
+	return false
+end
+
+--- The houses file for one house. Another house ensures Agio_Houses first; the own house reads the file only when it is
+--- loaded already (it is answered from the active pricebook first).
+---@param houseKey any
+---@param reason string
+---@return table|nil
+local function HousesBookFor(houseKey, reason)
+	if not IsOwnHouse(houseKey) then
+		EnsureHouses(reason)
+	end
+	return HousesBook()
+end
+
+-- Column name -> position of one house table, built once per house table (weak keys: a new houses file is read at once).
+-- The index of a house table is read on every item lookup, so it is not rebuilt each time.
+local houseColumnsCache = setmetatable({}, { __mode = "k" })
+
+---@param house table  one entry of the houses file's houses map
+---@return table<string, integer>  column name -> position (empty when the house has no columns)
+local function HouseColumnIndex(house)
+	local idx = houseColumnsCache[house]
+	if idx then
+		return idx
+	end
+	idx = {}
+	if type(house.columns) == "table" then
+		for i = 1, #house.columns do
+			idx[house.columns[i]] = i
+		end
+	end
+	houseColumnsCache[house] = idx
+	return idx
+end
+
+-- Number of columns of one house table (0 when the house has none).
+---@param house table
+---@return integer
+local function HouseColumnCount(house)
+	return type(house.columns) == "table" and #house.columns or 0
+end
+
+-- Newest asOfHour of one rows table (the largest hour key of its rows at the column position pos), built once per rows
+-- table (weak keys). false when no row has a positive value, so the scan of the rows is not repeated.
+local houseNewestHourCache = setmetatable({}, { __mode = "k" })
+
+---@param rows table|nil  the data of a house, or the item rows of the active pricebook
+---@param pos integer|nil  the position of the asOfHour column
+---@return number|nil  UTC hour key (unix seconds // 3600) of the newest row
+local function NewestHourOf(rows, pos)
+	if type(rows) ~= "table" or not pos then
+		return nil
+	end
+	local cached = houseNewestHourCache[rows]
+	if cached ~= nil then
+		return cached or nil
+	end
+	---@type number|false
+	local newest = false
+	for _, row in pairs(rows) do
+		local v = tonumber(PackedRow.Field(row, pos))
+		if v and v > 0 and (not newest or v > newest) then
+			newest = v
+		end
+	end
+	houseNewestHourCache[rows] = newest
+	return newest or nil
+end
+
+-- Sorted, deduplicated item ids of one rows table (the numeric keys), built once per table (weak keys).
+local houseItemIdsCache = setmetatable({}, { __mode = "k" })
+
+---@param data any  a rows table: the data of a house, or the item rows of the active pricebook
+---@return integer[]  ascending ids; the returned table is cached and must not be modified
+local function ItemIdsOf(data)
+	if type(data) ~= "table" then
+		return {}
+	end
+	local cached = houseItemIdsCache[data]
+	if cached then
+		return cached
+	end
+	local seen, ids = {}, {}
+	for rawKey in pairs(data) do
+		local id = tonumber(rawKey)
+		if id and id > 0 and id % 1 == 0 and not seen[id] then
+			seen[id] = true
+			ids[#ids + 1] = id
+		end
+	end
+	table.sort(ids)
+	houseItemIdsCache[data] = ids
+	return ids
+end
+
+-- The row of an item in the Agio Sync houses file (see Bridge.GetHouseItemPrices).
+---@param houseKey string
+---@param itemKey string|number|table
+---@return table|nil
+local function HousesFileRow(houseKey, itemKey)
+	local book = HousesBookFor(houseKey, "prices")
+	local house = book and book.houses[houseKey] or nil
+	if type(house) ~= "table" or type(house.data) ~= "table" then
+		return nil
+	end
+	local id = Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil
+	if not id then
+		return nil
+	end
+	local row = PackedRow.Cached(house.data[id] or house.data[tostring(id)], HouseColumnCount(house))
+	if type(row) ~= "table" then
+		return nil
+	end
+	---@cast book -nil -- house is read from book: a table here, so book is set
+	local idx = HouseColumnIndex(house)
+	local noVal = tonumber(book.no_value) or 0
+	local function positive(colName)
+		local pos = idx[colName]
+		local v = pos and tonumber(row[pos]) or nil
+		if v and v > noVal then
+			return v
+		end
+		return nil
+	end
+	return {
+		lowest = positive("lowest"),
+		typical = positive("typical"),
+		longTerm = positive("longTerm"),
+		recent = positive("recent"),
+		salesPerDay = positive("salesPerDay"),
+		listings = positive("listings"),
+		asOfDay = positive("asOfDay") or DayKeyOfIso(house.as_of_date),
+		asOfHour = positive("asOfHour"),
+	}
+end
+
+--- Prices of an item in one house of the region: { lowest, typical, longTerm, recent, salesPerDay, listings, asOfDay, asOfHour }.
+--- The own house is answered from the active pricebook row of the item; another house from the Agio Sync houses file, which
+--- loads Agio_Houses on demand. The desktop-app data answers for the faction houses when Agio Sync does not. A field without a value is nil; asOfDay is the UTC day key of the row, or of the house's
+--- as_of_date; asOfHour is the UTC hour key (unix seconds // 3600) of the row, nil in a file without the column. nil when
+--- there is no such house or item, or the file is not for the active region and ruleset.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@param itemKey string|number|table
+---@return table|nil
+function Bridge.GetHouseItemPrices(houseKey, itemKey)
+	if IsOwnHouse(houseKey) then
+		return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
+	end
+	local key = NormalizeKey(itemKey)
+	return HousesFileRow(houseKey, itemKey) or (key and ReadExternalOtherHouse(houseKey, key)) or nil
+end
+
+--- Item ids that a house of the region carries: positive integers, ascending, deduplicated (the data keys may be numbers or
+--- numeric strings). The own house lists the item rows of the active pricebook (the houses file when it has no row). Empty
+--- when there is no such house, no data, or no houses file for the active region and ruleset. The returned table is cached
+--- per house: callers must not modify it.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@return integer[]
+function Bridge.GetHouseItemIds(houseKey)
+	if IsOwnHouse(houseKey) then
+		local pb = GetPricebookData()
+		local ids = pb and ItemIdsOf(pb.items and pb.items.data) or {}
+		if #ids > 0 then
+			return ids
+		end
+	end
+	local book = HousesBookFor(houseKey, "item_ids")
+	local house = book and book.houses[houseKey] or nil
+	if type(house) ~= "table" or type(house.data) ~= "table" then
+		return {}
+	end
+	return ItemIdsOf(house.data)
+end
+
+-- The desktop-app rows of a house with a price (the region's sales alone are no price), nil when the data does not have it.
+---@param houseKey string
+---@return table<string, table>|nil
+local function ExternalHouseRows(houseKey)
+	if IsOwnHouse(houseKey) then
+		EnsureExternal()
+		return extDownloadTime > 0 and extRows or nil
+	end
+	return (OtherHouseRows(houseKey))
+end
+
+--- Whether the desktop-app data has prices of a house.
+---@param houseKey string
+---@return boolean
+function Bridge.HasExternalHouse(houseKey)
+	local rows = ExternalHouseRows(houseKey)
+	return rows ~= nil and next(rows) ~= nil
+end
+
+--- The item keys the desktop-app data has a price for in a house, sorted (empty when it does not have the house).
+---@param houseKey string
+---@return string[]
+function Bridge.GetExternalHouseKeys(houseKey)
+	local out = {}
+	for key, row in pairs(ExternalHouseRows(houseKey) or {}) do
+		if row.lowest or row.typical then
+			out[#out + 1] = key
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+--- The UTC day key of one house's as_of_date: the active pricebook's for the own house, the houses file's for another house.
+--- nil when there is no such date, or the houses file is not for the active region and ruleset.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@return number|nil
+function Bridge.GetHouseAsOfDay(houseKey)
+	if IsOwnHouse(houseKey) then
+		local pb = GetPricebookData()
+		local day = pb and DayKeyOfIso(pb.as_of_date) or nil
+		if day then
+			return day
+		end
+	end
+	local book = HousesBookFor(houseKey, "as_of_day")
+	local house = book and book.houses[houseKey] or nil
+	if type(house) ~= "table" then
+		return nil
+	end
+	return DayKeyOfIso(house.as_of_date)
+end
+
+--- The UTC hour key (unix seconds // 3600) of the newest row of one house (the asOfHour column): the active pricebook's rows
+--- for the own house, the houses file's for another house. nil when there is no such value, or the houses file is not for the
+--- active region and ruleset. Cached per rows table: the rows are scanned once per loaded table.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@return number|nil
+function Bridge.GetHouseAsOfHour(houseKey)
+	if IsOwnHouse(houseKey) then
+		local pb = GetPricebookData()
+		local idx = pb and GetPricebookColumns(pb) or nil
+		local hour = pb and idx and pb.items and NewestHourOf(pb.items.data, idx.asOfHour) or nil
+		if hour then
+			return hour
+		end
+	end
+	local book = HousesBookFor(houseKey, "as_of_hour")
+	local house = book and book.houses[houseKey] or nil
+	if type(house) ~= "table" then
+		return nil
+	end
+	return NewestHourOf(house.data, HouseColumnIndex(house).asOfHour)
+end
+
+-- ---------------------------------------------------------------------------
+-- Agio Sync pricebook history on request (pricebook_history.lua, ns.PricebookHistory)
+-- ---------------------------------------------------------------------------
+
+-- Decoded points per item key, kept for the loaded history table (a new table resets it). `false` marks an item with
+-- no history, so the decode is not repeated. `count` is how many items the table holds for the active series.
+local historyCache = { tbl = nil, items = {}, count = nil }
+
+---@return table|nil  the published pricebook history table (Agio_History), nil while that addon is not loaded
+local function GetHistoryData()
+	return Published("history")
+end
+
+-- Series id of the history header ('us.normal.horde'), the same form as Bridge.SeriesIdOf. The header's ruleset is already
+-- the app's code, so Slug keeps it as it is. nil without a header.
+---@param series table|nil  { region, ruleset, faction }
+---@return string|nil
+local function HeaderSeriesId(series)
+	if type(series) ~= "table" or type(series.region) ~= "string" or type(series.ruleset) ~= "string"
+		or type(series.faction) ~= "string" then
+		return nil
+	end
+	return Slug(series.region) .. "." .. Slug(series.ruleset) .. "." .. Slug(series.faction)
+end
+
+-- The loaded history table when it is for the active series (its header names the house), else nil. A history of another
+-- house is never read: the player's own house is the only one whose history is shown.
+---@return table|nil
+local function ActiveHistory()
+	local hist = GetHistoryData()
+	if not hist then
+		return nil
+	end
+	local active = Bridge.GetActiveSeriesId()
+	if active == nil or HeaderSeriesId(hist.series) ~= active then
+		return nil
+	end
+	return hist
+end
+
+-- One point of a packed string: "<key>,<lowest>,<typical>,<listings>". An empty field is no value; lowest and typical must
+-- be above zero (0 is the no-value marker), listings is a count and 0 is a value. nil when the point has no value at all.
+---@param text string
+---@return table|nil  { key, lowest, typical, listings }
+local function DecodePoint(text)
+	local fields = {}
+	for field in (text .. ","):gmatch("([^,]*),") do
+		fields[#fields + 1] = field
+	end
+	if #fields ~= 4 then
+		return nil
+	end
+	local key = tonumber(fields[1])
+	if not key then
+		return nil
+	end
+	local lowest = tonumber(fields[2])
+	local typical = tonumber(fields[3])
+	local listings = tonumber(fields[4])
+	lowest = (lowest and lowest > 0) and lowest or nil
+	typical = (typical and typical > 0) and typical or nil
+	if not lowest and not typical and not listings then
+		return nil
+	end
+	return { key = key, lowest = lowest, typical = typical, listings = listings }
+end
+
+-- Decodes "<hourly>|<daily>" into two lists sorted by key (ascending). nil when the text has no '|'.
+---@param packed string
+---@return table|nil  { hourly = {...}, daily = {...} }
+local function DecodePacked(packed)
+	local hourlyText, dailyText = packed:match("^([^|]*)|(.*)$")
+	if not hourlyText then
+		return nil
+	end
+	local out = { hourly = {}, daily = {} }
+	for text in hourlyText:gmatch("[^;]+") do
+		local p = DecodePoint(text)
+		if p then
+			out.hourly[#out.hourly + 1] = p
+		end
+	end
+	for text in dailyText:gmatch("[^;]+") do
+		local p = DecodePoint(text)
+		if p then
+			out.daily[#out.daily + 1] = p
+		end
+	end
+	local function ByKey(a, b)
+		return a.key < b.key
+	end
+	table.sort(out.hourly, ByKey)
+	table.sort(out.daily, ByKey)
+	return out
+end
+
+-- The decoded history of one item key ("i:<id>") of the active series, or nil when there is none.
+---@param itemKey string
+---@return table|nil  { hourly = {...}, daily = {...} }
+function Bridge.GetHistoryPoints(itemKey)
+	local key = NormalizeKey(itemKey)
+	if not key then
+		return nil
+	end
+	local hist = ActiveHistory()
+	if not hist then
+		return nil
+	end
+	if historyCache.tbl ~= hist then
+		historyCache = { tbl = hist, items = {}, count = nil }
+	end
+	local cached = historyCache.items[key]
+	if cached == nil then
+		local idStr = key:match("^i:(%d+)")
+		local packed = idStr and type(hist.items) == "table" and hist.items[tonumber(idStr)] or nil
+		cached = (type(packed) == "string" and DecodePacked(packed)) or false
+		historyCache.items[key] = cached
+	end
+	return cached or nil
+end
+
+-- Whether the pricebook history holds at least one item of the active series.
+---@return boolean
+function Bridge.HasHistory()
+	local hist = ActiveHistory()
+	if not hist or type(hist.items) ~= "table" then
+		return false
+	end
+	if historyCache.tbl ~= hist then
+		historyCache = { tbl = hist, items = {}, count = nil }
+	end
+	if historyCache.count == nil then
+		local n = 0
+		for _ in pairs(hist.items) do
+			n = n + 1
+		end
+		historyCache.count = n
+	end
+	return historyCache.count > 0
+end
+
+-- Whether the active pricebook history covers every item of the series (no per-item request needed).
+---@return boolean
+function Bridge.IsHistoryAllItems()
+	local hist = ActiveHistory()
+	return hist ~= nil and hist.all_items == true
+end
+
+-- Version of the price data as the active scopes see it: it changes on every scope refresh and test reset, so a derived
+-- value (the Top sellers ranking) can be cached per version.
+---@return integer
+function Bridge.GetDataVersion()
+	return dataVersion
+end
+
+-- Returns a deduplicated, sorted array of all item keys ("i:<id>") of the pricebook.
+---@return string[]
+function Bridge.GetAllItemKeys()
+	EnsureExternal()
+	if allKeysCache then
+		return allKeysCache
+	end
+	local out = {}
+	local seen = {}
+	local pb = GetPricebookData()
+	local pbData = pb and pb.items and pb.items.data
+	if type(pbData) == "table" then
+		for k in pairs(pbData) do
+			local norm = NormalizeKey(k)
+			if norm and not seen[norm] then
+				seen[norm] = true
+				out[#out + 1] = norm
+			end
+		end
+	end
+	for norm in pairs(extRows) do
+		if not seen[norm] then
+			seen[norm] = true
+			out[#out + 1] = norm
+		end
+	end
+	table.sort(out)
+	allKeysCache = out
+	return out
+end
+
+-- Active realm and region scopes of the logged-in character, e.g. { realm = 'Normal-Horde', region = 'Forever-US' }.
+-- A field is nil when that scope is unresolved; the whole result is nil when neither is.
+---@return table|nil
+function Bridge.GetActiveScopes()
+	EnsureScopes()
+	if not active.realm and not active.region then
+		return nil
+	end
+	return { realm = active.realm, region = active.region }
+end
+
+-- Series id of the local price history for one realm scope and one region scope: 'region.ruleset.faction', in lower
+-- case, the ruleset as the app's code ('us.normal.horde', 'us.roleplay_pvp.alliance', 'eu.pvp.horde').
+-- The realm scope is '<Ruleset>-<Faction>' and the region scope 'Forever-<REGION>' or 'Forever-HC-<REGION>'.
+-- nil when either scope is missing or does not have that shape.
+---@param realmScope string|nil
+---@param regionScope string|nil
+---@return string|nil
+function Bridge.SeriesIdOf(realmScope, regionScope)
+	if type(realmScope) ~= "string" or type(regionScope) ~= "string" then
+		return nil
+	end
+	local ruleset, faction = realmScope:match("^(.+)%-([^%-]+)$")
+	local region = regionScope:match("^Forever%-HC%-(%u%u)$") or regionScope:match("^Forever%-(%u%u)$")
+	if not ruleset or not faction or not region then
+		return nil
+	end
+	local code = RulesetCode(ruleset)
+	if not code then
+		return nil
+	end
+	return Slug(region) .. "." .. code .. "." .. Slug(faction)
+end
+
+-- Series id of the active scopes (see SeriesIdOf). Every reader and writer of the local price history uses this
+-- function: nil while the realm or the region is unresolved, and then nothing is recorded or read.
+---@return string|nil
+function Bridge.GetActiveSeriesId()
+	EnsureScopes()
+	return Bridge.SeriesIdOf(active.realm, active.region)
+end
+
+-- Rebuilds the active scopes now (login, or after the identity or the portal changed).
+---@return table|nil active scopes, as GetActiveScopes
+function Bridge.RefreshScopes()
+	RefreshScopes()
+	return Bridge.GetActiveScopes()
+end
+
+-- The pricebook as loaded: rows (items with data) and the download time of its client status.
+---@return table
+function Bridge.GetStats()
+	EnsureScopes()
+	local pb = GetPricebookData()
+	local rows = pb and CountPricebookItems(pb) or 0
+	local clientStatus = Bridge.GetClientStatus()
+	local downloadTime = 0
+	if clientStatus then
+		downloadTime = tonumber(clientStatus.last_sync_unix) or tonumber(clientStatus.last_check_unix) or 0
+	end
+	return {
+		rows = rows,
+		downloadTime = downloadTime,
+		scopes = Bridge.GetActiveScopes(),
+		clientStatus = clientStatus,
+	}
+end
+
+function Bridge.ResetForTests()
+	historyCache = { tbl = nil, items = {}, count = nil }
+	active = {}
+	scopesDirty = true
+	warnedUnresolved = false
+	allKeysCache = nil
+	extBlocks = {}
+	extRows = {}
+	extOther = nil
+	extDownloadTime = 0
+	PackedRow.Clear()
+	pricebookCache = { pb = nil, cols = nil, count = nil }
+	housesUnavailable = false
+	dataVersion = dataVersion + 1
+end
+
+--- The tables this adapter holds, by name, for the memory report of the development QA tester (the report only reads them).
+--- Read-only: the result is a new table, and only the entries that are tables are in it. The tables themselves are the
+--- adapter's own; the caller must not write to them.
+---@return table<string, table>
+function Bridge.DebugTables()
+	local out = {}
+	local function Put(name, value)
+		if type(value) == "table" then
+			out[name] = value
+		end
+	end
+	Put("pricebook_active", Published("active"))
+	Put("pricebook_houses", Published("houses"))
+	Put("pricebook_history", Published("history"))
+	Put("pricebook_extras", Published("extras"))
+	Put("pricebook_status", Published("status"))
+	Put("cache_pricebook", pricebookCache)
+	Put("cache_all_keys", allKeysCache)
+	Put("external_app_rows", extRows)
+	Put("cache_history", historyCache)
+	Put("cache_house_columns", houseColumnsCache)
+	Put("cache_house_newest_hour", houseNewestHourCache)
+	Put("cache_house_item_ids", houseItemIdsCache)
+	Put("cache_packed_rows", PackedRow.DebugTable())
+	return out
+end
+
+-- A table published to the registry (Agio.Pricebook.Set) changes the item keys and the data version of the active scopes.
+Agio.Events.On(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, function()
+	allKeysCache = nil
+	PackedRow.Clear()
+	dataVersion = dataVersion + 1
+end)
+
+-- The TOC key of the Arbitrage module: the core finds the module by its key in the catalog, not by its folder name.
+local DEALS_KEY = "deals"
+
+--- True when the Arbitrage module is installed and enabled (its house prices are the ones that need the other houses).
+---@return boolean
+local function DealsEnabled()
+	local modules = Agio.Modules
+	if not (modules and modules.Catalog and modules.Enabled) then
+		return false
+	end
+	for _, entry in ipairs(modules.Catalog()) do
+		if entry.key == DEALS_KEY then
+			return modules.Enabled(entry.addon)
+		end
+	end
+	return false
+end
+
+--- The login preload: the other houses are loaded 10 s after the player enters the world, once per session, when the
+--- Arbitrage module is installed and enabled. Logged as a skip otherwise.
+local function PreloadHouses()
+	if not DealsEnabled() then
+		Agio.Log("debug", "pricebook", "houses.preload.skip", "Other houses are not preloaded: the Arbitrage module is off")
+		return
+	end
+	EnsureHouses("preload")
+end
+
+local function ScheduleHousesPreload()
+	if preloadScheduled then
+		return
+	end
+	preloadScheduled = true
+	local timer = _G.C_Timer
+	if type(timer) ~= "table" or type(timer.After) ~= "function" then
+		Agio.Log("warn", "pricebook", "houses.preload.unavailable", "The client has no timer: the other houses load on first use")
+		return
+	end
+	timer.After(HOUSES_PRELOAD_DELAY_S, function()
+		Agio.SafeCall("pricebook", "houses.preload", PreloadHouses)
+	end)
+end
+
+Bridge.InstallExternalAppHook()
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(addonName)
+		if addonName == EXT_ADDON_NAME then
+			Bridge.InstallExternalAppHook()
+		end
+	end)
+end
+
+-- The identity and the portal are known after login: the active scopes are rebuilt then. The houses preload is armed on
+-- the first entry into the world after login.
+if Agio.OnReady then
+	Agio.OnReady(function()
+		Bridge.RefreshScopes()
+		EnsureExternal()
+		Agio.Events.RegisterWoWEvent("PLAYER_ENTERING_WORLD", function()
+			ScheduleHousesPreload()
+		end)
+	end)
+end

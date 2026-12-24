@@ -1,0 +1,852 @@
+-- Tests of the motion of Agio (issue #237, DECISIONS "Animations"): the one gate and the session suppression (Agio.Motion),
+-- the progress driver, the windows (open fade, close fade, reopen, hide during the fade, combat, the farm alpha), the section
+-- fade, the chart reveal, the Configuration section and the QA tester's suppression. The frames are a small stub with the
+-- client's show and hide scripts (OnShow and OnHide fire on a change of state) and an alpha; the progress runs are ticked by
+-- Agio.Motion.TickForTests, as the driver's OnUpdate does.
+return function(Test, AssertEq, AssertTrue)
+
+local Agio = _G.Agio
+local Motion = Agio.Motion
+local Theme = Agio.Theme
+
+local function Fire(obj, script, ...)
+	local list = obj._scripts[script]
+	if list then
+		for i = 1, #list do
+			list[i](obj, ...)
+		end
+	end
+end
+
+local function NoOp() end
+
+-- Methods of the stub frames (an unknown capitalised method is a no-op, as in the other offline tests).
+local Methods = {}
+
+local function NewFrame(kind, name, parent)
+	local f = {
+		_kind = kind or "Frame",
+		_name = name,
+		_parent = parent,
+		_children = {},
+		_scripts = {},
+		_shown = true,
+		_alpha = 1,
+		_w = 100,
+		_h = 100,
+		_text = "",
+		_points = {},
+	}
+	if type(parent) == "table" and parent._children then
+		parent._children[#parent._children + 1] = f
+	end
+	return setmetatable(f, {
+		__index = function(_, k)
+			if type(k) ~= "string" or not k:match("^%u") then
+				return nil
+			end
+			return Methods[k] or NoOp
+		end,
+	})
+end
+
+function Methods.SetAlpha(self, a) self._alpha = a end
+function Methods.GetAlpha(self) return self._alpha end
+function Methods.Show(self)
+	if not self._shown then
+		self._shown = true
+		Fire(self, "OnShow")
+	end
+end
+function Methods.Hide(self)
+	if self._shown then
+		self._shown = false
+		Fire(self, "OnHide")
+	end
+end
+function Methods.SetShown(self, v)
+	if v then
+		Methods.Show(self)
+	else
+		Methods.Hide(self)
+	end
+end
+function Methods.IsShown(self) return self._shown == true end
+-- As the client: the frame and every frame above it are shown.
+function Methods.IsVisible(self)
+	local f = self
+	while f do
+		if f._shown ~= true then
+			return false
+		end
+		f = f._parent
+	end
+	return true
+end
+function Methods.SetScript(self, ev, fn) self._scripts[ev] = fn and { fn } or nil end
+function Methods.HookScript(self, ev, fn)
+	local list = self._scripts[ev] or {}
+	list[#list + 1] = fn
+	self._scripts[ev] = list
+end
+function Methods.GetScript(self, ev)
+	local list = self._scripts[ev]
+	return list and list[1] or nil
+end
+function Methods.SetSize(self, w, h) self._w, self._h = w, h end
+function Methods.SetWidth(self, w) self._w = w end
+function Methods.SetHeight(self, h) self._h = h end
+function Methods.GetWidth(self) return self._w end
+function Methods.GetHeight(self) return self._h end
+function Methods.SetPoint(self, ...) self._points[#self._points + 1] = { ... } end
+function Methods.ClearAllPoints(self) self._points = {} end
+function Methods.GetLeft() return 0 end
+local topLevel = 1
+function Methods.GetFrameLevel(self) return self._level or 1 end
+function Methods.Raise(self)
+	topLevel = topLevel + 10
+	self._level = topLevel
+end
+function Methods.GetTop() return 0 end
+function Methods.GetParent(self) return self._parent end
+function Methods.GetEffectiveScale() return 1 end
+function Methods.IsMouseOver() return false end
+function Methods.SetText(self, v) self._text = tostring(v or "") end
+function Methods.GetText(self) return self._text end
+function Methods.GetStringWidth(self) return 6 * #tostring(self._text or "") end
+function Methods.CreateTexture(self) return NewFrame("Texture", nil, self) end
+function Methods.CreateFontString(self) return NewFrame("FontString", nil, self) end
+function Methods.CreateLine(self) return NewFrame("Line", nil, self) end
+function Methods.CreateAnimationGroup()
+	local group = { _anims = {}, _playing = false }
+	group.CreateAnimation = function(g, kind)
+		local anim = { _kind = kind }
+		for _, m in ipairs({ "SetFromAlpha", "SetToAlpha", "SetDuration", "SetSmoothing", "SetOrder", "SetOffset", "SetLooping" }) do
+			anim[m] = NoOp
+		end
+		g._anims[#g._anims + 1] = anim
+		return anim
+	end
+	group.SetScript = function(g, ev, fn)
+		if ev == "OnFinished" then
+			g._onFinished = fn
+		end
+	end
+	group.Play = function(g) g._playing = true end
+	group.Stop = function(g) g._playing = false end
+	return group
+end
+
+-- Runs fn with the stub client: CreateFrame, UIParent, the combat lockdown and the special frames. Every progress run is
+-- ended at the end, so no run leaks into the next test.
+local function WithStub(fn)
+	local saved = {
+		createFrame = _G.CreateFrame,
+		uiparent = _G.UIParent,
+		special = _G.UISpecialFrames,
+		combat = _G.InCombatLockdown,
+		tooltip = _G.GameTooltip,
+	}
+	local uiparent = NewFrame("Frame", "UIParent")
+	_G.UIParent = uiparent
+	_G.UISpecialFrames = {}
+	_G.CreateFrame = function(kind, name, parent)
+		return NewFrame(kind, name, parent)
+	end
+	_G.InCombatLockdown = function() return false end
+	_G.GameTooltip = NewFrame("Frame", "GameTooltip", uiparent)
+	local ok, err = pcall(fn, uiparent)
+	Motion.TickForTests(100)
+	Motion.SetSuppressed(false)
+	_G.CreateFrame = saved.createFrame
+	_G.UIParent = saved.uiparent
+	_G.UISpecialFrames = saved.special
+	_G.InCombatLockdown = saved.combat
+	_G.GameTooltip = saved.tooltip
+	if not ok then
+		error(err, 0)
+	end
+end
+
+-- The window the tests show: a Theme window with a close button that counts its onClose calls.
+local function MakeWindow(name, sections)
+	local closes = 0
+	local f = Theme.Window.Create({
+		key = "config",
+		name = name,
+		title = "Prueba",
+		sections = sections,
+		onClose = function() closes = closes + 1 end,
+	})
+	-- A window is built shown by the stub; the client builds it hidden, so the tests start from a hidden window.
+	f:Hide()
+	return f, function() return closes end
+end
+
+local function Lines(root, out)
+	out = out or {}
+	for _, child in ipairs(root._children or {}) do
+		if child._kind == "Line" then
+			out[#out + 1] = child
+		end
+		Lines(child, out)
+	end
+	return out
+end
+
+local function ShownCount(list)
+	local n = 0
+	for i = 1, #list do
+		if list[i]:IsShown() then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+local function NearAlpha(actual, expected, msg)
+	AssertTrue(math.abs((actual or -1) - expected) < 0.0001, msg .. " (expected " .. tostring(expected) .. ", got " .. tostring(actual) .. ")")
+end
+
+-- =========================================================================
+-- Gate and suppression
+-- =========================================================================
+Test("Motion gate: the session suppression turns every animation off and is never saved", function()
+	Agio.Config.Init()
+	WithStub(function()
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		AssertEq(Motion.AnimationsEnabled(), true, "the preference on gives animations on")
+		Motion.SetSuppressed(true)
+		AssertEq(Motion.IsSuppressed(), true, "the suppression is on")
+		AssertEq(Motion.AnimationsEnabled(), false, "suppressed: no animation")
+		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), true, "the suppression never writes the preference")
+		Motion.SetSuppressed(false)
+		AssertEq(Motion.AnimationsEnabled(), true, "released: the preference decides again")
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		Motion.SetSuppressed(true)
+		Motion.SetSuppressed(false)
+		AssertEq(Motion.AnimationsEnabled(), false, "a preference off stays off after the suppression")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+	end)
+end)
+
+Test("Motion suppression finishes running fades in their final state", function()
+	WithStub(function()
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local fading = NewFrame("Frame", nil)
+		fading:SetAlpha(0.4)
+		Motion.FadeIn(fading, 0.5)
+		AssertEq(fading:GetAlpha(), 0, "the fade in starts transparent")
+		Motion.SetSuppressed(true)
+		AssertEq(fading:GetAlpha(), 1, "suppression ends the fade in at alpha 1")
+		Motion.SetSuppressed(false)
+
+		local closing = NewFrame("Frame", nil)
+		closing:SetAlpha(1)
+		Motion.FadeOut(closing, 0.5, true)
+		AssertEq(closing:IsShown(), true, "the fade out is still running")
+		Motion.SetSuppressed(true)
+		AssertEq(closing:IsShown(), false, "suppression hides a frame that was closing")
+		AssertEq(closing:GetAlpha(), 0, "and leaves it at alpha 0")
+		Motion.SetSuppressed(false)
+	end)
+end)
+
+-- =========================================================================
+-- Progress driver
+-- =========================================================================
+Test("Motion.Progress: eased 0 to 1, one last fn(1), a new run replaces the old one, a hide ends the run", function()
+	WithStub(function()
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local owner = NewFrame("Frame", nil)
+		local values = {}
+		Motion.Progress(owner, 1.0, function(p) values[#values + 1] = p end)
+		AssertEq(values[1], 0, "the run starts at 0")
+		Motion.TickForTests(0.5)
+		AssertTrue(values[#values] > 0.5 and values[#values] < 1, "half way is eased out above one half")
+		Motion.TickForTests(1.0)
+		AssertEq(values[#values], 1, "the run ends at 1")
+		local count = #values
+		Motion.TickForTests(1.0)
+		AssertEq(#values, count, "an ended run is not called again")
+
+		local first, second = 0, 0
+		Motion.Progress(owner, 1.0, function() first = first + 1 end)
+		Motion.Progress(owner, 1.0, function() second = second + 1 end)
+		Motion.TickForTests(0.1)
+		AssertEq(first, 1, "the replaced run gets only its start")
+		AssertTrue(second >= 2, "the new run drives the owner")
+		Motion.CancelProgress(owner)
+		AssertEq(Motion.IsProgressing(owner), false, "a cancelled run is gone")
+
+		local ended = {}
+		local hidden = NewFrame("Frame", nil)
+		Motion.Progress(hidden, 5, function(p) ended[#ended + 1] = p end)
+		hidden:Hide()
+		AssertEq(ended[#ended], 1, "hiding the owner ends the run with 1")
+		local n = #ended
+		hidden:Show()
+		hidden:Hide()
+		AssertEq(#ended, n, "the ended run does not come back")
+	end)
+end)
+
+Test("Motion.Progress: animations off or suppressed runs fn(1) at once", function()
+	WithStub(function()
+		local owner = NewFrame("Frame", nil)
+		local seen = {}
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		Motion.Progress(owner, 1.0, function(p) seen[#seen + 1] = p end)
+		AssertEq(#seen, 1, "animations off: one call")
+		AssertEq(seen[1], 1, "animations off: the final state")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		Motion.SetSuppressed(true)
+		Motion.Progress(owner, 1.0, function(p) seen[#seen + 1] = p end)
+		AssertEq(seen[#seen], 1, "suppressed: the final state at once")
+		Motion.SetSuppressed(false)
+	end)
+end)
+
+-- =========================================================================
+-- Windows
+-- =========================================================================
+Test("Window open: the window fades in from 0 to its rest alpha, and a farm alpha is kept", function()
+	WithStub(function()
+		local f = MakeWindow("AgioMotionOpen")
+		f:SetAlpha(0.6)
+		f:Show()
+		NearAlpha(f:GetAlpha(), 0, "the opening starts transparent")
+		Motion.TickForTests(0.1)
+		AssertTrue(f:GetAlpha() > 0 and f:GetAlpha() < 0.6, "the fade is in progress")
+		Motion.TickForTests(0.2)
+		NearAlpha(f:GetAlpha(), 0.6, "the fade ends at the frame's own alpha, not at 1")
+	end)
+end)
+
+Test("Window order: a window that opens is on top, also when it was already shown", function()
+	WithStub(function()
+		local first, second = MakeWindow("AgioOrderA"), MakeWindow("AgioOrderB")
+		first:Show()
+		second:Show()
+		AssertTrue(second:GetFrameLevel() > first:GetFrameLevel(), "the last window opened is on top")
+		first:Show()
+		AssertTrue(first:GetFrameLevel() > second:GetFrameLevel(), "opening a shown window again brings it to the top")
+	end)
+end)
+
+Test("Window order: two windows kept together rise together, and the window clicked stays on top otherwise", function()
+	WithStub(function()
+		local house, list, other = MakeWindow("AgioOrderHouse"), MakeWindow("AgioOrderList"), MakeWindow("AgioOrderOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		Theme.Window.Regroup()
+		AssertTrue(other:GetFrameLevel() > house:GetFrameLevel() and other:GetFrameLevel() > list:GetFrameLevel(), "a window over both stays on top")
+		house:Raise() -- the client raises the clicked window by itself
+		Theme.Window.Regroup()
+		AssertTrue(list:GetFrameLevel() > other:GetFrameLevel(), "the list rises with the Auction House")
+		other:Raise()
+		list:Raise()
+		Theme.Window.Regroup()
+		AssertTrue(house:GetFrameLevel() > other:GetFrameLevel(), "the Auction House rises with the list")
+		other:Raise()
+		house:Raise()
+		list:Hide()
+		local level = list:GetFrameLevel()
+		Theme.Window.Regroup()
+		AssertEq(list:GetFrameLevel(), level, "a hidden list is left alone")
+	end)
+end)
+
+Test("Window open: a window opened with the animations off is at its alpha at once", function()
+	WithStub(function()
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		local f = MakeWindow("AgioMotionOff")
+		f:Show()
+		NearAlpha(f:GetAlpha(), 1, "no fade with the animations off")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+	end)
+end)
+
+Test("Window open: a hide during the fade resets to the rest alpha, and a reopen fades again", function()
+	WithStub(function()
+		local f = MakeWindow("AgioMotionHideOpen")
+		f:Show()
+		Motion.TickForTests(0.05)
+		f:Hide()
+		NearAlpha(f:GetAlpha(), 1, "the hide during the opening leaves alpha 1")
+		f:Show()
+		NearAlpha(f:GetAlpha(), 0, "the reopen starts again transparent")
+		Motion.TickForTests(0.3)
+		NearAlpha(f:GetAlpha(), 1, "and ends at 1")
+	end)
+end)
+
+Test("Window close: the close button fades out, then hides and runs onClose once; a second click does nothing", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionClose")
+		f:Show()
+		Motion.TickForTests(1)
+		Fire(f.closeButton, "OnClick")
+		AssertEq(f:IsShown(), true, "the window stays shown during the fade")
+		AssertEq(closes(), 0, "onClose waits for the end of the fade")
+		Motion.TickForTests(0.07)
+		AssertTrue(f:GetAlpha() > 0 and f:GetAlpha() < 1, "the window fades out")
+		Fire(f.closeButton, "OnClick")
+		AssertEq(closes(), 0, "a second click during the fade does nothing")
+		Motion.TickForTests(0.2)
+		AssertEq(f:IsShown(), false, "the fade ends hidden")
+		AssertEq(closes(), 1, "onClose ran once")
+		NearAlpha(f:GetAlpha(), 1, "the rest alpha is back for the next opening")
+		Motion.TickForTests(1)
+		AssertEq(closes(), 1, "onClose never runs again")
+	end)
+end)
+
+Test("Window close: a hide during the close fade hides at once and still runs onClose once", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionHideClose")
+		f:Show()
+		Motion.TickForTests(1)
+		Fire(f.closeButton, "OnClick")
+		f:Hide()
+		AssertEq(f:IsShown(), false, "a hide during the fade hides now")
+		AssertEq(closes(), 1, "onClose ran with the hide")
+		Motion.TickForTests(1)
+		AssertEq(closes(), 1, "and only once")
+	end)
+end)
+
+Test("Window close: a Show during the close fade cancels the close and returns to full alpha", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionReopenClose")
+		f:Show()
+		Motion.TickForTests(1)
+		Fire(f.closeButton, "OnClick")
+		Motion.TickForTests(0.05)
+		f:Show()
+		NearAlpha(f:GetAlpha(), 1, "the reopen returns to the rest alpha")
+		Motion.TickForTests(1)
+		AssertEq(f:IsShown(), true, "the window stays open")
+		AssertEq(closes(), 0, "onClose does not run for a cancelled close")
+		NearAlpha(f:GetAlpha(), 1, "full alpha")
+	end)
+end)
+
+Test("Window close: a combat hide is immediate, and so is a close with animations off", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionCombat")
+		_G.InCombatLockdown = function() return true end
+		f:Show()
+		NearAlpha(f:GetAlpha(), 1, "a window opened in combat does not fade")
+		AssertEq(Motion.IsProgressing(f), false, "no progress run in combat")
+		Fire(f.closeButton, "OnClick")
+		AssertEq(f:IsShown(), false, "a close in combat hides at once")
+		AssertEq(closes(), 1, "and runs onClose at once")
+		_G.InCombatLockdown = function() return false end
+
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		f:Show()
+		Fire(f.closeButton, "OnClick")
+		AssertEq(f:IsShown(), false, "animations off: the close is synchronous")
+		AssertEq(closes(), 2, "animations off: onClose ran at once")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+	end)
+end)
+
+Test("Window close: a session suppression during the close fade finishes it at once, once", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionSuppressClose")
+		f:Show()
+		Motion.TickForTests(1)
+		Fire(f.closeButton, "OnClick")
+		Motion.SetSuppressed(true)
+		AssertEq(f:IsShown(), false, "suppressed: the window is closed at once")
+		AssertEq(closes(), 1, "onClose ran once")
+		Motion.TickForTests(1)
+		AssertEq(closes(), 1, "and never again")
+	end)
+end)
+
+Test("Window hide without the close button (Escape, code) is immediate and runs no onClose", function()
+	WithStub(function()
+		local f, closes = MakeWindow("AgioMotionEscape")
+		f:Show()
+		Motion.TickForTests(1)
+		f:Hide()
+		AssertEq(f:IsShown(), false, "hidden at once")
+		AssertEq(closes(), 0, "onClose is the close button's")
+	end)
+end)
+
+-- =========================================================================
+-- Sections
+-- =========================================================================
+Test("Section change: the content fades in for a player's change, not for the first draw, the same section or a refresh", function()
+	WithStub(function()
+		local f = MakeWindow("AgioMotionSections", {
+			{ id = "a", label = "A" },
+			{ id = "b", label = "B" },
+		})
+		f:Show()
+		Motion.TickForTests(1)
+		local content = f.content
+		f:SetSection("a")
+		NearAlpha(content:GetAlpha(), 1, "the same section does not fade")
+		f:SetSection("b")
+		AssertTrue(content:GetAlpha() < 1, "a change of section fades the content in")
+		Motion.TickForTests(0.3)
+		NearAlpha(content:GetAlpha(), 1, "and ends at alpha 1")
+		f:SetSection("b")
+		NearAlpha(content:GetAlpha(), 1, "the same section again does not fade")
+		f:Hide()
+		f:SetSection("a")
+		NearAlpha(content:GetAlpha(), 1, "a change while the window is hidden does not fade")
+	end)
+end)
+
+do
+-- The client shows and hides a frame with its shown children, so their OnShow and OnHide fire too. The stub fires the
+-- scripts of the frame only; this helper does the same for the frame's shown children (a child keeps its own shown flag).
+local function SetShownTree(frame, shown)
+	if frame:IsShown() == shown then
+		return
+	end
+	frame._shown = shown
+	local function Notify(f)
+		Fire(f, shown and "OnShow" or "OnHide")
+		for _, child in ipairs(f._children) do
+			if child._shown then
+				Notify(child)
+			end
+		end
+	end
+	Notify(frame)
+end
+
+-- A series of 12 points on the account line, starting at base.
+local function ChartPoints(base)
+	local points = {}
+	for i = 1, 12 do
+		points[i] = { label = "p" .. i, account = base + i * 10 }
+	end
+	return points
+end
+
+-- The alpha each area strip was last painted with (a strip is painted in the mark colour below 1). Returns that table and
+-- the function that puts the real colour back.
+local function WatchAreaAlpha()
+	local painted, realColor = {}, Agio.Theme.Color
+	Agio.Theme.Color = function(tex, key, r, g, b, a)
+		if key == "mark" and type(a) == "number" and a < 1 then
+			painted[tex] = a
+		end
+		return realColor(tex, key, r, g, b, a)
+	end
+	return painted, function() Agio.Theme.Color = realColor end
+end
+
+local function Strongest(painted)
+	local top = 0
+	for _, a in pairs(painted) do
+		top = math.max(top, a)
+	end
+	return top
+end
+
+-- =========================================================================
+-- Charts
+-- =========================================================================
+Test("Chart reveal: the same item selected again is drawn complete at once, after an empty state or a price refresh", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local painted, restore = WatchAreaAlpha()
+		local ok, err = pcall(function()
+			local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent))
+			chart:SetSize(600, 300)
+			chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+			Motion.TickForTests(1.5)
+			local full = ShownCount(Lines(chart))
+			local fullArea = Strongest(painted)
+			AssertTrue(full > 3 and fullArea > 0, "the item is drawn complete")
+			chart:SetData({}) -- the panel loads: no points yet
+			chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+			AssertEq(ShownCount(Lines(chart)), full, "the same item after an empty state shows every line at once")
+			AssertEq(Strongest(painted), fullArea, "and its area is at full alpha at once")
+			chart:SetData(ChartPoints(1500), 1, { identity = "item:a|1D" })
+			AssertEq(ShownCount(Lines(chart)), full, "a price refresh of the same item does not replay")
+			AssertEq(Strongest(painted), fullArea, "and keeps the area at full alpha")
+		end)
+		restore()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end)
+
+Test("Chart reveal: a panel hidden and shown while its window stays open does not replay; a reopened window does", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local window = NewFrame("Frame", nil, uiparent)
+		local panel = NewFrame("Frame", nil, window)
+		local chart = Agio.UI.ChartWidget.Create(panel)
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		Motion.TickForTests(1.5)
+		local full = ShownCount(Lines(chart))
+
+		SetShownTree(panel, false)
+		SetShownTree(panel, true)
+		AssertEq(ShownCount(Lines(chart)), full, "a panel hidden and shown while the window stays open shows every line at once")
+
+		SetShownTree(window, false)
+		SetShownTree(window, true)
+		AssertTrue(ShownCount(Lines(chart)) < full, "a window closed and opened again starts the reveal of its item")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and the reopened reveal completes")
+	end)
+end)
+
+Test("Chart reveal: a different item plays each time it is selected (A, B, A), and the same item after it does not", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent))
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		Motion.TickForTests(1.5)
+		local full = ShownCount(Lines(chart))
+
+		chart:SetData(ChartPoints(2000), 1, { identity = "item:b|1D" })
+		AssertTrue(ShownCount(Lines(chart)) < full, "B starts its reveal")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and completes it")
+
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		AssertTrue(ShownCount(Lines(chart)) < full, "A again, after B, plays again")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and completes it")
+
+		chart:SetData(ChartPoints(1100), 1, { identity = "item:a|1D" })
+		AssertEq(ShownCount(Lines(chart)), full, "A selected again does not replay")
+	end)
+end)
+
+Test("Chart reveal: an item whose data arrives late plays when the points arrive", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent))
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		Motion.TickForTests(1.5)
+		local full = ShownCount(Lines(chart))
+
+		chart:SetData({}, nil, { identity = "item:b|1D" })
+		AssertEq(ShownCount(Lines(chart)), 0, "B without points shows the empty state")
+		chart:SetData(ChartPoints(2000), 1, { identity = "item:b|1D" })
+		AssertTrue(ShownCount(Lines(chart)) < full, "the points of B start its reveal when they arrive")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and it completes")
+	end)
+end)
+
+Test("Chart reveal: an item that changes while its panel is hidden plays when the panel shows again", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local window = NewFrame("Frame", nil, uiparent)
+		local panel = NewFrame("Frame", nil, window)
+		local chart = Agio.UI.ChartWidget.Create(panel)
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		Motion.TickForTests(1.5)
+		local full = ShownCount(Lines(chart))
+
+		SetShownTree(panel, false)
+		chart:SetData(ChartPoints(2000), 1, { identity = "item:b|1D" })
+		SetShownTree(panel, true)
+		AssertTrue(ShownCount(Lines(chart)) < full, "B plays when its panel shows, with the window open")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and completes it")
+	end)
+end)
+
+Test("Chart reveal: a reveal in progress is not restarted by the same item, and ends complete", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent))
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		Motion.TickForTests(1.5)
+		local full = ShownCount(Lines(chart))
+
+		chart:SetData(ChartPoints(2000), 1, { identity = "item:b|1D" })
+		Motion.TickForTests(0.3)
+		local midway = ShownCount(Lines(chart))
+		AssertTrue(midway > 0 and midway < full, "B is half revealed")
+		chart:SetData(ChartPoints(2100), 1, { identity = "item:b|1D" })
+		AssertEq(ShownCount(Lines(chart)), midway, "the same item again goes on from where it is, it does not restart")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and ends with every line shown")
+	end)
+end)
+
+Test("Chart reveal: with animations off, a different item is drawn complete at once", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent))
+		chart:SetSize(600, 300)
+		chart:SetData(ChartPoints(1000), 1, { identity = "item:a|1D" })
+		chart:SetData(ChartPoints(2000), 1, { identity = "item:b|1D" })
+		local full = ShownCount(Lines(chart))
+		AssertTrue(full > 3, "B is drawn at once")
+		Motion.TickForTests(1.5)
+		AssertEq(ShownCount(Lines(chart)), full, "and nothing changes afterwards")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+	end)
+end)
+
+Test("Chart reveal: the side panel's identity is the item alone, so a period change does not replay it", function()
+	local fh = assert(io.open("Agio_AH/UI/SideChartPanel.lua", "r"), "cannot open the side panel")
+	local src = fh:read("*a")
+	fh:close()
+	AssertTrue(src:find("{ longTermRef = longTermRef, identity = tostring(key) })", 1, true) ~= nil,
+		"the side panel's data identity is the item key")
+	AssertTrue(src:find('identity = tostring(key) .. "|" .. tostring(range)', 1, true) == nil,
+		"the period is not part of the side panel's identity")
+end)
+end
+
+
+Test("Chart reveal: data that arrives late still plays it, and the area ends in its own colour", function()
+	WithStub(function(uiparent)
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local chart = Agio.UI.ChartWidget.Create(NewFrame("Frame", nil, uiparent), { plain = true })
+		chart:SetSize(600, 300)
+		local points = {}
+		for i = 1, 12 do
+			points[i] = { label = "p" .. i, lowest = 900 + i * 10, typical = 1000 + i * 10 }
+		end
+		-- The last colour each area strip was painted with.
+		local painted, realColor = {}, Agio.Theme.Color
+		local function Strongest()
+			local top = 0
+			for _, a in pairs(painted) do
+				top = math.max(top, a)
+			end
+			return top
+		end
+		Agio.Theme.Color = function(tex, key, r, g, b, a)
+			if key == "mark" and type(a) == "number" and a < 1 then -- the hover dots are opaque
+				painted[tex] = a
+			end
+			return realColor(tex, key, r, g, b, a)
+		end
+		local ok, err = pcall(function()
+			chart:SetData({}, 1, { identity = "item:a|1D" })
+			chart:SetData(points, 1, { identity = "item:a|1D" })
+			AssertTrue(next(painted) ~= nil, "the chart drew its area")
+			local start = Strongest()
+			Motion.TickForTests(1.5)
+			local full = Strongest()
+			AssertTrue(start < full, "the late data starts the reveal with a fainter area")
+			painted = {}
+			Motion.SetSuppressed(true)
+			chart:SetData(points, 1, { identity = "item:b|1D" })
+			Motion.SetSuppressed(false)
+			AssertEq(full, Strongest(), "the reveal ends in the colour drawn with no animation")
+		end)
+		Agio.Theme.Color = realColor
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end)
+
+-- =========================================================================
+-- Configuration section and texts
+-- =========================================================================
+Test("Configuration: the motion toggle is the last section after the minimap row, with its own texts and keywords", function()
+	local function ReadSource(path)
+		local fh = assert(io.open(path, "r"), "cannot open " .. path)
+		local text = fh:read("*a")
+		fh:close()
+		return text
+	end
+	local ui = ReadSource("Agio/UI/Config/ConfigUI.lua")
+	local minimap = ui:find('cfg_ui_minimap', 1, true)
+	local motion = ui:find('b.Section(CT("cfg_sec_motion"))', 1, true)
+	local toggle = ui:find('b.Toggle(CT("cfg_motion")', 1, true)
+	AssertTrue(minimap and motion and toggle, "the motion section and its toggle exist")
+	AssertTrue(motion > minimap, "the motion section comes after the minimap row")
+	AssertTrue(toggle > motion, "the toggle is in the motion section")
+	local toasts = ui:find('pages["toasts"]', 1, true)
+	AssertTrue(toasts ~= nil and toasts > motion, "the notifications page follows the appearance page")
+	AssertTrue(ui:sub(motion + 1, toasts - 1):find("b.Section(", 1, true) == nil, "the motion section is the last one of the appearance page")
+
+	local strings = ReadSource("Agio/UI/Config/ConfigStrings.lua")
+	AssertTrue(strings:find('cfg_sec_motion = { es = "MOVIMIENTO", en = "MOTION" }', 1, true) ~= nil, "the section title in es and en")
+	AssertTrue(strings:find("Ventanas, secciones y gráficos entran con un movimiento corto. Apágalas si prefieres que todo aparezca al instante.", 1, true) ~= nil,
+		"the es help text")
+	AssertTrue(strings:find("Windows, sections and charts enter with a short motion. Turn them off if you prefer everything to appear at once.", 1, true) ~= nil,
+		"the en help text")
+	AssertTrue(strings:find("fundido gráficos", 1, true) ~= nil, "the es keywords")
+	AssertTrue(strings:find("fade charts", 1, true) ~= nil, "the en keywords")
+end)
+
+-- =========================================================================
+-- QA tester: no animation at all
+-- =========================================================================
+Test("QA tester: the suppression is on while a test runs (also an erroring one) and off when it is dismissed; the preference is untouched", function()
+	WithStub(function()
+		local QA = Agio.QA
+		AssertTrue(QA ~= nil and QA.RunTest ~= nil and QA.HoldMotion ~= nil, "the QA tester is loaded")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		local catalog = QA.Catalog
+		QA.Catalog = { { id = "motion_error", name = "motion error", run = function() error("motion test error") end } }
+		local ok = QA.RunTest(1)
+		QA.Catalog = catalog
+		AssertEq(ok, false, "the erroring test reports its error")
+		AssertEq(Motion.IsSuppressed(), true, "the suppression stays on while the tester runs an erroring test")
+		AssertEq(Motion.AnimationsEnabled(), false, "no animation while the tester runs")
+		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), true, "the tester never writes the preference")
+		QA.Dismiss()
+		AssertEq(Motion.IsSuppressed(), false, "dismissed: the suppression is off")
+		AssertEq(Motion.AnimationsEnabled(), true, "and the preference decides again")
+	end)
+end)
+
+Test("QA tester: a prototype test still shows no animation, and Agio.db keeps the player's preference", function()
+	WithStub(function()
+		local QA = Agio.QA
+		Agio.Config.Set("uiAnimationsEnabled", false)
+		local index = nil
+		for i = 1, #QA.Catalog do
+			if QA.Catalog[i].id == "toast_warn" then
+				index = i
+			end
+		end
+		AssertTrue(index ~= nil, "the toast test exists")
+		QA.RunTest(index)
+		AssertEq(Motion.AnimationsEnabled(), false, "the tester keeps the animations off")
+		QA.Dismiss()
+		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), false, "the player's preference is the same after the tester")
+		Agio.Config.Set("uiAnimationsEnabled", true)
+	end)
+end)
+
+Test("QA tester: opening and dismissing the window hold and release the suppression, and a capture run holds it too", function()
+	WithStub(function()
+		local QA = Agio.QA
+		Agio.Config.Set("uiAnimationsEnabled", true)
+		QA.HoldMotion(true)
+		AssertEq(Motion.IsSuppressed(), true, "the tester holds the suppression")
+		QA.SyncMotion()
+		AssertEq(Motion.IsSuppressed(), false, "nothing open or running: the sync releases it")
+		QA.HoldMotion(true)
+		QA.Dismiss()
+		AssertEq(Motion.IsSuppressed(), false, "a dismiss releases it")
+		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), true, "the preference is never written")
+	end)
+end)
+
+end

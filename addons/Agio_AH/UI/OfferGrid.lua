@@ -1,0 +1,284 @@
+-- OfferGrid: the reusable pieces of the offer grids (Buy, Sell competition and Sniper rows). The row buy button is a
+-- dumb component: it renders "Comprar" or "Confirmar" only from the BuyButtonState of the offer it is bound to
+-- (BuyCoordinator.GetButtonState), as plain text with no count, and it keeps no purchase state of its own.
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+Agio.UI = Agio.UI or {}
+
+local Enums = Agio.Enums
+local State = Enums.BuyButtonState
+
+---@class TWOfferGrid
+local OfferGrid = {}
+Agio.UI.OfferGrid = OfferGrid
+
+-- Which offer each rendered button shows and whether it can be bought at all ({ key, purchasable }). Weak keys: a row
+-- that is released drops its binding.
+local bound = setmetatable({}, { __mode = "k" })
+
+--- Text of the row buy button for a state. IN_FLIGHT shows the plain buy label (never dots or counts).
+---@param state TWBuyButtonState
+---@return string
+function OfferGrid.BuyButtonText(state)
+	local BV = Agio.MODULES.BuyValidation
+	if state == State.PENDING_CONFIRM then
+		return BV.Text("btn_confirm")
+	end
+	return BV.Text("btn_buy")
+end
+
+-- Opacity of a button that cannot be pressed now: a row without a buyout.
+local INERT_ALPHA = 0.45
+
+---@param btn table
+---@param inert boolean
+local function SetInert(btn, inert)
+	if inert then
+		if btn.Disable then btn:Disable() end
+		btn._twInert = true
+		btn:SetAlpha(INERT_ALPHA)
+	elseif btn._twInert then
+		if btn.Enable then btn:Enable() end
+		btn._twInert = false
+		btn:SetAlpha(1)
+	end
+end
+
+---@param btn table
+---@param state TWBuyButtonState
+---@param purchasable boolean|nil false for a row without a buyout (it is never bought)
+function OfferGrid.RenderBuyButton(btn, state, purchasable)
+	if not btn then
+		return
+	end
+	local text = OfferGrid.BuyButtonText(state)
+	if Agio.Kit and type(Agio.Kit.StopButtonWait) == "function" then
+		Agio.Kit.StopButtonWait(btn, text)
+	elseif btn._label then
+		btn._label:SetText(text)
+	end
+	Agio.Theme.SetButtonActive(btn, state == State.PENDING_CONFIRM)
+	SetInert(btn, purchasable == false)
+end
+
+--- Both labels a row buy button can show, Comprar and Confirmar. The button keeps the width of the wider one, so a click
+--- that changes its label never moves the button or the columns (the prototype's A.swap).
+---@return string[]
+function OfferGrid.BuyLabels()
+	return { OfferGrid.BuyButtonText(State.IDLE), OfferGrid.BuyButtonText(State.PENDING_CONFIRM) }
+end
+
+--- Width of a row buy button: its widest label at the current text scale, never below `minW`. The column of the buttons
+--- takes this width, the same width the button itself keeps (Kit.FitButtonToLabels).
+---@param minW number
+---@return number
+function OfferGrid.BuyWidth(minW)
+	return Agio.Kit.LabelsWidth(OfferGrid.BuyLabels(), minW)
+end
+
+--- The row buy button of an offer (OfferGrid.CreateBuyButton): a button with its label and the text it returns to.
+---@class AHOfferBuyButton: AgioThemeCreateButton
+---@field _label FontString|nil
+---@field _defaultLabel string|nil
+
+--- Creates the row buy button (the prototype's small button, its label centred and never wrapped).
+---@param parent table
+---@param width number minimum width
+---@param height number|nil
+---@return AHOfferBuyButton
+function OfferGrid.CreateBuyButton(parent, width, height)
+	local text = OfferGrid.BuyButtonText(State.IDLE)
+	local btn = Agio.Theme.Button.Create(parent, { variant = "small", text = text, width = width, height = height or 24 })
+	---@cast btn AHOfferBuyButton
+	btn._defaultLabel = text
+	if btn._label and btn._label.SetWordWrap then
+		btn._label:SetWordWrap(false)
+	end
+	if btn._label and btn._label.SetJustifyH then
+		btn._label:SetJustifyH("CENTER")
+	end
+	Agio.Kit.FitButtonToLabels(btn, OfferGrid.BuyLabels(), width)
+	return btn
+end
+
+--- Binds a button to the offer it shows and renders that offer's current state. Call it every time a row is drawn.
+---@param btn table
+---@param offerKey string
+---@param purchasable boolean|nil false for a row without a buyout: the button is dimmed and inert
+function OfferGrid.BindBuyButton(btn, offerKey, purchasable)
+	if not btn then
+		return
+	end
+	local live = purchasable ~= false
+	bound[btn] = { key = offerKey, purchasable = live }
+	local Coordinator = Agio.MODULES.BuyCoordinator
+	OfferGrid.RenderBuyButton(btn, Coordinator.GetButtonState(offerKey), live)
+end
+
+--- Action of a click on a Sell competition row. Primary click selects; middle click marks the Flip Radar on that tab,
+--- and only while Goblin Mode is on. Normal mode never reacts to the middle click.
+---@param button string "LeftButton" | "MiddleButton" (or the Up variants)
+---@param goblinMode any ahGoblinMode (read live)
+---@return TWRowClickAction
+function OfferGrid.RowClickAction(button, goblinMode)
+	if button == "MiddleButton" or button == "MiddleButtonUp" then
+		if goblinMode ~= true then
+			return Enums.RowClickAction.NONE
+		end
+		return Enums.RowClickAction.RADAR
+	end
+	return Enums.RowClickAction.SELECT
+end
+
+-- A list row (the prototype's .ah-li, .ql-row and .sl-row) looks like a table row: the variation's row height, the stripe of
+-- the even rows, the hover of the row under the pointer, and the selected row tinted with its accent bar. The stripe and
+-- the hover are painted by Theme.Paint (role table.row) on the row; the selection by Theme.Selection on a texture the row
+-- owns, made by BindListRow(row, true). A row that draws its own selection (the Sell bags, with their radar marks) binds
+-- without it.
+
+---@class AHListRow: Button
+---@field _listSel Texture|nil the selection texture (tint and accent bar), when the row has one
+---@field _listEven boolean|nil
+---@field _listSelected boolean|nil
+---@field _listHover boolean|nil
+---@field _listBound boolean|nil
+
+--- Prepares a list row once, when it is created: its hover and, when `withSelection` is true, its selection texture.
+---@param row AHListRow
+---@param withSelection boolean|nil
+function OfferGrid.BindListRow(row, withSelection)
+	if not row or row._listBound then
+		return
+	end
+	row._listBound = true
+	if withSelection == true then
+		row._listSel = row:CreateTexture(nil, "ARTWORK")
+		row._listSel:SetAllPoints(row)
+	end
+	row:HookScript("OnEnter", function(self)
+		self._listHover = true
+		OfferGrid.PaintListRow(self)
+	end)
+	row:HookScript("OnLeave", function(self)
+		self._listHover = false
+		OfferGrid.PaintListRow(self)
+	end)
+end
+
+--- Paints a list row from its state. `even` is the row's place in the visible list (striped when true) and `selected`
+--- the row the player picked; a selected row shows no hover. Either one left nil keeps its last value.
+---@param row AHListRow
+---@param even boolean|nil
+---@param selected boolean|nil
+function OfferGrid.PaintListRow(row, even, selected)
+	if not row then
+		return
+	end
+	if even ~= nil then
+		row._listEven = even == true
+	end
+	if selected ~= nil then
+		row._listSelected = selected == true
+	end
+	local hover = row._listHover == true and row._listSelected ~= true
+	Agio.Theme.Paint(row, "table.row", { even = row._listEven == true, hover = hover })
+	if row._listSel then
+		Agio.Theme.Selection(row._listSel, row._listSelected and 1 or 0)
+	end
+end
+
+local FAV_MARK = 16 -- the prototype's .ah-fv svg
+local FAV_EDGE = 3 -- how much larger the dark ribbon is, so it shows as an edge
+
+--- Paints the favorite ribbon of a list row (the prototype's .ah-fv) on its two textures: `_favTex`, the ribbon, over
+--- `_favBase`, a dark one. A favorite is filled in the accent with a dark edge; any other item is a white outline over a
+--- dark fill.
+---@param row table a row with `_favTex` and `_favBase`
+---@param isFav boolean
+function OfferGrid.PaintFavoriteMark(row, isFav)
+	local Icons = Agio.Theme.Icons
+	local base = isFav and (FAV_MARK + FAV_EDGE) or FAV_MARK
+	Icons.Bind(row._favBase, "ribbon_fill")
+	row._favBase:SetVertexColor(0, 0, 0, isFav and 0.9 or 0.72)
+	row._favBase:SetSize(base, base)
+	if isFav then
+		Icons.Bind(row._favTex, "ribbon_fill", "acc")
+	else
+		Icons.Bind(row._favTex, "ribbon")
+		row._favTex:SetVertexColor(1, 1, 1, 1)
+	end
+end
+
+-- The empty state of a list (the prototype's .empty): an icon over its caption, both in the middle of the list's box.
+local EMPTY_ICON = 28 -- the prototype's .empty svg.i
+local EMPTY_GAP = 8 -- between the icon and the caption
+local EMPTY_PAD = 10 -- the caption's room at each side
+
+---@class AHListEmpty
+---@field frame Frame
+---@field Set fun(self: AHListEmpty, text: string|nil, icon: string|nil) shows the caption and its icon (a Theme icon name), or hides the state when text is nil
+
+--- Creates the empty state of a list box. It covers the box, shows nothing until Set is called with a text.
+---@param box Frame
+---@return AHListEmpty
+function OfferGrid.CreateListEmpty(box)
+	local Theme = Agio.Theme
+	local frame = _G.CreateFrame("Frame", nil, box)
+	frame:SetAllPoints(box)
+	local body = _G.CreateFrame("Frame", nil, frame)
+	body:SetPoint("CENTER", frame, "CENTER", 0, 0)
+	local icon = body:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(EMPTY_ICON, EMPTY_ICON)
+	icon:SetPoint("TOP", body, "TOP", 0, 0)
+	local label = Theme.CreateText(body, "muted", 12)
+	label:SetPoint("TOP", icon, "BOTTOM", 0, -EMPTY_GAP)
+	label:SetJustifyH("CENTER")
+	label:SetWordWrap(true)
+	-- The caption wraps in the box's width; the body is as tall as the icon and the wrapped caption.
+	local function Layout()
+		local w = math.max(0, (frame:GetWidth() or 0) - 2 * EMPTY_PAD)
+		label:SetWidth(w)
+		body:SetSize(w, EMPTY_ICON + EMPTY_GAP + math.ceil(label:GetStringHeight() or 0))
+	end
+	frame:SetScript("OnSizeChanged", Layout)
+	frame:Hide()
+	local empty = { frame = frame }
+	function empty:Set(text, iconName)
+		if text == nil then
+			frame:Hide()
+			return
+		end
+		label:SetText(text)
+		Theme.Icons.Bind(icon, iconName or "bag", "muted")
+		Layout()
+		frame:Show()
+	end
+	return empty
+end
+
+-- Advisor bar palette: emerald for a normal Goblin batch, red when the wallet-share warning applies.
+local ADVISOR_BAR_OK = { bg = { 0.047, 0.824, 0.616, 0.13 }, edge = { 0.047, 0.824, 0.616, 0.85 } }
+local ADVISOR_BAR_WARN = { bg = { 1.0, 0.302, 0.302, 0.13 }, edge = { 1.0, 0.302, 0.302, 0.85 } }
+
+--- Colours of the advisor bar above the offers grid: `bg` and `edge` as rgba tuples. The bar turns red when the batch
+--- costs more than 25 % of the player's money, so the warning is visible without reading the line.
+---@param warn boolean|nil
+---@return table bg
+---@return table edge
+function OfferGrid.AdvisorBarColors(warn)
+	local palette = (warn == true) and ADVISOR_BAR_WARN or ADVISOR_BAR_OK
+	return palette.bg, palette.edge
+end
+
+-- A purchase changed state: redraw the buttons bound to that offer.
+if Agio.Events and Agio.Events.On then
+	Agio.Events.On("AH_BUY_STATE", function(offerKey, state)
+		for btn, entry in pairs(bound) do
+			if entry.key == offerKey then
+				OfferGrid.RenderBuyButton(btn, state, entry.purchasable)
+			end
+		end
+	end)
+end
+
+return OfferGrid

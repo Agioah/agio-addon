@@ -1,0 +1,19 @@
+node_modules/
+dist/
+*.log
+
+# Local settings and private data
+.env
+.env.*
+!.env.example
+scripts/local.ps1
+.claude/settings.local.json
+*SavedVariables*
+
+# Written by scripts/deploy.ps1 -Dev into the game folder only
+addons/Agio/DevMode.lua
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

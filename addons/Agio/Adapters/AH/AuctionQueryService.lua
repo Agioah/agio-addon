@@ -1,0 +1,1096 @@
+-- Agio.AH.Query: reads of the Auction House normalized to the addon's own contracts: browse results (TWBrowseItem),
+-- the offers of one item (TWOffer), the player's own auctions (TWOwnedAuction), and the category tree.
+-- Every client call goes through Agio.AH.Api and every request passes Agio.AH.Gate.CanSend.
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+
+local Api = Agio.AH.Api
+local Gate = Agio.AH.Gate
+
+---@class TWAHQuery
+local Query = {}
+Agio.AH.Query = Query
+
+local LOG = "ah.query"
+
+if Agio.Strings and Agio.Strings.Register then
+	-- Shared by the query and the buy services: the name of an auction whose item the client gives no name for, and
+	-- the number of an item whose name is unknown (%d is the item id).
+	Agio.Strings.Register("auction_adapter", {
+		default_auction_name = { es = "Subasta", en = "Auction" },
+		item_number = { es = "Objeto #%d", en = "Item #%d" },
+		-- The seller of an offer that is the player's own.
+		seller_you = { es = "Tú", en = "You" },
+	})
+end
+
+-- Item ids whose display data is still being resolved by the client (ITEM_KEY_ITEM_INFO_RECEIVED clears them).
+local pendingItemInfo = {}
+local itemInfoFlushScheduled = false
+local itemResultShapeLogged = false
+
+-- The module that sent the last search of each item, keyed by the canonical item string. A search answer names its item
+-- as a table (ITEM_SEARCH_RESULTS_UPDATED) or as a number (COMMODITY_SEARCH_RESULTS_UPDATED): both normalize to the same
+-- key through Api.KeyString, so the owner matches whichever event shape the client sends.
+local searchOwnerByKey = {}
+
+-- Item metadata owned by the core: maxStack (stackable vs not) is resolved once in Agio.ItemInfo, from the saved item catalog
+-- first and the client's cache after it (ItemInfo.MaxStack), so an offer carries the stack size the catalog already knows.
+---@param source any
+---@return number|nil
+local function MaxStackFor(source)
+	local info = Agio.ItemInfo
+	if info and type(info.MaxStack) == "function" then
+		return info.MaxStack(source)
+	end
+	return nil
+end
+
+--- Forgets every item whose display data was pending (a stale buy queue was dropped).
+function Query.ClearPendingItemInfo()
+	pendingItemInfo = {}
+end
+
+-- ---------------------------------------------------------------------------
+-- Categories
+-- ---------------------------------------------------------------------------
+
+---@param rawFilters table|nil
+---@return table[]
+function Query.ExtractCategoryFilters(rawFilters)
+	if type(rawFilters) ~= "table" then
+		return {}
+	end
+	local out = {}
+	local seen = {}
+	for i = 1, #rawFilters do
+		local flt = rawFilters[i]
+		if type(flt) == "table" and (flt.classID ~= nil or flt.inventoryType ~= nil) then
+			local sig = tostring(flt.classID or "") .. ":" .. tostring(flt.subClassID or "") .. ":" .. tostring(flt.inventoryType or "")
+			if not seen[sig] then
+				seen[sig] = true
+				out[#out + 1] = {
+					classID = flt.classID,
+					subClassID = flt.subClassID,
+					inventoryType = flt.inventoryType,
+				}
+			end
+		end
+	end
+	return out
+end
+
+local function CollectSubFilters(subCategories)
+	if type(subCategories) ~= "table" then
+		return {}
+	end
+	local combined = {}
+	for i = 1, #subCategories do
+		local sub = subCategories[i]
+		if type(sub) == "table" then
+			local flts = Query.ExtractCategoryFilters(sub.filters)
+			for j = 1, #flts do
+				combined[#combined + 1] = flts[j]
+			end
+			if #flts == 0 and type(sub.subCategories) == "table" then
+				local nested = CollectSubFilters(sub.subCategories)
+				for j = 1, #nested do
+					combined[#combined + 1] = nested[j]
+				end
+			end
+		end
+	end
+	return Query.ExtractCategoryFilters(combined)
+end
+
+--- Builds a clean category tree from WoW's _G.AuctionCategories (or a test table). Handles Blizzard's implicitFilter,
+--- skips WoW Token categories, and aggregates subcategory filters when a root category has no direct filters.
+---@param rawCategories table|nil
+---@return table[]
+function Query.BuildCategories(rawCategories)
+	if type(rawCategories) ~= "table" then
+		return {}
+	end
+	local out = {}
+	for i = 1, #rawCategories do
+		local cat = rawCategories[i]
+		local isToken = type(cat) == "table" and type(cat.HasFlag) == "function" and cat:HasFlag("WOW_TOKEN_FLAG")
+		if type(cat) == "table" and not isToken and type(cat.name) == "string" and cat.name ~= "" then
+			local subs = {}
+			if type(cat.subCategories) == "table" then
+				for j = 1, #cat.subCategories do
+					local sub = cat.subCategories[j]
+					if type(sub) == "table" and type(sub.name) == "string" and sub.name ~= "" then
+						local subFlts = Query.ExtractCategoryFilters(sub.filters)
+						if #subFlts == 0 and type(sub.subCategories) == "table" then
+							subFlts = CollectSubFilters(sub.subCategories)
+						end
+						subs[#subs + 1] = {
+							id = tostring(i) .. ":" .. tostring(j),
+							name = sub.name,
+							filters = subFlts,
+							implicitFilter = sub.implicitFilter or cat.implicitFilter,
+						}
+					end
+				end
+			end
+			local rootFlts = Query.ExtractCategoryFilters(cat.filters)
+			if #rootFlts == 0 and #subs > 0 then
+				rootFlts = CollectSubFilters(cat.subCategories)
+			end
+			out[#out + 1] = {
+				id = tostring(i),
+				name = cat.name,
+				filters = rootFlts,
+				implicitFilter = cat.implicitFilter,
+				subCategories = subs,
+			}
+		end
+	end
+	return out
+end
+
+---@return table[]
+function Query.GetCategories()
+	return Query.BuildCategories(_G.AuctionCategories)
+end
+
+-- ---------------------------------------------------------------------------
+-- Requests (browse, one item)
+-- ---------------------------------------------------------------------------
+
+---@param queryText string|nil
+---@param itemClassFilters table[]|nil
+---@param implicitFilter number|nil
+---@param owner string|nil "sniper" for the Sniper's category browses (they yield to a waiting player request); else a player browse
+---@return boolean ok
+---@return TWPurchaseRefusal|nil refusal
+function Query.Browse(queryText, itemClassFilters, implicitFilter, owner)
+	if not Api.Has("SendBrowseQuery") then
+		return false
+	end
+	local gateOk, refusal = Gate.CanSend(owner == "sniper" and "sniper" or "browse")
+	if not gateOk then
+		return false, refusal
+	end
+	local filtersArr = {}
+	if implicitFilter ~= nil then
+		filtersArr[1] = implicitFilter
+	end
+	local classFilters = (type(itemClassFilters) == "table" and #itemClassFilters > 0) and itemClassFilters or nil
+	local query = {
+		searchString = tostring(queryText or ""),
+		sorts = { { sortOrder = Api.SortOrderPrice(), reverseSort = false } },
+		filters = filtersArr,
+		itemClassFilters = classFilters,
+	}
+	return Api.SendBrowseQuery(query)
+end
+
+--- Item keys one price refresh batch carries: the limit of one SearchForItemKeys request.
+Query.REFRESH_KEYS_PER_REQUEST = 50
+
+--- Critical-path search for a single item (item click and the 'R' refresh). `owner` names the module that sends it
+--- ("sniper", "buy", ...): the answer handlers read it with SearchOwner so one module never takes another's answer when
+--- both target the same item. Without an owner the search is recorded as "other". The Sniper's searches yield to a waiting
+--- player request (the gate's "sniper" kind).
+---@param itemKey table
+---@param owner string|nil
+---@return boolean ok
+---@return TWPurchaseRefusal|nil refusal
+function Query.SearchItem(itemKey, owner)
+	if not Api.Has("SendSearchQuery") or type(itemKey) ~= "table" then
+		return false
+	end
+	local gateOk, refusal = Gate.CanSend(owner == "sniper" and "sniper" or "search")
+	if not gateOk then
+		return false, refusal
+	end
+	local ok, sendRefusal = Api.SendSearchQuery(itemKey, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
+	if ok then
+		searchOwnerByKey[Api.KeyString(itemKey)] = owner or "other"
+	end
+	return ok, sendRefusal
+end
+
+--- The module that sent the last search of `keyOrId` (an itemKey table, an item id or an "i:<id>" string), nil when no
+--- search of it was sent in this session. Both event shapes normalize to the same key (Api.KeyString).
+---@param keyOrId table|number|string|nil
+---@return string|nil
+function Query.SearchOwner(keyOrId)
+	return searchOwnerByKey[Api.KeyString(keyOrId)]
+end
+
+--- Offline tests: forgets every recorded search owner.
+function Query.ResetSearchOwnersForTests()
+	searchOwnerByKey = {}
+end
+
+--- One price refresh batch: a search for up to REFRESH_KEYS_PER_REQUEST item keys. It passes the gate as a "refresh" query
+--- (a purchase holds it, a waiting player request goes first); the answer is the browse results (see PriceRefresh).
+---@param itemKeys table[]
+---@return boolean ok
+---@return TWPurchaseRefusal|nil refusal
+function Query.SearchItemKeys(itemKeys)
+	if not Api.Has("SearchForItemKeys") or type(itemKeys) ~= "table" or #itemKeys == 0 then
+		return false
+	end
+	if #itemKeys > Query.REFRESH_KEYS_PER_REQUEST then
+		Agio.Log("warn", LOG, "refresh.batch.tooMany", "Refresh batch not sent: more keys than one request carries", {
+			keys = #itemKeys, limit = Query.REFRESH_KEYS_PER_REQUEST,
+		})
+		return false
+	end
+	local gateOk, refusal = Gate.CanSend("refresh")
+	if not gateOk then
+		return false, refusal
+	end
+	return Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
+end
+
+-- The owned list request passes the gate like every other request: one sent while the client is throttled (right
+-- after a posting) is dropped by the client, and the list would stay as the client last knew it. A refused request
+-- waits here (one pending request, the latest reason wins) and is sent once the client is ready.
+--- Seconds between two checks of a pending owned list request.
+Query.OWNED_RETRY_SECONDS = 0.5
+--- Seconds a pending owned list request may wait before it is given up.
+Query.OWNED_RETRY_TIMEOUT_SECONDS = 15
+
+local ownedPending = nil -- { reason, since, attempts }
+local ownedTimerArmed = false
+local SendOwned
+
+local function Clock()
+	return (_G.GetTime and _G.GetTime()) or 0
+end
+
+local function ArmOwnedRetry()
+	if ownedTimerArmed or not ownedPending or not (_G.C_Timer and _G.C_Timer.After) then
+		return
+	end
+	ownedTimerArmed = true
+	_G.C_Timer.After(Query.OWNED_RETRY_SECONDS, function()
+		ownedTimerArmed = false
+		local p = ownedPending
+		if not p then
+			return
+		end
+		if Clock() - p.since >= Query.OWNED_RETRY_TIMEOUT_SECONDS then
+			ownedPending = nil
+			Agio.Log("warn", LOG, "owned.query.gave_up", "Owned auctions request given up: the client never became ready", {
+				reason = p.reason, attempts = p.attempts, waitedSec = Clock() - p.since,
+			})
+			return
+		end
+		-- The gate is asked (and logs its refusal) only once the client looks ready and no purchase holds the throttle.
+		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() then
+			ArmOwnedRetry()
+			return
+		end
+		p.attempts = p.attempts + 1
+		SendOwned(p.reason, p)
+	end)
+end
+
+SendOwned = function(reason, pending)
+	local gateOk, refusal = Gate.CanSend("owned")
+	if not gateOk then
+		if refusal == Agio.Enums.PurchaseRefusal.THROTTLED or refusal == Agio.Enums.PurchaseRefusal.BUSY then
+			if not ownedPending then
+				ownedPending = pending or { reason = reason, since = Clock(), attempts = 1 }
+				Agio.Log("info", LOG, "owned.query.parked", "Owned auctions request waits until the auction house is ready", {
+					reason = reason, refusal = refusal,
+				})
+			else
+				ownedPending.reason = reason
+			end
+			ArmOwnedRetry()
+		else
+			ownedPending = nil
+		end
+		return false
+	end
+	local waited = ownedPending
+	ownedPending = nil
+	local ok = Api.QueryOwnedAuctions()
+	Agio.Log(ok and "info" or "warn", LOG, ok and "owned.query.sent" or "owned.query.failed",
+		ok and "Owned auctions requested" or "Owned auctions request failed", {
+			reason = reason,
+			attempts = waited and waited.attempts or 1,
+			waitedSec = waited and (Clock() - waited.since) or 0,
+		})
+	return ok
+end
+
+---@param reason string|nil why the list is asked for (logged)
+---@return boolean ok  true when the request went out now; false when it is unavailable, refused or waits
+function Query.QueryOwned(reason)
+	if not Api.Has("QueryOwnedAuctions") then
+		Agio.Log("warn", LOG, "owned.query.unavailable", "Owned auctions cannot be requested: the client has no QueryOwnedAuctions", {
+			reason = reason,
+		})
+		return false
+	end
+	return SendOwned(reason, ownedPending)
+end
+
+--- True while an owned list request waits for the client (offline tests and diagnostics).
+---@return boolean
+function Query.IsOwnedPending()
+	return ownedPending ~= nil
+end
+
+if Agio.Events and Agio.Events.On then
+	-- The session ended: a waiting owned list request is dropped.
+	Agio.Events.On("AH_CLOSED", function()
+		if ownedPending then
+			Agio.Log("info", LOG, "owned.query.dropped", "Owned auctions request dropped: the auction house closed", {
+				reason = ownedPending.reason,
+			})
+			ownedPending = nil
+		end
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Browse results
+-- ---------------------------------------------------------------------------
+
+--- Resolves display metadata for a browse itemKey using C_AuctionHouse.GetItemKeyInfo, falling back immediately to
+--- the item cache while ITEM_KEY_ITEM_INFO_RECEIVED is in flight.
+---@param key table
+---@param keyStr string
+---@return string name
+---@return number quality
+---@return number|string icon
+---@return boolean isCommodity
+---@return boolean pending
+function Query.ResolveItemDisplay(key, keyStr)
+	local info = Api.GetItemKeyInfo(key)
+	local name = info and info.itemName or nil
+	local quality = info and info.quality or nil
+	local icon = info and info.iconFileID or nil
+	local isCommodity = info and info.isCommodity == true or false
+	local pending = (info == nil)
+
+	local itemID = tonumber(key and key.itemID)
+	if (not name or not icon or not quality) and itemID and itemID > 0 then
+		local n, q, ic = Api.GetItemDisplay(itemID)
+		if not name and n and n ~= "" then name = n end
+		if not quality and type(q) == "number" then quality = q end
+		if not icon and ic then icon = ic end
+	end
+
+	if pending and itemID and itemID > 0 then
+		pendingItemInfo[itemID] = true
+	end
+	if not name or name == "" then
+		name = Agio.Strings.T("auction_adapter", "item_number", itemID or 0)
+		pending = true
+	end
+	if not quality then quality = 1 end
+	if not icon or icon == "" then icon = "Interface\\Icons\\INV_Misc_QuestionMark" end
+	return name, quality, icon, isCommodity, pending
+end
+
+--- Refreshes a browse item's display metadata in place after ITEM_KEY_ITEM_INFO_RECEIVED.
+---@param item table
+---@return boolean changed
+function Query.RefreshItemDisplay(item)
+	if type(item) ~= "table" or type(item.itemKey) ~= "table" then
+		return false
+	end
+	local keyStr = item.key or Api.KeyString(item.itemKey)
+	local name, quality, icon, isComm, pending = Query.ResolveItemDisplay(item.itemKey, keyStr)
+	local changed = (name ~= item.name) or (icon ~= item.icon) or (quality ~= item.quality) or (isComm ~= item.isCommodity)
+	item.name = name
+	item.quality = quality
+	item.icon = icon
+	item.isCommodity = isComm
+	item.pendingInfo = pending
+	return changed
+end
+
+if Agio.Strings and Agio.Strings.Register then
+	Agio.Strings.Register("core", {
+		offer_mkt_pct = { es = "%d%% mkt", en = "%d%% mkt" },
+		offer_sellers_short = { es = "%d v.", en = "%d s." },
+		offer_mine = { es = "Tuya", en = "Yours" },
+	})
+end
+
+--- Formats the competition level cell: "% vs Market" + distinct sellers + "Tuya" badge.
+---@param offer table
+---@param marketPrice number|nil
+---@return string
+function Query.FormatOfferLevel(offer, marketPrice)
+	local T = Agio.Strings and Agio.Strings.T
+	local base = "—"
+	local price = tonumber(offer and offer.price) or 0
+	local mkt = tonumber(marketPrice) or 0
+	if mkt > 0 and price > 0 then
+		local pct = math.floor((price / mkt) * 100 + 0.5)
+		local col
+		if pct < 95 then
+			col = "|cff0CD29D"
+		elseif pct <= 105 then
+			col = "|cffFFFFFF"
+		elseif pct <= 120 then
+			col = "|cffDCA77F"
+		else
+			col = "|cffFF4D4D"
+		end
+		local pctText = T and T("core", "offer_mkt_pct", pct) or (tostring(pct) .. "% mkt")
+		base = col .. pctText .. "|r"
+	end
+	local owners = tonumber(offer and offer.ownerCount) or 0
+	if owners > 0 then
+		local sellersText = T and T("core", "offer_sellers_short", owners) or (tostring(owners) .. " v.")
+		base = base .. " |cff888888· " .. sellersText .. "|r"
+	end
+	if offer and offer.isMine then
+		local mineText = T and T("core", "offer_mine") or "Tuya"
+		base = base .. " · |cff0CD29D" .. mineText .. "|r"
+	end
+	return base
+end
+
+-- The clock of the browse conversion, in milliseconds (the client's frame profiler, or the clock without it).
+local function BrowseMs()
+	if type(_G.debugprofilestop) == "function" then
+		return _G.debugprofilestop()
+	end
+	return (_G.GetTime and _G.GetTime() or 0) * 1000
+end
+
+--- Reads one entry of the browse results as a browse row (nil when the entry names no item). Each row records its own reading
+--- (the house readings, the player's history, the live minimum) the way the whole answer always did: `prices` collects the live
+--- minimum of every row with stock, `recorded` the keys the house stored, and FinishBrowseItems reports both once.
+---@param entry table
+---@param prices table<string, number>
+---@param recorded string[]
+---@return TWBrowseItem|nil
+local function BrowseItemOf(entry, prices, recorded)
+	local key = entry.itemKey
+	if type(key) ~= "table" or not key.itemID then
+		return nil
+	end
+	local keyStr = Api.KeyString(key)
+	local name, quality, icon, isCommodity, pending = Query.ResolveItemDisplay(key, keyStr)
+	local minPrice = tonumber(entry.minPrice) or 0
+	if minPrice > 0 then
+		prices[keyStr] = minPrice
+	end
+
+	-- Another house open (the neutral one): its browse keeps only the last known price (Core/HouseLatest.lua); the
+	-- history addon is not loaded for it and the item is not marked as viewed in the player's history.
+	local routed, stored = false, false
+	if Agio.HouseLatest then
+		routed, stored = Agio.HouseLatest.RouteReading(keyStr, minPrice)
+	end
+	if stored then
+		recorded[#recorded + 1] = keyStr
+	end
+	-- The browse of the Auction House loads the history addon when it is not loaded yet (the reading is kept). Every
+	-- browsed item is viewed: it keeps its history for 14 days, and its latest price is always recorded.
+	if not routed and Agio.HistoryStore and Agio.HistoryStore.Ensure("ah.browse") then
+		Agio.History365.MarkViewed(keyStr)
+		if minPrice > 0 then
+			Agio.History365.RecordLiveMin(keyStr, minPrice)
+		end
+	end
+
+	local rawItem = {
+		id = key.itemID,
+		key = keyStr,
+		itemKey = key,
+		name = name,
+		quality = quality,
+		icon = icon,
+		isCommodity = isCommodity,
+		pendingInfo = pending,
+		minPrice = minPrice,
+		totalQuantity = tonumber(entry.totalQuantity) or 0,
+		maxStack = MaxStackFor(key.itemID),
+		link = Api.GetItemLink(key.itemID),
+	}
+	return (Agio.Contracts and Agio.Contracts.MakeItem) and Agio.Contracts.MakeItem(rawItem) or rawItem
+end
+
+--- Ends a browse answer: one HouseLatest notice for the readings the house stored, and one price event for the open windows.
+---@param prices table<string, number>
+---@param recorded string[]
+local function FinishBrowseItems(prices, recorded)
+	if #recorded > 0 and Agio.HouseLatest then
+		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), recorded, "browse")
+	end
+	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
+	Agio.PriceFeed.Publish(prices, "browse")
+end
+
+---@return TWBrowseItem[]
+function Query.GetBrowseItems()
+	local raw = Api.GetBrowseResults()
+	if not raw then
+		return {}
+	end
+	local out = {}
+	-- The items whose reading the store kept during this browse: one HOUSE_PRICES_UPDATED for them at the end.
+	local recorded = {}
+	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
+	local prices = {}
+	for i = 1, #raw do
+		local item = BrowseItemOf(raw[i], prices, recorded)
+		if item then
+			out[#out + 1] = item
+		end
+	end
+	FinishBrowseItems(prices, recorded)
+	return out
+end
+
+--- A browse answer read in steps (the Buy tab's known category, see Agio_AH KnownBrowse): the same rows and the same readings
+--- as GetBrowseItems, converted a few entries at a time so that one answer never costs one frame. nil when the client holds
+--- no results. `full` is what the client says about the results (Api.HasFullBrowseResults), read with them.
+---@return table|nil session
+function Query.BeginBrowseAnswer()
+	local raw = Api.GetBrowseResults()
+	if not raw then
+		return nil
+	end
+	return { raw = raw, pos = 0, items = {}, prices = {}, recorded = {}, full = Api.HasFullBrowseResults() == true }
+end
+
+--- Converts the next entries of a session: at most `maxEntries` of them and about `maxMs` milliseconds per call.
+---@param session table from BeginBrowseAnswer
+---@param maxEntries integer
+---@param maxMs number
+---@return boolean done every entry is converted
+function Query.StepBrowseAnswer(session, maxEntries, maxMs)
+	local raw = session.raw
+	local t0 = BrowseMs()
+	local n = 0
+	while session.pos < #raw do
+		session.pos = session.pos + 1
+		local item = BrowseItemOf(raw[session.pos], session.prices, session.recorded)
+		if item then
+			session.items[#session.items + 1] = item
+		end
+		n = n + 1
+		if n >= maxEntries or BrowseMs() - t0 >= maxMs then
+			break
+		end
+	end
+	return session.pos >= #raw
+end
+
+--- Ends a converted session: the same single notice and price event as GetBrowseItems.
+---@param session table
+---@return TWBrowseItem[] items
+function Query.EndBrowseAnswer(session)
+	FinishBrowseItems(session.prices, session.recorded)
+	return session.items
+end
+
+--- The known items a full browse answer does not hold: the house has no stock of them now. Recorded as a search with no priced
+--- offer is: 0 is published for each (the rows show "no offers", issue #220: 0 is not nil) and the absence is kept in the house's
+--- last known readings. Nothing is bought or priced from it.
+---@param keys string[] item keys ("i:<id>")
+---@return integer count
+function Query.RecordBrowseAbsent(keys)
+	if type(keys) ~= "table" or #keys == 0 then
+		return 0
+	end
+	local prices, absent = {}, {}
+	for i = 1, #keys do
+		prices[keys[i]] = 0
+		if Agio.HouseLatest and Agio.HouseLatest.RouteAbsent(keys[i]) then
+			absent[#absent + 1] = keys[i]
+		end
+	end
+	Agio.PriceFeed.Publish(prices, "browse")
+	if #absent > 0 then
+		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), absent, "browse")
+	end
+	Agio.Log("debug", LOG, "browse.absent", "Known items with no offers in a full browse answer", {
+		count = #keys, absent = #absent,
+	})
+	return #keys
+end
+
+-- ---------------------------------------------------------------------------
+-- Offers of one item
+-- ---------------------------------------------------------------------------
+
+local function SafeNum(val)
+	if Api.IsSecret(val) then
+		return nil
+	end
+	return tonumber(val)
+end
+
+local function SafeBool(val)
+	if Api.IsSecret(val) then
+		return false
+	end
+	return val == true
+end
+
+local function MakeOffer(rawOffer)
+	return (Agio.Contracts and Agio.Contracts.MakeOffer) and Agio.Contracts.MakeOffer(rawOffer) or rawOffer
+end
+
+---@param itemKey table
+---@param isCommodity boolean|nil
+---@return TWOffer[] offers sorted from the cheapest
+---@return boolean commodityMode
+function Query.GetSearchOffers(itemKey, isCommodity)
+	if not Api.IsAvailable() or type(itemKey) ~= "table" then
+		return {}, false
+	end
+
+	local offers = {}
+	local commodityMode = isCommodity == true
+	local offerMaxStack = MaxStackFor(itemKey.itemID)
+
+	if not commodityMode and Api.Has("GetNumCommoditySearchResults") then
+		local nC = Api.GetNumCommoditySearchResults(itemKey.itemID)
+		if nC and nC > 0 then
+			commodityMode = true
+		end
+	end
+
+	if commodityMode and Api.CanReadCommodityResults() then
+		local n = SafeNum(Api.GetNumCommoditySearchResults(itemKey.itemID)) or 0
+		for i = 1, math.min(n, 80) do
+			local r = Api.GetCommoditySearchResultInfo(itemKey.itemID, i)
+			if r then
+				local unitPrice = SafeNum(r.unitPrice) or 0
+				if unitPrice > 0 then
+					local mineQty = SafeNum(r.numOwnerItems) or 0
+					local isMine = SafeBool(r.containsOwnerItem) or (mineQty > 0)
+					local ownerCount = SafeNum(r.totalNumberOfOwners)
+					if (not ownerCount or ownerCount <= 0) and (not Api.IsSecret(r.owners)) and type(r.owners) == "table" and #r.owners > 0 then
+						ownerCount = #r.owners
+					end
+					if not ownerCount or ownerCount <= 0 then
+						ownerCount = nil
+					end
+					local auctionID = (not Api.IsSecret(r.auctionID)) and r.auctionID or nil
+					offers[#offers + 1] = MakeOffer({
+						id = auctionID or i,
+						auctionID = auctionID,
+						itemID = itemKey.itemID,
+						itemKey = itemKey,
+						isCommodity = true,
+						seller = isMine and Agio.Strings.T("auction_adapter", "seller_you") or nil,
+						isMarket = not isMine,
+						isMine = isMine,
+						mineQty = mineQty,
+						ownerCount = ownerCount,
+						qty = SafeNum(r.quantity) or 1,
+						price = unitPrice,
+						unitPrice = unitPrice,
+						hasBuyout = true,
+						searchIndex = i,
+						maxStack = offerMaxStack,
+					})
+				end
+			end
+		end
+	elseif Api.CanReadItemResults() then
+		local n = SafeNum(Api.GetNumItemSearchResults(itemKey)) or 0
+		for i = 1, math.min(n, 80) do
+			local r = Api.GetItemSearchResultInfo(itemKey, i)
+			if r then
+				-- Buyout only: a row with no buyout is not purchasable by Agio. `minBid` is never a price
+				-- source (it would turn a buyout into a bid).
+				local buyout = SafeNum(r.buyoutAmount) or SafeNum(r.buyoutPrice) or 0
+				-- One-time probe of the client's search-result shape: a non-commodity purchase needs a usable
+				-- auctionID, and this is the only place that reads it.
+				if not itemResultShapeLogged then
+					itemResultShapeLogged = true
+					local caps = Api.GetPurchaseCapabilities()
+					Agio.Log("info", LOG, "item.result.shape", "Item search result inspected", {
+						auctionID = (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) or nil,
+						auctionIDType = type(r.auctionID),
+						auctionIDSecret = Api.IsSecret(r.auctionID),
+						buyoutAmount = buyout,
+						quantity = SafeNum(r.quantity),
+						placeBid = caps.placeBid,
+						placeAuctionBid = caps.placeAuctionBid,
+						legacyListInfo = caps.legacyListInfo,
+					})
+				end
+				if buyout > 0 then
+					local ownersTbl = (not Api.IsSecret(r.owners)) and type(r.owners) == "table" and r.owners or nil
+					local owner = (ownersTbl and ownersTbl[1]) or "Vendedor"
+					if Api.IsSecret(owner) then owner = "Vendedor" end
+					local ownerCount = (ownersTbl and #ownersTbl > 0) and #ownersTbl or nil
+					local isMine = SafeBool(r.containsOwnerItem)
+					local qty = SafeNum(r.quantity) or 1
+					local auctionID = (not Api.IsSecret(r.auctionID)) and r.auctionID or nil
+					offers[#offers + 1] = MakeOffer({
+						id = auctionID or i,
+						auctionID = auctionID,
+						itemID = itemKey.itemID,
+						itemKey = itemKey,
+						isCommodity = false,
+						seller = isMine and Agio.Strings.T("auction_adapter", "seller_you") or tostring(owner),
+						isMine = isMine,
+						mineQty = isMine and qty or 0,
+						ownerCount = ownerCount,
+						qty = qty,
+						-- Whole-stack buyout: the only amount a purchase may send. The unit price is display/guard
+						-- metadata and is never handed to PlaceBid.
+						price = buyout,
+						-- A non-stackable item (maxStack == 1) is priced as one piece: the grid shows its buyout as
+						-- the unit price and never divides it by the quantity the client reports. Stackable item
+						-- auctions keep buyout / quantity.
+						unitPrice = (tonumber(offerMaxStack) == 1) and buyout or math.floor(buyout / math.max(1, qty)),
+						hasBuyout = true,
+						searchIndex = i,
+						maxStack = offerMaxStack,
+					})
+				end
+			end
+		end
+	end
+
+	table.sort(offers, function(a, b)
+		local pa = tonumber(a.unitPrice) or tonumber(a.price) or 0
+		local pb = tonumber(b.unitPrice) or tonumber(b.price) or 0
+		if pa ~= pb then
+			return pa < pb
+		end
+		return (tonumber(a.price) or 0) < (tonumber(b.price) or 0)
+	end)
+	return offers, commodityMode
+end
+
+--- Unit price of the cheapest offer, the first one the client lists (GetSearchOffers sorts them); 0 when there is none.
+---@param offers TWOffer[]|nil
+---@return number copper
+function Query.CheapestUnitPrice(offers)
+	local first = type(offers) == "table" and offers[1] or nil
+	if type(first) ~= "table" then
+		return 0
+	end
+	return tonumber(first.unitPrice) or tonumber(first.price) or 0
+end
+
+--- True when two item keys name the same item the way the addon lists it: the item id, and the suffix when there is one
+--- (Api.KeyString). A view or an engine that waits for one item's answer tests the key of each answer with it, so an
+--- answer of another item (a late answer of an earlier search) is never taken for its own.
+---@param a table|nil item key
+---@param b table|nil item key
+---@return boolean
+function Query.SameItemKey(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return false
+	end
+	return Api.KeyString(a) == Api.KeyString(b)
+end
+
+--- Stores the cheapest unit price of an item search answer in the price history (latest wins). The views call it once
+--- per answer of a search of the selected item (selecting it, R, a purchase reload). An answer with no priced offer
+--- stores nothing.
+---@param itemKey table
+---@param offers TWOffer[]
+---@param name string|nil
+---@param quality number|nil
+---@param icon number|nil
+---@return number copper the price stored, 0 when none
+function Query.RecordSearchAnswer(itemKey, offers, name, quality, icon)
+	local keyStr = Api.KeyString(itemKey)
+	local copper = Query.CheapestUnitPrice(offers)
+	-- The open windows that use the item are told on the next frame, once the stores below hold the reading.
+	Agio.PriceFeed.Publish({ [keyStr] = math.max(0, copper) }, "search")
+	if copper <= 0 then
+		-- An empty answer is a fact about the open house: the item has no stock there now. It is kept as an absence in
+		-- its last known readings (HouseLatest); the player's price history is not touched.
+		local absentStored = false
+		if Agio.HouseLatest then
+			absentStored = Agio.HouseLatest.RouteAbsent(keyStr)
+		end
+		if absentStored then
+			Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), { keyStr }, "search")
+		end
+		Agio.Log("debug", LOG, "search.price.skipped", "Search answer with no priced offer: no price stored",
+			{ key = keyStr, offers = type(offers) == "table" and #offers or 0, absentStored = absentStored })
+		return 0
+	end
+	-- The open house keeps the answer as its last known price (the player's own house too). Another house (the neutral
+	-- one) is never the player's history.
+	local routed, stored = false, false
+	if Agio.HouseLatest then
+		routed, stored = Agio.HouseLatest.RouteReading(keyStr, copper)
+	end
+	if stored then
+		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), { keyStr }, "search")
+	end
+	if routed then
+		return copper
+	end
+	if not Agio.History365 then
+		Agio.Log("warn", LOG, "search.price.skipped", "Price history unavailable: search answer price not stored",
+			{ key = keyStr, copper = copper })
+		return 0
+	end
+	Agio.History365.MarkViewed(keyStr)
+	Agio.History365.RecordLiveMin(keyStr, copper)
+	Agio.Log("debug", LOG, "search.price.stored", "Cheapest unit price of the search answer stored",
+		{ key = keyStr, copper = copper, offers = #offers })
+	return copper
+end
+
+-- The last answer read for each item in this Auction House visit (key: Api.KeyString). Cleared when the house closes.
+local answeredByKey = {}
+
+--- Remembers the offers of the answer of a search of `itemKey`, read by a view when the answer arrives. Stored as a copy:
+--- the view keeps its own list.
+---@param itemKey table
+---@param offers TWOffer[]
+---@param isCommodity boolean|nil
+function Query.RememberOffers(itemKey, offers, isCommodity)
+	if type(itemKey) ~= "table" or type(offers) ~= "table" then
+		return
+	end
+	local copy = {}
+	for i = 1, #offers do
+		copy[i] = offers[i]
+	end
+	answeredByKey[Api.KeyString(itemKey)] = { offers = copy, isCommodity = isCommodity == true }
+end
+
+--- The offers of an item that are known without a request, for a view to paint at once. The client's cached results of the
+--- item come first (Api.HasSearchResults, read with GetSearchOffers, source "client"); else the last answer Agio read for it
+--- in this visit (source "agio"). Nothing known: source nil and no offers. No request is sent.
+---@param itemKey table
+---@param isCommodity boolean|nil
+---@return TWOffer[] offers a list the caller may keep
+---@return boolean commodityMode
+---@return string|nil source "client", "agio" or nil
+function Query.KnownOffers(itemKey, isCommodity)
+	if type(itemKey) ~= "table" then
+		return {}, false, nil
+	end
+	if Api.HasSearchResults(itemKey) == true then
+		local offers, commodityMode = Query.GetSearchOffers(itemKey, isCommodity)
+		return offers, commodityMode, "client"
+	end
+	local known = answeredByKey[Api.KeyString(itemKey)]
+	if known then
+		local copy = {}
+		for i = 1, #known.offers do
+			copy[i] = known.offers[i]
+		end
+		return copy, known.isCommodity, "agio"
+	end
+	return {}, false, nil
+end
+
+--- Forgets the answers read in this visit (AUCTION_HOUSE_CLOSED): the next visit starts with no Agio answer.
+function Query.ForgetAnswers()
+	answeredByKey = {}
+end
+
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
+		Query.ForgetAnswers()
+	end)
+end
+
+--- Reads the live auction row behind an offer at click time. Legacy first (`GetAuctionItemInfo("list", index)`), then
+--- the 16001 search result, then a scan by auctionID. Returns nil when the row cannot be proven to still exist: a
+--- purchase is never sent blind.
+---@param offer table|nil
+---@param itemKey any
+---@return { auctionID: number|nil, itemID: number|nil, quantity: number|nil, buyoutAmount: number|nil }|nil row
+function Query.GetLiveAuctionRow(offer, itemKey)
+	if type(offer) ~= "table" then
+		return nil
+	end
+	local index = tonumber(offer.searchIndex)
+	local itemID = tonumber(offer.itemID)
+	local key = (type(itemKey) == "table" and itemKey)
+		or (type(offer.itemKey) == "table" and offer.itemKey)
+		or nil
+	-- Defensive fallback: the reads below need a key table. A string or numeric key (an offer built without the
+	-- table) is rebuilt from the item id instead of reading nothing.
+	if type(key) ~= "table" and itemID and itemID > 0 then
+		key = Api.MakeItemKey(itemID, 0, 0)
+	end
+
+	if index and index > 0 then
+		local row = Api.GetLegacyListRow(index)
+		-- The legacy index is a browse-list index: only trust it when the row proves it is the same item.
+		-- Without a matching item id we fall through to the search-result row.
+		if row and row.buyoutAmount and row.buyoutAmount > 0 and itemID and row.itemID == itemID then
+			return { auctionID = nil, itemID = row.itemID, quantity = row.quantity, buyoutAmount = row.buyoutAmount }
+		end
+	end
+
+	if not Api.IsAvailable() then
+		return nil
+	end
+	local function ToLiveRow(r, rid)
+		return {
+			auctionID = rid or tonumber(offer.auctionID),
+			itemID = key.itemID,
+			quantity = (not Api.IsSecret(r.quantity)) and tonumber(r.quantity) or nil,
+			buyoutAmount = (not Api.IsSecret(r.buyoutAmount)) and tonumber(r.buyoutAmount)
+				or ((not Api.IsSecret(r.buyoutPrice)) and tonumber(r.buyoutPrice)) or 0,
+		}
+	end
+	if Api.Has("GetItemSearchResultInfo") and index and index > 0 and type(key) == "table" then
+		local r = Api.GetItemSearchResultInfo(key, index)
+		if r then
+			local rid = (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) or nil
+			-- A rotated index returns another auction: never verify against it, fall through to the scan by
+			-- auctionID so a genuine row elsewhere is still found.
+			if rid == nil or rid == tonumber(offer.auctionID) then
+				return ToLiveRow(r, rid)
+			end
+		end
+	end
+	if Api.CanReadItemResults() and type(key) == "table" and tonumber(offer.auctionID) then
+		local n = tonumber(Api.GetNumItemSearchResults(key)) or 0
+		for i = 1, math.min(n, 80) do
+			local r = Api.GetItemSearchResultInfo(key, i)
+			if r and (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) == tonumber(offer.auctionID) then
+				return ToLiveRow(r, tonumber(r.auctionID))
+			end
+		end
+	end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Owned auctions
+-- ---------------------------------------------------------------------------
+
+---@return TWOwnedAuction[]
+function Query.GetOwnedList()
+	if not Api.CanReadOwnedAuctions() then
+		Agio.Log("warn", LOG, "owned.read.unavailable", "Owned auctions cannot be read: the client lacks the owned auction API")
+		return {}
+	end
+	local reported = Api.GetNumOwnedAuctions()
+	local n = reported or 0
+	local out = {}
+	local active, sold, unread = 0, 0, 0
+	local dropped = {}
+	for i = 1, n do
+		local info = Api.GetOwnedAuctionInfo(i)
+		if not info then
+			unread = unread + 1
+		else
+			local rowStatus = info.saleStatus
+			if rowStatus == nil then
+				rowStatus = info.status
+			end
+			rowStatus = tonumber(rowStatus) or 0
+			if rowStatus == 0 then
+				active = active + 1
+			elseif rowStatus == 1 then
+				sold = sold + 1
+			else
+				dropped[#dropped + 1] = tostring(info.saleStatus) .. "/" .. tostring(info.status)
+			end
+		end
+		if info then
+			-- 3.3.5a exposes saleStatus (0 active, 1 sold, payment in transit). The Forever C_AuctionHouse API
+			-- carries the same value in `status`; accept both.
+			local rawSale = info.saleStatus
+			if rawSale == nil then
+				rawSale = info.status
+			end
+			local saleStatus = tonumber(rawSale) or 0
+			if saleStatus == 0 or saleStatus == 1 then
+				local key = info.itemKey
+				local keyInfo = key and Api.GetItemKeyInfo(key) or nil
+				local name = keyInfo and keyInfo.itemName or (key and Agio.Strings.T("auction_adapter", "item_number", tonumber(key.itemID) or 0) or Agio.Strings.T("auction_adapter", "default_auction_name"))
+				local quality = keyInfo and keyInfo.quality or 1
+				local secs = tonumber(info.timeLeftSeconds) or 0
+				local timeTxt = (secs >= 3600) and (tostring(math.floor(secs / 3600)) .. "h") or (tostring(math.max(1, math.floor(secs / 60))) .. "m")
+				-- An item auction's buyoutAmount is the price of the WHOLE stack: it is kept as totalPrice and the unit
+				-- price is derived. An ACTIVE commodity listing reports its buyoutAmount PER UNIT (a 328-unit listing
+				-- reports 13 copper for each unit), so its total is quantity x that price.
+				local amount = tonumber(info.buyoutAmount) or tonumber(info.buyoutPrice) or tonumber(info.bidAmount) or 0
+				if amount < 0 then
+					amount = 0
+				end
+				local qty = math.max(1, math.floor(tonumber(info.quantity) or tonumber(info.count) or 1))
+				local itemID = key and key.itemID or 0
+				local maxStack = MaxStackFor(itemID)
+				local isCommodity = keyInfo and keyInfo.isCommodity
+				if isCommodity == nil then
+					isCommodity = (tonumber(maxStack) or 1) > 1
+				end
+				local perUnit = saleStatus == 0 and isCommodity == true
+				local totalPrice = perUnit and (amount * qty) or amount
+				Agio.Log("debug", LOG, "owned.row", "Owned auction as the client reports it", {
+					itemID = itemID, quantity = info.quantity, count = info.count, buyoutAmount = info.buyoutAmount,
+					buyoutPrice = info.buyoutPrice, bidAmount = info.bidAmount, saleStatus = saleStatus,
+					maxStack = maxStack, perUnit = perUnit,
+				})
+				out[#out + 1] = {
+					id = info.auctionID,
+					itemId = itemID,
+					itemKey = key,
+					name = name,
+					quality = quality,
+					qty = qty,
+					totalPrice = totalPrice,
+					unitPrice = perUnit and amount or math.floor(totalPrice / math.max(1, qty)),
+					timeLeft = timeTxt,
+					saleStatus = saleStatus,
+					status = "unknown",
+					maxStack = maxStack,
+					link = info.itemLink or Api.GetItemLink(itemID),
+				}
+			end
+		end
+	end
+	if #dropped > 0 then
+		Agio.Log("warn", LOG, "owned.status.unknown", "Owned auctions with an unknown sale status were left out", {
+			count = #dropped,
+			statuses = table.concat(dropped, ",", 1, math.min(#dropped, 10)),
+		})
+	end
+	Agio.Log("info", LOG, "owned.read", "Owned auctions read", {
+		reported = reported,
+		rows = #out,
+		active = active,
+		sold = sold,
+		unread = unread,
+		dropped = #dropped,
+	})
+	return out
+end
+
+-- Debounced ITEM_KEY_ITEM_INFO_RECEIVED so newly resolved browse items refresh without re-querying the Auction House.
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("ITEM_KEY_ITEM_INFO_RECEIVED", function(_, itemID)
+		if Api.IsSecret(itemID) then return end
+		local id = tonumber(itemID)
+		if not id or id <= 0 then return end
+		pendingItemInfo[id] = nil
+		if itemInfoFlushScheduled then return end
+		itemInfoFlushScheduled = true
+		local function Flush()
+			itemInfoFlushScheduled = false
+			if Agio.Events and Agio.Events.Emit then
+				Agio.Events.Emit("ITEM_INFO_UPDATED")
+			end
+		end
+		if _G.C_Timer and _G.C_Timer.After then
+			_G.C_Timer.After(0.05, function()
+				Agio.SafeCall(LOG, "itemInfo.flush", Flush)
+			end)
+		else
+			Flush()
+		end
+	end)
+end

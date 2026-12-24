@@ -1,0 +1,1395 @@
+-- The QA catalog: each test opens one window or modal in one state (the number is the test number of the window).
+-- A test puts its sample data in place with ctx.swap (a throwaway table of a real store) and fills it through the real
+-- modules' APIs (Core/Fixtures.lua). A state the client or a setting decides is shown as a partial test (ctx.notice),
+-- never faked: for example the Mail inbox lists the mailbox the player has open, and sniper lots come from a live scan.
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+
+local QA = Agio.QA or {}
+Agio.QA = QA
+
+local Fixtures = QA.Fixtures
+
+--- Adds a test. name is a qa string key; nameArgs (optional) are its format arguments (the page number of a config test).
+--- The capture run takes every test in each of the three looks (Core/Capture.lua, Plan).
+local function Add(id, name, run, nameArgs)
+	local test = { id = id, name = name, nameArgs = nameArgs, run = run }
+	QA.Catalog[#QA.Catalog + 1] = test
+	return test
+end
+
+local function Noop() end
+
+--- True when the module is loaded; otherwise the test says which addon it needs and stops.
+local function Need(ctx, addonName, present)
+	if present then
+		return true
+	end
+	ctx.notice("n_missing", addonName)
+	return false
+end
+
+--- Every frame under root (depth first) for which pred(frame) is true.
+local function FindFrames(root, pred, out)
+	out = out or {}
+	if not root or not root.GetChildren then
+		return out
+	end
+	local children = { root:GetChildren() }
+	for i = 1, #children do
+		local child = children[i]
+		if pred(child) then
+			out[#out + 1] = child
+		end
+		FindFrames(child, pred, out)
+	end
+	return out
+end
+
+local function HasClick(frame)
+	return frame.GetScript ~= nil and frame:GetScript("OnClick") ~= nil
+end
+
+--- Runs the OnClick of a button, as the player's click does (button: the mouse button name, "LeftButton" when nil).
+local function Click(btn, button)
+	local fn = btn and btn.GetScript and btn:GetScript("OnClick")
+	if fn then
+		Agio.SafeCall("qa", "test.click", fn, btn, button)
+	end
+end
+
+--- The offer rows under root, in their order (a row carries its buy button in `_buy`).
+local function OfferRows(root)
+	return FindFrames(root, function(f)
+		return f._buy ~= nil and HasClick(f)
+	end)
+end
+
+--- The first button under root whose text is text (tabs of the Auction House keep their label on the button).
+local function ButtonWithText(root, text)
+	local found = FindFrames(root, function(f)
+		return f.GetText ~= nil and f:GetText() == text and HasClick(f)
+	end)
+	return found[1]
+end
+
+-- ---------------------------------------------------------------------------
+-- Auction House (Agio_AH): the window is built and shown without the client, and its tabs are clicked.
+-- ---------------------------------------------------------------------------
+
+-- The Auction House window the last AHWindow call showed (the frame the module built: the client also names it AgioAHFrame).
+local ahWindow = nil
+
+--- Shows the Auction House window (built on demand); nil when the module is not loaded.
+local function AHWindow(ctx)
+	local AH = Agio.UI and Agio.UI.AHFrame
+	if not Need(ctx, "Agio_AH", AH and AH.BuildForTests) then
+		return nil
+	end
+	ahWindow = ctx.open("AgioAHFrame", function()
+		local f = AH.BuildForTests()
+		if f then
+			f:Show()
+		end
+		return f
+	end)
+	return ahWindow
+end
+
+--- The tab key of an Auction House label key: the tab buttons of the window carry their own key in `_browseHooks.tabs`,
+--- so a test never clicks another button that shares the label (the Comprar button of an offer row).
+local AH_LABEL_TABS = {
+	ah_tab_buy = "buy",
+	ah_tab_prices = "buy",
+	ah_tab_sell = "sell",
+	ah_tab_sniper = "sniper",
+	ah_tab_auctions = "auctions",
+}
+
+--- Clicks the Auction House tab with the given label key (buy, sell, sniper, prices).
+local function AHTab(ctx, win, labelKey)
+	local tabs = win and win._browseHooks and win._browseHooks.tabs
+	local tabKey = AH_LABEL_TABS[labelKey]
+	local btn = tabKey and tabs and tabs[tabKey] or nil
+	if not btn then
+		local label = Agio.Strings.T("ah", labelKey)
+		btn = ButtonWithText(win, label)
+	end
+	if not btn then
+		ctx.notice("n_no_tab", Agio.Strings.T("ah", labelKey))
+		return false
+	end
+	Click(btn)
+	return true
+end
+
+--- The view of one tab of the Auction House ("buy", "sell", "sniper"); nil while the window or that tab is not built.
+local function AHView(key)
+	local viewOf = ahWindow and ahWindow._viewOf
+	return viewOf and viewOf(key) or nil
+end
+--- The tab view of a key for the tests that read the window (scripts/ui_smoke.lua).
+QA.AHView = AHView
+
+--- The sample data of the auction tests, each one a throwaway swap that Teardown puts back:
+---   the price history: the price history addon is loaded first (the Auction House loads it when it opens), then
+---     Agio.History365 is wrapped with the sample history of Fixtures.HistoryProxy;
+---   the Agio Sync state: the pricebook tables of the sample items, read through Agio.Pricebook.Get, so Agio.Sync reads the
+---     app as present (the units sold per day and the house rows come from it, and only from it);
+---   the local prices: the latest price of each sample item in a throwaway PriceLatest store, on the active series;
+---   the owned stock: the mail and auction snapshots of the logged-in character in a throwaway inventory store.
+local function SampleStores(ctx)
+	if Agio.HistoryStore and Agio.HistoryStore.Ensure then
+		Agio.HistoryStore.Ensure("qa")
+	end
+	ctx.swap(Agio, "History365", Fixtures.HistoryProxy(Agio.History365))
+	-- A read of the accounting store creates it when it is missing: the test gets a throwaway one, so the real reference
+	-- (nil on a fresh install) is the one put back at Teardown.
+	if Agio.db then
+		ctx.swap(Agio.db, "accounting", nil)
+	end
+
+	local registry = Agio.Pricebook
+	if registry and type(registry.Get) == "function" then
+		local tables = Fixtures.SyncTables()
+		local realGet = registry.Get
+		ctx.swap(registry, "Get", function(kind)
+			if kind == "active" then
+				return tables.active
+			end
+			if kind == "status" then
+				return tables.status
+			end
+			return realGet(kind)
+		end)
+	end
+
+	if Agio.db then
+		local MP = Agio.MarketProvider
+		local series = MP and type(MP.GetActiveSeriesId) == "function" and MP.GetActiveSeriesId() or nil
+		if series then
+			ctx.swap(Agio.db, "latestPrices", nil)
+			Fixtures.LatestPrices(series)
+		end
+		local Characters = Agio.Characters
+		local charKey = Characters and type(Characters.GetCurrentKey) == "function" and Characters.GetCurrentKey() or nil
+		if charKey then
+			ctx.swap(Agio.db, "inventory", nil)
+			Fixtures.OwnedStock(charKey)
+		end
+	end
+
+	-- The item catalogue answers the sample items from the fixture records (the quality, icon and name the lists read),
+	-- as it does once the client's answers are stored. Any other item keeps the catalogue's own answer.
+	local Catalog = Agio.ItemCatalog
+	if Catalog and type(Catalog.Get) == "function" and type(Catalog.Peek) == "function" then
+		local realGet, realPeek = Catalog.Get, Catalog.Peek
+		local function RecordOf(source)
+			local info = Agio.ItemInfo
+			local id = info and info.ToID and info.ToID(source) or nil
+			local sample = id and Fixtures.SampleById(id) or nil
+			return sample and Fixtures.CatalogRecordOf(sample) or nil, sample ~= nil
+		end
+		ctx.swap(Catalog, "Get", function(source)
+			local rec, isSample = RecordOf(source)
+			if isSample then
+				return rec
+			end
+			return realGet(source)
+		end)
+		ctx.swap(Catalog, "Peek", function(source)
+			local rec, isSample = RecordOf(source)
+			if isSample then
+				return rec
+			end
+			return realPeek(source)
+		end)
+	end
+
+	-- The house cards of the side panel read the prototype's houses of each sample item (price and age), so the panel shows
+	-- the figures of the prototype's "Precio por casa". Any other item keeps the price engine's own answer.
+	local PriceEngine = Agio.PriceEngine
+	if PriceEngine and type(PriceEngine.GetHousePrices) == "function" then
+		local realHouses = PriceEngine.GetHousePrices
+		ctx.swap(PriceEngine, "GetHousePrices", function(itemKey)
+			local sample = Fixtures.SampleOf(itemKey)
+			if sample then
+				return Fixtures.HousePricesOf(sample, realHouses(itemKey))
+			end
+			return realHouses(itemKey)
+		end)
+	end
+
+	-- The browse catalogue lists the prototype's items only. A profession-only sample (the Moonclothe pattern and bag) keeps
+	-- its prices for the advisor, but it is left out of the known keys the browse index is built from (the counts and the
+	-- category tree of the prototype's Auction House).
+	local Engine = Agio.PriceEngine
+	if Engine and type(Engine.GetKnownItemKeys) == "function" then
+		local realKnown = Engine.GetKnownItemKeys
+		ctx.swap(Engine, "GetKnownItemKeys", function()
+			local keys = realKnown()
+			local out = {}
+			for i = 1, #keys do
+				if not Fixtures.ProfessionOnlyKey(keys[i]) then
+					out[#out + 1] = keys[i]
+				end
+			end
+			return out
+		end)
+	end
+
+	-- The Buy tab's "Todos los objetos" list in the prototype's order (the same rows and order as the HTML window).
+	local BrowseIndex = Agio.MODULES and Agio.MODULES.BrowseIndex
+	if BrowseIndex and type(BrowseIndex.All) == "function" then
+		ctx.swap(BrowseIndex, "All", function(index, limit)
+			return Fixtures.BrowseAll(index, limit)
+		end)
+	end
+end
+
+-- The client calls that change the market: buy, post and cancel. Every write of the addon goes through Agio.AH.Api at call time.
+local AUCTION_WRITES = {
+	"PlaceBid", "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelAuction", "PostCommodity", "PostItem",
+	"ConfirmPostCommodity", "ConfirmPostItem",
+}
+
+--- The sample offers, stacks and lots are not on the market: while a test shows them, every auction write is refused (the
+--- services see a failed call and show their refusal), so a click near a real auctioneer never buys, posts or cancels.
+--- Teardown puts the real calls back.
+local function BlockAuctionWrites(ctx)
+	local Api = Agio.AH and Agio.AH.Api
+	if not Api then
+		return
+	end
+	for i = 1, #AUCTION_WRITES do
+		local name = AUCTION_WRITES[i]
+		if type(Api[name]) == "function" then
+			ctx.swap(Api, name, function()
+				Agio.Log("warn", "qa", "auction.write.blocked", "QA sample data: auction write refused", { call = name })
+				return false
+			end)
+		end
+	end
+end
+
+--- The row of a list that is the item of id; nil when the list does not show it.
+local function RowOf(rows, id)
+	for i = 1, #rows do
+		if rows[i].id == id then
+			return rows[i]
+		end
+	end
+	return nil
+end
+
+-- The Buy tab with the offers of the selected item. With a batch (the middle click on the second offer) the profit column
+-- and the summary of the batch show; without one (ah_buy_offers) only the offers show, the first one highlighted.
+local function BuyOffersScreen(ctx, withBatch)
+	if not Need(ctx, "Agio_AH", Agio.db and Agio.UI and Agio.UI.AHFrame) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	-- The prototype's lists: the favorites (the Buy tab's star list) are among them, so the tab lists the favorites.
+	Fixtures.ShoppingLists()
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	AHWindow(ctx)
+	-- Buy is the tab the window opens on: when its button is not found (a notice says so), the view is selected anyway.
+	AHTab(ctx, ahWindow, "ah_tab_buy")
+	local view = AHView("buy")
+	if not view then
+		ctx.notice("n_no_view")
+		return
+	end
+	ctx.onRestored(function()
+		view:SelectItemForTests(nil)
+		view:Refresh()
+	end)
+	-- The prototype's default state: Tela rúnica is selected, with no quantity typed (so no lot and no FLIP batch yet).
+	view:Refresh()
+	local sample = Fixtures.SELECTED
+	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
+	-- A commodity: its offers are commodity offers, so the quantity field and the FLIP batch apply to it.
+	item.isCommodity = true
+	item.offers = Fixtures.Offers(sample)
+	view:SelectItemForTests(item)
+	-- The middle click on the second cheapest offer sets its profitable batch (as the player's click does): the profit
+	-- column then shows the profit of each offer, and the quantity field the units of the batch.
+	local offerRows = OfferRows(ahWindow)
+	if withBatch then
+		if offerRows[2] then
+			Click(offerRows[2], "MiddleButton")
+		else
+			ctx.notice("n_no_view")
+		end
+	end
+end
+
+Add("ah_buy_rows", "t_ah_buy_rows", function(ctx)
+	BuyOffersScreen(ctx, true)
+end)
+
+Add("ah_buy_offers", "t_ah_buy_offers", function(ctx)
+	BuyOffersScreen(ctx, false)
+end)
+
+Add("ah_buy_empty", "t_ah_buy_empty", function(ctx)
+	if not Need(ctx, "Agio_AH", Agio.db and Agio.UI and Agio.UI.AHFrame) then
+		return
+	end
+	local BL = Agio.MODULES and Agio.MODULES.BuyLists
+	ctx.swap(Agio.db, "shoppingLists", {})
+	-- The catalogue is the prototype's (its prices and names), as in ah_buy_rows: only the shopping lists are empty here.
+	SampleStores(ctx)
+	AHWindow(ctx)
+	AHTab(ctx, ahWindow, "ah_tab_buy")
+	-- No shopping list, but the prototype's Buy tab still lists the catalogue: the view draws it again for this state.
+	local view = AHView("buy")
+	if view then
+		ctx.onRestored(function()
+			view:SelectItemForTests(nil)
+			view:Refresh()
+		end)
+		view:Refresh()
+	end
+end)
+
+Add("ah_sell_tab", "t_ah_sell", function(ctx)
+	if AHWindow(ctx) == nil then
+		return
+	end
+	local Post = Agio.AH and Agio.AH.Post
+	if not (Post and Post.ScanSellableBags) then
+		ctx.notice("n_sell_bags")
+		return
+	end
+	-- The bags of the test are sample stacks: the real bags are not read. The tab selects the first stack itself.
+	local bags = Fixtures.BagItems()
+	ctx.swap(Post, "ScanSellableBags", function()
+		return bags
+	end)
+	-- The row counts are the live bag count of the client (the bags source of Agio.Inventory): the same stacks answer it.
+	-- The swap is on the Agio.Client field, never on the client's own table (Core/Client.lua).
+	local Client = Agio.Client
+	if Client and type(Client.GetItemCount) == "function" then
+		local realCount = Client.GetItemCount
+		ctx.swap(Client, "GetItemCount", function(id, ...)
+			local n = Fixtures.BagCount(id)
+			if n ~= nil then
+				return n
+			end
+			return realCount(id, ...)
+		end)
+	end
+	-- The favorite ribbons of the bag list: the prototype's starred items, in a swapped favorites list (the player's lists stay).
+	ctx.swap(Agio.db, "shoppingLists", {})
+	Fixtures.SellFavorites()
+	SampleStores(ctx)
+	-- The bag icons' dots read the offers the client has of each item (in the game, the client's cache or the answers of this
+	-- visit): the sample offers of every bag stack are remembered for the test, and forgotten at Teardown.
+	local Query = Agio.AH and Agio.AH.Query
+	if Query and Query.RememberOffers then
+		for i = 1, #bags do
+			local it = bags[i]
+			if it.itemKey and it.offers then
+				Query.RememberOffers(it.itemKey, it.offers, true)
+			end
+		end
+		ctx.onClose(function()
+			if Query.ForgetAnswers then
+				Query.ForgetAnswers()
+			end
+		end)
+	end
+	-- The vendor prices of the Sell tab (ah-sell.js NPC): the catalogue answers of the sample items carry the NPC's sell price
+	-- of the prototype's Sell tab, so Polvo ilusorio pays the NPC more than the market. Other items pay the NPC nothing here.
+	local Catalog = Agio.ItemCatalog
+	if Catalog then
+		for _, name in ipairs({ "Get", "Peek" }) do
+			local real = Catalog[name]
+			if type(real) == "function" then
+				ctx.swap(Catalog, name, function(source)
+					local rec = real(source)
+					local info = Agio.ItemInfo
+					local id = info and info.ToID and info.ToID(source) or nil
+					local sample = type(rec) == "table" and id and Fixtures.SampleById(id) or nil
+					if sample then
+						rec.sellPrice = Fixtures.SellNpcOf(sample)
+					end
+					return rec
+				end)
+			end
+		end
+	end
+	-- The client's deposit answers follow the prototype's rule on the sample stacks (Fixtures.DepositOf), as the viewer's client
+	-- stub answers them: the row's deposit is never the client's deposit of a real item at the sample's bag slot.
+	local AHClient = _G.C_AuctionHouse
+	if type(AHClient) == "table" then
+		ctx.swap(AHClient, "CalculateCommodityDeposit", Fixtures.CommodityDepositAnswer)
+		ctx.swap(AHClient, "CalculateItemDeposit", Fixtures.ItemDepositAnswer)
+	end
+	BlockAuctionWrites(ctx)
+	AHTab(ctx, ahWindow, "ah_tab_sell")
+	ctx.onRestored(function()
+		local view = AHView("sell")
+		if view then
+			view:Refresh()
+		end
+	end)
+end)
+
+Add("ah_sniper_tab", "t_ah_sniper", function(ctx)
+	if AHWindow(ctx) == nil then
+		return
+	end
+	local Engine = Agio.MODULES and Agio.MODULES.SniperEngine
+	if not (Engine and Engine.GetGroups) then
+		ctx.notice("n_sniper_lots")
+		return
+	end
+	-- The lots of the test are sample groups: the live scan does not run here.
+	local groups = Fixtures.SniperGroups()
+	ctx.swap(Engine, "GetGroups", function()
+		return groups
+	end)
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	if not AHTab(ctx, ahWindow, "ah_tab_sniper") then
+		return
+	end
+	local view = AHView("sniper")
+	if not view then
+		ctx.notice("n_no_view")
+		return
+	end
+	ctx.onRestored(function()
+		view:SelectItemForTests(nil)
+		view:Refresh()
+	end)
+	-- The prototype's Sniper opens idle with no lot selected: the tab shows its empty state.
+end)
+
+Add("ah_browse", "t_ah_browse", function(ctx)
+	local AH, AHFrame = Agio.AH, Agio.UI and Agio.UI.AHFrame
+	if not Need(ctx, "Agio_AH", Agio.db and AH and AH.SetBrowse and AHFrame and AHFrame.OpenBrowse) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	Fixtures.ShoppingLists()
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	-- The sample pricebook stands for Agio Sync so the browse window always opens, independent of the player's app state.
+	if Agio.Sync then
+		ctx.swap(Agio.Sync, "IsPresent", function() return true end)
+	end
+	-- SetBrowse true first hides an open house from GetOpenHouse: the browse window opens even if the player was at the AH.
+	local wasBrowse = AH.SetBrowse(true)
+	ctx.onRestored(function()
+		local view = AHView("buy")
+		if view then
+			view:SelectItemForTests(nil)
+			view:Refresh()
+		end
+		AH.SetBrowse(wasBrowse)
+	end)
+	local win = ctx.open("AgioAHFrame", function()
+		AHFrame.OpenBrowse()
+		local f = AHFrame.BuildForTests and AHFrame.BuildForTests() or _G["AgioAHFrame"]
+		return f and f:IsShown() and f or nil
+	end)
+	if not win then
+		ctx.notice("n_no_view")
+		return
+	end
+	ahWindow = win
+	AHTab(ctx, win, "ah_tab_prices")
+	local view = AHView("buy")
+	if not view then
+		ctx.notice("n_no_view")
+		return
+	end
+	ctx.onClose(function()
+		local QB = Agio.UI and Agio.UI.QuickBuyList
+		if QB and type(QB.Hide) == "function" then
+			QB.Hide()
+		end
+	end)
+	-- The prototype's default: no category chosen (cat is empty, so the list shows every item), Tela rúnica selected.
+	view:Refresh()
+	local sample = Fixtures.SELECTED
+	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
+	view:SelectItemForTests(item)
+end)
+
+Add("ah_ask_modal", "t_ah_ask", function(ctx)
+	local Modals = Agio.UI and Agio.UI.AHModals
+	if not Need(ctx, "Agio_AH", Agio.db and Agio.UI and Agio.UI.AHFrame and Modals and Modals.ConfirmPrompt) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	Fixtures.ShoppingLists()
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	AHWindow(ctx)
+	AHTab(ctx, ahWindow, "ah_tab_buy")
+	local view = AHView("buy")
+	if view then
+		ctx.onRestored(function()
+			view:SelectItemForTests(nil)
+			view:Refresh()
+		end)
+	end
+	local handle = Modals.ConfirmPrompt({
+		severity = "warn",
+		title = ctx.text("ask_title"),
+		message = ctx.text("ask_message"),
+	}, Noop, Noop)
+	-- The capture frames the modal alone, not the background AH window or the whole screen.
+	if Agio.Kit and type(Agio.Kit.GetModalFrame) == "function" then
+		ctx.subject(Agio.Kit.GetModalFrame())
+	end
+	ctx.onClose(function()
+		if handle then
+			Modals.CloseConfirm(handle)
+		end
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Shopping lists (Agio_AH, QuickBuyList window): the lists are the throwaway store of this test.
+-- ---------------------------------------------------------------------------
+
+--- Shows the shopping lists window with the lists of the test in its store.
+local function ListsWindow(ctx, fill)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	if not Need(ctx, "Agio_AH", QB and QB.Show) then
+		return nil
+	end
+	local BL = Agio.MODULES and Agio.MODULES.BuyLists
+	-- The list takes the height of the Auction House beside it: the normal window, as in the prototype, not browse mode's.
+	if AHWindow(ctx) == nil then
+		return nil
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	-- The rows read the latest prices, the sync state and the catalogue of the sample items, as the Buy tab does.
+	SampleStores(ctx)
+	fill()
+	local f = ctx.open("AgioQuickBuyListFrame", function()
+		QB.Show()
+	end)
+	-- The capture frames the list alone, not the Auction House beside it.
+	ctx.subject(f)
+	return f
+end
+
+Add("lists_window", "t_lists", function(ctx)
+	ListsWindow(ctx, Fixtures.ShoppingLists)
+end)
+
+Add("lists_unresolved", "t_lists_unresolved", function(ctx)
+	ListsWindow(ctx, Fixtures.ShoppingListsUnresolved)
+end)
+
+Add("lists_long_texts", "t_lists_long", function(ctx)
+	ListsWindow(ctx, Fixtures.ShoppingListsLong)
+end)
+
+Add("lists_narrow", "t_lists_narrow", function(ctx)
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	-- The narrowest width the window allows (its minimum, 300 px): the action bar must still fit its buttons.
+	if f then
+		f:SetWidth(300)
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Mail (Agio_Mail): the inbox reads the sample mails of Fixtures.Inbox.
+-- ---------------------------------------------------------------------------
+
+--- The sample data of the mail tests, through the addon's own stores and functions (throwaway, put back at Teardown): the
+--- account alts and the favorites, hidden contacts and recents of the Contacts section, the Alts section's rules and sends,
+--- the 7 day mail history (Agio.MODULES.MailHistory), and the client's inbox, bag and gold answers (Fixtures.Inbox). The
+--- friends list and the guild roster are client reads: they are not faked here, so those contacts do not show.
+local function MailSampleStores(ctx)
+	local db = Agio.db
+	local now = Fixtures.Now()
+	if db then
+		ctx.swap(db, "accountCharacters", Fixtures.AccountCharacters(now))
+		local favorites, hidden, recents = Fixtures.ContactsState()
+		ctx.swap(db, "mailFavorites", favorites)
+		ctx.swap(db, "mailHiddenContacts", hidden)
+		ctx.swap(db, "mailRecents", recents)
+		ctx.swap(db, "mailFriendChars", {})
+		ctx.swap(db, "mailAlts", nil)
+		ctx.swap(db, "mailHistory", nil)
+		ctx.swap(db, "mailAltBoxes", Fixtures.AltBoxes(now))
+	end
+	local Boxes = Agio.MODULES and Agio.MODULES.MailAltBoxes
+	if Boxes and Boxes.SetClockForTests then
+		Boxes.SetClockForTests(function()
+			return now
+		end)
+		ctx.onRestored(function()
+			Boxes.SetClockForTests(nil)
+		end)
+	end
+	local Alts = Agio.MODULES and Agio.MODULES.MailAlts
+	if Alts then
+		Fixtures.SeedMailAlts(now)
+	end
+	local History = Agio.MODULES and Agio.MODULES.MailHistory
+	if History and History.AddTake and History.Entries then
+		History.SetClockForTests(function()
+			return now
+		end)
+		ctx.onRestored(function()
+			History.SetClockForTests(nil)
+		end)
+		local list = History.Entries(nil, true)
+		local entries = Fixtures.HistoryEntries(now)
+		for i = 1, #entries do
+			local e = entries[i]
+			History.AddTake(list, e.lid, e.meta, e.gold, e.items, e.at)
+		end
+	end
+	local api = Agio.MODULES and Agio.MODULES.MailFSM and Agio.MODULES.MailFSM._api
+	if api then
+		local inbox = Fixtures.Inbox()
+		for name, fn in pairs(inbox) do
+			ctx.swap(api, name, fn)
+		end
+	end
+end
+
+Add("mail_inbox", "t_mail", function(ctx)
+	local Mail = Agio.UI and Agio.UI.ToggleMail
+	if not Need(ctx, "Agio_Mail", Mail) then
+		return
+	end
+	-- The inbox answers the client's inbox functions with the sample mails (restored at teardown).
+	MailSampleStores(ctx)
+	ctx.open("AgioMailFrame", function()
+		Agio.UI.ToggleMail()
+	end)
+end)
+
+--- Shows the mail window on one of its sections ("send" = Envío masivo, "alts"), with the sample inbox of the
+--- mail test. The section is put back at Teardown, as the accounting tabs are.
+local function MailSection(ctx, sectionId)
+	local Mail = Agio.UI and Agio.UI.ToggleMail
+	if not Need(ctx, "Agio_Mail", Mail) then
+		return
+	end
+	MailSampleStores(ctx)
+	local win = ctx.open("AgioMailFrame", function()
+		Agio.UI.ToggleMail()
+	end)
+	if not win then
+		return
+	end
+	if type(win.SetSection) == "function" then
+		local prior = win._activeSection
+		win:SetSection(sectionId)
+		if sectionId == "alts" and type(win.SelectAlt) == "function" then
+			-- The prototype opens the Alts section on Lyssia (mail.js altSel), as a click on her in the list does.
+			win.SelectAlt(Fixtures.MAIL_SELECTED_ALT)
+		end
+		ctx.onClose(function()
+			if win.SetSection and prior and win._activeSection ~= prior then
+				win:SetSection(prior)
+			end
+		end)
+	else
+		ctx.notice("n_no_view")
+	end
+	return win
+end
+
+Add("mail_bulk", "t_mail_bulk", function(ctx)
+	MailSection(ctx, "send")
+end)
+
+Add("mail_contacts", "t_mail_contacts", function(ctx)
+	-- The contacts are the picker of the Envío aside (the prototype's "Contactos" button pressed).
+	local win = MailSection(ctx, "send")
+	local toggle = Agio.UI.MailPanel and Agio.UI.MailPanel.ToggleContacts
+	if win and type(toggle) == "function" then
+		toggle()
+		ctx.onClose(toggle)
+	end
+end)
+
+Add("mail_alts", "t_mail_alts", function(ctx)
+	MailSection(ctx, "alts")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Minimap menu (Agio core): the menu the minimap button opens. Each capture takes it in Spanish and in English (Capture plan).
+-- ---------------------------------------------------------------------------
+
+Add("minimap_menu", "t_minimap_menu", function(ctx)
+	local MM = Agio.UI and Agio.UI.MinimapMenu
+	if not Need(ctx, "Agio", MM and MM.Open) then
+		return
+	end
+	-- Agio Sync is present: the menu shows its Sync-gated entries (Ver subasta, Arbitraje).
+	SampleStores(ctx)
+	local button = _G.AgioMinimapButton
+	if not button then
+		ctx.notice("n_no_view")
+		return
+	end
+	local menu = ctx.open("AgioMinimapMenu", function()
+		MM.Open(button)
+		return _G.AgioMinimapMenu
+	end)
+	if not menu then
+		return
+	end
+	-- The capture frames the menu alone, as the toasts and the modal do.
+	ctx.subject(menu)
+	ctx.onClose(function()
+		MM.Hide("hidden")
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Accounting (Agio_Accounting): the accounting window, with the sample store or an empty one.
+-- ---------------------------------------------------------------------------
+
+--- Shows the accounting window (the Dashboard with its accounting tabs); a notice when the accounting module is not loaded.
+local function DashboardWindow(ctx)
+	local Dashboard = Agio.UI and Agio.UI.DashboardFrame
+	local present = Agio.Modules ~= nil and Agio.Modules.Has("accounting") and Dashboard ~= nil and Dashboard.BuildForTests ~= nil
+	if not Need(ctx, "Agio_Accounting", present) then
+		return nil
+	end
+	return ctx.open("AgioDashboardFrame", function()
+		local f = Dashboard.BuildForTests()
+		if f and not f:IsShown() then
+			f:Show()
+		end
+		return f
+	end)
+end
+
+--- Selects the accounting tab with the key (summary, moves, items, farm) and puts the previous section back at Teardown.
+local function DashboardTab(ctx, win, key)
+	if not win then
+		return false
+	end
+	local prior = win._activeSection
+	if type(win.SetSection) == "function" then
+		win:SetSection(key)
+	else
+		local found = FindFrames(win, function(f)
+			return f._key == key and HasClick(f)
+		end)
+		if not found[1] then
+			return false
+		end
+		Click(found[1])
+	end
+	-- Restore the section before the real stores are back: a tab refresh reads the store it was shown with.
+	ctx.onClose(function()
+		if win.SetSection and prior and win._activeSection ~= prior then
+			win:SetSection(prior)
+		end
+	end)
+	return true
+end
+
+--- The sample stores of the accounting sections: the movements, the characters they name and, with the farm addon, its
+--- sessions (the navigation counts them).
+local function AccountingSampleStores(ctx)
+	ctx.swap(Agio.db, "accounting", nil)
+	ctx.swap(Agio.db, "accountCharacters", Fixtures.AccountCharacters(Fixtures.Now(), true))
+	Fixtures.Accounting()
+	if Agio.FarmHistory and Agio.FarmHistory.Append then
+		ctx.swap(_G, "AgioFarmDB", nil)
+		Fixtures.FarmSessions()
+	end
+end
+
+Add("accounting_data", "t_acc_data", function(ctx)
+	if not Need(ctx, "Agio", Agio.db and Agio.Accounting) then
+		return
+	end
+	AccountingSampleStores(ctx)
+	DashboardWindow(ctx)
+end)
+
+Add("accounting_empty", "t_acc_empty", function(ctx)
+	if not Need(ctx, "Agio", Agio.db and Agio.Accounting) then
+		return
+	end
+	ctx.swap(Agio.db, "accounting", nil)
+	DashboardWindow(ctx)
+end)
+
+Add("accounting_moves", "t_acc_moves", function(ctx)
+	if not Need(ctx, "Agio", Agio.db and Agio.Accounting) then
+		return
+	end
+	AccountingSampleStores(ctx)
+	local win = DashboardWindow(ctx)
+	if win then
+		DashboardTab(ctx, win, "moves")
+	end
+end)
+
+Add("accounting_byitem", "t_acc_byitem", function(ctx)
+	if not Need(ctx, "Agio", Agio.db and Agio.Accounting) then
+		return
+	end
+	AccountingSampleStores(ctx)
+	local win = DashboardWindow(ctx)
+	if win then
+		DashboardTab(ctx, win, "items")
+	end
+end)
+
+local function FarmDashboard(ctx)
+	if not Need(ctx, "Agio_Farm", Agio.FarmHistory and Agio.FarmHistory.Append) then
+		return nil
+	end
+	ctx.swap(_G, "AgioFarmDB", nil)
+	if Agio.db then
+		ctx.swap(Agio.db, "accounting", nil)
+		ctx.swap(Agio.db, "accountCharacters", Fixtures.AccountCharacters(Fixtures.Now(), true))
+		Fixtures.Accounting()
+	end
+	Fixtures.FarmSessions()
+	local win = DashboardWindow(ctx)
+	if win then
+		DashboardTab(ctx, win, "farm")
+	end
+	return win
+end
+
+Add("accounting_farm", "t_acc_farm", function(ctx)
+	FarmDashboard(ctx)
+end)
+
+Add("accounting_farm_open", "t_acc_farm_open", function(ctx)
+	local win = FarmDashboard(ctx)
+	if not win then
+		return
+	end
+	local expandTip = Agio.Strings.T("dashboard_farm", "tip_expand")
+	local collapseTip = Agio.Strings.T("dashboard_farm", "tip_collapse")
+	local row = FindFrames(win, function(f)
+		return f._sessionId ~= nil and HasClick(f)
+	end)[1]
+	if not row then
+		ctx.notice("n_no_view")
+		return
+	end
+	-- A session row is expanded by clicking it; leave it expanded for the capture and restore a collapsed row at Teardown.
+	local wasOpen = row._marker ~= nil and row._marker._tooltip == collapseTip
+	if not wasOpen then
+		Click(row)
+		ctx.onClose(function()
+			local again = FindFrames(win, function(f)
+				return f._sessionId == row._sessionId and HasClick(f)
+			end)[1]
+			if again and again._marker ~= nil and again._marker._tooltip == collapseTip then
+				Click(again)
+			elseif again and again._marker ~= nil and again._marker._tooltip == expandTip then
+				-- Already collapsed again by a test switch: nothing to restore.
+			end
+		end)
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Professions (Agio_Professions, the profit advisor): the window on each of its five sections, with the prototype's recipes
+-- of Sastrería (Core/ClientProfessions.lua) and a throwaway craft queue. Teardown puts the queue, the client's profession calls
+-- and the advisor's caches and section back.
+-- ---------------------------------------------------------------------------
+
+-- The craft queue of the recipes and materials tests: one tela and one capa (the prototype's queue state, professions.js).
+local PROF_QUEUE = { { "tela", 1 }, { "capa", 1 } }
+
+--- The advisor's rows and output index are read again after a test (its recipes were the test's own), and the advisor's
+--- session state (the search, the filter presets, the recipe scope, the selection) is forgotten.
+local function ForgetProfessions()
+	local Model = Agio.MODULES and Agio.MODULES.AdvisorModel
+	if Model and type(Model.ForgetRows) == "function" then
+		Model.ForgetRows()
+	end
+	local CP = Agio.MODULES and Agio.MODULES.CraftProfit
+	if CP and type(CP.ForgetOutputIndex) == "function" then
+		CP.ForgetOutputIndex()
+	end
+	local Advisor = Agio.UI and Agio.UI.ProfitAdvisor
+	if Advisor and type(Advisor.ForgetSession) == "function" then
+		Advisor.ForgetSession()
+	end
+end
+
+--- The sample data of the professions tests, each a throwaway swap that Teardown puts back: the sample stores (prices, items),
+--- the prototype's profession calls, the bag counts of the Max action, the vendor prices of the materials, and the craft
+--- queue (queue: the { prototype id, count } pairs the queue holds, nothing when nil) with no checked materials.
+local function ProfessionSampleStores(ctx, queue)
+	SampleStores(ctx)
+	if not Agio.db then
+		return
+	end
+	local Client = QA.ClientProfessions
+	if Client and type(Client.Install) == "function" then
+		Client.Install(ctx.swap, "Sastrería")
+	end
+	local Inv = Agio.Inventory
+	if Inv and type(Inv.GetCount) == "function" then
+		local realCount = Inv.GetCount
+		ctx.swap(Inv, "GetCount", function(itemKey, opts)
+			local sample = Fixtures.SampleOf(itemKey)
+			if sample then
+				return Fixtures.ProfBagCount(sample), {}
+			end
+			return realCount(itemKey, opts)
+		end)
+	end
+	local PriceEngine = Agio.PriceEngine
+	if PriceEngine and type(PriceEngine.GetVendorInfo) == "function" then
+		local realVendor = PriceEngine.GetVendorInfo
+		ctx.swap(PriceEngine, "GetVendorInfo", function(itemKey)
+			local sample = Fixtures.SampleOf(itemKey)
+			if sample then
+				return { sell = Fixtures.SellNpcOf(sample), buy = Fixtures.ProfVendorBuy(sample) }
+			end
+			return realVendor(itemKey)
+		end)
+	end
+	-- The core registry's characters are the prototype's in every test (the alts with their skills, cooldowns and "Seguir"
+	-- flags): a client event while the test's profession calls are in place never writes to the player's own record.
+	ctx.swap(Agio.db, "accountCharacters", Fixtures.ProfessionCharacters(_G.time()))
+	ctx.swap(Agio.db, "profQueue", {})
+	ctx.swap(Agio.db, "profMatChecked", {})
+	local CQ = Agio.CraftQueue
+	for i = 1, #(queue or {}) do
+		local rec = Fixtures.ProfessionRecipeOfProduct(queue[i][1])
+		if rec and CQ then
+			CQ.Add(rec.id, queue[i][2])
+		end
+	end
+end
+
+--- Sets a window's size for one test and puts the old size back when the test closes: the windows keep their frame between
+--- tests, and a frame that is already built does not read a stored size again.
+---@param ctx table
+---@param frame table|nil the window frame (ctx.open returns it)
+---@param w number
+---@param h number
+local function ResizeForTest(ctx, frame, w, h)
+	if not (frame and frame.SetSize and frame.GetWidth) then
+		return
+	end
+	local ow, oh = frame:GetWidth(), frame:GetHeight()
+	frame:SetSize(w, h)
+	ctx.onClose(function()
+		frame:SetSize(ow, oh)
+	end)
+end
+
+--- Opens the profit advisor on a section. The window's own section (the player's, when it was open) is put back at Teardown.
+--- Returns the window, or nil with a notice when it is not built.
+local function AdvisorOnSection(ctx, section)
+	local Advisor = Agio.UI and Agio.UI.ProfitAdvisor
+	local prior = Advisor and Advisor.GetActiveSection() or "profit"
+	-- The restore runs after the stores and the client are back (Teardown): the caches are forgotten first, then the section.
+	ctx.onRestored(function()
+		ForgetProfessions()
+		if Advisor and Advisor.GetActiveSection() ~= prior then
+			Advisor.ShowSection(prior)
+		end
+	end)
+	local win = ctx.open("AgioProfitAdvisor", function()
+		Advisor.Open()
+		return _G["AgioProfitAdvisor"]
+	end)
+	if not win then
+		ctx.notice("n_no_view")
+		return nil
+	end
+	if section ~= "profit" then
+		Advisor.ShowSection(section)
+	end
+	return win
+end
+
+--- True when the advisor and its model are loaded; otherwise the test says which addon it needs.
+local function ProfessionsReady(ctx)
+	local Advisor = Agio.UI and Agio.UI.ProfitAdvisor
+	return Need(ctx, "Agio_Professions", Advisor and Advisor.Open and Agio.MODULES and Agio.MODULES.AdvisorModel
+		and Agio.MODULES.CraftProfit and Agio.CraftQueue)
+end
+
+Add("prof_profit", "t_prof_profit", function(ctx)
+	if not ProfessionsReady(ctx) then
+		return
+	end
+	ProfessionSampleStores(ctx, nil)
+	AdvisorOnSection(ctx, "profit")
+end)
+
+Add("prof_recipes", "t_prof_recipes", function(ctx)
+	if not ProfessionsReady(ctx) then
+		return
+	end
+	ProfessionSampleStores(ctx, PROF_QUEUE)
+	AdvisorOnSection(ctx, "recipes")
+end)
+
+Add("prof_unknown", "t_prof_unknown", function(ctx)
+	if not ProfessionsReady(ctx) then
+		return
+	end
+	ProfessionSampleStores(ctx, nil)
+	AdvisorOnSection(ctx, "unknown")
+end)
+
+Add("prof_materials", "t_prof_materials", function(ctx)
+	if not ProfessionsReady(ctx) then
+		return
+	end
+	ProfessionSampleStores(ctx, PROF_QUEUE)
+	AdvisorOnSection(ctx, "materials")
+end)
+
+Add("prof_alts", "t_prof_alts", function(ctx)
+	if not ProfessionsReady(ctx) then
+		return
+	end
+	ProfessionSampleStores(ctx, nil)
+	AdvisorOnSection(ctx, "alts")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Farm widget (Agio_Farm): the widget in its idle state (a live session needs the client's loot events).
+-- ---------------------------------------------------------------------------
+
+-- The farm widget remembers its layout under windowLayout.farmWidget; these tests swap a copy so opening or switching mode
+-- never writes the player's saved layout, and put the runtime mode back after the capture.
+local function SwapFarmWidgetLayout(ctx)
+	local db = Agio.db
+	if not db then
+		return nil
+	end
+	if type(db.windowLayout) ~= "table" then
+		ctx.swap(db, "windowLayout", {})
+	end
+	local layout = db.windowLayout
+	local src = layout.farmWidget
+	local copy = {}
+	if type(src) == "table" then
+		for k, v in pairs(src) do
+			if k == "sizes" and type(v) == "table" then
+				local sizes = {}
+				for mode, size in pairs(v) do
+					if type(size) == "table" then
+						sizes[mode] = { w = size.w, h = size.h }
+					end
+				end
+				copy.sizes = sizes
+			else
+				copy[k] = v
+			end
+		end
+	end
+	ctx.swap(layout, "farmWidget", copy)
+	return src, layout, copy
+end
+
+local function FarmWidgetTest(ctx, wanted, loot)
+	local F = Agio.FarmWidget
+	if not Need(ctx, "Agio_Farm", F and F.Show and F.SetMode) then
+		return
+	end
+	local state = type(F.StateForTests) == "function" and F.StateForTests() or {}
+	local src = SwapFarmWidgetLayout(ctx)
+	local savedMode = state.built and state.mode or (type(src) == "table" and src.mode) or "full"
+	savedMode = savedMode == "compact" and "compact" or "full"
+	if savedMode ~= wanted then
+		ctx.onClose(function()
+			if F.StateForTests and F.StateForTests().mode ~= savedMode then
+				F.SetMode(savedMode)
+			end
+		end)
+	end
+	-- The mode is set before opening: a widget the player already had open is not reopened by ctx.open, and the test must
+	-- still show the state asked for (full or compact).
+	-- With loot (a snapshot of a running session), the widget reads that session instead of the idle one.
+	if loot and Agio.FarmSession then
+		ctx.swap(Agio.FarmSession, "GetSnapshot", function()
+			return loot
+		end)
+	end
+	F.SetMode(wanted)
+	ctx.open("AgioFarmWidget", function()
+		F.Show()
+		return F.FrameForTests and F.FrameForTests() or nil
+	end)
+	if not loot then
+		ctx.notice("n_farm_idle")
+	end
+end
+
+Add("farm_widget", "t_farm", function(ctx)
+	FarmWidgetTest(ctx, "full")
+end)
+
+Add("farm_widget_compact", "t_farm_compact", function(ctx)
+	FarmWidgetTest(ctx, "compact")
+end)
+
+Add("farm_loot", "t_farm_loot", function(ctx)
+	FarmWidgetTest(ctx, "full", Fixtures.FarmLootSnapshot())
+end)
+
+-- ---------------------------------------------------------------------------
+-- Item finder (Agio core): two items of the account, one held on several characters; the first row is open, so its lines
+-- show which characters hold it and where (bags, bank, mail).
+-- ---------------------------------------------------------------------------
+
+Add("finder_several", "t_finder", function(ctx)
+	local Finder = Agio.UI and Agio.UI.ItemFinder
+	if not Need(ctx, "Agio", Finder and Finder.Show and Finder.ToggleExpanded) then
+		return
+	end
+	-- The alts' stock is written to the inventory store: swapped first, so it is put back at Teardown (SampleStores swaps it too).
+	ctx.swap(Agio.db, "inventory", nil)
+	SampleStores(ctx)
+	Fixtures.AltStock()
+	-- The finder lists only the items whose names are stored: the sample items are stored in the test (their names are the
+	-- fixture records, see SampleStores), so every one of them is listed.
+	local Catalog = Agio.ItemCatalog
+	if Catalog and type(Catalog.IsStored) == "function" then
+		local realStored = Catalog.IsStored
+		ctx.swap(Catalog, "IsStored", function(source)
+			local id = tonumber(source)
+			if id and Fixtures.SampleById(id) then
+				return true
+			end
+			return realStored(source)
+		end)
+	end
+	-- The window is sized for its rows (the stored size of the finder, restored after the test).
+	local win = ctx.open("AgioItemFinderFrame", function()
+		Finder.Show()
+		return _G["AgioItemFinderFrame"]
+	end)
+	if not win then
+		return
+	end
+	-- The height fits the rows of the search (restored after the test).
+	ResizeForTest(ctx, win, 640, 400)
+	-- The search box is the frame with a text-changed script (the finder clears it when it opens).
+	local box = FindFrames(win, function(f)
+		return f.GetScript ~= nil and f.SetText ~= nil and f:GetScript("OnTextChanged") ~= nil
+	end)[1]
+	if not box then
+		ctx.notice("n_no_view")
+		return
+	end
+	-- Several names at once, separated by ";": the finder answers for each one.
+	box:SetText("iron;thorium")
+	Agio.SafeCall("qa", "test.finder.query", box:GetScript("OnTextChanged"), box, false)
+	local hierro = Fixtures.ByProto("hierro")
+	if hierro then
+		Finder.ToggleExpanded(hierro.id, 1)
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Deals (Agio_Deals): the arbitrage window with its rows, from the sample house prices (the Sync stand-in of SampleStores).
+-- ---------------------------------------------------------------------------
+
+Add("deals_rows", "t_deals", function(ctx)
+	local W = Agio.UI and Agio.UI.DealsWindow
+	if not Need(ctx, "Agio_Deals", W and W.Show and W.Hide) then
+		return
+	end
+	SampleStores(ctx)
+	-- The window opens on the section of its preference: the sample items are trade goods, so the test opens Components.
+	local Config = Agio.Config
+	if Config and type(Config.Get) == "function" then
+		local realGet = Config.Get
+		ctx.swap(Config, "Get", function(key)
+			if key == "dealsOpenKind" then
+				return "components"
+			end
+			-- Horde to Blackwater: the sample's Horda price is below its Blackwater price, so the rows make a profit.
+			if key == "dealsOpenDirection" then
+				return "own_to_neutral"
+			end
+			return realGet(key)
+		end)
+	end
+	-- The two houses of the window (horde and neutral, with the alliance) answer from the sample prices (Fixtures.DealsQuote).
+	local PE = Agio.PriceEngine
+	if PE then
+		ctx.swap(PE, "GetHousesAvailability", function()
+			return { connected = true, houses = { horde = true, alliance = true, neutral = true }, stale = false }
+		end)
+		ctx.swap(PE, "GetHouseItemKeys", function(houseKey)
+			return Fixtures.DealsKeys(houseKey)
+		end)
+		ctx.swap(PE, "GetHouseQuote", function(itemKey, houseKey)
+			return Fixtures.DealsQuote(itemKey, houseKey)
+		end)
+	end
+	-- The rows are built in slices on the client's timer, and the capture does not run that timer: without it the build runs
+	-- at once (DealsModel, offline). The timer is put back right after the window opens.
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
+	local win = ctx.open("AgioDealsFrame", function()
+		W.Show()
+		return _G["AgioDealsFrame"]
+	end)
+	_G.C_Timer = timer
+	-- The first row is selected (a click on a row selects it), so the aside shows its detail as the window does.
+	local rows = win and FindFrames(win, function(f)
+		return f._rowData ~= nil and HasClick(f)
+	end) or {}
+	if rows[1] then
+		Click(rows[1])
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Welcome (Agio.Welcome): the nine steps of the first-run window, one per capture.
+-- ---------------------------------------------------------------------------
+
+for step = 1, 9 do
+	local index = step
+	Add("welcome_" .. index, "t_welcome_step", function(ctx)
+		local W = Agio.Welcome
+		if not Need(ctx, "Agio", W and W.Open) then
+			return
+		end
+		if Agio.db then
+			ctx.swap(Agio.db, "welcomeStatus", Agio.db.welcomeStatus)
+		end
+		local frame = ctx.open("AgioWelcomeFrame", function()
+			W.Open("qa")
+			if W.ForTests and type(W.ForTests.frame) == "function" then
+				return W.ForTests.frame()
+			end
+			return _G["AgioWelcomeFrame"]
+		end)
+		if not (frame and W.IsShown()) then
+			ctx.notice("n_no_view")
+			return
+		end
+		if W.ForTests and type(W.ForTests.goTo) == "function" then
+			W.ForTests.goTo(index)
+		end
+	end, { index })
+end
+
+-- About > Help (#262): the error report and the website, as their dialogs open. The report shows the prototype's three sample
+-- errors (the client's own facts stay: versions, language, skin, modules); the website dialog shows the address selected.
+-- ---------------------------------------------------------------------------
+
+local REPORT_SAMPLE_ERRORS = {
+	{ time = "24/12 14:31:07", message = "attempt to index a nil value (local 'row')",
+		stack = "Interface\\AddOns\\Agio_AH\\UI\\SellView.lua:412: in function 'PaintOffers'\n"
+			.. "Interface\\AddOns\\Agio\\Core\\Safe.lua:88: in function <Interface\\AddOns\\Agio\\Core\\Safe.lua:80>" },
+	{ time = "24/12 14:12:40", message = "bad argument #1 to 'format' (number expected, got nil)",
+		stack = "Interface\\AddOns\\Agio\\Core\\Money.lua:127: in function 'Format'\n"
+			.. "Interface\\AddOns\\Agio_Accounting\\UI\\GoldChart.lua:64: in function 'Draw'" },
+	{ time = "23/12 22:05:19", message = "attempt to call a nil value (method 'GetText')",
+		stack = "Interface\\AddOns\\Agio_Mail\\UI\\MailView.lua:203: in function 'Refresh'" },
+}
+
+Add("about_report", "t_about_report", function(ctx)
+	local Page = Agio.UI.ConfigPages and Agio.UI.ConfigPages.About
+	if not Need(ctx, "Agio", Page and Page.ShowReport and Agio.UI.ConfigText and Agio.ErrorReport) then
+		return
+	end
+	local dlg = ctx.open("AgioThemeDialog", function()
+		local facts = Agio.ErrorReport.Collect({ imported = Agio.UI.ConfigText("cfg_rep_imported") })
+		facts.errors = REPORT_SAMPLE_ERRORS
+		facts.others = { "Auctionator", "Postal" }
+		return Page.ShowReport(Agio.UI.ConfigText, facts)
+	end)
+	if not dlg then
+		ctx.notice("n_no_view")
+	end
+end)
+
+Add("about_web", "t_about_web", function(ctx)
+	local Page = Agio.UI.ConfigPages and Agio.UI.ConfigPages.About
+	if not Need(ctx, "Agio", Page and Page.ShowWebsite and Agio.UI.ConfigText) then
+		return
+	end
+	local dlg = ctx.open("AgioThemeDialog", function()
+		return Page.ShowWebsite(Agio.UI.ConfigText)
+	end)
+	if not dlg then
+		ctx.notice("n_no_view")
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Toasts (core, Agio.Kit.Notify): one toast of each kind. Off in the configuration, the toast is not shown and the test says so.
+-- ---------------------------------------------------------------------------
+
+local function Toast(id, name, kind, textKey)
+	Add(id, name, function(ctx)
+		if not Need(ctx, "Agio", Agio.Kit and Agio.Kit.Notify) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		-- The toasts of the earlier tests are dismissed first: a toast is shown at once only while fewer than three are on
+		-- screen, and the frame must be this test's toast, not the oldest one still there (the one-step-behind captures).
+		if type(Agio.Kit.ClearToasts) == "function" then
+			Agio.Kit.ClearToasts()
+		end
+		Agio.Kit.Notify(ctx.text(textKey), kind, 5)
+		-- The capture frames the toast alone, not the whole screen.
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+Toast("toast_info", "t_toast_info", "info", "toast_info_text")
+Toast("toast_success", "t_toast_success", "success", "toast_success_text")
+Toast("toast_warn", "t_toast_warn", "warn", "toast_warn_text")
+Toast("toast_error", "t_toast_error", "error", "toast_error_text")
+
+-- ---------------------------------------------------------------------------
+-- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).
+-- The keys are the ones the window lists; a page whose optional module is not installed is not listed, and its test says so.
+-- ---------------------------------------------------------------------------
+
+local CONFIG_PAGE_KEYS = {
+	"ah", "tooltips", "mail", "prof", "accounting", "deals", "farm", "ui", "toasts", "data", "game", "about",
+}
+
+for i = 1, #CONFIG_PAGE_KEYS do
+	local pageKey = CONFIG_PAGE_KEYS[i]
+	Add("config_page_" .. (pageKey:gsub("%.", "_")), "t_config_page", function(ctx)
+		if not Need(ctx, "Agio", Agio.UI and Agio.UI.ConfigWindow and Agio.UI.ConfigWindow.SelectPage) then
+			return
+		end
+		-- The Deals page is listed, and the Data page shows the price download, only while Agio Sync is present: their tests
+		-- put the Sync stand-in in place first.
+		if pageKey == "deals" or pageKey == "data" then
+			SampleStores(ctx)
+		end
+		-- The window is opened by the tester when the player has it closed, so Teardown hides it again.
+		ctx.open("AgioConfigFrame", function()
+			Agio.UI.OpenConfig("qa")
+		end)
+		if not Agio.UI.ConfigWindow.SelectPage(pageKey, "qa") then
+			ctx.notice("n_no_page", pageKey)
+		end
+	end, { pageKey })
+end

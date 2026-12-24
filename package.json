@@ -1,0 +1,13 @@
+{
+  "name": "agio-addon",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@11.20.0",
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "lefthook": "2.3.3",
+    "prettier": "3.10.3"
+  }
+}

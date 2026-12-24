@@ -1,0 +1,514 @@
+-- The scalable text of Agio.Theme (SPEC §3.1, §7, R-T1..R-T6). Every visible FontString is created through Create, Register
+-- or Apply: it gets the font of the active variation (Fonts.lua), its size plus the global `uiFontOffset` (0-4, default 1),
+-- and the colour of its role or token. Refresh re-applies all of them (a font or theme change), RefreshLanguage re-resolves
+-- the texts bound to an i18n source (a change of language), and Fit cuts a text with an ellipsis to its room.
+--
+-- SetItalic switches the italic of a registered text and paints it again with the same font offset and live refresh.
+-- Two call forms, told apart by the third argument:
+--   Text.Create(parent, role, size, layer)   a window's text: `role` is a text role (text, dim, title, accent, ...), `size`
+--                                            its base size (number) or nil for the role's size;
+--   Text.Create(parent, role, token, layer)  a component's text: `role` is a font role (body, button, title, ...), `token` a
+--                                            colour token of the store (text, dim, acc, on, ...).
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+
+local Theme = Agio.Theme or {}
+Agio.Theme = Theme
+
+local Text = {}
+Theme.Text = Text
+
+-- The base size of each window text role, and the font role (Fonts.lua) and colour of each one.
+-- The grid roles follow the prototype's table.t: `cell` is a body cell (td, 13 px), `colhead` a column header (th, 11 px,
+-- weight 600, muted) and `badge` the text of a pill (.badge, 11 px, weight 600). Base = prototype px - 1, so the default
+-- text size (offset 1) renders the prototype size. Grid code uses these roles and never a magic number.
+local ROLE_SIZE = { title = 13, header = 12, text = 12, small = 11, dim = 11, muted = 11, accent = 12, section = 10, warn = 12, good = 12, bad = 12,
+	bar_title = 13, bar_sub = 11, cell = 12, colhead = 10, badge = 10 }
+local ROLE_FONT = { title = "title", bar_title = "title", header = "header", accent = "header", section = "caps",
+	text = "body", small = "small", dim = "small", muted = "small", warn = "body", good = "body", bad = "body", bar_sub = "small", cell = "body",
+	colhead = "header", badge = "header" }
+
+local FONT_OFFSET_MIN = 0
+local FONT_OFFSET_MAX = 4
+local FONT_OFFSET_DEFAULT = 1
+
+---@class AgioThemeFontString: FontString
+---@field _twBaseSize number|nil
+---@field _twSourceHooked boolean|nil
+---@field _twComposing boolean|nil
+---@field _twSource table|nil
+---@field _twSourceText string|nil
+---@field _twRender (fun(): string)|nil
+
+local texts = setmetatable({}, { __mode = "k" }) -- FontString -> { role, size, token, colour }
+local fontSubs = {}
+
+local function ClampFontOffset(val)
+	local n = tonumber(val)
+	if not n then
+		return FONT_OFFSET_DEFAULT
+	end
+	n = math.floor(n + 0.5)
+	if n < FONT_OFFSET_MIN then
+		return FONT_OFFSET_MIN
+	end
+	if n > FONT_OFFSET_MAX then
+		return FONT_OFFSET_MAX
+	end
+	return n
+end
+
+---@return number
+function Text.FontOffset()
+	if Agio.Config and Agio.Config.Get then
+		return ClampFontOffset(Agio.Config.Get("uiFontOffset"))
+	end
+	return FONT_OFFSET_DEFAULT
+end
+
+--- The colour token of a window text role.
+---@param role string
+---@return string
+local function TokenOfRole(role)
+	if role == "accent" or role == "title" then
+		return "acc"
+	elseif role == "bar_sub" then
+		return "dim"
+	elseif role == "dim" then
+		return "dim"
+	elseif role == "muted" or role == "section" or role == "colhead" then
+		return "muted"
+	elseif role == "warn" then
+		return "warn"
+	elseif role == "good" then
+		return "good"
+	elseif role == "bad" then
+		return "bad"
+	end
+	return "text"
+end
+
+---@param spec table
+---@return table RGBA
+local function ColourOf(spec)
+	local token = spec.token or TokenOfRole(spec.role)
+	local r, g, b, a = Theme.Get(token)
+	return { r, g, b, a }
+end
+
+-- A text bound to what it shows, so a change of language re-resolves it (RefreshLanguage): a text set from a T call is
+-- bound to that call; a text set with SetComposed to its render function; any other text keeps its text.
+local function HookSetText(fs)
+	if fs._twSourceHooked or type(fs.SetText) ~= "function" then
+		return
+	end
+	fs._twSourceHooked = true
+	local setText = fs.SetText
+	function fs:SetText(value)
+		if not self._twComposing then
+			self._twRender = nil
+			if not (self._twSource and type(value) == "string" and self._twSourceText == value) then
+				self._twSource = type(value) == "string" and Agio.Strings.SourceOf(value) or nil
+				self._twSourceText = self._twSource and value or nil
+			end
+		end
+		return setText(self, value)
+	end
+end
+
+local function Composing(fs, fn, ...)
+	local saved = fs._twComposing
+	fs._twComposing = true
+	local ok, a, b = pcall(fn, ...)
+	fs._twComposing = saved
+	if not ok then
+		error(a, 0)
+	end
+	return a, b
+end
+
+--- Sets `fs` to the text `render()` returns and keeps it in the current language (render runs again on a change).
+---@param fs FontString
+---@param render fun(): string
+---@return string|nil
+function Text.SetComposed(fs, render)
+	---@cast fs AgioThemeFontString
+	if not fs or type(render) ~= "function" then
+		return nil
+	end
+	HookSetText(fs)
+	if not texts[fs] then
+		Agio.Log("warn", "theme", "text.composed_unregistered", "A composed text is not on the text API: it will not follow the language")
+	end
+	local text = tostring(render() or "")
+	Composing(fs, fs.SetText, fs, text)
+	fs._twSource, fs._twSourceText = nil, nil
+	fs._twRender = render
+	return text
+end
+
+--- The client's font flags of a text: the variation's flags, plus ITALIC when the text is italic.
+---@param flags string|nil
+---@param italic boolean|nil
+---@return string
+local function FontFlags(flags, italic)
+	local base = flags or ""
+	if italic ~= true then
+		return base
+	end
+	if base == "" then
+		return "ITALIC"
+	end
+	return base .. ", ITALIC"
+end
+
+--- Paints the font, the size and the colour of a registered text from its spec.
+---@param fs AgioThemeFontString
+---@param spec table
+local function Paint(fs, spec)
+	local fontRole = spec.fontRole
+	local path, baseSize, flags, shadow = Theme.FontFor(fontRole)
+	local size
+	if spec.size then
+		size = math.max(6, spec.size + Text.FontOffset())
+	else
+		size = baseSize
+	end
+	local ok = false
+	if fs.SetFont then
+		local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, FontFlags(flags, spec.italic))
+		ok = called == true and fontSet ~= false
+	end
+	if not ok and fs.SetFontObject then
+		Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
+	end
+	if fs.SetShadowOffset then
+		if shadow then
+			fs:SetShadowOffset(1, -1)
+			if fs.SetShadowColor then
+				fs:SetShadowColor(0, 0, 0, 0.85)
+			end
+		else
+			fs:SetShadowOffset(0, 0)
+		end
+	end
+	local colour = ColourOf(spec)
+	if fs.SetTextColor then
+		fs:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1)
+	end
+	spec.colour = colour
+end
+
+--- Applies the font (always before SetText: a Forever requirement), the size and the colour of a text.
+---@param fs FontString
+---@param role string|nil a window text role or a font role
+---@param sizeOrToken number|string|nil the base size (window form) or a colour token (component form)
+function Text.Apply(fs, role, sizeOrToken)
+	---@cast fs AgioThemeFontString
+	if not fs then
+		return
+	end
+	HookSetText(fs)
+	local spec
+	if type(sizeOrToken) == "string" then
+		spec = { role = role or "body", fontRole = role or "body", token = sizeOrToken }
+	else
+		local resolvedRole = role or "text"
+		local fontRole = ROLE_FONT[resolvedRole] or resolvedRole
+		local baseSize = sizeOrToken or fs._twBaseSize or ROLE_SIZE[resolvedRole] or 11
+		fs._twBaseSize = baseSize
+		spec = { role = resolvedRole, fontRole = fontRole, size = baseSize }
+	end
+	local prev = texts[fs]
+	if prev then
+		spec.italic = prev.italic
+	end
+	texts[fs] = spec
+	Paint(fs, spec)
+end
+
+--- Sets the italic of a registered text and paints it again: the font offset and the live refresh still apply. A text that
+--- Create or Apply did not register is left as it is.
+---@param fs FontString
+---@param on boolean
+---@return boolean registered
+function Text.SetItalic(fs, on)
+	---@cast fs AgioThemeFontString
+	local spec = fs and texts[fs] or nil
+	if not spec then
+		return false
+	end
+	local italic = on == true
+	if spec.italic ~= italic then
+		spec.italic = italic
+		Paint(fs, spec)
+	end
+	return true
+end
+
+--- Registers a text. Two forms: Register(fs, baseSize, role) (window) or Register(fs, role, token) (component).
+---@param fs FontString|nil
+---@param a number|string|nil
+---@param b string|nil
+---@return FontString|nil
+function Text.Register(fs, a, b)
+	if not fs then
+		return nil
+	end
+	if type(a) == "string" then
+		Text.Apply(fs, a, b)
+	else
+		Text.Apply(fs, b or "text", a)
+	end
+	return fs
+end
+
+--- Registers a layout callback that runs after the global text size or the theme changes (re-measure, re-layout).
+---@param fn fun()
+function Text.OnFontsChanged(fn)
+	if type(fn) == "function" then
+		fontSubs[#fontSubs + 1] = fn
+	end
+end
+
+--- Width of a text as the client measures it, or `fallback` when there is no measure.
+---@param fs table|nil
+---@param fallback number|nil
+---@return number|nil
+function Text.Measure(fs, fallback)
+	local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+	if type(w) == "number" then
+		return math.ceil(w)
+	end
+	return fallback
+end
+
+-- The pieces a cut may stop between: whole UTF-8 characters, and the client's escape sequences as one piece each.
+local function Tokens(full)
+	local chars, open = {}, {}
+	local colour = false
+	local i, n = 1, #full
+	while i <= n do
+		local piece
+		if full:sub(i, i) == "|" then
+			local nxt = full:sub(i + 1, i + 1)
+			if nxt == "c" and full:sub(i + 2, i + 9):match("^%x%x%x%x%x%x%x%x$") then
+				piece, colour = full:sub(i, i + 9), true
+			elseif nxt == "r" then
+				piece, colour = "|r", false
+			elseif nxt == "T" then
+				local stop = full:find("|t", i + 2, true)
+				piece = stop and full:sub(i, stop + 1) or nil
+			elseif nxt == "|" then
+				piece = "||"
+			end
+		end
+		piece = piece or full:match("^[%z\1-\127\194-\244][\128-\191]*", i) or full:sub(i, i)
+		chars[#chars + 1] = piece
+		open[#chars] = colour
+		i = i + #piece
+	end
+	return chars, open
+end
+
+local function Prefix(chars, open, count)
+	return table.concat(chars, "", 1, count) .. "…" .. ((count > 0 and open[count]) and "|r" or "")
+end
+
+local function FitInto(fs, full, maxW)
+	fs:SetText(full)
+	local width = Text.Measure(fs, nil)
+	if not width or not maxW or width <= maxW then
+		return full, width
+	end
+	local chars, open = Tokens(full)
+	local lo, hi = 0, #chars
+	while lo < hi do
+		local mid = math.floor((lo + hi + 1) / 2)
+		fs:SetText(Prefix(chars, open, mid))
+		if (Text.Measure(fs, 0) or 0) <= maxW then
+			lo = mid
+		else
+			hi = mid - 1
+		end
+	end
+	local shown = Prefix(chars, open, lo)
+	fs:SetText(shown)
+	return shown, width
+end
+
+--- Sets `fs` to `text` cut with an ellipsis so it draws within `maxW` (whole UTF-8 characters, colour codes kept whole).
+--- `text` is a string or a render function; a text from a T call or a render is cut again on a change of language.
+---@param fs table
+---@param text string|fun(): string
+---@param maxW number|nil
+---@return string shown
+---@return number|nil fullWidth
+function Text.Fit(fs, text, maxW)
+	local render = type(text) == "function" and text or nil
+	local full = render and tostring(render() or "") or tostring(text or "")
+	local source = (not render) and Agio.Strings.SourceOf(full) or nil
+	local shown, width = Composing(fs, FitInto, fs, full, maxW)
+	fs._twSource, fs._twSourceText = nil, nil
+	if render or source then
+		fs._twRender = function()
+			local now = render and tostring(render() or "") or Agio.Strings.Resolve(source)
+			return (Composing(fs, FitInto, fs, now, maxW))
+		end
+	else
+		fs._twRender = nil
+	end
+	return shown, width
+end
+
+-- Uppercase letters of the Spanish accented vowels and ñ (string.upper leaves them alone).
+local UPPER_UTF8 = {
+	["\195\161"] = "\195\129",
+	["\195\169"] = "\195\137",
+	["\195\173"] = "\195\141",
+	["\195\179"] = "\195\147",
+	["\195\186"] = "\195\154",
+	["\195\188"] = "\195\156",
+	["\195\177"] = "\195\145",
+}
+
+--- Uppercase of a text: ASCII, plus the Spanish accented letters (á é í ó ú ü ñ).
+---@param text any
+---@return string
+function Text.Upper(text)
+	local s = string.upper(tostring(text or ""))
+	return (s:gsub("\195[\128-\191]", UPPER_UTF8))
+end
+
+--- A label (.lb) as the skins write it: always capitals.
+---@param text string
+---@return string
+function Text.Caps(text)
+	return Text.Upper(text)
+end
+
+--- Sizes a button to its label (measured, plus a margin), never narrower than `minW`.
+---@param btn table
+---@param minW number|nil
+function Text.FitButton(btn, minW)
+	if not btn then
+		return
+	end
+	if minW == nil and type(btn.Fit) == "function" then
+		btn:Fit()
+		return
+	end
+	if type(btn._minWidth) == "number" and (minW or 0) > btn._minWidth then
+		btn._minWidth = minW
+	end
+	local w = Text.Measure(btn._label, nil)
+	btn:SetWidth(w and math.max(minW or 0, w + 16) or (minW or 0))
+end
+
+--- Re-applies the font, the size and the colour of every registered text.
+function Text.ApplyAll()
+	for fs, spec in pairs(texts) do
+		Paint(fs, spec)
+	end
+end
+
+--- Runs the layout callbacks registered with OnFontsChanged.
+function Text.RunLayouts()
+	for i = 1, #fontSubs do
+		Agio.SafeCall("theme", "theme.fonts.layout", fontSubs[i])
+	end
+end
+
+--- A font or theme change: every text is painted again, then the layouts re-measure.
+function Text.Refresh()
+	Text.ApplyAll()
+	Text.RunLayouts()
+end
+
+--- Re-resolves every text bound to a source (a change of language), then the layouts re-measure. Returns the count.
+---@return number
+function Text.RefreshLanguage()
+	local updated = 0
+	for fs in pairs(texts) do
+		local render, source = fs._twRender, fs._twSource
+		if type(fs.GetText) == "function" and (render or source) then
+			local called, now
+			if render then
+				called, now = Agio.SafeCall("theme", "text.render", render)
+			else
+				called, now = Agio.SafeCall("theme", "text.resolve", Agio.Strings.Resolve, source)
+			end
+			if called and type(now) == "string" and now ~= fs:GetText() then
+				Agio.SafeCall("theme", "text.set", Composing, fs, fs.SetText, fs, now)
+				if source then
+					fs._twSourceText = now
+				end
+				updated = updated + 1
+			end
+		end
+	end
+	Text.RunLayouts()
+	Agio.Log("info", "theme", "text.language", "Texts re-resolved for the new language", { updated = updated })
+	return updated
+end
+
+if Agio.Events and Agio.Events.On then
+	local langEvent = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.LANGUAGE_CHANGED) or "LANGUAGE_CHANGED"
+	Agio.Events.On(langEvent, function()
+		Text.RefreshLanguage()
+	end)
+end
+
+--- Applies the global text size (0-4) to every text. The theme never writes a preference: the configuration saves uiFontOffset
+--- (Agio.Config.Set) first and then calls this to repaint. When the saved value is not `offset`, the texts keep the saved
+--- size, a warning is logged, and the saved value is returned.
+local paintedOffset = nil -- the text size the last SetOffset painted: the same size again repaints nothing
+
+---@param offset number
+---@return number applied the text size in use
+function Text.SetOffset(offset)
+	local clamped = ClampFontOffset(offset)
+	local saved = Text.FontOffset()
+	if saved ~= clamped then
+		Agio.Log("warn", "theme", "text.offset_unsaved", "A text size was applied before it was saved: the saved size is kept", {
+			offset = clamped, saved = saved,
+		})
+	end
+	if paintedOffset ~= saved then
+		paintedOffset = saved
+		Text.Refresh()
+	end
+	return saved
+end
+
+-- The client draws the capitals of a 13 px text one pixel above the middle of its box; at the other sizes they sit on it.
+local HIGH_SIZE = 13
+
+--- The y offset that puts the capitals of a text of `role` on the middle line of the box it is anchored to, as CSS does.
+---@param role string a font role
+---@return number
+function Text.MiddleY(role)
+	local _, size = Theme.FontFor(role)
+	return size == HIGH_SIZE and -1 or 0
+end
+
+--- Creates a text (see the two call forms at the top of the file).
+---@param parent Frame
+---@param role string|nil
+---@param sizeOrToken number|string|nil
+---@param layer string|nil
+---@return FontString
+function Text.Create(parent, role, sizeOrToken, layer)
+	local fs = parent:CreateFontString(nil, layer or "OVERLAY", "GameFontHighlightSmall")
+	Text.Apply(fs, role, sizeOrToken)
+	return fs
+end
+
+-- The text entry points of Agio.Theme (SPEC D2: the names the windows call).
+Theme.CreateText = Text.Create
+Theme.OnFontsChanged = Text.OnFontsChanged
+Theme.MeasureText = Text.Measure
+Theme.FitText = Text.Fit
+Theme.FitButton = Text.FitButton
+Theme.RefreshFonts = Text.Refresh
+Theme.SetFontOffset = Text.SetOffset

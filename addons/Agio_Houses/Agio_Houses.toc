@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Houses
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Agio Sync prices of the other auction houses of the region (the houses file). Loaded on demand when another house is read.
+## Version: 0.18.0-beta2
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+## LoadOnDemand: 1
+
+pricebook_houses.lua
+Publish.lua

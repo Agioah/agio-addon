@@ -1,0 +1,6 @@
+addons/
+tests/
+types/
+docs/spec/
+pnpm-lock.yaml
+LICENSE

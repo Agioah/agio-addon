@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or conversation / Pregunta o conversación
+    url: https://github.com/Agioah/agio-addon/discussions
+    about: Ask for help or talk with other players. / Pide ayuda o habla con otros jugadores.
+  - name: Problem on the website / Problema en la web
+    url: https://github.com/Agioah/agio-web/issues/new/choose
+    about: agioah.com has its own repository. / agioah.com tiene su propio repositorio.
+  - name: Security vulnerability / Vulnerabilidad de seguridad
+    url: https://github.com/Agioah/agio-addon/security/advisories/new
+    about: Report it privately, never in a public issue. / Repórtala en privado, nunca en un issue público. See SECURITY.md.

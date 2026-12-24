@@ -1,0 +1,22 @@
+2.7 theme neutral: outside the theme engine no code compares a variation by name
+1.5 QA memory: the report runs to the end under the stub without a client timer and names its roots
+0.8 Size budget: 1,500 relevant items with 168 hourly and 90 daily points stay under 6 MB and far below 65536 constants
+0.7 Core API refs: every Agio.* reference in  resolves to a value of the loaded core
+0.6 Item labels: a hidden item stores no label, and reads its label in the client language
+0.6 Reset every setting keeps the imported skins and puts the default look back
+0.6 Column highlight ends: a drop, a drop in place, a release outside, a hidden page, Reset, a look change, a text size change and a language change each clear it
+0.5 QA items: every catalog test runs offline and reads no item outside the samples (the list of exceptions is explicit)
+0.4 UI language: a composed text (colour, T label, value) renders again on a change, and a plain write unbinds it
+0.4 Reset every setting also resets the offer grid; Cancel brings it back
+0.4 Source guard: the provider is named only by the market provider adapter
+0.4 QA: every test, then Close, leaves Agio.db, the accounting store, the lists and the farm store as they were
+0.4 Column: the market column header is '% MERC.' in Spanish and '% MKT' in English (it compares with the server market value)
+0.4 skins: an imported skin's dot takes the colours of the skin that has its id now
+0.3 Professions texts: every key has neutral Spanish and English, and the formats apply in both
+0.3 transparency: on, a window's fill is its token alpha times 1 - p/100 and a panel's times 0.4, in every colour
+0.3 UI language: an override wins over the client, both ways (es on enUS, en on esMX)
+0.3 skins: a colour that is no longer registered reads as the first installed colour of its shape in the theme
+0.3 Tooltip highlight ends: a drop in place, a release outside, a hidden page, a skin change, a text size change and a language change each clear it
+0.3 Source guard: no widget reads prices outside Agio.PriceEngine
+0.3 Window language (#135): the Auction House and the Accounting windows re-read their texts es -> en -> es
+0.3 Farm widget toasts: a valuable loot shows its item and value while the widget is open, else asks to open it for 5 s

@@ -1,0 +1,111 @@
+# 06 - Offline Testing & Live QA Protocol (WoW Forever 16001)
+
+## Offline Verification (LuaJIT 2.1 via `mise`)
+
+1. `mise run check:syntax` (`luajit scripts/check.lua`): parses every `.lua` file listed in the `.toc` manifests with `loadfile()` and rejects LuaJIT `goto` statements (not valid in WoW's Lua 5.1 VM).
+2. `mise run check:lint`: runs the Lua language server check across every module (using `types/` and `addon/.luarc.json`); fails on any warning.
+3. `mise run test` (`tests/run.lua` in parallel parts, `scripts/test_parallel.mjs`; every part runs the quick tests and its share
+   of `tests/slow_tests.txt`): runs every deterministic unit test with zero WoW globals required, then prints
+   the slowest tests and the total time. Among the areas it covers:
+   - `Core/Log.lua`: daily store (every entry of the day, last 7 days, entry version, schema 1 split), level threshold, `op` grouping, `SafeCall` error capture (zero silent errors), flush ordering.
+   - `Core/Money.lua`: 1-copper formatting/parsing, the cut per house (`CutPctFor`, `CurrentCutPct`, `CutAmount`, `NetAfterCut` rounded down on the cut, `BreakEven`); `tests/ah_cut_by_house.lua` covers the cut of each house and the compatibility helpers.
+   - `Core/ItemInfo.lua`: `maxStack` classification (stackable vs non-stackable), the catalog-first `MaxStack` and safe uncached fallback.
+   - `Agio_AH/Modules/FlipRadar.lua`: profitable row selection, net ROI math, persistence across refresh/buy, 2-layer safe-buy guard (`Flip ceiling` > `safeBuyMaxPctMarket`).
+   - `Agio_AH/Modules/Buy/` (`tests/ah_buy_rules.lua`): per-row vs cheapest-first purchase, quantity rules, non-stackable rules, the price checks and Sniper isolation.
+   - `Agio_AH/Modules/ShoppingLists.lua`: the fixed Favorites list of `shoppingLists` (`IsFavorites`, `IsFavorite`, `SetFavorite`), the shared labels and the copy/search helpers.
+   - `Agio_AH/Modules/OwnedAuctions.lua`: stack-total buyout, net at the open house's cut, in-transit gold and sold-row alpha.
+   - `Agio_Mail/Modules/MailHistory.lua` and `MailAlts.lua`: the 7-day player inbox history and the account alt rules, suggestions, send counts and plan; `Agio.ItemMatch` replaces the old SQL filter (`tests/mail_history.lua`, `tests/mail_alts_rules.lua`).
+   - `Agio_Professions/Core/AdvisorModel.lua`: known/all recipe ids, craft rows, material flattening and profit sort,
+     queue material aggregation (AH/NPC/Craft leaves and sub-recipes) and the session row cache.
+   - Professions window and sections: `tests/advisor_shell.lua`, `tests/advisor_title_bar.lua`,
+     `tests/advisor_features.lua`, `tests/advisor_ganancia.lua`, `tests/prof_cut_auto.lua` and `tests/prof_tabs.lua`
+     (Fabricación queue table and aside, Materiales source chips/search, floating Lista de materiales with
+     `profMatChecked`, Alts from the core character registry).
+   - Tooltips and the configuration window: preference pages, entry points and the shared `Kit.ShowItemTooltip` path.
+   - Auction House houses (`tests/ah_house_detection.lua`): the open house from the auctioneer's faction, its fallbacks and the window state; `tests/ah_cut_modules.lua`: the Sniper, Flip Radar, Quick, owned auctions and craft math read the cut of the open house from the core.
+   - Pricebook registry (`tests/pricebook_registry.lua`): the publish and the read of each table, the registry before the
+     namespace field, the own house from the active pricebook, and the houses addon loaded once on demand.
+   - Prices by house (`tests/house_prices.lua`, `tests/ah_house_row.lua`): the last known price of another house and its routing, the houses file and its scope check, `GetHousePrices` and `GetHouseStats`, and the side panel's age line, neutral figures and mode.
+   - Buy flow (`tests/ah_buy_mode_parity.lua`, `tests/ah_buy_stacks.lua`): Ask Mode and Quick run the same purchase and differ only in the confirmation; the `Stack` unit.
+   - Buy quantity units (`tests/ah_buy_max.lua`): the `Cantidad | Max | Stack` pills and the `ahQtyUnit` values (any other saved value reads as units); Max buys every unit from the cheapest offer up to the clicked row through the same flow, with its real count in the confirmation; a non-stackable item and an item auction show no pills and no field, and their `Comprar` buys exactly the clicked row.
+   - Quick buy list window (`tests/quick_buy_list_layout.lua`): the header (the name as plain text, the Lists dropdown and its popup of every list, the choice of a row), the refresh icon and its progress in the search row, docking and resize, sorting, search, the new-list, rename and delete strips, the body (the list's own items without a title row, above the groups; an empty list), drops onto groups, the name and the popup rows, the import/export/edit text box (mouse, focus at the padding, caret scrolling), and the collapse-all control.
+   - Professions cut (`tests/prof_cut_auto.lua`): Auto by default, manual 5 / 10 / 15 overrides, and the neutral net tooltip line.
+   - Professions craft queue and character data (`tests/prof_queue.lua`, `tests/prof_characters.lua`): D9 tool check
+     and `CraftRecipe(recipeID, 1)`, queue mutations `Add/Remove/SetCount/Clear`, `PROFESSIONS_QUEUE_CHANGED`,
+     checked materials in `profMatChecked` per character, success toasts; core capture of professions/skill/rank on
+     login and `TRADE_SKILL_SHOW` (`PlayerSkills.Professions`), cooldowns and `follow` per character record.
+   - Deals (`tests/deals_model.lua`, `tests/deals_window.lua`, `tests/deals_config_page.lua`): see `docs/spec/10-DEALS.md`.
+   - Farm loot alert (`tests/loot_alert.lua`): see `docs/spec/09-FARM.md`, "Valuable loot alert".
+   - Configuration writes (`tests/config_window_writes.lua`): a preference is written only by the configuration module, except the documented exceptions (`ahQtyUnit` from the Buy header, Sniper preferences from `SniperView.lua`, `Agio_QA`).
+
+## Branches and release modules
+
+- Branches: `dev` is the work branch; `main` holds what was tested in the game; `curse-prod` is the curated release that is
+  published to CurseForge (see the root `AGENTS.md`, "Branches and releases").
+- The release modules are the folders listed in `scripts/release-modules.txt`: `Agio`, `Agio_Prices`, `Agio_AH`,
+  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
+  (`mise run deploy:release`) contain exactly these. `Agio_Professions`, `Agio_Farm`, `Agio_Deals` and
+  `Agio_QA` are not in the list, so they are not in the release ZIP.
+- A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.
+
+## Local Deploy & In-Game Visual QA (real client data)
+
+1. Deploy the player build with `mise run deploy:release` (a plain deploy of the modules listed in `scripts/release-modules.txt`; it removes `Agio_QA`). The WoW Forever AddOns folder comes from the `AGIO_WOW_DIR` variable or the untracked `scripts/local.ps1` (see `scripts/local.example.ps1`), and is printed (`TARGET:`). `mise run deploy` is the development deploy: every module, the QA tester included.
+2. In WoW Forever (`1.60.1.71037`), run `/console scriptErrors 1` and `/reload`.
+3. Verify zero Lua errors and test visually:
+   - Minimap button: the left click opens the menu (the entries offered, the SYNC and ACTIVA/PAUSA tags, the closing rules), the right click does nothing, the middle click toggles the farm widget, and the menu's Settings entry opens the configuration window. Dashboard resize handle. A bare `/agio` prints the help text and opens nothing.
+   - `/agio config` and Options > AddOns > Agio > "Abrir configuración" / "Open configuration" (both open the configuration window; each page, Save/Cancel, "Recargar UI" / "Reload UI"). The game menu (ESC) must show no Agio button.
+   - `/agio farm` (the widget, the loot alert with its sound and its animation on the most valuable line, in both views, compact
+     included) and `/agio deals` (the Deals window).
+   - Farm page: each loot alert animation (Pulse, Flash, Rise, None) with **Test alert** (the widget open), and the sound picker.
+   - `/agio welcome`: the eight steps, the look preview (Omitir puts it back), the choices saved on Listo, and the final button (a reload when a module changed).
+   - Auction House (`Comprar` / Buy lists + Flip Radar middle-click + safe-buy dialog, `Vender` / Sell 2-click flow + exact price copy + quick buy, `Mis Subastas` / My Auctions, `R` refresh guard, `"WoW UI"` toggle, resize persistence, the pane dividers and their reset).
+   - Mailbox opened (`MAIL_SHOW`) (filtered Open All progress, `Agio.ItemMatch` bag filter, alt chips).
+   - Open a profession: the Professions window docks to the right with Ganancia, Fabricación, Materiales and Alts;
+     Ganancia sorts by profit, toggles `Conocidas / Todas` (Known / All) and expands reagents/sub-recipes; Fabricación
+     adds recipes to the queue and `Fabricar siguiente` crafts one per click (with the missing-tool warning); Materiales
+     aggregates the queue by AH/NPC/Craft, `Despegar` opens the floating Lista de materiales (rows ticked as bought,
+     search icon, stays open when the profession closes), and Alts shows the account characters' professions, skill,
+     cooldown and follow checkbox; `Shift+Clic` / `Buscar mats` (Shift+Click / Search mats) searches the reagents in the
+     Auction House (also with the AH closed, parked until it opens).
+   - Hover items in bags/chat to verify `Agio_Tooltips` renders cleanly inside `PrettyTooltip v1.4.2`.
+   - In a development build, the configuration window's development section (log tools and the debug toggle) to verify the structured log viewer.
+
+## Dev-only QA tester (`Agio_QA`, development builds)
+
+- **Not in the player build.** `Agio_QA` is copied only by the development deploy (`mise run deploy`, `scripts/deploy.ps1 -Dev`); a plain deploy removes a
+  copy, and the release ZIP never contains it. The tester loads only when `Agio.DEV_MODE` is true (`DevMode.lua`, written and
+  injected into the deployed TOC by `deploy.ps1 -Dev`). It has no slash command in any build: it is opened from code through `Agio.QA.Open`.
+- **What it does.** The tester opens the windows, each in one state, from a numbered catalog (`Core/Catalog.lua`): the Auction
+  House (Buy, Sell and Sniper), shopping lists, mail, accounting, the farm widget, the configuration pages and the toasts.
+  Each test runs on throwaway stores filled with sample data (`Core/Fixtures.lua`); at teardown the real stores and calls are
+  swapped back. The sample data is never written to a real store.
+- **Prototype state.** While a test runs, the windows show the prototype, not the player's saved state (`Core/Prototype.lua`):
+  the saved window layout is a throwaway empty table and every schema setting takes its default (the capture's language,
+  navigation, variation and accent, the data stores and the client state stay as they are). Each window the test shows is
+  laid out at its `Theme.Window.SIZES` default and drawn at 100 %: its scale makes one UI unit one physical pixel. Teardown
+  puts the geometry and the stores back; the player's saved state is never written during a test.
+- **Theme under test.** The QA window names the active `Agio.Theme` variation on screen (5 variations, 13 accents, 3 navigations).
+- **Dev mode: sizes.** The QA window has a **Modo dev: tamaños** / **Dev mode: sizes** button. It starts off, is not saved
+  and only the QA window moves it (a player build has no QA addon, so it stays off). When on, every visible Agio window
+  (from the `Theme.Windows.Frames` registry built by `Theme.Window.Create`) gets a small overlay badge just below its
+  bottom-right corner with two lines: its current width x height and its live minimum x maximum bounds. The badge follows resizes live
+  (an `OnSizeChanged` hook and a 0.25 s ticker that also catches new windows); it is hidden while a capture runs and the
+  overlay turns off when the QA window closes.
+- **Auction House samples.** The Buy, Sell and Sniper tests show five sample items with eight sample offers each, a sample
+  price history for `1D`, `7D`, `30D` and `90D` (built by formulas, no random numbers), sample bag stacks and sample sniper
+  groups. The favourites the Buy tab lists in the test are sample favourites. Nothing is searched on the market for them.
+- **Blocked writes.** While an Auction House test is open, the client calls that change the market (`PlaceBid`,
+  `StartCommoditiesPurchase`, `ConfirmCommoditiesPurchase`, `CancelAuction`, `PostCommodity`, `PostItem`,
+  `ConfirmPostCommodity` and `ConfirmPostItem`) are replaced by a refusal (`warn qa auction.write.blocked`). A click near a
+  real auctioneer therefore never buys, posts or cancels. Teardown puts the real calls back.
+- **Memory report.** `Core/Memory.lua` and `UI/MemoryWindow.lua` show where the core's memory goes, by root: the pricebook
+  tables (`pricebook/...`, from `Agio.MarketProvider.DebugTables`), each saved variable (`saved/...`, with `AgioDB` split by its
+  top-level keys) and each key of the `Agio` namespace (`agio/...`). It estimates the tables and strings reachable from those
+  roots, scales the table estimate by a factor measured in the client, and walks a frame at a time. The window shows the
+  breakdown (MB, tables, strings, functions, and the change against the previous report of the session), the measured
+  memory of each loaded `Agio*` addon before and after a full collection, and the part not reachable from the roots
+  (file-local caches, closures, code). Open it in game with `/run C_AddOns.LoadAddOn("Agio_QA") Agio.QA.Memory.Open()`; Re-run
+  repeats it and Close stops it.
+- **Guards.** `tests/qa_tester.lua` covers the tester. The static guard of the unit suite checks that no deployable module
+  except `Agio_QA` names fixtures, sample data, `MockData` or `MOCK_MODE`.

@@ -1,0 +1,8 @@
+<Bindings>
+	<!-- The item finder (UI/ItemFinder.lua). The header and the name are the client's Key Bindings entries under "Agio"
+	     (BINDING_HEADER_AGIO and BINDING_NAME_AGIO_ITEM_FINDER, set in ItemFinder.lua). The key itself is the preference
+	     itemFinderKey, bound by the finder at login and on change (Finder.ApplyShortcut); it is not set here. -->
+	<Binding name="AGIO_ITEM_FINDER" category="BINDING_HEADER_AGIO">
+		AgioItemFinder_Toggle();
+	</Binding>
+</Bindings>

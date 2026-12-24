@@ -1,0 +1,20 @@
+# Git hooks, installed by `mise run install`. The commands run through mise, so the tools of mise.toml are used.
+pre-commit:
+  parallel: true
+  commands:
+    format:
+      glob: "*.{mjs,js,json,md,yml,yaml}"
+      run: mise exec -- pnpm exec prettier --write --ignore-unknown {staged_files}
+      stage_fixed: true
+    lua:
+      glob: "addons/**/*.lua"
+      run: mise run check:syntax
+    secrets:
+      run: mise exec -- gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+    privacy:
+      run: mise run check:privacy
+
+commit-msg:
+  commands:
+    commitlint:
+      run: mise exec -- pnpm exec commitlint --edit {1}

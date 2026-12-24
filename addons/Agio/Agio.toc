@@ -1,0 +1,129 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Core runtime, database, market provider bridge, auction house adapters (Agio.AH) and native charts
+## Version: 0.18.0-beta2
+## X-License: GPL-3.0
+## X-Website: https://agioah.com
+## X-Curse-Project-ID: 1900684
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## SavedVariables: AgioDB, AgioLogDB, AgioItemDB, AgioDisenchantDB
+
+Core\Strings.lua
+Core\Init.lua
+Core\Enums.lua
+Core\Types.lua
+Core\Log.lua
+Core\Json.lua
+Core\Events.lua
+Core\Modules.lua
+Core\ErrorReport.lua
+Core\LocalTime.lua
+Core\Money.lua
+Core\OpenTiming.lua
+Core\AHHouse.lua
+Core\Client.lua
+Core\ItemKey.lua
+Core\ItemInfo.lua
+Core\Contracts.lua
+Core\AuctionMail.lua
+Core\GridColumns.lua
+Core\PriceDownload.lua
+Core\DataRetention.lua
+Core\SniperSelection.lua
+Core\ConfigSchema.lua
+Core\Config.lua
+Core\Characters.lua
+Core\FastLoot.lua
+Core\PlayerSkills.lua
+Data\ItemIds.lua
+Data\DisenchantYields.lua
+Data\PrebuiltLists.lua
+Core\ItemCatalog.lua
+Core\Inventory.lua
+Data\InventoryCapture.lua
+Adapters\AddonsAdapter.lua
+Adapters\BagLockAdapter.lua
+Core\PackedRow.lua
+Core\Pricebook.lua
+Adapters\MarketProviderAdapter.lua
+Core\Sync.lua
+Data\AuctionScanner.lua
+Data\VendorItems.lua
+Core\HistoryStore.lua
+Core\HistoryWanted.lua
+Core\PriceLatest.lua
+Core\HouseLatest.lua
+Core\PriceFeed.lua
+Core\PriceEngine.lua
+Core\AuctionApi.lua
+Core\AuctionatorBridge.lua
+Core\DisenchantLearning.lua
+Core\Disenchant.lua
+Core\Prewarm.lua
+Adapters\AH\AuctionApi.lua
+Adapters\AH\AuctionGate.lua
+Adapters\AH\AuctionQueryService.lua
+Adapters\AH\AuctionRefreshService.lua
+Adapters\NativePanels.lua
+Core\ItemMatch.lua
+UI\Theme\TokensData.lua
+UI\Theme\Store.lua
+UI\Theme\SkinFormat.lua
+UI\Theme\Skins.lua
+UI\Theme\Fonts.lua
+UI\Theme\Frames.lua
+UI\Theme\Text.lua
+UI\Theme\Shape.lua
+UI\Theme\Paint.lua
+UI\Theme\IconsData.lua
+UI\Theme\Icons.lua
+UI\Theme\Nav.lua
+UI\Theme\Shell.lua
+UI\Theme\LookPicker.lua
+UI\Theme\Components\Button.lua
+UI\Theme\Components\Choice.lua
+UI\Theme\Components\Panels.lua
+UI\Theme\Components\Fields.lua
+UI\Theme\Components\Table.lua
+UI\Theme\Components\Toast.lua
+UI\Theme\Components\Tooltip.lua
+UI\Theme\Components\Menu.lua
+UI\Theme\Components\Dialog.lua
+UI\Motion.lua
+UI\SaleMotion.lua
+UI\SaleNotice.lua
+UI\Kit.lua
+UI\ItemDrag.lua
+UI\GridHScroll.lua
+UI\ChartWidget.lua
+UI\InventoryStatus.lua
+Core\InventoryValue.lua
+UI\DashboardFrame.lua
+UI\Config\ConfigStrings.lua
+UI\Config\ConfigTooltips.lua
+UI\Config\ConfigColumns.lua
+UI\Config\ConfigAH.lua
+UI\Config\ConfigMail.lua
+UI\Config\ConfigUI.lua
+UI\Config\ConfigData.lua
+UI\Config\ConfigGame.lua
+UI\Config\ConfigAbout.lua
+UI\ConfigWindow.lua
+UI\ConfigEntries.lua
+UI\WelcomeStrings.lua
+UI\Welcome.lua
+UI\ItemFinder.lua
+UI\MinimapMenu.lua
+UI\MinimapButton.lua

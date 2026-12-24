@@ -1,0 +1,1142 @@
+-- Window shell and window lifecycle for Agio.Theme (SPEC §9): Theme.Window.Create builds a window, its title bar, close
+-- and native buttons, optional header, navigation, aside, footer and resize memory. All looks go through Theme.Paint.
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+local ns = Agio
+
+local Theme = ns.Theme or {}
+ns.Theme = Theme
+
+local Window = {}
+Theme.Window = Window
+
+Window.SIZES = {
+  ah = { def = { 1120, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
+  -- The Auction House in browse mode (Ver subasta): its own size and place, saved under windowLayout.ahView (see Window.UseLayout).
+  ahView = { def = { 880, 642 }, min = { 800, 520 }, max = { 1500, 960 } },
+  dashboard = { def = { 1000, 620 }, min = { 820, 520 }, max = { 1400, 900 } },
+  mail = { def = { 980, 620 }, min = { 800, 520 }, max = { 1400, 900 } },
+  config = { def = { 1020, 640 }, min = { 860, 540 }, max = { 1280, 860 } },
+  deals = { def = { 940, 560 }, min = { 780, 460 }, max = { 1400, 900 } },
+  advisor = { def = { 860, 580 }, min = { 700, 420 }, max = { 1200, 900 } },
+  finder = { def = { 640, 520 }, min = { 520, 380 }, max = { 960, 800 } },
+  farm = { def = { 460, 300 }, min = { 380, 200 }, max = { 640, 600 } },
+  farmCompact = { def = { 260, 240 }, min = { 260, 200 }, max = { 640, 600 } },
+  quicklist = { def = { 340, 680 }, min = { 300, 360 }, max = { 460, 960 } },
+  matlist = { def = { 360, 460 }, min = { 300, 280 }, max = { 480, 800 } },
+  welcome = { def = { 760, 620 }, min = { 760, 620 }, max = { 760, 620 } },
+  fallback = { def = { 720, 500 }, min = { 320, 220 }, max = { 1600, 1000 } },
+}
+
+-- The prototype's heading (.hd): the title's line is 1.15 times its size, the subtitle's 1.4, 2 px between them and 10 px
+-- under the last one.
+local TITLE_LINE, SUB_LINE = 1.15, 1.4
+local SUB_GAP, HEADER_BOTTOM = 2, 10
+-- The window's 1 px edge: its content starts inside it.
+local EDGE = 1
+-- How much the client's box of a text sits above the middle of its CSS line, in pixels, for the title and the subtitle.
+local SUB_RISE = 4
+--- The client draws a 20 px title lower than the prototype: it rises 3 px; the other sizes rise 1 px.
+---@param px number the title's size
+---@return number
+local function TitleRise(px)
+  return px == 20 and 3 or 1
+end
+
+-- The heading of a page (.hd) for a window that lays its own columns out (the Auction House). The shell's heading uses it too.
+local Heading = {}
+Theme.Heading = Heading
+
+--- The heading of the active variation, from the line it starts at.
+---@return table metrics { title = y of the title, sub = y of the subtitle, height = with a subtitle, bare = without one }
+function Heading.Metrics()
+  local topPad = math.max(0, Theme.Num("pad") - 4)
+  local _, titlePx = Theme.FontFor("h2")
+  local _, subPx = Theme.FontFor("body")
+  local titleLine = titlePx * TITLE_LINE
+  return {
+    title = topPad + TitleRise(titlePx),
+    sub = math.floor(topPad + titleLine + SUB_GAP + SUB_RISE),
+    height = math.floor(topPad + titleLine + SUB_GAP + subPx * SUB_LINE + HEADER_BOTTOM + 0.5),
+    bare = math.floor(topPad + titleLine + HEADER_BOTTOM + 0.5),
+  }
+end
+
+--- The text of a heading, in capitals when the skin writes its titles so (token tt).
+---@param fs FontString
+---@param textOf fun(): string
+function Heading.SetTitle(fs, textOf)
+  Theme.Text.SetComposed(fs, function()
+    local text = tostring(textOf() or "")
+    return Theme.Enum("tt") == "upper" and Theme.Text.Upper(text) or text
+  end)
+end
+
+--- Puts a title and its subtitle on the lines of the heading of `host`.
+---@param host Frame
+---@param title FontString
+---@param sub FontString|Frame
+---@param x number
+function Heading.Place(host, title, sub, x)
+  local m = Heading.Metrics()
+  title:ClearAllPoints()
+  title:SetPoint("TOPLEFT", host, "TOPLEFT", x, -m.title)
+  sub:ClearAllPoints()
+  sub:SetPoint("TOPLEFT", host, "TOPLEFT", x, -m.sub)
+end
+
+local FOOTER_H = 38
+-- The title bar's left padding, and the room of its close button and of the game window's one.
+local TITLE_PAD, TITLE_CLOSE_PAD, TITLE_NATIVE_PAD = 14, 44, 74
+local ASIDE_W = 280
+local ASIDE_PAD = 16
+
+local function FindSection(sections, id)
+  for i = 1, #sections do
+    if sections[i].id == id then
+      return sections[i]
+    end
+  end
+  return nil
+end
+
+local function ResolveText(value)
+  if type(value) == "function" then
+    return tostring(value() or "")
+  end
+  return tostring(value or "")
+end
+
+-- A plain string that a translation call returned (a window title made with T) is read from its source on every render, so
+-- a change of language shows it in the new language. A literal string, or a function, is kept as it is.
+local function LiveText(value)
+  if type(value) == "string" and Agio.Strings and Agio.Strings.Live then
+    return Agio.Strings.Live(value)
+  end
+  return value
+end
+
+local function GetSectionTitle(sec, def)
+  if type(sec) == "table" then
+    if sec.title ~= nil then
+      return sec.title
+    end
+    if sec.label ~= nil then
+      return sec.label
+    end
+  end
+  return def.headerTitle or def.title
+end
+
+local function GetSectionSubtitle(sec, def)
+  if type(sec) == "table" then
+    if sec.subtitle ~= nil then
+      return sec.subtitle
+    end
+    if sec.sub ~= nil then
+      return sec.sub
+    end
+  end
+  return def.subtitle
+end
+
+-- ----------------------------------------------------------------------------
+-- Escape and resize lifecycle
+-- ----------------------------------------------------------------------------
+
+local escPending = {}
+local regenFrame = nil
+
+--- Registers a frame name in UISpecialFrames (Escape closes the window).
+---@param name string|nil
+---@return boolean
+function Window.AddEscName(name)
+  if type(name) ~= "string" or name == "" then
+    Agio.Log("warn", "theme", "shell.esc.noname", "ESC close needs a named frame")
+    return false
+  end
+  local special = _G.UISpecialFrames
+  if type(special) ~= "table" then
+    Agio.Log("warn", "theme", "shell.esc.unavailable", "UISpecialFrames is not available", { frame = name })
+    return false
+  end
+  local function Add()
+    for i = 1, #special do
+      if special[i] == name then
+        return true
+      end
+    end
+    table.insert(special, name)
+    Agio.Log("debug", "theme", "shell.esc.registered", "Window closes with ESC", { frame = name })
+    return true
+  end
+  if not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+    return Add()
+  end
+  escPending[#escPending + 1] = name
+  Agio.Log("info", "theme", "shell.esc.deferred", "ESC close deferred until combat ends", { frame = name })
+  if not regenFrame then
+    regenFrame = CreateFrame("Frame")
+    regenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    regenFrame:SetScript("OnEvent", function()
+      local specials = _G.UISpecialFrames
+      for i = 1, #escPending do
+        if type(specials) == "table" then
+          local seen = false
+          for j = 1, #specials do
+            if specials[j] == escPending[i] then
+              seen = true
+              break
+            end
+          end
+          if not seen then
+            table.insert(specials, escPending[i])
+          end
+        end
+      end
+      escPending = {}
+    end)
+  end
+  return true
+end
+
+--- Makes ESC hide a named frame. Inside combat the change is deferred to PLAYER_REGEN_ENABLED.
+---@param frame Frame
+---@return boolean
+function Window.RegisterEscClose(frame)
+  local name = frame and frame.GetName and frame:GetName()
+  return Window.AddEscName(name)
+end
+
+--- Makes a window draggable and resizable within bounds, with the layout saved in `windowLayout.<layoutKey>`.
+---@class AgioThemeResizableFrame: Frame
+---@field _agioResizeKey string|nil the layout key the window saves its size and place under (the active one)
+---@field _agioResizeBounds number[]|nil { minW, minH, maxW, maxH } of the active layout
+---@field _persistLayout (fun())|nil
+---@field _grip Button|nil
+
+--- Sets the resize bounds of a window and keeps them on the frame (Theme.Windows.Frames lists them).
+---@param frame AgioThemeResizableFrame
+---@param minW number
+---@param minH number
+---@param maxW number
+---@param maxH number
+local function SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
+  frame._agioResizeBounds = { minW, minH, maxW, maxH }
+  if frame.SetResizeBounds then
+    frame:SetResizeBounds(minW, minH, maxW, maxH)
+  elseif frame.SetMinResize then
+    frame:SetMinResize(minW, minH)
+    if frame.SetMaxResize then
+      frame:SetMaxResize(maxW, maxH)
+    end
+  end
+end
+
+---@param frame Frame
+---@param layoutKey string
+---@param minW number
+---@param minH number
+---@param maxW number
+---@param maxH number
+function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
+  if not frame or type(layoutKey) ~= "string" then
+    return
+  end
+  ---@cast frame AgioThemeResizableFrame
+  if frame._agioResizeKey == layoutKey and frame._agioResizeBounds then
+    return
+  end
+  frame._agioResizeKey = layoutKey
+  SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
+  frame:SetFrameStrata("HIGH")
+  if frame.SetToplevel then
+    frame:SetToplevel(true)
+  end
+  frame:SetMovable(true)
+  frame:SetResizable(true)
+  frame:SetClampedToScreen(true)
+  frame:HookScript("OnShow", function(self)
+    if self.Raise then
+      self:Raise()
+    end
+  end)
+  frame:HookScript("OnDragStart", function(self)
+    if self.Raise then
+      self:Raise()
+    end
+  end)
+
+  local function Persist()
+    -- A window that switched its layout (Window.UseLayout) saves its drags and resizes under the key that is active now.
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    Agio.Config.SaveLayout(frame._agioResizeKey or layoutKey, {
+      w = math.floor(frame:GetWidth() + 0.5),
+      h = math.floor(frame:GetHeight() + 0.5),
+      point = point or "CENTER",
+      relPoint = relPoint or "CENTER",
+      x = math.floor((x or 0) + 0.5),
+      y = math.floor((y or 0) + 0.5),
+    })
+  end
+
+  local grip = CreateFrame("Button", nil, frame)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+  grip:SetFrameLevel((frame:GetFrameLevel() or 0) + 20)
+  grip:SetHitRectInsets(8, 0, 8, 0)
+
+  local line1 = grip:CreateTexture(nil, "OVERLAY")
+  line1:SetSize(10, 1)
+  line1:SetPoint("BOTTOMRIGHT", -2, 3)
+  local line2 = grip:CreateTexture(nil, "OVERLAY")
+  line2:SetSize(6, 1)
+  line2:SetPoint("BOTTOMRIGHT", -2, 6)
+  local function Rest()
+    local r, g, b, a = Theme.Get("muted")
+    line1:SetColorTexture(r, g, b, (a or 1) * 0.6)
+    line2:SetColorTexture(r, g, b, (a or 1) * 0.6)
+  end
+  Rest()
+  grip:SetScript("OnEnter", function()
+    local r, g, b = Theme.Get("acc")
+    line1:SetColorTexture(r, g, b, 0.9)
+    line2:SetColorTexture(r, g, b, 0.9)
+  end)
+  grip:SetScript("OnLeave", Rest)
+  grip:SetScript("OnMouseDown", function(_, btn)
+    if btn == "LeftButton" then
+      frame:StartSizing("BOTTOMRIGHT")
+    end
+  end)
+  grip:SetScript("OnMouseUp", function()
+    frame:StopMovingOrSizing()
+    ;(frame._persistLayout or Persist)()
+  end)
+
+  frame:HookScript("OnDragStop", function()
+    local persist = frame._persistLayout or Persist
+    persist()
+  end)
+  frame._persistLayout = Persist
+  frame._grip = grip
+
+  local saved = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout(layoutKey)
+  if type(saved) == "table" and saved.w and saved.h then
+    local w = math.max(minW, math.min(maxW, saved.w))
+    local h = math.max(minH, math.min(maxH, saved.h))
+    frame:SetSize(w, h)
+    frame:ClearAllPoints()
+    frame:SetPoint(saved.point or "CENTER", UIParent, saved.relPoint or "CENTER", saved.x or 0, saved.y or 0)
+  end
+end
+
+--- Switches a resizable window to another layout key and size bounds: the Auction House's browse mode keeps its own size and
+--- place under `windowLayout.ahView`. The key and the bounds of `sizeKey` (a Window.SIZES key, default layoutKey) become the
+--- active ones; then the key's saved size and place are applied, clamped to the bounds, or the default size when no size is
+--- saved. A key with no saved place keeps the window where it is; a window with no place at all is centred. Nothing is saved:
+--- the switch only changes what is shown. Returns false, and changes nothing, when the window is not resizable, the key is
+--- already the active one or the size key is unknown.
+---@param frame Frame
+---@param layoutKey string
+---@param sizeKey string|nil
+---@return boolean switched
+function Window.UseLayout(frame, layoutKey, sizeKey)
+  ---@cast frame AgioThemeResizableFrame
+  local sizes = Window.SIZES[sizeKey or layoutKey]
+  if not frame or type(layoutKey) ~= "string" or not sizes or not frame._agioResizeBounds then
+    return false
+  end
+  if frame._agioResizeKey == layoutKey then
+    return false
+  end
+  local minW, minH, maxW, maxH = sizes.min[1], sizes.min[2], sizes.max[1], sizes.max[2]
+  frame._agioResizeKey = layoutKey
+  SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
+  local saved = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout(layoutKey)
+  if type(saved) == "table" and saved.w and saved.h then
+    frame:SetSize(math.max(minW, math.min(maxW, saved.w)), math.max(minH, math.min(maxH, saved.h)))
+    frame:ClearAllPoints()
+    frame:SetPoint(saved.point or "CENTER", UIParent, saved.relPoint or "CENTER", saved.x or 0, saved.y or 0)
+  else
+    frame:SetSize(sizes.def[1], sizes.def[2])
+    if not frame:GetPoint(1) then
+      frame:ClearAllPoints()
+      frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    end
+  end
+  Agio.Log("debug", "theme", "window.layout", "Window switched to another layout", {
+    layout = layoutKey,
+    size = sizeKey or layoutKey,
+    saved = type(saved) == "table" and saved.w ~= nil,
+  })
+  return true
+end
+
+-- ----------------------------------------------------------------------------
+-- Title bar and tab helpers (kept for the windows that use them directly)
+-- ----------------------------------------------------------------------------
+
+local TitleBar = {}
+Theme.TitleBar = TitleBar
+
+---@param key string
+---@param default number
+---@return number
+function TitleBar.Value(key, default)
+  if key == "title_size" then
+    local size = Theme.Num("tfs")
+    return (size > 0 and size or 14) - 1
+  elseif key == "sub_size" then
+    return 11
+  elseif key == "title_inset" then
+    return 12
+  elseif key == "close_inset" then
+    return 8
+  end
+  return default
+end
+
+---@return number
+function TitleBar.Height()
+  local h = Theme.Num("tbh")
+  return h > 0 and h or 32
+end
+
+--- Where the content of a window starts: under its top edge and its title bar.
+---@return number
+function TitleBar.Bottom()
+  return EDGE + TitleBar.Height()
+end
+
+---@return number
+function TitleBar.ContentY()
+  return 0
+end
+
+--- Places the title, the close and the logo of a window's bar.
+---@param frame table
+---@param bar table
+---@param title table
+---@param closeBtn table
+---@param opts table|nil
+function TitleBar.Place(frame, bar, title, closeBtn, opts)
+  local o = type(opts) == "table" and opts or {}
+  Theme.Parts.TitleBar(frame, bar, title, closeBtn, {
+    closeInset = o.closeInset,
+    titleInset = o.titleInset,
+    logo = o.logo == nil and "minimap" or o.logo,
+    logoSize = o.logoSize or 18,
+  })
+end
+
+---@param closeBtn table
+---@param defaultInset number|nil
+---@param gap number|nil
+---@return number
+function TitleBar.LeftOfClose(closeBtn, defaultInset, gap)
+  return Theme.Parts.LeftOfClose(closeBtn, defaultInset, gap)
+end
+
+local Tabs = {}
+Theme.Tabs = Tabs
+
+---@param frame table
+---@param row table
+---@param footer table
+---@param height number
+---@param pad table|nil
+---@return number
+function Tabs.Layout(frame, row, footer, height, pad)
+  return Theme.Parts.TabsInside(frame, row, footer, height, pad)
+end
+
+---@param _frame table
+---@param footer table
+---@return table
+function Tabs.Row(_frame, footer)
+  return footer
+end
+
+-- ----------------------------------------------------------------------------
+-- Window lifecycle: a window registers once by key. A theme change never closes a window.
+-- ----------------------------------------------------------------------------
+
+local windowsApi = {}
+Theme.Windows = windowsApi
+local windows = {}
+-- Every window frame built by Theme.Window.Create (weak keys), so the QA size overlay can list them (sizes and bounds).
+local windowFrames = setmetatable({}, { __mode = "k" })
+
+--- Every theme window frame built so far: { frame, key, minW, minH, maxW, maxH }. Bounds are the live ones (a window
+--- may change them, such as the Farm widget's content-driven height).
+---@return table[]
+function windowsApi.Frames()
+  local out = {}
+  for f in pairs(windowFrames) do
+    local b = f._agioResizeBounds
+    if b then
+      out[#out + 1] = { frame = f, key = f._agioWindowKey or "", minW = b[1], minH = b[2], maxW = b[3], maxH = b[4] }
+    end
+  end
+  return out
+end
+
+if Agio.Strings and Agio.Strings.Register then
+  Agio.Strings.Register("theme", {
+    combat_blocked = {
+      es = "Las ventanas de Agio no se abren en combate.",
+      en = "Agio windows do not open in combat.",
+    },
+  })
+end
+
+---@param key string
+---@param def table { close = fun|nil, relayout = fun|nil, keep = boolean|nil, frame = table|nil, combat = boolean|nil }
+---@return table record
+function windowsApi.Register(key, def)
+  def = def or {}
+  local rec = {
+    key = key,
+    close = type(def.close) == "function" and def.close or nil,
+    relayout = type(def.relayout) == "function" and def.relayout or nil,
+    keep = def.keep == true,
+    frame = def.frame,
+    gen = Theme.Generation(),
+  }
+  windows[key] = rec
+  local frame = rec.frame
+  if frame and frame.HookScript and def.combat ~= true and not frame._twCombatHooked then
+    frame._twCombatHooked = true
+    frame:HookScript("OnShow", function(self)
+      if not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+        return
+      end
+      Agio.Log("info", "theme", "window.combat_blocked", "Window not opened in combat", { window = key })
+      local current = windows[key]
+      if current and current.close then
+        Agio.SafeCall("theme", "window.combat_close." .. key, current.close)
+      end
+      if self:IsShown() then
+        self:Hide()
+      end
+      if Agio.Kit and Agio.Kit.Notify and Agio.Strings and Agio.Strings.T then
+        Agio.Kit.Notify(Agio.Strings.T("theme", "combat_blocked"), "warn")
+      end
+    end)
+  end
+  if frame and rec.relayout and frame.HookScript and not frame._twWindowHooked then
+    frame._twWindowHooked = true
+    frame:HookScript("OnShow", function()
+      windowsApi.Opened(key)
+    end)
+  end
+  Agio.Log("debug", "theme", "window.registered", "Window registered", { window = key, relayout = rec.relayout ~= nil })
+  return rec
+end
+
+---@param key string
+---@return boolean
+function windowsApi.Opened(key)
+  local rec = windows[key]
+  if not rec or not rec.relayout or rec.gen >= Theme.Generation() then
+    return false
+  end
+  rec.gen = Theme.Generation()
+  Agio.SafeCall("theme", "window.relayout." .. key, rec.relayout)
+  return true
+end
+
+Theme.OnChange(function()
+  local relaid = 0
+  for key, rec in pairs(windows) do
+    if rec.relayout and (not rec.frame or (rec.frame.IsShown and rec.frame:IsShown())) then
+      rec.gen = Theme.Generation()
+      Agio.SafeCall("theme", "window.relayout." .. key, rec.relayout)
+      relaid = relaid + 1
+    end
+  end
+  Agio.Log("debug", "theme", "windows.relayout", "Shown windows laid out for the theme change", { relaid = relaid })
+end)
+
+-- ----------------------------------------------------------------------------
+-- Window motion (Agio.Motion): a window fades in when it opens (0.2 s), and its close button fades it out (0.14 s), then
+-- it hides and def.onClose runs. Every other hide (Escape, code, combat) is immediate, as is a close with the animations off.
+-- A fade ends at the window's rest alpha (the player's transparency), never at a forced 1.
+-- ----------------------------------------------------------------------------
+
+local OPEN_FADE, CLOSE_FADE, SECTION_FADE = 0.2, 0.14, 0.22
+
+--- True when a window may animate now: the player's preference (or the session suppression) allows it and the client
+--- is out of combat (a window the combat hook hides at once does not fade).
+---@return boolean
+local function MotionOn()
+  local motion = Agio.Motion
+  if not motion or type(motion.AnimationsEnabled) ~= "function" or not motion.AnimationsEnabled() then
+    return false
+  end
+  return not (_G.InCombatLockdown and _G.InCombatLockdown())
+end
+
+--- Ends a closing fade without closing: the window is shown at its rest alpha and onClose does not run.
+---@param f AgioThemeWindowFrame
+local function CancelClose(f)
+  if not f._agioClosing then
+    return
+  end
+  f._agioClosing = nil
+  f:SetAlpha(Agio.Motion.RestAlpha(f))
+  Agio.Motion.CancelProgress(f)
+end
+
+--- The close button: fades the window out, then hides it and runs def.onClose once. A second click during the fade does
+--- nothing; a hide during the fade hides at once and still runs onClose once (the progress run ends with its last call).
+---@param f AgioThemeWindowFrame
+---@param def table
+local function RequestClose(f, def)
+  if f._agioClosing then
+    return
+  end
+  if not MotionOn() or not f:IsShown() then
+    f:Hide()
+    if type(def.onClose) == "function" then
+      def.onClose(f)
+    end
+    return
+  end
+  f._agioClosing = true
+  local rest = Agio.Motion.RestAlpha(f)
+  Agio.Motion.Progress(f, CLOSE_FADE, function(p)
+    if p < 1 then
+      f:SetAlpha(rest * (1 - p))
+      return
+    end
+    f._agioClosing = nil
+    f:SetAlpha(rest)
+    f:Hide()
+    if type(def.onClose) == "function" then
+      def.onClose(f)
+    end
+  end)
+end
+
+-- Pairs of windows that rise together: { leader, follower } (the Auction House and the buy list docked to it).
+local together = {}
+local togetherWatcher = nil
+
+-- True when another shown window lies between the two in the same strata.
+local function Separated(a, b)
+  local low, high = a:GetFrameLevel(), b:GetFrameLevel()
+  if low > high then
+    low, high = high, low
+  end
+  for other in pairs(windowFrames) do
+    if other ~= a and other ~= b and other:IsShown() and other:GetFrameStrata() == a:GetFrameStrata() then
+      local level = other:GetFrameLevel() or 0
+      if level > low and level < high then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Raises the lower window of each pair that another window separates.
+local function Regroup()
+  for i = 1, #together do
+    local leader, follower = together[i][1], together[i][2]
+    if leader:IsShown() and follower:IsShown() and Separated(leader, follower) then
+      local lower = leader:GetFrameLevel() < follower:GetFrameLevel() and leader or follower
+      lower:Raise()
+      Agio.Log("debug", "theme", "window.regrouped", "A docked window rose with its partner", {
+        window = lower._agioWindowKey,
+      })
+    end
+  end
+end
+Window.Regroup = Regroup
+
+--- Keeps two windows together in the stacking order: when a click, a drag or an opening raises one, the other rises too.
+--- The client raises the clicked window by itself and tells nobody, so the order is checked after each mouse press.
+---@param leader Frame
+---@param follower Frame
+function Window.KeepTogether(leader, follower)
+  for i = 1, #together do
+    if together[i][1] == leader and together[i][2] == follower then
+      return
+    end
+  end
+  together[#together + 1] = { leader, follower }
+  leader:HookScript("OnShow", Regroup)
+  follower:HookScript("OnShow", Regroup)
+  if togetherWatcher then
+    return
+  end
+  togetherWatcher = _G.CreateFrame("Frame")
+  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
+  togetherWatcher:SetScript("OnEvent", function()
+    _G.C_Timer.After(0, function()
+      Agio.SafeCall("theme", "window.regroup", Regroup)
+    end)
+  end)
+end
+
+---@param def table
+---@return Frame
+function Window.Create(def)
+  def = def or {}
+  local key = def.key or "fallback"
+  local bounds = Window.SIZES[key] or Window.SIZES.fallback
+  local minW = tonumber(def.minW or def.minWidth) or bounds.min[1]
+  local minH = tonumber(def.minH or def.minHeight) or bounds.min[2]
+  local maxW = tonumber(def.maxW or def.maxWidth) or bounds.max[1]
+  local maxH = tonumber(def.maxH or def.maxHeight) or bounds.max[2]
+  local defW = tonumber(def.width) or bounds.def[1]
+  local defH = tonumber(def.height) or bounds.def[2]
+
+  ---@class AgioThemeWindowFrame: Frame
+  ---@field titleReserve number|nil the room a window keeps at the right of its title bar
+  ---@field titlebar Frame
+  ---@field titleBar Frame
+  ---@field titleText FontString
+  ---@field title FontString
+  ---@field closeButton AgioThemeShellButton
+  ---@field nativeButton AgioThemeNativeButton|nil
+  ---@field titleExtra Frame|nil
+  ---@field header Frame|nil
+  ---@field headerTitle FontString|nil
+  ---@field headerSub FontString|nil
+  ---@field headerPicker Frame|nil a picker that opens the subtitle line; the subtitle follows it
+  ---@field head Frame|nil
+  ---@field content Frame
+  ---@field aside Frame|nil
+  ---@field asideBody Frame|nil
+  ---@field footer Frame|nil
+  ---@field statusText FontString|nil
+  ---@field nav AgioThemeNavBar|nil
+  ---@field _activeSection string|nil
+  ---@field _agioClosing boolean|nil the close button's fade runs (RequestClose)
+  ---@field RelayoutShell fun(self: AgioThemeWindowFrame)
+  ---@field SetHeader fun(self: AgioThemeWindowFrame, title: any, subtitle: any)
+  ---@field SetStatus fun(self: AgioThemeWindowFrame, render: any)
+  ---@field SetSection fun(self: AgioThemeWindowFrame, id: string)
+  local f = _G.CreateFrame("Frame", def.name, _G.UIParent)
+  f:SetFrameStrata("HIGH")
+  f:SetToplevel(true)
+  f:SetMovable(true)
+  f:SetClampedToScreen(true)
+  f:EnableMouse(true)
+
+  f:SetSize(defW, defH)
+  if def.point then
+    f:SetPoint(def.point, _G.UIParent, def.relPoint or def.point, def.x or 0, def.y or 0)
+  else
+    f:SetPoint("CENTER")
+  end
+
+  local fixed = (minW == maxW and minH == maxH)
+  f._agioWindowKey = key
+  f._agioResizeBounds = { minW, minH, maxW, maxH }
+  windowFrames[f] = true
+  if not fixed then
+    f:SetResizable(true)
+    if f.SetResizeBounds then
+      f:SetResizeBounds(minW, minH, maxW, maxH)
+    elseif f.SetMinResize and f.SetMaxResize then
+      f:SetMinResize(minW, minH)
+      f:SetMaxResize(maxW, maxH)
+    end
+  end
+
+  -- Opening: the window fades in on show. A Show() on a window that is already shown (during its close fade) cancels the close.
+  f:HookScript("OnShow", function(self)
+    if self.Raise then
+      self:Raise()
+    end
+    if MotionOn() then
+      Agio.Motion.Reveal(self, OPEN_FADE)
+    end
+  end)
+  local rawShow = f.Show
+  function f:Show(...)
+    CancelClose(self)
+    rawShow(self, ...)
+    -- A window that opens is on top of the others. OnShow does not run for a frame that is already shown (a new frame is).
+    if self.Raise then
+      self:Raise()
+    end
+  end
+
+  -- Title bar
+  local tbHeight = tonumber(def.titlebarHeight) or (Theme.Num("tbh") > 0 and Theme.Num("tbh") or 32)
+  local tb = _G.CreateFrame("Frame", nil, f)
+  tb:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+  tb:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+  tb:SetHeight(tbHeight)
+  tb:EnableMouse(true)
+  tb:RegisterForDrag("LeftButton")
+  tb:SetScript("OnDragStart", function()
+    if f.StartMoving then
+      f:StartMoving()
+    end
+  end)
+  tb:SetScript("OnDragStop", function()
+    if f.StopMovingOrSizing then
+      f:StopMovingOrSizing()
+    end
+  end)
+  Theme.Paint(tb, "titlebar")
+  f.titlebar = tb
+  f.titleBar = tb
+
+  local titleFs = Theme.CreateText(tb, "title", "text")
+  titleFs:SetPoint("CENTER", tb, "CENTER", 0, 0)
+  local titleValue = LiveText(def.title)
+  local function TitleText()
+    local text = ResolveText(titleValue)
+    return Theme.Enum("tt") == "upper" and Theme.Text.Upper(text) or text
+  end
+  Theme.Text.SetComposed(titleFs, TitleText)
+  f.titleText = titleFs
+  f.title = titleFs
+
+  -- The "A" logo of the title bar, left of the title as in the prototype (.lg); the mask includes ring and letter.
+  local LOGO_SIZE, LOGO_GAP = 18, 8
+  if def.logo ~= false then
+    local logo = _G.CreateFrame("Frame", nil, tb)
+    logo:SetSize(LOGO_SIZE, LOGO_SIZE)
+    Theme.Paint(logo, "logo")
+    f.titleLogo = logo
+  end
+
+  -- Close button
+  local closeBtn = Theme.Button.CreateClose(tb, function()
+    RequestClose(f, def)
+  end, { size = 28, small = false })
+  closeBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + 8), 0)
+  f.closeButton = closeBtn
+
+  -- Optional native WoW window button
+  local hasNative = def.native and type(def.native.onClick) == "function"
+  if hasNative then
+    local natBtn = Theme.Button.CreateNative(tb, def.native.onClick, def.native.tip)
+    natBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + 38), 0)
+    f.nativeButton = natBtn
+  end
+
+  -- Extra title bar controls
+  if def.titleExtra ~= nil then
+    local extra = _G.CreateFrame("Frame", nil, tb)
+    extra:SetPoint("RIGHT", tb, "RIGHT", hasNative and -72 or -42, 0)
+    extra:SetHeight(28)
+    f.titleExtra = extra
+    if type(def.titleExtra) == "function" then
+      def.titleExtra(extra, f)
+    elseif type(def.titleExtra) == "string" then
+      local fs = Theme.CreateText(extra, "small", "dim")
+      fs:SetPoint("RIGHT", extra, "RIGHT", 0, 0)
+      fs:SetText(def.titleExtra)
+    end
+  end
+
+  -- Navigation
+  local sections = def.sections or {}
+  local hasNav = (def.nav ~= false) and (#sections >= 2)
+  local activeSection = sections[1] and sections[1].id or nil
+  f._activeSection = activeSection
+
+  -- Header (section title, subtitle and right-side controls)
+  local headerActive = def.header ~= false and (def.title ~= nil or def.headerTitle ~= nil or def.subtitle ~= nil or def.head ~= nil or #sections > 0)
+  local header, headerTitle, headerSub, head
+  if headerActive then
+    header = _G.CreateFrame("Frame", nil, f)
+    header:EnableMouse(false)
+    f.header = header
+    local pad = Theme.Num("pad")
+    local topPad = math.max(0, pad - 4)
+    local _, titlePx = Theme.FontFor("h2")
+    headerTitle = Theme.CreateText(header, "h2", "text")
+    headerTitle:SetPoint("TOPLEFT", header, "TOPLEFT", pad, -(topPad + TitleRise(titlePx)))
+    headerTitle:SetJustifyH("LEFT")
+    headerTitle:SetWidth(300)
+    f.headerTitle = headerTitle
+    headerSub = Theme.CreateText(header, "body", "dim")
+    headerSub:SetPoint("TOPLEFT", headerTitle, "BOTTOMLEFT", 0, -2)
+    headerSub:SetJustifyH("LEFT")
+    headerSub:SetWidth(300)
+    f.headerSub = headerSub
+    head = _G.CreateFrame("Frame", nil, header)
+    head:SetPoint("TOPRIGHT", header, "TOPRIGHT", -pad, -topPad)
+    head:SetSize(28, 28)
+    f.head = head
+  end
+
+  -- Content container
+  local content = _G.CreateFrame("Frame", nil, f)
+  f.content = content
+
+  if hasNav and Theme.Nav then
+    f.nav = Theme.Nav.Create(f, sections, def.navMode or Theme.Navigation(), activeSection, function(secId)
+      if f.SetSection then
+        f:SetSection(secId)
+      end
+    end)
+  end
+
+  -- Optional aside (side panel).
+  local asideW = 0
+  if def.aside then
+    asideW = tonumber(def.asideWidth) or ASIDE_W
+    local aside = _G.CreateFrame("Frame", nil, f)
+    Theme.Paint(aside, "aside")
+    f.aside = aside
+    local body = _G.CreateFrame("Frame", nil, aside)
+    body:SetPoint("TOPLEFT", aside, "TOPLEFT", ASIDE_PAD + 1, -ASIDE_PAD) -- 1 px of the left rule
+    body:SetPoint("BOTTOMRIGHT", aside, "BOTTOMRIGHT", -ASIDE_PAD, ASIDE_PAD)
+    f.asideBody = body
+    if type(def.aside) == "function" then
+      def.aside(body, f)
+    end
+  end
+
+  -- Optional footer bar and status text.
+  local footerActive = def.status ~= nil or def.footer ~= nil
+  local footer, statusText
+  if footerActive then
+    footer = _G.CreateFrame("Frame", nil, f)
+    footer:SetHeight(FOOTER_H)
+    footer:EnableMouse(false)
+    f.footer = footer
+    f.footerBar = footer
+    statusText = Theme.CreateText(footer, "small", "muted")
+    statusText:SetPoint("RIGHT", footer, "RIGHT", -10, 0)
+    statusText:SetJustifyH("RIGHT")
+    f.statusText = statusText
+    if type(def.footer) == "function" then
+      def.footer(footer, f)
+    end
+  end
+
+  function f:SetStatus(render)
+    if not statusText then
+      return
+    end
+    f._statusRender = render
+    if type(render) == "function" then
+      Theme.Text.SetComposed(statusText, render)
+    else
+      statusText:SetText(tostring(render or ""))
+    end
+  end
+
+  function f:SetHeader(title, subtitle)
+    f._headerTitle = title
+    f._headerSubtitle = subtitle
+    if not headerTitle then
+      return
+    end
+    local function Apply(fs, role, token, value, fallback)
+      if value == nil or value == "" or (type(value) == "function" and ResolveText(value) == "") then
+        if fallback ~= nil then
+          value = fallback
+        else
+          fs:SetText("")
+          fs:Hide()
+          return
+        end
+      end
+      fs:Show()
+      Theme.Text.Apply(fs, role, token)
+      -- The skins with capital titles (text-transform) write the heading in capitals too.
+      local upper = role == "h2" and Theme.Enum("tt") == "upper"
+      if type(value) == "function" then
+        Theme.Text.SetComposed(fs, function()
+          local text = tostring(value() or "")
+          return upper and Theme.Text.Upper(text) or text
+        end)
+      else
+        fs:SetText(upper and Theme.Text.Upper(value) or tostring(value))
+      end
+    end
+    Apply(headerTitle, "h2", "text", title, def.title)
+    local sub = subtitle
+    if sub == nil then
+      sub = f._headerSubtitle
+    end
+    if sub == nil then
+      sub = def.subtitle
+    end
+    Apply(headerSub, "body", "dim", sub, nil)
+    f.RelayoutShell(f)
+  end
+
+  function f:SetSection(id)
+    local sec = FindSection(sections, id)
+    local previous = f._activeSection
+    f._activeSection = id
+    if f.nav then
+      f.nav:SetActive(id)
+    end
+    if headerTitle then
+      f:SetHeader(GetSectionTitle(sec, def), GetSectionSubtitle(sec, def))
+    else
+      f:RelayoutShell()
+    end
+    if def.onSection then
+      def.onSection(id)
+    end
+    -- The player changed section in an open window: its content fades in (alpha only). The first draw of an opening window
+    -- is covered by the window's own fade, and the same section again is no change.
+    if previous ~= nil and previous ~= id and f:IsShown() and MotionOn() then
+      Agio.Motion.Reveal(content, SECTION_FADE)
+    end
+  end
+
+  -- The client draws the title lower than the prototype: it is raised by the skin's titleLift token.
+  local function TitleY()
+    return Theme.Num("titleLift")
+  end
+
+  -- The title centres in the room between its left padding and the buttons at the right, plus what a window reserves there
+  -- (`titleReserve`: the search box of the configuration).
+  local function TitleShift()
+    local right = hasNative and TITLE_NATIVE_PAD or TITLE_CLOSE_PAD
+    return -math.floor((right - TITLE_PAD + (tonumber(f.titleReserve) or 0)) / 2)
+  end
+
+  function f:RelayoutShell()
+    local tbh = tonumber(def.titlebarHeight) or Theme.Num("tbh")
+    local barH = tbh > 0 and tbh or 32
+    -- The bar starts inside the window's 1 px edge, as in the prototype (.win border).
+    local topOff = EDGE + barH
+    tb:ClearAllPoints()
+    tb:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -EDGE)
+    tb:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -EDGE)
+    tb:SetHeight(barH)
+    Theme.Text.Apply(titleFs, "title", "text")
+    Theme.Text.SetComposed(titleFs, TitleText)
+    local m = def.navMode or Theme.Navigation()
+    local leftInset, bottomInset = 0, 0
+    local tabsNav = false
+    if f.nav then
+      f.nav:SetMode(m)
+      if m == "tabs" then
+        leftInset, bottomInset, tabsNav = EDGE, FOOTER_H + EDGE, true
+      elseif m == "side" then
+        leftInset = EDGE + 196
+      elseif m == "rail" then
+        leftInset = EDGE + 72
+      end
+    end
+    if not f.nav then
+      leftInset = EDGE
+    end
+    if footerActive and not tabsNav then
+      bottomInset = FOOTER_H + EDGE
+    elseif not tabsNav then
+      bottomInset = EDGE
+    end
+    local active = FindSection(sections, f._activeSection)
+    local sideW = (f.aside and not (active and active.aside == false)) and asideW or 0
+    if f.aside then
+      f.aside:SetShown(sideW > 0)
+    end
+    local headerH = 0
+    if header then
+      local hasSub = headerSub and headerSub:IsShown() and (headerSub:GetText() or "") ~= ""
+      local headPad = Theme.Num("pad")
+      Heading.Place(header, headerTitle, headerSub, headPad)
+      if f.headerPicker then
+        -- The heading has just put the subtitle at the start of its line, which is the picker's place.
+        headerSub:ClearAllPoints()
+        headerSub:SetPoint("LEFT", f.headerPicker, "RIGHT", 0, 0)
+      end
+      local metrics = Heading.Metrics()
+      headerH = hasSub and metrics.height or metrics.bare
+      if head then
+        -- The controls sit on the bottom line of the heading (align-items: flex-end).
+        head:ClearAllPoints()
+        head:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -headPad, HEADER_BOTTOM)
+      end
+      local headerRight = -(sideW + EDGE)
+      header:ClearAllPoints()
+      header:SetPoint("TOPLEFT", f, "TOPLEFT", leftInset, -topOff)
+      header:SetPoint("TOPRIGHT", f, "TOPRIGHT", headerRight, -topOff)
+      header:SetHeight(headerH)
+      header:Show()
+    end
+    local pad = Theme.Num("pad")
+    local contentPad = def.contentPad == false and 0 or pad
+    if f.titleLogo then
+      local left = Theme.Enum("tla") == "left"
+      f.titleLogo:ClearAllPoints()
+      titleFs:ClearAllPoints()
+      if left then
+        f.titleLogo:SetPoint("LEFT", tb, "LEFT", EDGE + TITLE_PAD, 0)
+        titleFs:SetJustifyH("LEFT")
+        titleFs:SetPoint("LEFT", f.titleLogo, "RIGHT", LOGO_GAP, TitleY())
+      else
+        -- The logo and the title centre as one group (the logo takes the room left of the title).
+        titleFs:SetJustifyH("CENTER")
+        titleFs:SetPoint("CENTER", tb, "CENTER", (LOGO_SIZE + LOGO_GAP) / 2 + TitleShift(), TitleY())
+        f.titleLogo:SetPoint("RIGHT", titleFs, "LEFT", -LOGO_GAP, -TitleY())
+      end
+    elseif Theme.Enum("tla") == "left" then
+      titleFs:ClearAllPoints()
+      titleFs:SetJustifyH("LEFT")
+      titleFs:SetPoint("LEFT", tb, "LEFT", EDGE + TITLE_PAD, TitleY())
+    else
+      titleFs:ClearAllPoints()
+      titleFs:SetJustifyH("CENTER")
+      titleFs:SetPoint("CENTER", tb, "CENTER", TitleShift(), TitleY())
+    end
+    content:ClearAllPoints()
+    content:SetPoint("TOPLEFT", f, "TOPLEFT", leftInset + contentPad, -(topOff + headerH))
+    content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -(sideW + EDGE + contentPad), bottomInset + contentPad)
+    if f.aside then
+      f.aside:ClearAllPoints()
+      f.aside:SetPoint("TOPRIGHT", f, "TOPRIGHT", -EDGE, -topOff)
+      f.aside:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -EDGE, bottomInset)
+      f.aside:SetWidth(asideW)
+    end
+    if f.footer then
+      f.footer:ClearAllPoints()
+      f.footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1)
+      f.footer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+      f.footer:SetHeight(FOOTER_H)
+      if not tabsNav then
+        Theme.Paint(f.footer, "footer")
+      else
+        Theme.Paint(f.footer, "footer_tabs")
+      end
+    end
+    if def.relayout then
+      def.relayout(f)
+    end
+  end
+
+  if headerTitle then
+    f:SetHeader(GetSectionTitle(sections[1], def), GetSectionSubtitle(sections[1], def))
+  end
+  if footerActive then
+    f:SetStatus(def.status)
+  end
+
+  f:RelayoutShell()
+  Theme.Paint(f, "window")
+
+  Theme.OnChange(function()
+    if f:IsShown() then
+      f:RelayoutShell()
+    end
+  end)
+
+  if def.escape ~= false and def.name and _G.UISpecialFrames then
+    Window.AddEscName(def.name)
+  end
+  if not fixed then
+    Window.MakeResizable(f, def.layoutKey or key, minW, minH, maxW, maxH)
+  end
+
+  return f
+end

@@ -1,0 +1,34 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Accounting
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Accounting of Agio: the ledger of gold, sales, purchases and expenses, the per-item breakdown, and the Dashboard tabs that show them
+## Version: 0.18.0-beta2
+## X-Agio-Module: accounting
+## X-Agio-Order: 50
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+
+Core\AccountingLabels.lua
+Core\AccountingLedger.lua
+Core\AccountingItems.lua
+Core\AccountingWindow.lua
+Core\Accounting.lua
+UI\AccountingTable.lua
+UI\ItemDetail.lua
+UI\SummaryTab.lua
+UI\MovesTab.lua
+UI\ItemsTab.lua
+UI\ConfigAccounting.lua
+Agio_Accounting.lua

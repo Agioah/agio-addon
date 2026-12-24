@@ -1,0 +1,111 @@
+-- LuaCATS annotations only. This file has no runtime code: it exists so LuaLS knows the shape of the tables that
+-- cross layer boundaries. Keep every shared table shape here. Money values are copper.
+
+---@class TWItemKey
+---@field itemID integer
+---@field itemLevel integer
+---@field itemSuffix integer
+---@field battlePetSpeciesID integer
+
+---@class TWOffer One row of an item or commodity listing (Agio.Contracts.MakeOffer).
+---@field id integer|nil Auction id, or the row index when the client hides it.
+---@field auctionID integer|nil
+---@field itemID integer|nil
+---@field key string|nil Normalized item key ("i:<itemID>").
+---@field itemKey TWItemKey|nil The client's own key table (the live-row read needs it).
+---@field price integer Whole-stack buyout, copper (the unit price for a commodity).
+---@field unitPrice number|nil Copper per unit.
+---@field minBid number|nil Never a price source.
+---@field hasBuyout boolean
+---@field searchIndex integer|nil Index in the client's search results.
+---@field qty integer Units in this row.
+---@field ownerCount integer
+---@field isMine boolean
+---@field mineQty integer
+---@field isCommodity boolean
+---@field seller string|nil
+---@field maxTotalCost number|nil
+---@field maxStack integer|nil 1 marks a non-stackable item.
+
+---@class TWBrowseItem One browse result (Agio.Contracts.MakeItem).
+---@field id integer|nil
+---@field key string|nil
+---@field itemKey TWItemKey|nil
+---@field name string
+---@field quality integer
+---@field icon integer|string
+---@field isCommodity boolean
+---@field pendingInfo boolean True while the client resolves the display data.
+---@field minPrice integer Copper.
+---@field totalQuantity integer
+---@field maxStack integer|nil
+---@field link string|nil
+
+---@class TWBuyRequest
+---@field offer TWOffer
+---@field requestedUnits integer? Nil means "as many as allowed".
+---@field mode TWBuyMode
+---@field maxUnitPrice integer? Copper guard, when the mode applies one.
+
+---@class TWBuyDecision Output of a pure buy strategy.
+---@field allowed boolean
+---@field validation TWBuyValidation
+---@field units integer Units the strategy would buy.
+---@field totalPrice integer Copper.
+---@field needsConfirm boolean
+---@field refusal TWPurchaseRefusal?
+---@field reason string? Log-friendly detail, never shown to the player.
+
+---@class TWBuyResult Outcome of a purchase attempt.
+---@field ok boolean
+---@field units integer Units actually bought.
+---@field spent integer Copper spent.
+---@field refusal TWPurchaseRefusal?
+
+---@class TWPostRequest
+---@field bagID integer
+---@field slotID integer
+---@field itemID integer
+---@field quantity integer Units per auction, 1..500.
+---@field unitPrice integer Copper.
+---@field duration integer Client duration index.
+---@field isCommodity boolean
+
+---@class TWOwnedAuction One of the player's own auctions (Agio.AH.Query.GetOwnedList).
+---@field id integer|nil Auction id.
+---@field itemId integer
+---@field itemKey TWItemKey|nil
+---@field name string
+---@field quality integer
+---@field qty integer
+---@field totalPrice integer Whole-stack buyout, copper.
+---@field unitPrice integer Copper.
+---@field timeLeft string Display text ("2h", "35m").
+---@field saleStatus integer Client value: 0 active, 1 sold (payment in transit). See TWSaleStatus.
+---@field maxStack integer|nil
+---@field link string|nil
+
+---@class TWConfigField One declared preference or persisted state key (Core/ConfigSchema.lua).
+---@field key string Key inside AgioDB.
+---@field kind TWConfigKind
+---@field page TWConfigPage Page of the configuration window that edits it (STATE: not a preference).
+---@field default any Deep-copied into the saved variables when missing.
+---@field min number? Inclusive lower bound (NUMBER).
+---@field max number? Inclusive upper bound (NUMBER).
+---@field integer boolean? Round to an integer before clamping (NUMBER).
+---@field fallback number? Value used when the input is not a number (NUMBER with bounds).
+---@field step number? Snap step: the value is min + k * step (NUMBER with bounds).
+---@field choices string[]? Allowed values (STRING).
+---@field booleanMap boolean? A table of named booleans: the default names the keys; the sanitiser drops other names.
+---@field sanitize? fun(value: any): any A table preference's own validation: returns the valid value (PriceDownload.Sanitize).
+
+---@class TWTooltipLineDef
+---@field key string
+---@field labelKey string i18n key of the visible label.
+---@field cfgKey string Boolean field that shows or hides the line.
+---@field default boolean
+
+---@class TWRefreshStatus
+---@field state TWRefreshState
+---@field progress number? 0..1 while a full scan runs.
+---@field scan table|nil Raw Full Scan status ({ state, progress, total, remainingCooldown }) for the window bar.

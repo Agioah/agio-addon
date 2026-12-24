@@ -1,0 +1,97 @@
+# The tools and the commands of this repository. `mise tasks` lists them. The Lua commands run from addons/.
+[tools]
+node = "26.6.0"
+pnpm = "11.20.0"
+luajit = "2.1"
+lua-language-server = "3.19"
+gitleaks = "8.30.1"
+
+[tasks.install]
+description = "Install the locked dependencies and the git hooks"
+run = ["pnpm install --frozen-lockfile", "pnpm exec lefthook install"]
+
+[tasks."check:syntax"]
+description = "Strict Lua 5.1 syntax check of every module"
+dir = "addons"
+run = "luajit ../scripts/check.lua"
+
+[tasks."check:lint"]
+description = "Lua language server over every module: fails on any warning"
+run = "node scripts/lua-lint.mjs"
+
+[tasks."check:files"]
+description = "Every file named by a TOC of the release exists"
+run = "node scripts/zip-smoke.mjs"
+
+[tasks."check:release"]
+description = "Load only the modules of the release and look for traces of the modules left out"
+dir = "addons"
+run = "luajit ../scripts/release_check.lua --strict"
+
+[tasks."check:format"]
+description = "The files that prettier covers (see .prettierignore) are formatted"
+run = "pnpm exec prettier --check ."
+
+[tasks.format]
+description = "Format the files that prettier covers (see .prettierignore)"
+run = "pnpm exec prettier --write ."
+
+[tasks."check:privacy"]
+description = "No personal path, private address or e-mail in the tracked files"
+run = "node scripts/privacy-check.mjs"
+
+[tasks."check:secrets"]
+description = "Scan the working tree for secrets"
+run = "gitleaks dir . --no-banner --redact --config .gitleaks.toml"
+
+[tasks."check:history"]
+description = "Scan the whole git history for secrets"
+run = "gitleaks git . --no-banner --redact --config .gitleaks.toml"
+
+[tasks.test]
+description = "Offline unit tests of the addon, in parallel parts (AGIO_TEST_PARTS=<n>, at most 6)"
+run = "node scripts/test_parallel.mjs"
+
+[tasks."test:serial"]
+description = "The same suite in one process; it also measures the slow tests again (tests/slow_tests.txt)"
+dir = "addons"
+env = { AGIO_TEST_SLOW_LIST = "../tests/slow_tests.txt" }
+run = "luajit ../tests/run.lua"
+
+[tasks."test:changed"]
+description = "Only the tests of the changed modules (the full suite for a change in the core)"
+run = "node scripts/test-changed.mjs"
+
+[tasks."test:scripts"]
+description = "Unit tests of the Node scripts"
+run = "node --test scripts/privacy-check.test.mjs scripts/release.test.mjs"
+
+[tasks.smoke]
+description = "Open the windows against a stub of the game and click their buttons (one look)"
+dir = "addons"
+run = "luajit ../scripts/ui_smoke.lua noche tabs"
+
+[tasks."smoke:all"]
+description = "The same for the three review looks, each against its snapshot"
+dir = "addons"
+run = "luajit ../scripts/ui_smoke_all.lua"
+
+[tasks.check]
+description = "Every check, the same as CI"
+depends = ["check:syntax", "check:lint", "check:files", "check:release", "check:format", "check:privacy", "check:secrets", "test", "test:scripts", "smoke:all"]
+
+[tasks.package]
+description = "Build dist/Agio-Release.zip from scripts/release-modules.txt"
+run = "pwsh -NoProfile -File scripts/build-release-zip.ps1"
+
+[tasks.deploy]
+description = "Development build into the AddOns folder given by AGIO_WOW_DIR (with Agio_QA)"
+run = "pwsh -NoProfile -File scripts/deploy.ps1 -Dev"
+
+[tasks."deploy:release"]
+description = "Player build into the AddOns folder given by AGIO_WOW_DIR"
+run = "pwsh -NoProfile -File scripts/deploy.ps1"
+
+[tasks.dev]
+description = "Fast loop: syntax check, then the development build into the game"
+run = ["mise run check:syntax", "mise run deploy"]

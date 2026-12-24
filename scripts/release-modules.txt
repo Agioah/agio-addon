@@ -1,0 +1,15 @@
+# Modules of the player (release) build: the release ZIP packs exactly these, and a plain deploy installs exactly these.
+# One module name per line (its folder under addons/). Every required dependency (TOC Dependencies / RequiredDeps) of a
+# listed module must be listed too; build-release-zip.ps1 fails otherwise. The development-only QA tester is never listed.
+# Dev builds (deploy.ps1 -Dev) deploy every module.
+Agio
+Agio_Prices
+Agio_AH
+Agio_Accounting
+Agio_History
+Agio_Houses
+Agio_Mail
+Agio_Tooltips
+Agio_Deals
+Agio_Farm
+Agio_Professions

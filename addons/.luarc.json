@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.1",
+  "workspace.library": ["../types"],
+  "workspace.checkThirdParty": false,
+  "workspace.ignoreDir": [
+    ".git"
+  ],
+  "diagnostics.globals": ["AgioDB", "AgioLogDB", "AgioQADB"],
+  "diagnostics.severity": {
+    "param-type-mismatch": "Error",
+    "assign-type-mismatch": "Error",
+    "undefined-field": "Error",
+    "missing-fields": "Warning",
+    "cast-local-type": "Warning"
+  }
+}

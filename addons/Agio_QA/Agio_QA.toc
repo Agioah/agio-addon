@@ -1,0 +1,30 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r QA
+## Notes: Development only, opened from code (QA.Open). Opens each window in one state with sample data that is never saved.
+## Version: 0.18.0-beta2
+## SavedVariables: AgioQADB
+## X-Agio-DevTool: qa
+## X-Agio-DevTool-Menu: QA
+## Group: Agio
+## LoadOnDemand: 1
+## Dependencies: Agio
+## OptionalDeps: Agio_AH, Agio_Accounting, Agio_Mail, Agio_Farm, Agio_Professions, Agio_Tooltips
+
+Core\Strings.lua
+Core\Prototype.lua
+Core\Session.lua
+Core\Memory.lua
+Data\PrototypeSamples.lua
+Data\FlatPalette.lua
+Core\Fixtures.lua
+Core\ClientItems.lua
+Core\ClientClock.lua
+Core\ClientProfessions.lua
+Core\Catalog.lua
+Core\CaptureFrame.lua
+Core\CaptureCode.lua
+Core\FlatColours.lua
+Core\Capture.lua
+UI\Window.lua
+UI\MemoryWindow.lua
+UI\CaptureRequest.lua

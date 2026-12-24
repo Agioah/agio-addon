@@ -1,0 +1,65 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Auction House
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Auction House UI with unified Sell, Shopping Lists, Flip Radar and docked charts
+## Version: 0.18.0-beta2
+## X-Agio-Module: ah
+## X-Agio-Order: 10
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+
+Modules\Services\AuctionBuyService.lua
+Modules\Services\AuctionPostLedger.lua
+Modules\Services\AuctionPostService.lua
+Modules\FlipRadar.lua
+Modules\Buy\BuyValidation.lua
+Modules\Buy\BuyLot.lua
+Modules\Buy\BuyPolicy.lua
+Modules\Buy\BuyModeSniper.lua
+Modules\Buy\BuyCoordinator.lua
+Modules\Buy\Purchase.lua
+Modules\ShoppingLists.lua
+Modules\BuyLists.lua
+Modules\BuyListsTransfer.lua
+Modules\SellPlanner.lua
+Modules\OfferColumns.lua
+Modules\RowSelection.lua
+Modules\ItemListSort.lua
+Modules\ListPrices.lua
+Modules\PriceRefresh.lua
+Modules\SearchTiming.lua
+Modules\TopSellers.lua
+Modules\BrowseIndex.lua
+Modules\KnownBrowse.lua
+Modules\OwnedAuctions.lua
+Modules\UndercutScan.lua
+Modules\SniperEngine.lua
+Modules\HistoryRelevance.lua
+UI\SideChartPanel.lua
+UI\AHModals.lua
+UI\OfferGrid.lua
+UI\ItemSortToggles.lua
+UI\BuyNavPanel.lua
+UI\BuyView.lua
+UI\QuickBuyList.lua
+UI\SellBagsPanel.lua
+UI\SellPriceHint.lua
+UI\FavoriteRibbon.lua
+UI\SellView.lua
+UI\AuctionsView.lua
+UI\SniperView.lua
+UI\FullScanStatus.lua
+Core\QuickSearch.lua
+UI\AHFrame.lua

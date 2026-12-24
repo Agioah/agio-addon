@@ -1,0 +1,26 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r History
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Price history of Agio (daily and hourly prices of the relevant items), loaded on demand when the Auction House or the Accounting window opens.
+## Version: 0.18.0-beta2
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+## LoadOnDemand: 1
+## SavedVariables: AgioHistoryStore
+
+pricebook_history.lua
+HistoryCodec.lua
+History365.lua
+PricebookPublish.lua
