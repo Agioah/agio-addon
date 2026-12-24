@@ -184,7 +184,7 @@ name, icon, quality }`.
   toast ("Farm session paused."); reset shows a success toast ("Farm session reset."). Each text is registered in `es` and `en`.
 - **Valuable loot toast:** each valuable stack (see "Valuable loot alert") shows a success toast "Valuable loot: <item> · <value>"
   (es: "Botín valioso: <item> · <value>") while the widget is open. While it is closed the toast is an info toast, shown for
-  5 seconds, that asks to open it: "Open the farm widget to see the animation." (es: "Abre el widget de Farm para ver la animación.").
+  5 seconds, that asks to open it: "Open the farm widget." (es: "Abre el widget de Farm.").
 - **Opacity:** `farmWindowAlpha`, clamped to 0.3 to 1.0, applied at show and on `CONFIG_CHANGED`. It fades the whole widget
   (background, borders, panels, rules and icons); the texts stay 5 percentage points less transparent (`alpha + 0.05`),
   so they remain readable at every opacity.

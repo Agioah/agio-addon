@@ -1524,12 +1524,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			local cost = compSelection.price or ((compSelection.unitPrice or 0) * qty)
 			local Lot = Agio.MODULES.BuyLot
 			local money = (Agio.Money and type(Agio.Money.PlayerCopper) == "function") and Agio.Money.PlayerCopper() or 0
-			local warn = Lot.ExceedsWalletShare(cost, money) == true
-			local summary = Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(cost))
-			if warn then
-				summary = summary .. Lot.WalletWarningText()
-			end
-			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(warn)
+			-- The price over the player's limit first, else the wallet share, as the purchase checks them.
+			local warning = Agio.MODULES.BuyCoordinator.PriceWarning(selectedItem, radar, qty, cost)
+				or (Lot.ExceedsWalletShare(cost, money) and Lot.WalletWarningText()) or nil
+			local summary = Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(cost)) .. (warning or "")
+			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(warning ~= nil)
 			PaintFlipStrip(bg, edge)
 			flipSummary:SetText(summary)
 		else

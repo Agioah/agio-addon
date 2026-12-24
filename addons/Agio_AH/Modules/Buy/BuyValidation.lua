@@ -664,7 +664,6 @@ local STRINGS = {
 		es = "Esta subasta no se puede comprar directamente.",
 		en = "This auction cannot be bought directly.",
 	},
-	toast_no_auction_id_title = { es = "Sin compra directa", en = "No direct purchase" },
 	-- The quantity field is the same in every mode: an empty field buys nothing and asks for a quantity.
 	qty_placeholder = { es = "Cant.", en = "Qty" },
 	qty_tip_buy = {
@@ -675,29 +674,23 @@ local STRINGS = {
 		es = "Vacío o 0 no compran nada: indica una cantidad.",
 		en = "Empty or 0 buys nothing: enter a quantity.",
 	},
-	guard_wallet = {
-		es = "Esta compra cuesta %s (%s%% de tu oro).",
-		en = "This purchase costs %s (%s%% of your gold).",
-	},
-	guard_estimate = { es = "Total estimado: %s × %s = %s.", en = "Estimated total: %s × %s = %s." },
-	guard_title = { es = "Confirmar compra", en = "Confirm purchase" },
 	guard_cancel = { es = "Cancelar", en = "Cancel" },
 	toast_partial = {
-		es = "Solo hay %d de las %d unidades pedidas: no hay más en venta.",
-		en = "Only %d of the %d units requested are available: no more are on sale.",
+		es = "Solo hay %d de %d unidades en venta.",
+		en = "Only %d of %d units are on sale.",
 	},
 	toast_partial_stacks = {
-		es = "Solo hay %d de las %d pilas pedidas: no hay más en venta.",
-		en = "Only %d of the %d stacks requested are available: no more are on sale.",
+		es = "Solo hay %d de %d pilas en venta.",
+		en = "Only %d of %d stacks are on sale.",
 	},
 	toast_partial_stacks_rem = {
-		es = "Solo hay %d pilas y %d uds. de las %d pilas pedidas: no hay más en venta.",
-		en = "Only %d stacks and %d units of the %d stacks requested are available: no more are on sale.",
+		es = "Solo hay %d pilas y %d uds. de %d pilas.",
+		en = "Only %d stacks and %d units of %d stacks.",
 	},
 	-- Stacks mode, the stack size is not known yet: nothing is bought; the client answers in a moment.
 	toast_stack_unknown = {
-		es = "Aún no se conoce el tamaño de la pila; inténtalo de nuevo en un momento",
-		en = "The stack size is not known yet; try again in a moment",
+		es = "Leyendo el tamaño de la pila. Inténtalo de nuevo.",
+		en = "Reading the stack size. Try again.",
 	},
 	-- A request the single-auction guard refused (#57): nothing is sent; the row buys one auction per click.
 	single_auction_refused = {
@@ -725,19 +718,21 @@ local STRINGS = {
 	-- Ask Mode confirmation prompt
 	ask_title = { es = "Confirmar compra", en = "Confirm purchase" },
 	ask_question = { es = "¿Comprar %s x%d por %s?", en = "Buy %s x%d for %s?" },
-	ask_ceiling_title = { es = "Precio sobre el techo", en = "Price above the ceiling" },
-	ask_ceiling = {
-		es = "%s/u supera el límite rentable (%s/u tras la comisión).",
-		en = "%s/u is above the profitable limit (%s/u after the fee).",
+	-- The titles name the warning in a few words; the quote's red bar carries its limit (bar_ceiling, bar_market).
+	ask_ceiling_title = { es = "Precio sobre el límite rentable", en = "Price above the profitable limit" },
+	ask_market_title = { es = "Precio al %d%% del mercado", en = "Price at %d%% of the market" },
+	ask_wallet_title = { es = "Gastas el %d%% de tu oro", en = "You spend %d%% of your gold" },
+	bar_ceiling = {
+		es = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t Límite rentable: %s/u",
+		en = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t Profitable limit: %s/u",
 	},
-	ask_market_title = { es = "Precio sobre el mercado", en = "Price above the market" },
-	ask_market = {
-		es = "%s/u está al %d%% del mercado (límite %d%%).",
-		en = "%s/u is at %d%% of the market (limit %d%%).",
+	bar_market = {
+		es = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t %d%% del mercado (tope %d%%)",
+		en = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t %d%% of the market (limit %d%%)",
 	},
 	confirm_unavailable = {
-		es = "No se pudo abrir la confirmación: no se compró nada. Vuelve a intentarlo.",
-		en = "The confirmation could not be opened: nothing was bought. Try again.",
+		es = "No se pudo confirmar: no se compró nada.",
+		en = "Could not confirm: nothing was bought.",
 	},
 	-- A confirm the client refused for now: the quote stays and the next Confirmar click sends it (never by a timer).
 	confirm_busy = {

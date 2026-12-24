@@ -828,7 +828,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local pct = math.floor(Lot.WALLET_SPEND_WARN_RATIO * 100 + 0.5)
 		AssertEq(pct, 25, "the ratio is 25 %")
-		for _, key in ipairs({ "wallet_warning", "toast_no_auction_id", "toast_no_auction_id_title" }) do
+		for _, key in ipairs({ "wallet_warning", "toast_no_auction_id" }) do
 			AssertTrue(type(BV.TEXT[key].es) == "string" and BV.TEXT[key].es ~= "", key .. " has es")
 			AssertTrue(type(BV.TEXT[key].en) == "string" and BV.TEXT[key].en ~= "", key .. " has en")
 		end
@@ -3000,8 +3000,9 @@ return function(Test, AssertEq, AssertTrue)
 					AssertTrue(Chars(Agio.Kit.StripRichText(line)) <= 160, locale .. " " .. id .. ": the line fits the 160 cap")
 				end
 			end
-			AssertTrue(wallet.prompt.message:find(" × ", 1, true) ~= nil and wallet.prompt.message:find(" = ", 1, true) ~= nil,
-				locale .. ": the estimate line is qty x unit = total")
+			AssertEq(wallet.prompt.title, BV.Text("ask_wallet_title", 62), locale .. ": the title names the share of the gold")
+			AssertEq(ceiling.prompt.title, BV.Text("ask_market_title", 150), locale .. ": the title names the price over the market")
+			AssertEq(ceiling.prompt.message, BV.Text("ask_question", "Lino", 250, Agio.Money.Format(1234567)), locale .. ": the message is the question alone")
 		end
 		_G.GetLocale = prevLocale
 	end)
@@ -3471,12 +3472,12 @@ return function(Test, AssertEq, AssertTrue)
 	Test("toast_partial: the final es and en texts take (obtained, requested)", function()
 		local prevLocale = _G.GetLocale
 		_G.GetLocale = function() return "esES" end
-		AssertEq(BV.Text("toast_partial", 5, 11), "Solo hay 5 de las 11 unidades pedidas: no hay más en venta.", "es text")
+		AssertEq(BV.Text("toast_partial", 5, 11), "Solo hay 5 de 11 unidades en venta.", "es text")
 		_G.GetLocale = function() return "enUS" end
-		AssertEq(BV.Text("toast_partial", 5, 11), "Only 5 of the 11 units requested are available: no more are on sale.", "en text")
+		AssertEq(BV.Text("toast_partial", 5, 11), "Only 5 of 11 units are on sale.", "en text")
 		_G.GetLocale = prevLocale
-		AssertEq(BV.TEXT.toast_partial.es, "Solo hay %d de las %d unidades pedidas: no hay más en venta.", "the es key")
-		AssertEq(BV.TEXT.toast_partial.en, "Only %d of the %d units requested are available: no more are on sale.", "the en key")
+		AssertEq(BV.TEXT.toast_partial.es, "Solo hay %d de %d unidades en venta.", "the es key")
+		AssertEq(BV.TEXT.toast_partial.en, "Only %d of %d units are on sale.", "the en key")
 	end)
 
 	Test("Item auction: it is one whole stack, never split by a number and not shown with a Cantidad box", function()

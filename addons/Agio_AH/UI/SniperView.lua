@@ -946,9 +946,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 					end
 					chip:SetScript("OnClick", function()
 						if cat.missingList then
-							if Agio.Sync and type(Agio.Sync.ShowMissingPopup) == "function" then
-								Agio.Sync.ShowMissingPopup("bis_leveling")
-							end
+							Agio.Sync.NotifyMissing("bis_leveling")
 							return
 						end
 						local catsNow, classes = GetCategoryList(), ScanClasses()

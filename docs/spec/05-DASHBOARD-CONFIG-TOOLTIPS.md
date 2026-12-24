@@ -558,6 +558,8 @@ The Buy header's **Quantity | Max | Stack** selector (`ahQtyUnit`) is not on thi
 - **Toasts (`Agio.Kit.Notify`) are the default.** Routine notices, warnings and errors of the Auction
   House (blocked quantity, unavailable offer, Sniper/Sell hints, Full Scan availability, aborted buy)
   never cover the window: they are compact toasts with the real kind (`info`/`success`/`warn`/`error`).
+- **A notice is short:** what happened and, if needed, what to do, in 64 characters at most in es and en (without the values).
+  A feature that needs Agio Sync says so in a toast (`Agio.Sync.NotifyMissing`), never in a dialog.
 - **The compact modal (`Agio.Kit.ShowModal` / `Agio.Kit.Alert`) is reserved for explicit confirmations:**
   the purchase confirmation in Ask Mode, the safe-buy ceiling and publishing when the NPC pays more.
 - **Price change is a toast; the list is not refreshed by itself.** When a purchase is aborted because the price/list changed, the player gets a short toast (`El precio cambió.` in es, "The price changed." in en: the fact only). The Auction House does not query the list again on its own, except for the one reload after a confirmed purchase (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Navigation): the `Actualizar ofertas` button above the offers blinks in the skin's red until the player refreshes and the results of the selected item arrive (or the window closes). No modal and no `/reload` instruction.

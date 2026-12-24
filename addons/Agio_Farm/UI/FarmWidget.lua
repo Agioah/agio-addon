@@ -123,8 +123,8 @@ Agio.Strings.Register("farm_widget", {
 	toast_reset = { es = "Sesión de Farm reiniciada.", en = "Farm session reset." },
 	toast_alert = { es = "Botín valioso: %s · %s", en = "Valuable loot: %s · %s" },
 	toast_alert_hidden = {
-		es = "Botín valioso: %s · %s. Abre el widget de Farm para ver la animación.",
-		en = "Valuable loot: %s · %s. Open the farm widget to see the animation.",
+		es = "Botín valioso: %s · %s. Abre el widget de Farm.",
+		en = "Valuable loot: %s · %s. Open the farm widget.",
 	},
 })
 

@@ -1156,44 +1156,44 @@ if Agio.Strings and Agio.Strings.Register then
 		title_input = { es = "Cantidad", en = "Quantity" },
 		ok = { es = "Aceptar", en = "OK" },
 		throttled = {
-			es = "La casa de subastas está ocupada con otra petición. Vuelve a intentarlo cuando termine.",
-			en = "The auction house is busy with another request. Try again when it finishes.",
+			es = "La subasta está ocupada. Inténtalo en un momento.",
+			en = "The auction house is busy. Try again in a moment.",
 		},
 		busy = {
-			es = "Hay una compra o publicación en curso. Espera a que termine.",
-			en = "A purchase or posting is still in progress. Wait for it to finish.",
+			es = "Espera a que termine la operación en curso.",
+			en = "Wait for the current operation to finish.",
 		},
 		busy_op = {
-			es = "Hay una operación en curso (%s). Espera a que termine.",
-			en = "An operation is still in progress (%s). Wait for it to finish.",
+			es = "Espera a que termine la %s en curso.",
+			en = "Wait for the current %s to finish.",
 		},
 		busy_kind_bid = { es = "compra", en = "purchase" },
 		busy_kind_commodity = { es = "compra", en = "purchase" },
 		busy_kind_post = { es = "publicación", en = "posting" },
 		busy_kind_cancel = { es = "cancelación", en = "cancellation" },
 		call_failed = {
-			es = "La subasta no aceptó la petición. Espera un momento y vuelve a intentarlo.",
-			en = "The auction house did not accept the request. Wait a moment and try again.",
+			es = "La subasta no aceptó la petición. Inténtalo de nuevo.",
+			en = "The auction house refused the request. Try again.",
 		},
 		aborted = {
-			es = "La compra se canceló: la subasta cambió o ya no tiene compra directa.",
-			en = "The purchase was cancelled: the auction changed or no longer has a buyout.",
+			es = "Compra cancelada: la subasta cambió.",
+			en = "Purchase cancelled: the auction changed.",
 		},
 		unconfirmed = {
-			es = "El servidor no confirmó la compra. No se sabe si se realizó: revisa la subasta antes de volver a comprar.",
-			en = "The server did not confirm the purchase. It is unknown whether it went through: check the auction before buying again.",
+			es = "Compra sin confirmar. Revísala antes de repetirla.",
+			en = "Purchase not confirmed. Check it before you repeat it.",
 		},
 		game_error = {
-			es = "La subasta rechazó la compra. Revisa la lista y vuelve a intentarlo.",
-			en = "The auction house refused the purchase. Check the list and try again.",
+			es = "La subasta rechazó la compra. Revisa la lista.",
+			en = "The auction house refused the purchase. Check the list.",
 		},
 		failed = {
 			es = "La compra falló.",
 			en = "The purchase failed.",
 		},
 		dropped = {
-			es = "WoW descartó la compra: la casa de subastas está saturada. Vuelve a intentarlo.",
-			en = "WoW dropped the purchase: the auction house is busy. Try again.",
+			es = "Subasta saturada: la compra no salió. Repítela.",
+			en = "Auction house busy: the purchase was dropped. Try again.",
 		},
 		buy_not_enough_gold = {
 			es = "No tienes suficiente oro",
@@ -1212,8 +1212,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "The price changed.",
 		},
 		quantity_changed = {
-			es = "La cantidad disponible cambió antes de confirmar. Pulsa R para actualizarla.",
-			en = "The available quantity changed before confirmation. Press R to refresh.",
+			es = "Cambió la cantidad disponible. Pulsa R.",
+			en = "The available quantity changed. Press R.",
 		},
 		unavailable = {
 			es = "La oferta ya no está disponible.",
@@ -1224,12 +1224,12 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "This action is not available in this client version.",
 		},
 		browsing = {
-			es = "Modo consulta: abre la Casa de Subastas para comprar, publicar o cancelar.",
-			en = "Browse mode: open the Auction House to buy, post, or cancel.",
+			es = "Modo consulta: abre la casa de subastas.",
+			en = "Browse mode: open the Auction House.",
 		},
 		index_desync = {
-			es = "La lista de la subasta cambió durante la compra. Pulsa R para actualizarla y vuelve a comprar.",
-			en = "The auction list changed during the purchase. Press R to refresh it and buy again.",
+			es = "La lista cambió. Pulsa R y vuelve a comprar.",
+			en = "The list changed. Press R and buy again.",
 		},
 		no_quote = {
 			es = "La cotización aún no está lista; vuelve a intentarlo.",
@@ -1244,44 +1244,44 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "No materials with an item ID to search.",
 		},
 		post_rejected = {
-			es = "No se pudo publicar %s: la subasta no aceptó la publicación. Espera un momento y vuelve a intentarlo.",
-			en = "Could not post %s: the auction house did not accept it. Wait a moment and try again.",
+			es = "No se pudo publicar %s. Inténtalo de nuevo.",
+			en = "Could not post %s. Try again.",
 		},
 		post_unconfirmed = {
-			es = "No se recibió confirmación al publicar %s, pero puede que sí se haya publicado. Revisa tus subastas antes de volver a intentarlo.",
-			en = "No confirmation was received when posting %s, but it may have been posted. Check your auctions before trying again.",
+			es = "%s: sin confirmar. Revisa tus subastas.",
+			en = "%s: not confirmed. Check your auctions.",
 		},
 		post_error = {
-			es = "La subasta rechazó la publicación. Revisa tus subastas antes de volver a publicar.",
-			en = "The auction house rejected the posting. Check your auctions before posting again.",
+			es = "Publicación rechazada. Revisa tus subastas.",
+			en = "Posting rejected. Check your auctions.",
 		},
 		post_slot_changed = {
-			es = "El objeto ya no está en esa posición de la bolsa; vuelve a seleccionarlo.",
-			en = "The item is no longer in that bag slot; select it again.",
+			es = "El objeto cambió de sitio. Selecciónalo otra vez.",
+			en = "The item moved. Select it again.",
 		},
 		post_fewer_units = {
-			es = "Ya no quedan suficientes unidades en la bolsa para publicar esa cantidad; vuelve a intentarlo.",
-			en = "There are no longer enough units in your bags to post that quantity; try again.",
+			es = "Ya no tienes tantas unidades en la bolsa.",
+			en = "You no longer have that many units in your bags.",
 		},
 		item_gone = {
 			es = "%s ya no está en las bolsas; no se publicó.",
 			en = "%s is no longer in your bags; nothing was posted.",
 		},
 		cancel_failed = {
-			es = "No se pudo cancelar la subasta. Espera un momento y vuelve a intentarlo.",
-			en = "The auction could not be cancelled. Wait a moment and try again.",
+			es = "No se pudo cancelar la subasta. Inténtalo de nuevo.",
+			en = "The auction could not be cancelled. Try again.",
 		},
 		offer_gone = {
 			es = "La oferta ya no está disponible.",
 			en = "The offer is no longer available.",
 		},
 		sniper_stopped_busy = {
-			es = "Se detuvo la búsqueda del Sniper: hay una compra o publicación en curso.",
-			en = "The Sniper search stopped: a purchase or posting is in progress.",
+			es = "Sniper detenido: hay una operación en curso.",
+			en = "Sniper stopped: an operation is in progress.",
 		},
 		sniper_stopped_throttled = {
-			es = "Se detuvo la búsqueda del Sniper: la casa de subastas está ocupada. Vuelve a iniciarlo cuando termine.",
-			en = "The Sniper search stopped: the auction house is busy. Start it again when it finishes.",
+			es = "Sniper detenido: la subasta está ocupada.",
+			en = "Sniper stopped: the auction house is busy.",
 		},
 		qty_required = {
 			es = "Indica la cantidad que quieres comprar.",
@@ -1296,8 +1296,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "No offers are available for that quantity.",
 		},
 		qty_not_aligned = {
-			es = "Esa cantidad no coincide con los lotes disponibles (algunos se venden completos). Prueba con otra cantidad.",
-			en = "That quantity does not match the available lots (some are sold as whole stacks). Try another quantity.",
+			es = "Esa cantidad no coincide con los lotes en venta.",
+			en = "That quantity does not match the lots on sale.",
 		},
 	})
 end

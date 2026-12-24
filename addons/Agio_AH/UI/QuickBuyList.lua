@@ -207,8 +207,8 @@ if Agio.Strings and Agio.Strings.Register then
 		undone = { es = "Deshecho: %s", en = "Undone: %s" },
 		undo_none = { es = "No hay ninguna edición que deshacer.", en = "There is no edit to undo." },
 		edit_note = {
-			es = "Aquí mismo puedes exportar e importar. Para exportar, copia el texto y compártelo. Para importar, pega el texto de otras listas y pulsa «Importar como nueva». «Guardar» cambia esta lista con lo que escribas.",
-			en = "Here you can also export and import. To export, copy the text and share it. To import, paste the text from other lists and press «Import as new». «Save» changes this list to what you type.",
+			es = "Copia el texto para exportar, o pega otro para importar.",
+			en = "Copy the text to export, or paste another to import.",
 		},
 		copied_select = { es = "Texto seleccionado: cópialo con Ctrl+C.", en = "Text selected: copy it with Ctrl+C." },
 		edit_confirm = {
@@ -216,12 +216,12 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Save? +%d added, -%d removed, %d unresolved.",
 		},
 		edit_stale = {
-			es = "La lista cambió mientras confirmabas. Pulsa Guardar otra vez.",
-			en = "The list changed while you confirmed. Press Save again.",
+			es = "La lista cambió. Pulsa Guardar otra vez.",
+			en = "The list changed. Press Save again.",
 		},
 		edit_done = {
-			es = "Lista guardada: %d subgrupos y %d objetos. Deshacer la restaura.",
-			en = "List saved: %d subgroups and %d items. Undo restores it.",
+			es = "Lista guardada: %d subgrupos y %d objetos.",
+			en = "List saved: %d subgroups and %d items.",
 		},
 		import_done = {
 			es = "Importado: %d listas, %d subgrupos y %d objetos nuevos.",
@@ -232,13 +232,13 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Nothing was imported: the file has no lists.",
 		},
 		unresolved_kept = {
-			es = "%d textos no coinciden con ningún objeto: quedan en el grupo Sin resolver para corregirlos.",
-			en = "%d texts match no item: they stay in the Unresolved group to fix.",
+			es = "%d textos sin objeto, en el grupo Sin resolver.",
+			en = "%d texts with no item, in the Unresolved group.",
 		},
 		import_skipped = { es = "Omitidos: %s", en = "Skipped: %s" },
 		import_flattened = {
-			es = "Subgrupos de más de un nivel, aplanados en su subgrupo: %s",
-			en = "Subgroups deeper than one level, flattened into their subgroup: %s",
+			es = "Subgrupos unidos a su grupo: %s",
+			en = "Subgroups merged into their group: %s",
 		},
 		import_refused = { es = "No se importó nada: %s", en = "Nothing was imported: %s" },
 		reason_invalid_json = { es = "el texto no es JSON válido (%s)", en = "the text is not valid JSON (%s)" },
