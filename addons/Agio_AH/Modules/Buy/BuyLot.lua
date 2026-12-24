@@ -94,6 +94,15 @@ function BuyLot.ProfitBatch(offers, lastIndex)
 	return batch
 end
 
+--- A count with its unit, in the singular or the plural. Both texts carry the %d of the count.
+---@param one string the singular text
+---@param many string the plural text
+---@param count number
+---@return string
+function BuyLot.CountText(one, many, count)
+	return string.format(count == 1 and one or many, count)
+end
+
 --- Profit of one offer row when its units are resold at `targetPrice` (the unit price of the highlighted row or the
 --- middle-click target), after the house cut: the same rule as ProfitBatch (netTarget - unitPrice per unit, times the
 --- row's units). A non-commodity offer's whole-stack buyout is its cost. nil when the target price is not positive.
