@@ -42,8 +42,8 @@ end
 -- The text of one competition cell, as the prototype's offers table draws it (ah-sell.js): VEND. is the plain number of
 -- sellers (the player's own offer keeps its mark), and GANANCIA is the profit of one unit after the auction cut, signed and
 -- coloured. Every other cell keeps OfferColumns' text. `profit` is nil when the market price is unknown.
--- The profit of one unit of a competing offer: the target price after the auction cut (the highlighted row's price, or
--- the middle-click Flip Radar target), less the unit price (copper). The same calculation as FlipRadar.Evaluate.
+-- The profit of one unit of a competing offer: the target price after the auction cut (the middle-click
+-- Flip Radar target), less the unit price (copper). The same calculation as FlipRadar.Evaluate.
 local function CompRowProfit(offer, netTarget)
 	if not netTarget or netTarget <= 0 then
 		return nil
@@ -67,12 +67,12 @@ local function CompCellText(key, offer, ctx, profit)
 	return Agio.MODULES.OfferColumns.FormatCell(key, ctx, "")
 end
 
--- Last row of the competition GANANCIA column: the middle-click Flip Radar target row when active, else the row of
--- the primary-click selection. Rows below it leave the profit cell empty.
-local function ProfitLastRow(offers, selected, targetPrice)
+-- Last row of the competition GANANCIA column: the row of the middle-click Flip Radar target. Rows below it, and
+-- every row without a target, leave the profit cell empty (the primary click only selects and copies the price).
+local function ProfitLastRow(offers, targetPrice)
 	local RS = Agio.MODULES and Agio.MODULES.RowSelection
 	if RS and type(RS.ProfitLimit) == "function" then
-		return RS.ProfitLimit(offers, selected, nil, targetPrice)
+		return RS.ProfitLimit(offers, nil, targetPrice)
 	end
 	return 0
 end
@@ -1574,12 +1574,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 
 		local paint = CompPaintSet(offers)
-		local profitLast = ProfitLastRow(offers, compSelection, radar and radar.targetPrice or nil)
-		-- Primary click and middle click share one calculation: rows 1..profitLast use the target row's price after the cut.
+		local profitLast = ProfitLastRow(offers, radar and radar.targetPrice or nil)
+		-- Rows 1..profitLast use the target row's price after the cut.
 		local targetPrice = radar and radar.targetPrice or nil
-		if (not targetPrice or targetPrice <= 0) and profitLast > 0 and offers[profitLast] then
-			targetPrice = math.floor(tonumber(offers[profitLast].unitPrice or offers[profitLast].price) or 0)
-		end
 		local targetNet = targetPrice and targetPrice > 0 and FlipRadar.NetTarget(targetPrice) or 0
 		local acc = Theme.Token("acc")
 
@@ -1690,11 +1687,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;
 				-- MiddleClick (green) toggles the Flip Radar target exactly like in Buy.
 				row:SetScript("OnClick", function(_, btn)
-					local action = Agio.UI.OfferGrid.RowClickAction(btn, Agio.Config and Agio.Config.Get and Agio.Config.Get("ahGoblinMode"))
-					if action == Agio.Enums.RowClickAction.NONE then
-						-- Middle click only works in Goblin Mode: no selection, no marker, no side effect.
-						return
-					end
+					local action = Agio.UI.OfferGrid.RowClickAction(btn)
 					if action == Agio.Enums.RowClickAction.RADAR then
 						local unit = offer.unitPrice or offer.price
 						FlipRadar.Toggle(radar, selectedItem.id, unit)

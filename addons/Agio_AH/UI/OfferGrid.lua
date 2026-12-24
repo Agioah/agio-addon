@@ -115,16 +115,12 @@ function OfferGrid.BindBuyButton(btn, offerKey, purchasable)
 	OfferGrid.RenderBuyButton(btn, Coordinator.GetButtonState(offerKey), live)
 end
 
---- Action of a click on a Sell competition row. Primary click selects; middle click marks the Flip Radar on that tab,
---- and only while Goblin Mode is on. Normal mode never reacts to the middle click.
+--- Action of a click on a Sell competition row. Primary click selects; middle click marks the Flip Radar on that tab
+--- (the target of the profit column), in both modes. It never buys.
 ---@param button string "LeftButton" | "MiddleButton" (or the Up variants)
----@param goblinMode any ahGoblinMode (read live)
 ---@return TWRowClickAction
-function OfferGrid.RowClickAction(button, goblinMode)
+function OfferGrid.RowClickAction(button)
 	if button == "MiddleButton" or button == "MiddleButtonUp" then
-		if goblinMode ~= true then
-			return Enums.RowClickAction.NONE
-		end
 		return Enums.RowClickAction.RADAR
 	end
 	return Enums.RowClickAction.SELECT

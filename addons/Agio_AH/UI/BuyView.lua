@@ -176,7 +176,7 @@ end
 -- GANANCIA is the profit of the row signed in the good or bad colour. The other cells keep OfferColumns' text (the prices
 -- go through Agio.Money). Module level, so the locals of BuyView.Create stay within the Lua 5.1 limit.
 
---- What the row's units sell for after the auction cut at the target price (the highlighted row or middle-click target),
+--- What the row's units sell for after the auction cut at the target price (the middle-click target),
 --- less what the row costs (copper): the same calculation as BuyLot.ProfitBatch. nil when there is no target price.
 ---@param offer table
 ---@param targetPrice number|nil copper
@@ -999,12 +999,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return 0
 	end
 
-	-- Last row of the GANANCIA column: the middle-click target row when a profit batch is active, else the row of
-	-- the primary click. Rows below it leave the profit cell empty.
-	local function ProfitLastRow(offers, selected, targetIndex)
+	-- Last row of the GANANCIA column: the middle-click target row of the active profit batch. Rows below it,
+	-- and every row without a batch, leave the profit cell empty (the primary click only highlights).
+	local function ProfitLastRow(offers, targetIndex)
 		local RS = RowSelectionModule()
 		if RS and type(RS.ProfitLimit) == "function" then
-			return RS.ProfitLimit(offers, selected, targetIndex, nil)
+			return RS.ProfitLimit(offers, targetIndex, nil)
 		end
 		return 0
 	end
@@ -2511,8 +2511,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local histPrice = (pe and pe.longTerm) or 0
 		local vendorSell = (pe and pe.vendorSell) or 0
 		local visibleCols = OfferColumns.GetVisible()
-		local profitLast = ProfitLastRow(offers, leftHighlight, activeBatch and activeBatch.last > 0 and activeBatch.last or nil)
-		-- Primary click and middle click share one calculation: rows 1..profitLast resell at the target row's unit price
+		local profitLast = ProfitLastRow(offers, activeBatch and activeBatch.last > 0 and activeBatch.last or nil)
+		-- Rows 1..profitLast resell at the target row's unit price
 		-- after the house cut (BuyLot.ProfitBatch), not at the market value.
 		local targetOffer = profitLast > 0 and offers[profitLast] or nil
 		local targetPrice = targetOffer and math.floor(tonumber(targetOffer.unitPrice or targetOffer.price) or 0) or 0

@@ -36,15 +36,14 @@ function RowSelection.IndexOf(offers, offer)
 	return 0
 end
 
---- Last row whose profit cell is calculated: rows 1..limit. The middle-click target (its row index, or the first
---- row whose unit price matches `targetPrice`) takes precedence over the primary-click `selected` row. 0 when neither
---- resolves to a row: the profit column stays blank.
+--- Last row whose profit cell is calculated: rows 1..limit. Only the middle click sets it: its row index, or the first
+--- row whose unit price matches `targetPrice`. 0 without a middle-click target: the profit column stays blank, also
+--- when a primary click selected a row.
 ---@param offers table[]|nil
----@param selected table|nil offer painted by a primary click
 ---@param targetIndex number|nil row index of the middle-click target
 ---@param targetPrice number|nil unit price of the middle-click target
 ---@return number
-function RowSelection.ProfitLimit(offers, selected, targetIndex, targetPrice)
+function RowSelection.ProfitLimit(offers, targetIndex, targetPrice)
 	local list = type(offers) == "table" and offers or {}
 	local last = math.floor(tonumber(targetIndex) or 0)
 	if last <= 0 then
@@ -59,9 +58,6 @@ function RowSelection.ProfitLimit(offers, selected, targetIndex, targetPrice)
 				end
 			end
 		end
-	end
-	if last <= 0 then
-		last = RowSelection.IndexOf(list, selected)
 	end
 	if last < 1 then
 		return 0
