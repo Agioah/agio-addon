@@ -1075,6 +1075,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- The warning of a quote, for the end of its line: the price over the player's limit first, else the wallet share. nil when
 	-- none applies. The purchase checks the same two things in the same order (BuyPolicy). It never blocks the purchase.
 	local function QuoteWarning(qty, cost)
+		if not selectedItem then
+			return nil
+		end
 		local Lot = Agio.MODULES.BuyLot
 		return Agio.MODULES.BuyCoordinator.PriceWarning(selectedItem, nil, qty, cost)
 			or (Lot.ExceedsWalletShare(cost, Agio.Money.PlayerCopper()) and Lot.WalletWarningText()) or nil
