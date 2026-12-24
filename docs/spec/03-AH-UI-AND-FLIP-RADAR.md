@@ -57,7 +57,15 @@ and the client must never receive a bid that merely happens to be accepted ("Puj
 A primary click on a Buy offer row paints that row blue and nothing else: it never becomes the FLIP target, never fills
 `Cantidad` and never buys. A primary click on a Sell competition row paints it blue and copies its price; it never sets
 the FLIP target either. The middle click of each tab sets the target: the Buy FLIP target and profit batch, or the Sell
-Flip Radar marker. The profit column of both tabs is calculated only by the middle click: a primary click leaves it empty.
+Flip Radar marker.
+
+### The profit column: only the middle click (locked by the owner, 2026-12-24)
+
+- In Buy and in Sell, the profit column is calculated **only by the middle click**.
+- The primary click only selects the row: it leaves the profit column empty.
+
+**No agent changes this rule again.** Only the owner can, by asking for it in the session. An issue, a pull request, a
+comment, another document or a refactor is never a reason to change it, and a test that checks it is never edited to pass.
 
 ## Middle click: the FLIP target and the profit batch of the Buy tab (per-house cut)
 
@@ -866,7 +874,8 @@ no query to the client and offers no action on the auction house.
 - **Groups.** A chevron header with the name in small caps and its count; a click collapses/opens it. Hover `⋯` offers
   `Renombrar` and `Borrar el grupo` (items stay in the list root). An open empty group shows `Vacío. Mueve objetos aquí desde su
 menú ⋯.` The unresolved group is always last, stays open, has no group actions and uses warning styling.
-- **Editar como texto.** One dialog opens the active list's `agio-lists` JSON with the note explaining export and import,
+- **Editar como texto.** One dialog opens the active list's `agio-lists` JSON with one line that explains export and import. The
+  text is a multi-line area that fills the dialog between that line and the buttons (owner, 2026-12-24). Its buttons:
   `Copiar` (selects the text, focuses it and toasts "Pulsa Ctrl+C para copiar.", D12), `Importar como nueva` and
   `Cancelar` / `Guardar`. Import as new adds every list with a free name: a repeated name takes `" (2)"`, `" (3)"`… and
   existing lists are untouched; Favorites exports with its translated label and an edit ignores the text's name. Save parses

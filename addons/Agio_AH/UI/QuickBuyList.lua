@@ -2542,7 +2542,7 @@ local function ShowEditDialog(listId, text, baseSig)
 		title = T("menu_edit_text"),
 		width = 560,
 		body = T("edit_note"),
-		text = { value = text or "", height = 260 },
+		text = { value = text or "", height = 284 },
 		actions = {
 			{ text = T("btn_copy"), variant = "default", close = false, onClick = function(dialog)
 				CopyDialogText(dialog)

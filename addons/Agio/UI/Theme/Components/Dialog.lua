@@ -370,6 +370,10 @@ function Dialog.Show(opts)
   -- Bottom action row: extra actions on the left, Cancelar / primary on the right.
   local actsH = (#buttons > 0 or #actionButtons > 0) and 30 or 0
   height = height + actsH + 16
+  if textArea then
+    -- The text area fills the dialog down to its buttons (10 px): the space a message dialog leaves there is taken out.
+    height = height - 24
+  end
   if type(opts.minHeight) == "number" and height < opts.minHeight then
     height = opts.minHeight
   end
