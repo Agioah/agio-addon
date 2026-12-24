@@ -2560,7 +2560,7 @@ do
 		end,
 		GetItemInfoInstant = function() return nil end,
 	}
-	Config.RestoreAllTopSellers()
+	Agio.db.ahHiddenTopSellers = nil
 	local topRoot = Agio.UI.BuyView.Create(NewFrame("Frame", "AHTopBuyParent"), { SetItem = function() end }, Noop)
 	local S = Agio.Strings.T
 
@@ -2815,7 +2815,7 @@ do
 		topRoot:Refresh()
 		assert(#topRoot:GetBrowseItems() == 0, "every item hidden leaves no rows")
 		assert(TextShown(topRoot, S("ahnav", "empty_all_hidden")), "the all-hidden text shows")
-		Config.RestoreAllTopSellers()
+		Config.Set("ahHiddenTopSellers", {})
 		topRoot:Refresh()
 		assert(#topRoot:GetBrowseItems() == 50, "restored, the list is back")
 	end)
@@ -2883,7 +2883,7 @@ do
 	Agio.db.shoppingLists = savedLists
 	Agio.Kit.ShowRefusal = savedRefusal
 	Agio.db.windowLayout = savedLayout
-	Config.RestoreAllTopSellers()
+	Agio.db.ahHiddenTopSellers = nil
 end
 
 -- Buy tab "Listas" and the quick buy list window: the Listas icon opens the docked window; its title bar names the

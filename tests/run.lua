@@ -4123,9 +4123,9 @@ Test("Characters: RegisterCurrent, GetAll, GetAlts and Remove", function()
 end)
 
 -- =========================================================================
--- Hidden Sell Items (Config.HideSellItem / UnhideSellItem / RestoreAll)
+-- Hidden Sell Items (Config.HideSellItem / UnhideSellItem)
 -- =========================================================================
-Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellItems, UnhideSellItem and RestoreAll", function()
+Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellItems and UnhideSellItem", function()
 	_G.AgioDB = nil
 	Agio.db = nil
 	Agio.Config.Init()
@@ -4144,10 +4144,9 @@ Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellIte
 	AssertEq(Agio.Config.UnhideSellItem(2589), false, "UnhideSellItem returns false when already visible")
 	AssertEq(#Agio.Config.GetHiddenSellItems(), 1, "1 hidden item remains")
 
-	local restored = Agio.Config.RestoreAllHiddenSellItems()
-	AssertEq(restored, 1, "RestoreAllHiddenSellItems returns count restored")
+	AssertEq(Agio.Config.UnhideSellItem(4306), true, "UnhideSellItem removes 4306")
 	AssertEq(Agio.Config.IsSellItemHidden(4306), false, "4306 restored")
-	AssertEq(#Agio.Config.GetHiddenSellItems(), 0, "hidden list empty after RestoreAll")
+	AssertEq(#Agio.Config.GetHiddenSellItems(), 0, "hidden list empty after the last restore")
 end)
 
 -- =========================================================================

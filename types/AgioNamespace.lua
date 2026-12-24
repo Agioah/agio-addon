@@ -332,8 +332,6 @@ Agio = nil
 ---@field point unknown
 ---@field relPoint unknown
 ---@field ResetTooltipLines function
----@field RestoreAllHiddenSellItems function
----@field RestoreAllTopSellers function
 ---@field RestoreModuleSchemasForTests function
 ---@field SaveLayout function
 ---@field Set fun(key: string, value: unknown)

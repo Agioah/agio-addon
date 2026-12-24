@@ -685,7 +685,7 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Arbitrage filter: ignored items are left out by default; showHidden keeps only the ignored rows; the set is the account's (Agio.Deals.Hidden.Hide)", function()
 		local rows = { Row(990031, {}), Row(990032, {}) }
 		local ok, err = pcall(function()
-			Agio.Deals.Hidden.RestoreAll()
+			Agio.db.dealsHiddenItems = nil
 			Agio.Deals.Hidden.Hide(990031, "Ignorado")
 			local shown = Model.Filter(rows, {})
 			AssertEq(#shown, 1, "the ignored row is left out")
@@ -693,15 +693,15 @@ return function(Test, AssertEq, AssertTrue)
 			local ignored = Model.Filter(rows, { showHidden = true })
 			AssertEq(#ignored, 1, "the ignored view keeps only the ignored row")
 			AssertEq(ignored[1].id, 990031, "the ignored item")
-			Agio.Deals.Hidden.RestoreAll()
+			Agio.db.dealsHiddenItems = nil
 			AssertEq(#Model.Filter(rows, {}), 2, "restored: both rows listed")
 			AssertEq(#Model.Filter(rows, { showHidden = true }), 0, "restored: the ignored view is empty")
 		end)
-		Agio.Deals.Hidden.RestoreAll()
+		Agio.db.dealsHiddenItems = nil
 		if not ok then error(err, 0) end
 	end)
 
-	Test("Arbitrage hidden items: Hide, IsHidden, GetHidden, Unhide and RestoreAll keep the set in dealsHiddenItems (account-wide)", function()
+	Test("Arbitrage hidden items: Hide, IsHidden, GetHidden and Unhide keep the set in dealsHiddenItems (account-wide)", function()
 		local Hidden = Agio.Deals.Hidden
 		local savedDb, savedAgioDb = _G.AgioDB, Agio.db
 		local ok, err = pcall(function()
@@ -722,8 +722,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Hidden.Unhide(990021), true, "Unhide removes 990021")
 			AssertEq(Hidden.IsHidden(990021), false, "990021 no longer ignored")
 			AssertEq(Hidden.Unhide(990021), false, "Unhide returns false when not ignored")
-			AssertEq(Hidden.RestoreAll(), 1, "RestoreAll returns the count restored")
-			AssertEq(#Hidden.GetHidden(), 0, "empty after RestoreAll")
+			AssertEq(Hidden.Unhide(990022), true, "Unhide removes 990022")
+			AssertEq(#Hidden.GetHidden(), 0, "empty after the last restore")
 
 			AssertEq(Agio.ConfigSchema.BY_KEY.dealsHiddenItems.page, Agio.Enums.ConfigPage.STATE, "the ignored list is state")
 			AssertEq(Agio.ConfigSchema.BY_KEY.dealsHiddenItems.kind, Agio.ConfigSchema.BY_KEY.ahHiddenSellItems.kind,
@@ -734,8 +734,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(probe.Hide(990023, "Sonda"), true, "a set bound to its own field hides an item")
 			AssertEq(Agio.db.hiddenProbeField[990023].name, "Sonda", "the set writes its own field only")
 			AssertEq(Hidden.IsHidden(990023), false, "the arbitrage set does not see another field's item")
-			AssertEq(Hidden.RestoreAll(), 0, "the arbitrage set is empty after its own restore")
-			AssertEq(probe.RestoreAll(), 1, "the probe set restores its item")
+			AssertEq(#Hidden.GetHidden(), 0, "the arbitrage set stays empty")
+			AssertEq(probe.Unhide(990023), true, "the probe set restores its item")
 			Agio.db.hiddenProbeField = nil
 		end)
 		_G.AgioDB, Agio.db = savedDb, savedAgioDb

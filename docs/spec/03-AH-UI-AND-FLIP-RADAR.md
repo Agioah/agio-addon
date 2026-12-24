@@ -456,9 +456,9 @@ quantity rule, the unit selector and the price checks are the same in both.
   place of the bag list. Each row has the item icon, its name and a **Restore** button (`Restaurar`, `Agio.Config.UnhideSellItem`).
   The newest hidden item is first. The header reads `OCULTOS EN VENTA` / `HIDDEN FROM SALE`, and an empty list reads
   `No hidden items.` While the hidden list shows, the sort toggles of the bag list are hidden.
-- **Restore all and Back.** The bar above the hidden list has **Restore all** (`Restaurar todos`,
-  `Agio.Config.RestoreAllHiddenSellItems`) on the left. It restores every hidden item and returns to the bag list. **Back**
-  (`Volver`) on the right returns to the bag list without restoring anything. Restoring one item keeps the hidden list on screen.
+- **Back.** The bar above the hidden list has **Back** (`Volver`) on the right: it returns to the bag list. Items are restored
+  one by one, and restoring one keeps the hidden list on screen. No list of the addon has a restore-all control (owner,
+  2026-12-24).
 - **Storage.** The list is in the account's saved data (`ahHiddenSellItems` in `AgioDB`), keyed by item ID, with the item name and
   the time it was hidden. Hidden items are state: the configuration window's reset does not change them.
 
@@ -1045,11 +1045,10 @@ The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`
   corner (accent fill, dark text, shown only while at least one item is hidden; prototype `.ah-n`). Its tooltip is
   `Ver ocultos (n)` / `View hidden (n)` and is updated on every change. A click opens the hidden view. The icon is not
   shown in the hidden view, which has its own controls (see "Item list header line").
-- **Hidden view:** the header line holds the title `Ocultos ·` / `Hidden ·` and the `Restaurar todos` / `Restore all`
-  button on the left, and the back arrow icon (`left`, accent colour, tooltip `Volver a la lista` / `Back to list`) over
+- **Hidden view:** the header line holds the title `Ocultos ·` / `Hidden ·` on the left, and the back arrow icon (`left`, accent colour, tooltip `Volver a la lista` / `Back to list`) over
   the rows' restore icons. The list shows the hidden items, each with an eye icon (`eye`, tooltip
-  `Restaurar en Más vendidos` / `Restore in Top sellers`). Restoring one item or all of them leaves the list in the
-  ranking order again.
+  `Restaurar en Más vendidos` / `Restore in Top sellers`). Items are restored one by one, and a restored
+  item returns to its place in the ranking order.
 - Hiding is a working action on the list, not a setting: it never appears in the configuration window.
 - **Row:** `icon`, `name`, `price` (the reference price, `Agio.PriceEngine.GetReference`), `% Mkt` (that price as a
   percentage of the market value, the same figure and colouring as the `% Mkt` column of the offers grid) and the hide
@@ -1100,7 +1099,7 @@ Its controls are the order button and the icon controls of the rows:
     in a 16 px click area. The column has no header text.
 - **Order button.** One button (`Ordenar por`) shows the current order's name and a chevron-down, dim, 11 px. Its click opens
   the order menu (see "Item list sorting"). It is the only sort control of the Buy header line.
-- **Hidden view of top sellers.** The header line holds `Ocultos ·` with `Restaurar todos` (left), `Volver` over the icon
+- **Hidden view of top sellers.** The header line holds `Ocultos ·` (left), `Volver` over the icon
   column (right), and the order button.
 - Every header label and button is a scalable text (`Theme.CreateText`) or a button sized to its label, and the header
   re-lays out when the text scale changes.
