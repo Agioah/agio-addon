@@ -41,6 +41,9 @@ end
 -- Progress runs (Motion.Progress): owner -> { dur, t, fn }. One shared driver frame ticks them; it has no OnUpdate when idle.
 local progressRuns = setmetatable({}, { __mode = "k" })
 local progressDriver = nil
+-- The longest time one frame of the game may add to a run. Opening a window can take a long frame (it builds its rows), and
+-- the client reports that time on the next update: counted whole, a 0.2 s fade would end before the player sees it.
+local MAX_FRAME_STEP = 1 / 30
 local progressHooked = setmetatable({}, { __mode = "k" })
 
 local function IsEnabled()
@@ -142,8 +145,7 @@ local function EaseOut(t)
 	return 1 - u * u * u
 end
 
-local function OnProgressTick(_, elapsed)
-	local step = tonumber(elapsed) or 0
+local function Advance(step)
 	local runs = {}
 	for owner, run in pairs(progressRuns) do
 		runs[#runs + 1] = { owner = owner, run = run }
@@ -162,6 +164,11 @@ local function OnProgressTick(_, elapsed)
 	if progressDriver and next(progressRuns) == nil then
 		progressDriver:SetScript("OnUpdate", nil)
 	end
+end
+
+-- The driver's OnUpdate: a slow frame counts as one normal frame.
+local function OnProgressTick(_, elapsed)
+	Advance(math.min(tonumber(elapsed) or 0, MAX_FRAME_STEP))
 end
 
 local function EnsureDriver()
@@ -295,9 +302,15 @@ function Motion.CancelProgress(owner)
 	end
 end
 
---- Offline tests: advances every progress run by `elapsed` seconds, as the driver's OnUpdate does.
+--- Offline tests: advances every progress run by exactly `elapsed` seconds.
 ---@param elapsed number
 function Motion.TickForTests(elapsed)
+	Advance(elapsed)
+end
+
+--- Offline tests: one frame of the game that took `elapsed` seconds, as the driver's OnUpdate receives it.
+---@param elapsed number
+function Motion.FrameForTests(elapsed)
 	OnProgressTick(nil, elapsed)
 end
 

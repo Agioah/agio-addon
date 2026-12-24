@@ -323,6 +323,32 @@ Test("Window open: the window fades in from 0 to its rest alpha, and a farm alph
 	end)
 end)
 
+Test("Window open: a slow first frame does not eat the fade", function()
+	WithStub(function()
+		local f = MakeWindow("AgioMotionSlow")
+		f:Show()
+		Motion.FrameForTests(0.5)
+		AssertTrue(f:GetAlpha() > 0 and f:GetAlpha() < 0.6, "after a half-second frame the fade has only begun")
+		for _ = 1, 10 do Motion.FrameForTests(0.016) end
+		AssertTrue(f:GetAlpha() < 1, "and normal frames go on with it")
+		for _ = 1, 10 do Motion.FrameForTests(0.016) end
+		NearAlpha(f:GetAlpha(), 1, "to its end")
+	end)
+end)
+
+Test("Window open: the first Show of a window that was born shown fades it in, once", function()
+	WithStub(function()
+		local f = Theme.Window.Create({ key = "config", name = "AgioMotionBorn", title = "Prueba" })
+		AssertEq(f:IsShown(), true, "a new frame is born shown, as in the client")
+		f:Show()
+		NearAlpha(f:GetAlpha(), 0, "the first opening starts transparent")
+		Motion.TickForTests(0.3)
+		NearAlpha(f:GetAlpha(), 1, "and ends at its alpha")
+		f:Show()
+		NearAlpha(f:GetAlpha(), 1, "a Show of a window already open does not fade it again")
+	end)
+end)
+
 Test("Window order: a window that opens is on top, also when it was already shown", function()
 	WithStub(function()
 		local first, second = MakeWindow("AgioOrderA"), MakeWindow("AgioOrderB")

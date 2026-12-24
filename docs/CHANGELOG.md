@@ -10,6 +10,7 @@ Tell us what fails at agioah.com/report or in the issues of the project on GitHu
   selects.
 - Auction house: buying a batch of one row shows its number of items.
 - Auction house: a category without results no longer stops the window.
+- The windows show their opening animation, also the first time and when the game takes a moment to draw them.
 - Agio is open source: the code is public under the GPL-3.0 license, and the addon carries its license and the credits
   of the projects it uses.
 
