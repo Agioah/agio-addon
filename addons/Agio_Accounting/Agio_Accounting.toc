@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Accounting of Agio: the ledger of gold, sales, purchases and expenses, the per-item breakdown, and the Dashboard tabs that show them
-## Version: 0.18.0-beta2
+## Version: 0.18.0
 ## X-Agio-Module: accounting
 ## X-Agio-Order: 50
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
