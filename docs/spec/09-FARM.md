@@ -149,7 +149,8 @@ name, icon, quality }`.
 - The frame is movable by dragging its body (any place that is not a button) and resizable from the corner grip
   (`Theme.Window.Create`, the size limits in "Geometry" below).
 - `/agio farm` (no argument) toggles it. Its close button hides it and remembers that it is closed.
-- It is not an Escape window: it does not register with `UISpecialFrames`, so Escape does not close it.
+- **Escape does not close it (locked by the owner, 2026-12-24).** It is the one exception to the rule that Escape closes the
+  windows of Agio: Escape is pressed often while farming. It does not register with `UISpecialFrames`.
 - **Full mode** (460 px wide; its height follows the content: it ends at the bottom of the most valuable box with the
   panel's bottom pad, 200 px at the default font): on the left, the stats "Time" (running time), "Coins" (the coins
   looted, in gold, silver and copper), "Items" (the items value) and "Gold per hour", then the most valuable item box
