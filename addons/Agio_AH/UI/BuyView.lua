@@ -1094,8 +1094,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		local warn = WalletWarningApplies(batch.cost)
 		-- The counts are singular for one, as the repo writes its counts: one key per form, chosen here.
-		local units = batch.units == 1 and Text("buy_goblin_units_one") or string.format(Text("buy_goblin_units_many"), batch.units)
-		local batches = batch.stacks == 1 and Text("buy_goblin_batches_one") or string.format(Text("buy_goblin_batches_many"), batch.stacks)
+		local CountText = Agio.MODULES.BuyLot.CountText
+		local units = CountText(Text("buy_goblin_units_one"), Text("buy_goblin_units_many"), batch.units)
+		local batches = CountText(Text("buy_goblin_batches_one"), Text("buy_goblin_batches_many"), batch.stacks)
 		local text = string.format(
 			Text("buy_goblin_summary"),
 			units,

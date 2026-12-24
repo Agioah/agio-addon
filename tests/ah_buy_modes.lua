@@ -35,6 +35,11 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(plan.lots[1].offer.auctionID, 12, "that very row")
 	end)
 
+	Test("BuyLot.CountText: the singular shows its number too", function()
+		AssertEq(Lot.CountText("%d batch", "%d batches", 1), "1 batch", "one")
+		AssertEq(Lot.CountText("%d batch", "%d batches", 3), "3 batches", "several")
+	end)
+
 	Test("BuyPolicy.Decide (Ask Mode): always one prompt, which becomes a warning over the safe-buy ceiling", function()
 		local offer = Offers()[1]
 		local d = Policy.Decide({ item = { name = "Lino" }, offer = offer, qty = 5, ask = true, safe = { needsConfirm = false } })
