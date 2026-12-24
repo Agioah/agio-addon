@@ -52,9 +52,11 @@ A direction is a pair of houses. There are two:
 Each row is one item and one direction.
 
 - **Buy price:** the lowest reading of the source house. An item with no buy price has no row.
-- **Sell price:** in the destination house, the lower of the lowest listed price and the typical price when the house has active
-  listings; the typical price alone when it has none. An item with no sell price has no row. The row keeps which one it used
-  (`sellSource`: `lowest` or `typical`).
+- **Sell price:** in the destination house, which must have a current listing of the item: the lower of its lowest listed price
+  and its typical price, or the lowest when there is no typical price. The row keeps which one it used (`sellSource`: `lowest` or
+  `typical`).
+- **Nobody sells it, no row (locked by the owner, 2026-12-24).** An item that nobody sells now in the destination house is not
+  listed and no search shows it. The typical price alone never makes a row.
 - **Net:** the sell price after the cut of the destination house (`Money.CutPctFor` / `Money.NetAfterCut`).
 - **Profit:** net minus buy price. **Margin:** profit divided by buy price.
 - **Sales:** the units sold per day in the destination house (`salesPerDay`, unknown when the house has no sales data).
