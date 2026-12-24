@@ -2,13 +2,16 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
-## 0.18.0-beta2
+## 0.18.0
 
-This is a beta: tell us what fails at agioah.com/report or in the issues of the project on GitHub.
+Tell us what fails at agioah.com/report or in the issues of the project on GitHub.
 
+- Auction house: the profit column is calculated only with the middle click, in Buy and in Sell. The left click only
+  selects.
+- Auction house: buying a batch of one row shows its number of items.
+- Auction house: a category without results no longer stops the window.
 - Agio is open source: the code is public under the GPL-3.0 license, and the addon carries its license and the credits
   of the projects it uses.
-- Nothing else changes from beta 1.
 
 ## 0.18.0-beta1
 

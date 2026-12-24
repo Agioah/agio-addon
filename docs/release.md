@@ -35,7 +35,7 @@ The project of CurseForge is the `## X-Curse-Project-ID` line of `addons/Agio/Ag
 ## Check a downloaded file
 
 ```sh
-gh attestation verify Agio-0.18.0-beta2.zip --repo Agioah/agio-addon
+gh attestation verify Agio-0.18.0.zip --repo Agioah/agio-addon
 ```
 
 ## Who can change what

@@ -4,7 +4,7 @@ _G.Agio = Agio
 
 -- Suite version, Major.Minor.Fix (see docs/spec/05). The single source: the six .toc files repeat it and a test
 -- keeps them equal. It is shown only in the configuration window.
-Agio.VERSION = "0.18.0-beta2"
+Agio.VERSION = "0.18.0"
 Agio.MODULES = Agio.MODULES or {}
 Agio.UI = Agio.UI or {}
 
