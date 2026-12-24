@@ -14,7 +14,7 @@
 An addon for World of Warcraft: Forever that brings the auction house, mail, professions, farming and accounting into one
 place, in Spanish and English. Every action needs your click.
 
-![The Buy tab of the auction house](assets/screenshot-buy.png)
+![Offers of an item in the Buy and the Sell windows, with their profit](assets/screenshot-buy.png)
 
 |                                                   |                                                 |
 | ------------------------------------------------- | ----------------------------------------------- |
