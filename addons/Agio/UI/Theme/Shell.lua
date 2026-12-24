@@ -749,18 +749,30 @@ function Window.Create(def)
   end
 
   -- Opening: the window fades in on show. A Show() on a window that is already shown (during its close fade) cancels the close.
+  -- A new frame is born shown, so the client runs no OnShow for the first Show() of a window that nobody hid before: that
+  -- first Show() fades it in here.
+  local opened = false
+  local function FadeOpen(self)
+    opened = true
+    if MotionOn() then
+      Agio.Motion.Reveal(self, OPEN_FADE)
+    end
+  end
   f:HookScript("OnShow", function(self)
     if self.Raise then
       self:Raise()
     end
-    if MotionOn() then
-      Agio.Motion.Reveal(self, OPEN_FADE)
-    end
+    FadeOpen(self)
   end)
   local rawShow = f.Show
   function f:Show(...)
     CancelClose(self)
+    local bornShown = not opened and self:IsShown()
     rawShow(self, ...)
+    if bornShown then
+      FadeOpen(self)
+    end
+    opened = true
     -- A window that opens is on top of the others. OnShow does not run for a frame that is already shown (a new frame is).
     if self.Raise then
       self:Raise()

@@ -756,6 +756,7 @@ return function(Test, AssertEq, AssertTrue)
 		FreshDb()
 		WithStub(function()
 			Widget.Show()
+			Agio.Motion.TickForTests(1) -- the opening fade ends
 			local frame = Widget.FrameForTests()
 			local border = frame._agioBorder
 			local bg = frame._agioBg
