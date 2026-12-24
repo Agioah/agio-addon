@@ -1513,7 +1513,9 @@ local function RunChild(phaseId)
 	local interp = (arg and arg[-1]) or "luajit"
 	local script = (arg and arg[0]) or "../scripts/release_check.lua"
 	-- cmd.exe drops the first and last quote of a command that starts with a quote, so the whole command gets one more pair.
-	local p = ioPopen('""' .. interp .. '" "' .. script .. '" --runtime=' .. phaseId .. ' 2>&1"')
+	local command = '"' .. interp .. '" "' .. script .. '" --runtime=' .. phaseId .. ' 2>&1'
+	-- cmd.exe drops the first and the last quote of the line; sh keeps them.
+	local p = ioPopen(IS_WINDOWS and '"' .. command .. '"' or command)
 	if not p then
 		return nil, "could not start the runtime part " .. phaseId
 	end
