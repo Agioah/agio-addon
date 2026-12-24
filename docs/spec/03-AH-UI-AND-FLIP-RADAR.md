@@ -834,6 +834,14 @@ no query to the client and offers no action on the auction house.
 
 ## Buy lists window (Listas de compra)
 
+### The lists belong to the player (locked by the owner, 2026-12-24)
+
+- Only the player, through Agio's own windows, creates, changes, reorders or deletes a buy list. Agio offers no function that
+  lets another addon do it.
+- The compatibility with Auctionator (`Agio.AuctionatorBridge`, published only while Auctionator is not loaded) gives other
+  addons prices, ages, the full scan and searches. It has no `CreateShoppingList` and no `DeleteShoppingList`, and
+  `MultiSearch` only searches: it never writes a list.
+
 - A `Theme.Window.Create` window (`AgioQuickBuyListFrame`, layout key `quickList`). It is **always docked** to
   the left or right edge of the Auction House window (4 px gap), follows its height and moves and closes with it; there is no
   undock, free move or free height. The width is 340 px by default (300 to 460 px). Its layout (`windowLayout.quickList`)

@@ -194,7 +194,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("AuctionatorBridge: search methods drive the Auction House window and shopping lists", function()
+	Test("AuctionatorBridge: search methods drive the Auction House window and never touch the buy lists", function()
 		WithCleanState(function()
 			_G[SURFACE] = nil
 			Bridge.Install()
@@ -234,31 +234,16 @@ return function(Test, AssertEq, AssertTrue)
 			_G.AgioDB = {}
 			Agio.db = nil
 			Agio.Config.Init()
-			local okCreate, created, createErr = pcall(api.CreateShoppingList, "TestCaller", "Caller List", { converted, "Unknown Herb" })
-			AssertEq(okCreate, true, "CreateShoppingList accepts converted terms")
-			AssertEq(created, true, "CreateShoppingList reports success")
-			AssertTrue(createErr == nil, "CreateShoppingList reports no error")
-			local lists = Agio.db.shoppingLists or {}
-			local list
-			for i = 1, #lists do
-				if lists[i].name == "Caller List" then
-					list = lists[i]
-				end
-			end
-			AssertTrue(list ~= nil, "the list is stored")
-			AssertEq(list.items[1] and list.items[1].id, 13468, "the exact term resolves to its item id")
-			AssertEq(list.items[1] and list.items[1].want, 2, "the quantity becomes the wanted units")
-			local unresolved = list.groups[1] and list.groups[1].items[1]
-			AssertEq(unresolved and unresolved.term, "Unknown Herb", "an unresolved term is kept as a text record")
-
-			local activated = nil
-			Agio.UI.QuickBuyList = {
-				SetActiveList = function(id) activated = id; return true end,
-				Show = function() end,
-			}
-			AssertEq(api.MultiSearch("TestCaller", { "Black Lotus" }), true, "MultiSearch creates and focuses a list")
-			AssertTrue(activated ~= nil, "the new shopping list becomes the active list")
-			AssertEq(api.DeleteShoppingList("TestCaller", "TestCaller"), true, "DeleteShoppingList removes it")
+			local BuyLists = Agio.MODULES.BuyLists
+			AssertTrue(BuyLists.CreateList("TestCaller", { strict = true }) ~= nil, "the player has a list with the caller's name")
+			local before = Agio.Json.Encode(Agio.db.shoppingLists)
+			AssertEq(api.CreateShoppingList, nil, "another addon cannot create or replace a list")
+			AssertEq(api.DeleteShoppingList, nil, "another addon cannot delete a list")
+			AssertEq(Agio.AuctionApi.CreateShoppingList, nil, "the generic API has no way to write a list")
+			AssertEq(Agio.AuctionApi.DeleteShoppingList, nil, "the generic API has no way to delete a list")
+			AssertEq(api.MultiSearch("TestCaller", { "Black Lotus" }), true, "MultiSearch searches the names")
+			AssertEq(shownItems[2] or searchedTexts[2], "Black Lotus", "the name reaches the Auction House search")
+			AssertEq(Agio.Json.Encode(Agio.db.shoppingLists), before, "a search from another addon leaves the lists as they were")
 			AssertEq(api.MultiSearchAdvanced("TestCaller", {}), false, "an empty search list is not handled")
 		end)
 	end)
