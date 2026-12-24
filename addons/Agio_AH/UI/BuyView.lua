@@ -1072,15 +1072,19 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		flipQtyInput:SetValue(value)
 	end
 
-	-- Wallet-share warning: the same batch cost shown in the bar, compared with the money the player
-	-- carries right now. Informational only: it never blocks or changes the purchase.
-	local function WalletWarningApplies(cost)
-		local money = (Agio.Money and type(Agio.Money.PlayerCopper) == "function") and Agio.Money.PlayerCopper() or 0
-		return Agio.MODULES.BuyLot.ExceedsWalletShare(cost, money) == true
+	-- The warning of a quote, for the end of its line: the price over the player's limit first, else the wallet share. nil when
+	-- none applies. The purchase checks the same two things in the same order (BuyPolicy). It never blocks the purchase.
+	local function QuoteWarning(qty, cost)
+		if not selectedItem then
+			return nil
+		end
+		local Lot = Agio.MODULES.BuyLot
+		return Agio.MODULES.BuyCoordinator.PriceWarning(selectedItem, nil, qty, cost)
+			or (Lot.ExceedsWalletShare(cost, Agio.Money.PlayerCopper()) and Lot.WalletWarningText()) or nil
 	end
 
 	-- Advisor summary of the green batch only: units, stacks, spend and estimated net profit.
-	-- Returns the line and whether the wallet-share warning applies (the bar turns red with it).
+	-- Returns the line and whether a warning applies (the bar turns red with it).
 	local function LotSummary()
 		local batch = CurrentBatch()
 		if not batch or batch.targetPrice <= 0 then
@@ -1092,7 +1096,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				Agio.Money.FormatCompact(batch.netTarget)
 			), false
 		end
-		local warn = WalletWarningApplies(batch.cost)
+		local warning = QuoteWarning(batch.units, batch.cost)
 		-- The counts are singular for one, as the repo writes its counts: one key per form, chosen here.
 		local CountText = Agio.MODULES.BuyLot.CountText
 		local units = CountText(Text("buy_goblin_units_one"), Text("buy_goblin_units_many"), batch.units)
@@ -1104,10 +1108,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			Agio.Money.FormatCompact(batch.cost),
 			Agio.Money.FormatCompact(batch.profit)
 		)
-		if warn then
-			text = text .. Agio.MODULES.BuyLot.WalletWarningText()
-		end
-		return text, warn
+		return text .. (warning or ""), warning ~= nil
 	end
 
 	-- Informational quote for the left-clicked row when no middle-click FLIP batch is active.
@@ -1126,13 +1127,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if not qty or qty <= 0 then
 			return nil, false
 		end
-		local warn = WalletWarningApplies(cost)
+		local warning = QuoteWarning(qty, cost)
 		-- A quote with a quantity always has a cost (ClickQuote); the guard only narrows the type for the language server.
 		local text = string.format(Text("buy_row_quote"), qty, Agio.Money.FormatCompact(cost or 0))
-		if warn then
-			text = text .. Agio.MODULES.BuyLot.WalletWarningText()
-		end
-		return text, warn
+		return text .. (warning or ""), warning ~= nil
 	end
 
 	-- The field is the only quantity. Empty/0 buys nothing. A value typed by hand (committed
@@ -2485,14 +2483,14 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local isFav = IsFavoriteEntry(selectedItem)
 		SetFavoriteIcon(favToggleTex, isFav)
 
-		local summary, walletWarn = LotSummary()
+		local summary, warned = LotSummary()
 		if not summary then
-			summary, walletWarn = SelectionSummary()
+			summary, warned = SelectionSummary()
 		end
 		if summary then
-			-- Emerald for a normal batch; the whole bar turns red with the wallet-share warning so it
-			-- is visible without reading the line.
-			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(walletWarn == true)
+			-- Emerald for a normal batch; the whole bar turns red with a warning (the price over the limit, or
+			-- the wallet share) so it is visible without reading the line.
+			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(warned == true)
 			Agio.Theme.Color(flipBg, "fill", bg[1], bg[2], bg[3], bg[4] or 0.13)
 			Agio.Theme.Color(flipBorderTop, "line", edge[1], edge[2], edge[3], edge[4] or 0.85)
 			LayoutOfferArea(true)

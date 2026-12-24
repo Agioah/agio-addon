@@ -5,8 +5,8 @@
 --       confirmation. Ask Mode: the one Confirmar modal shows it (IN_FLIGHT while it is open). Quick: the row shows
 --       PENDING_CONFIRM and its second click, the Confirmar button, sends the confirmation. Then IN_FLIGHT -> IDLE.
 --   Non-commodity (BuySingle): Ask Mode asks in the modal first and its accept buys. Quick shows PENDING_CONFIRM on the row
---       too, and the row's Confirmar click buys: every Quick purchase is confirmed by the row, with or without a warning (a
---       toast shows the warning). Only a Sniper lot under Quick buys inside the click, unless the safe-buy ceiling applies.
+--       too, and the row's Confirmar click buys: every Quick purchase is confirmed by the row, with or without a warning (the
+--       red quote bar shows it; see WarnWithoutBar). Only a Sniper lot under Quick buys inside the click, unless the safe-buy ceiling applies.
 --       A Quick confirmation is always the row's own click, never a timer.
 -- A quote above the list price is delivered flagged and is confirmed by the player in both modes (never rejected in one and
 -- asked in the other). A price that moves while a quote waits drops it in both modes: the row goes idle and a toast says so.
@@ -39,7 +39,7 @@ local LOG = "ah.buy.coordinator"
 ---@field CloseConfirm fun(handle: table|nil)
 ---@field ShowRefusal fun(reason: TWPurchaseRefusal|nil, ...: any)
 ---@field ShowOfferGone fun()
----@field Notify fun(severity: string, message: string, title: string|nil)
+---@field Notify fun(severity: string, message: string)
 ---@field AfterPurchase fun()|nil
 
 ---@type TWBuyPresenter|nil
@@ -280,6 +280,29 @@ local function DecidePurchase(item, offer, radar, qty, total, ask)
 	})
 end
 
+--- The price warning the quote bar shows for a purchase of `qty` units for `total` copper, by the same check and the same
+--- limit as the purchase itself. nil when the price is under the limit or nothing is quoted.
+---@param item table
+---@param radar table|nil Flip Radar state
+---@param qty number|nil
+---@param total number|nil copper
+---@return string|nil
+function Coordinator.PriceWarning(item, radar, qty, total)
+	local units, cost = tonumber(qty) or 0, tonumber(total) or 0
+	if units <= 0 or cost <= 0 then
+		return nil
+	end
+	return Agio.MODULES.BuyPolicy.PriceWarningText(SafeCheckUnit(item, radar, math.floor(cost / units)))
+end
+
+-- Quick: the warning of a purchase that has no quote bar on screen (a Sniper lot, a competitor's offer of the Sell tab) is
+-- one short toast, the title of its prompt. The Buy tab shows it in its red quote bar, so it gets no toast.
+local function WarnWithoutBar(offer, decision)
+	if decision.warning and (offer.isSniper or offer.isSellTab) and presenter and presenter.Notify then
+		presenter.Notify("warn", decision.prompt.title)
+	end
+end
+
 -- One line per buy decision: the mode of the offer, the saved mode, the safe-buy result and the route it took.
 local function LogSafeCheck(item, offer, mode, savedMode, safe, decision, qty)
 	Agio.Log("info", LOG, "buy.safe.check", "Safe-buy check evaluated for the purchase", {
@@ -304,7 +327,7 @@ local function StartSingle(item, offer, onDone, qty)
 		})
 		SetState(key, State.IDLE)
 		if presenter and presenter.Notify then
-			presenter.Notify("warn", BV.Text("toast_no_auction_id"), BV.Text("toast_no_auction_id_title"))
+			presenter.Notify("warn", BV.Text("toast_no_auction_id"))
 		end
 		EndAttempt(key, false)
 		return
@@ -533,7 +556,7 @@ function Coordinator.OnSearchResults(resultItemID)
 end
 
 -- A commodity purchase: the quote is asked from the row's own click (a hardware event). Ask Mode shows the one Confirmar modal
--- once the server's quote is ready; Quick shows PENDING_CONFIRM on the row, and a warning as a toast. Nothing is bought
+-- once the server's quote is ready; Quick shows PENDING_CONFIRM on the row. Nothing is bought
 -- without the confirmation click.
 local function RequestCommodity(item, offer, radar, onDone, qty, onEnd, mode, ask)
 	local key = BV.OfferKey(offer)
@@ -591,9 +614,7 @@ local function RequestCommodity(item, offer, radar, onDone, qty, onEnd, mode, as
 				return
 			end
 			SetState(key, State.PENDING_CONFIRM)
-			if decision.warning and presenter and presenter.Notify then
-				presenter.Notify("warn", decision.prompt.message, decision.prompt.title)
-			end
+			WarnWithoutBar(offer, decision)
 			Agio.Log("info", LOG, "quote.row.shown", "Quick quote waiting for the row's Confirmar click", {
 				itemID = item and item.id, qty = qty, total = totalPrice, warning = decision.warning == true,
 			})
@@ -710,7 +731,7 @@ function Coordinator.Click(item, offer, radar, onDone, requestedQty, onEnd)
 		end)
 		return
 	end
-	-- Quick: the row's Confirmar click is the confirmation of every purchase; a warning, when one applies, is a toast.
+	-- Quick: the row's Confirmar click is the confirmation of every purchase, with or without a warning.
 	Agio.Log("info", LOG, "guard.shown", "Quick confirmation shown on the row: the Confirmar click is the confirmation", {
 		guard = decision.guard, warning = decision.warning == true, itemID = item and item.id, qty = qty, total = decision.totalPrice,
 	})
@@ -721,9 +742,7 @@ function Coordinator.Click(item, offer, radar, onDone, requestedQty, onEnd)
 	}
 	AddAttemptEnd(key, onEnd)
 	SetState(key, State.PENDING_CONFIRM)
-	if decision.warning and presenter and presenter.Notify then
-		presenter.Notify("warn", decision.prompt.message, decision.prompt.title)
-	end
+	WarnWithoutBar(offer, decision)
 end
 
 -- A change of the saved mode (Ask or Goblin) resets a waiting quote or an open Ask confirmation that was asked under the other

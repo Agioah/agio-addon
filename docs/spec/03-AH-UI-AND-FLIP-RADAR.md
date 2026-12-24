@@ -114,7 +114,15 @@ Every purchase, in every mode, validates the unit price before executing:
 
 The guard is independent of the purchase mode. `BuyPolicy` gives the same warnings in both modes: a purchase whose unit price
 exceeds the safe ceiling, or whose total is above 25 % of the player's money (`wallet_share_25`), needs the player's
-confirmation. Ask Mode asks it in the `Confirmar compra` modal; Quick asks it with the row's `Confirmar` click and a toast.
+confirmation. Ask Mode asks it in the modal; Quick asks it with the row's `Confirmar` click.
+
+**The warning is in the quote bar.** While the price is over the limit, the bar above the offers (the one with
+`N uds | cotización X`) turns red and ends with `⚠ 130% del mercado (tope 120%)` (en: `130% of the market (limit 120%)`), or
+`⚠ Límite rentable: X/u` for the Flip ceiling (`Coordinator.PriceWarning`). The price goes before the 25 % warning. It shows as
+soon as a row is selected, before `Comprar`. The modal stays short: its title names the warning (`Precio al 130% del mercado`,
+`Precio sobre el límite rentable`, `Gastas el 62% de tu oro`) and its message is the question alone. Quick opens no toast in the
+Buy tab; a Sniper lot and an offer of the Sell tab show one toast with that title.
+
 A Sniper lot in Quick waits for that confirmation only over the safe-buy ceiling.
 
 A commodity budget is compared **like for like**: the cost ceiling is the exact total of the plan on screen and the unit
@@ -284,15 +292,15 @@ quantity rule, the unit selector and the price checks are the same in both.
    - Uses direct in-button confirmation: on `Comprar` the row button changes to plain `Confirmar`, with **no modal
      window** and no top-bar button; the second physical click performs the purchase.
    - A **non-commodity** row waits for its `Confirmar` click too: the first click turns the row button into
-     `Confirmar` and sends nothing; the second click sends the `PlaceBid`. When a blocking warning applies (the
-     safe-buy ceiling, or a total above 25 % of the player's money) a toast shows it.
+     `Confirmar` and sends nothing; the second click sends the `PlaceBid`. A blocking warning (the
+     safe-buy ceiling, or a total above 25 % of the player's money) is in the red quote bar (see "Safe-buy guard").
    - A **commodity** row asks its quote on the first click and waits for the second one (`PENDING_CONFIRM`), whatever
      the warnings.
    - A Sniper lot is the only purchase bought directly, unless the safe-buy ceiling applies (then it waits for the `Confirmar` click like any Quick purchase).
    - Refusals of the quantity (empty, no offers, quantity not aligned) are toasts.
 2. **Ask Mode (`ahGoblinMode == false`, `ahAskMode == true`, default):**
-   - Every purchase asks in the **`Confirmar compra` modal**, even without a warning. Its message carries the question
-     (item, quantity, total) and every warning (the safe-buy ceiling, the 25 % wallet share, a quote above the list price).
+   - Every purchase asks in the **`Confirmar compra` modal**, even without a warning. Its message is the question
+     (item, quantity, total); its title names the warning, when one applies (see "Safe-buy guard").
    - A **commodity** row sends `StartCommoditiesPurchase` from the physical click; when the quote arrives the modal opens
      with the **quoted total**. The purchase completes only when the modal is confirmed (`ConfirmCommoditiesPurchase` runs
      inside the modal's physical `OnClick`). Cancelling the modal drops the quote and buys nothing. There is no second
@@ -636,7 +644,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - When a scan ends (`FULL_SCAN_FINISHED`) the window shows one toast through `Agio.Kit.Notify`, so the toast preferences
   of the configuration module apply (master switch and per-kind switches): `done` is `success`
   (`Full Scan terminado: N objetos actualizados en Xs`), `empty` is `info` (`... el servidor no devolvió subastas`),
-  `timeout` is `warn` (`El servidor no entregó el Full Scan (120 s sin respuesta); inténtalo más tarde`) and `failed` is `error`
+  `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
   (`No se pudo iniciar el Full Scan`). All these texts are in the `fullscan` namespace, es and en.
 - After a `done` scan, the Buy lists refresh without any list query: the session's live minimums are dropped, `Más vendidos`
   and Categorías re-render with the latest stored price and % Mkt, and the selected item's offers are searched once (the

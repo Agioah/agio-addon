@@ -552,7 +552,7 @@ return function(Test, AssertEq, AssertTrue)
 					AssertEq(#toasts, 1, "closed: one toast")
 					AssertEq(
 						toasts[1].text,
-						"Botín valioso: Hierba · " .. Agio.Money.FormatCompact(300) .. ". Abre el widget de Farm para ver la animación.",
+						"Botín valioso: Hierba · " .. Agio.Money.FormatCompact(300) .. ". Abre el widget de Farm.",
 						"closed: the open-the-widget text includes item and value"
 					)
 					AssertEq(toasts[1].kind, "info", "closed: an info toast")

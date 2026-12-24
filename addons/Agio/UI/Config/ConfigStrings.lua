@@ -192,7 +192,7 @@ Agio.Strings.Register("cfg", {
 	cfg_dis_groups = { es = "Grupos con datos medidos: %d", en = "Groups with measured data: %d" },
 	cfg_dis_clear = { es = "Borrar", en = "Clear" },
 	cfg_dis_clear_title = { es = "Borrar desencantar", en = "Clear disenchant data" },
-	cfg_dis_clear_msg = { es = "Se borrarán los %d grupos y los %d desencantes registrados de todas las versiones del juego. Las tablas de referencia no se tocan.", en = "The %d groups and %d recorded disenchants of every game version will be deleted. The reference tables are not touched." },
+	cfg_dis_clear_msg = { es = "¿Borrar %d grupos y %d desencantes registrados?", en = "Delete %d groups and %d recorded disenchants?" },
 	cfg_dis_clear_toast = { es = "Desencantar: datos borrados.", en = "Disenchant: data cleared." },
 	cfg_debug_title = { es = "Modo depuración", en = "Debug mode" },
 	cfg_debug_desc = { es = "Solo en la versión de desarrollo.", en = "Only in the development build." },
@@ -332,7 +332,7 @@ Agio.Strings.Register("cfg", {
 	cfg_reset_page_msg = { es = "Las opciones de esta página vuelven a su valor predeterminado. Pulsa Guardar para conservarlo; Cancelar lo deshace.", en = "The options of this page go back to their default value. Press Save to keep them; Cancel undoes it." },
 	cfg_reset_all_title = { es = "Restablecer toda la configuración", en = "Reset all settings" },
 	cfg_reset_all_msg = { es = "Todas las opciones de Agio vuelven a su valor predeterminado. Pulsa Guardar para conservarlo; Cancelar lo deshace.", en = "Every Agio option goes back to its default value. Press Save to keep it; Cancel undoes it." },
-	cfg_reset_all_toast = { es = "Configuración restablecida. Guarda para conservar los cambios.", en = "Settings reset to their defaults. Save to keep the changes." },
+	cfg_reset_all_toast = { es = "Configuración restablecida. Guarda para conservarla.", en = "Settings reset. Save to keep them." },
 	-- About page (key "about"): the version, the welcome again and the reset of every setting.
 	cfg_about_version = { es = "Versión", en = "Version" },
 	cfg_about_version_sec = { es = "VERSIÓN", en = "VERSION" },

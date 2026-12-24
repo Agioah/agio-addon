@@ -261,54 +261,45 @@ Test("Sync presence: while present, one timer fires at the next 4-day boundary a
 	end
 end)
 
-Test("Sync.ShowMissingPopup: passes the Theme.Dialog.Show contract and Kit.ShowModal fallback contract", function()
-	local savedTheme = Agio.Theme
-	local savedKit = Agio.Kit
-	local expectedTitle = Agio.Strings.T("sync", "missing_popup_title")
-	local expectedBody = Agio.Strings.T("sync", "missing_popup_body")
-	local expectedOk = Agio.Strings.T("sync", "missing_popup_ok")
+Test("Sync.NotifyMissing: one short toast, never a dialog", function()
+	local savedNotify, savedShow = Agio.Kit.Notify, Agio.Theme.Dialog.Show
+	local toasts, dialogs = {}, 0
+	Agio.Kit.Notify = function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end
+	Agio.Theme.Dialog.Show = function() dialogs = dialogs + 1 end
+	local ok, err = pcall(Sync.NotifyMissing, "bis_leveling")
+	Agio.Kit.Notify, Agio.Theme.Dialog.Show = savedNotify, savedShow
+	if not ok then error(err, 0) end
+	AssertEq(#toasts, 1, "one toast")
+	AssertEq(toasts[1].text, Agio.Strings.T("sync", "missing_notice"), "with the notice text")
+	AssertEq(toasts[1].kind, "warn", "as a warning")
+	AssertEq(dialogs, 0, "and no dialog")
+end)
 
-	local ok, err = pcall(function()
-		local dialogOpts, modalOpts = nil, nil
-		Agio.Theme = {
-			Dialog = {
-				Show = function(opts)
-					dialogOpts = opts
-				end,
-			},
-		}
-		Agio.Kit = {
-			ShowModal = function(opts)
-				modalOpts = opts
-			end,
-		}
-
-		AssertEq(Sync.ShowMissingPopup("deals"), true, "returns true via Dialog.Show")
-		AssertTrue(dialogOpts ~= nil, "Dialog.Show called when available")
-		AssertEq(dialogOpts.title, expectedTitle, "Dialog.Show receives title")
-		AssertEq(dialogOpts.body, expectedBody, "Dialog.Show receives body")
-		AssertEq(dialogOpts.ok, expectedOk, "Dialog.Show receives ok")
-		AssertEq(dialogOpts.cancel, false, "Dialog.Show receives cancel = false")
-		AssertEq(dialogOpts.text, nil, "Dialog.Show does not receive legacy text")
-		AssertEq(dialogOpts.okText, nil, "Dialog.Show does not receive legacy okText")
-		AssertEq(modalOpts, nil, "Kit.ShowModal is not called when Dialog.Show handles it")
-
-		dialogOpts = nil
-		Agio.Theme = nil
-		AssertEq(Sync.ShowMissingPopup("deals"), true, "returns true via Kit.ShowModal")
-		AssertTrue(modalOpts ~= nil, "Kit.ShowModal called when Theme.Dialog is unavailable")
-		AssertEq(modalOpts.title, expectedTitle, "Kit.ShowModal receives title")
-		AssertEq(modalOpts.message, expectedBody, "Kit.ShowModal receives message")
-		AssertEq(modalOpts.confirmText, expectedOk, "Kit.ShowModal receives confirmText")
-		AssertEq(modalOpts.severity, "warn", "Kit.ShowModal receives severity = warn")
-		AssertEq(modalOpts.text, nil, "Kit.ShowModal does not receive legacy text")
-		AssertEq(modalOpts.okText, nil, "Kit.ShowModal does not receive legacy okText")
-	end)
-
-	Agio.Theme = savedTheme
-	Agio.Kit = savedKit
-	if not ok then
-		error(err, 0)
+-- The notices are one or two short lines: a text that grows past the cap is written shorter, or it is not a notice.
+Test("Notices: every toast text of the auction house, the mail and the scans is short in Spanish and English", function()
+	local CAP = 64
+	local function Check(namespace, key, name)
+		local entry = Agio.Strings.Entry(namespace, key)
+		for _, lang in ipairs({ "es", "en" }) do
+			local text = Agio.Kit.StripRichText(entry[lang])
+			local _, continuation = text:gsub("[\128-\191]", "")
+			AssertTrue(#text - continuation <= CAP, name .. "." .. key .. " (" .. lang .. ") is too long: " .. text)
+		end
+	end
+	local checked = 0
+	for _, key in ipairs(Agio.Strings.Keys("ahnotice")) do
+		Check("ahnotice", key, "ahnotice")
+		checked = checked + 1
+	end
+	AssertTrue(checked > 20, "the refusal texts were read")
+	Check("sync", "missing_notice", "sync")
+	for _, key in ipairs({ "ask_market_title", "ask_ceiling_title", "ask_wallet_title", "bar_market", "bar_ceiling", "toast_partial",
+		"toast_partial_stacks", "toast_partial_stacks_rem", "toast_stack_unknown", "confirm_unavailable", "confirm_busy" }) do
+		for _, lang in ipairs({ "es", "en" }) do
+			local text = Agio.Kit.StripRichText(Agio.MODULES.BuyValidation.TEXT[key][lang])
+			local _, continuation = text:gsub("[\128-\191]", "")
+			AssertTrue(#text - continuation <= CAP, key .. " (" .. lang .. ") is too long: " .. text)
+		end
 	end
 end)
 end

@@ -46,8 +46,8 @@ if Agio.Strings and Agio.Strings.Register then
 		scan_start = { es = "Undercuts", en = "Undercuts" },
 		scan_stop = { es = "Detener", en = "Stop" },
 		scan_done = {
-			es = "Escaneo terminado: %d escaneados, %d sin datos. Revisa los undercuts en rojo.",
-			en = "Scan finished: %d scanned, %d without data. Check the undercuts in red.",
+			es = "Escaneo terminado: %d escaneados, %d sin datos.",
+			en = "Scan finished: %d scanned, %d without data.",
 		},
 		status_undercut = { es = "Undercut", en = "Undercut" },
 		status_cheapest = { es = "Más barato", en = "Cheapest" },

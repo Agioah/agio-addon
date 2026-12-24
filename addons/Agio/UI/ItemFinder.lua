@@ -85,8 +85,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "The finder shortcut will be applied when combat ends.",
 		},
 		shortcut_taken = {
-			es = "La tecla ya está asignada a otra acción; el buscador no la cambia.",
-			en = "That key is already bound to another action; the finder does not change it.",
+			es = "Esa tecla ya está en uso.",
+			en = "That key is already in use.",
 		},
 	})
 end

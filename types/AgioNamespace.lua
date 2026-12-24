@@ -1181,7 +1181,7 @@ Agio = nil
 ---@class AgioSync
 ---@field IsPresent function
 ---@field OnFeatureChange function
----@field ShowMissingPopup fun(featureKey: string|nil): boolean
+---@field NotifyMissing fun(featureKey: string|nil)
 ---@field State function
 
 ---@class AgioTheme

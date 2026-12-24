@@ -236,8 +236,8 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		itemInfo.Resolve, catalog.Get = savedResolve, savedGet
 		if not ok then error(err, 0) end
-		AssertEq(BV.TEXT.toast_stack_unknown.es, "Aún no se conoce el tamaño de la pila; inténtalo de nuevo en un momento", "the es toast")
-		AssertEq(BV.TEXT.toast_stack_unknown.en, "The stack size is not known yet; try again in a moment", "the en toast")
+		AssertEq(BV.TEXT.toast_stack_unknown.es, "Leyendo el tamaño de la pila. Inténtalo de nuevo.", "the es toast")
+		AssertEq(BV.TEXT.toast_stack_unknown.en, "Reading the stack size. Try again.", "the en toast")
 	end)
 
 	Test("Stacks: a partial commodity buy reports whole stacks and remainder accurately", function()

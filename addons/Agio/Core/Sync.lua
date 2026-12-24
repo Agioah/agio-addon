@@ -152,56 +152,19 @@ if Agio.Strings and type(Agio.Strings.Register) == "function" then
 			en = "SYNC",
 			es = "SYNC",
 		},
-		missing_popup_title = {
-			en = "Agio Sync required",
-			es = "Requiere Agio Sync",
-		},
-		missing_popup_body = {
-			en = "This feature needs prices from Agio Sync, which are not available now.",
-			es = "Esta función necesita precios de Agio Sync, que ahora no están disponibles.",
-		},
-		missing_popup_ok = {
-			en = "OK",
-			es = "Entendido",
+		missing_notice = {
+			en = "This needs prices from Agio Sync.",
+			es = "Necesita los precios de Agio Sync.",
 		},
 	})
 end
 
---- Shows an explanatory popup when a user clicks or runs a Sync-gated feature without Agio Sync data.
---- Uses Agio.Theme.Dialog.Show or Agio.Kit.ShowModal when available, falling back to Agio.Kit.Notify in minimal harnesses.
----@param featureKey string|nil
----@return boolean shown
-function Sync.ShowMissingPopup(featureKey)
+--- Tells the player, in one toast, that the feature they clicked needs the data of Agio Sync.
+---@param featureKey string|nil the feature, for the log
+function Sync.NotifyMissing(featureKey)
 	local feature = (type(featureKey) == "string" and featureKey ~= "") and featureKey or "unknown"
-	Agio.Log("info", "sync", "missing_popup.shown", "Agio Sync missing popup shown", { feature = feature })
-	local T = (Agio.Strings and type(Agio.Strings.T) == "function") and Agio.Strings.T or nil
-	local title = (T and T("sync", "missing_popup_title")) or "Agio Sync required"
-	local body = (T and T("sync", "missing_popup_body"))
-		or "This feature needs prices from Agio Sync, which are not available now."
-	local okLabel = (T and T("sync", "missing_popup_ok")) or "OK"
-	if Agio.Theme and Agio.Theme.Dialog and type(Agio.Theme.Dialog.Show) == "function" then
-		Agio.Theme.Dialog.Show({
-			title = title,
-			body = body,
-			ok = okLabel,
-			cancel = false,
-		})
-		return true
-	end
-	if Agio.Kit and type(Agio.Kit.ShowModal) == "function" then
-		Agio.Kit.ShowModal({
-			title = title,
-			message = body,
-			confirmText = okLabel,
-			severity = "warn",
-		})
-		return true
-	end
-	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
-		Agio.Kit.Notify(body, "warn")
-		return true
-	end
-	return false
+	Agio.Log("info", "sync", "missing.notified", "Agio Sync missing notice shown", { feature = feature })
+	Agio.Kit.Notify(Agio.Strings.T("sync", "missing_notice"), "warn")
 end
 
 local function CheckFormatCompat()
