@@ -57,7 +57,7 @@ and the client must never receive a bid that merely happens to be accepted ("Puj
 A primary click on a Buy offer row paints that row blue and nothing else: it never becomes the FLIP target, never fills
 `Cantidad` and never buys. A primary click on a Sell competition row paints it blue and copies its price; it never sets
 the FLIP target either. The middle click of each tab sets the target: the Buy FLIP target and profit batch, or the Sell
-Flip Radar marker.
+Flip Radar marker. The profit column of both tabs is calculated only by the middle click: a primary click leaves it empty.
 
 ## Middle click: the FLIP target and the profit batch of the Buy tab (per-house cut)
 
@@ -376,7 +376,7 @@ quantity rule, the unit selector and the price checks are the same in both.
 - Row `Comprar` on a competition row buys that row's own stack and follows the same mode hierarchy as the Buy tab:
   Ask Mode opens the `Confirmar compra` modal and Quick (Goblin Mode) confirms in the button.
 - The competition-row paint mode is not a preference: a left click always paints the single clicked row (blue). The old `ahRowPaintSell` preference (range paint `single` / `down` / `up`) is not part of the addon. Non-stackable items keep the single-row behaviour.
-- Middle click on a competition row marks the Flip Radar of that tab only when `ahGoblinMode == true`. There is no independent `ahMiddleClickRadar` toggle any more: the preference and its configuration control are gone.
+- Middle click on a competition row marks the Flip Radar of that tab in both modes (Ask Mode and Quick); it never buys. There is no independent `ahMiddleClickRadar` toggle any more: the preference and its configuration control are gone.
 - **Posting quantity opens on the whole bag, up to the client's limit.** Selecting a bag item fills `Cant` with
   `SellPlanner.PostDefaultQty`: `min(bagQty, cap)` for a stackable item, where `cap` is the largest quantity the client
   allows for that bag slot (see below), and `1` for a non-stackable item (`maxStack == 1`). `bagQty` is the sum of **every**

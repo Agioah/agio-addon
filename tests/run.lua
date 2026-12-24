@@ -3599,22 +3599,18 @@ Test("RowSelection: paints up to the clicked row, validates typed quantities", f
 	AssertEq(RS.IndexOf(offers, { price = 120 }), 2, "index by price when id is missing")
 	AssertEq(RS.IndexOf(offers, nil), 0, "nil offer")
 
-	-- Profit column range: from the top down to the primary-click selected row, or the middle-click target row.
-	AssertEq(RS.ProfitLimit(offers, nil, nil, nil), 0, "no selection: no row shows profit")
-	AssertEq(RS.ProfitLimit(offers, offers[2], nil, nil), 2, "primary click: rows 1..2")
-	AssertEq(RS.ProfitLimit(offers, offers[1], nil, nil), 1, "primary click on the first row: only row 1")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 2, nil), 2, "the middle-click target row takes precedence over the selection")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 0, 120), 2, "a target price finds its row")
-	AssertEq(RS.ProfitLimit(offers, offers[2], nil, 999), 2, "an unknown target price falls back to the selection")
-	AssertEq(RS.ProfitLimit(offers, nil, nil, 999), 0, "an unknown target price with no selection shows nothing")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 99, nil), 3, "a target index past the end stops at the last row")
-	AssertEq(RS.ProfitLimit(nil, offers[1], nil, nil), 0, "no offers: no row shows profit")
-	AssertEq(RS.ProfitLimit(offers, { id = 99 }, nil, nil), 0, "an unknown selection shows nothing")
+	-- Profit column range: from the top down to the middle-click target row. A primary click never shows a profit.
+	AssertEq(RS.ProfitLimit(offers, nil, nil), 0, "no middle click: no row shows profit")
+	AssertEq(RS.ProfitLimit(offers, 2, nil), 2, "the middle-click target row: rows 1..2")
+	AssertEq(RS.ProfitLimit(offers, 0, 120), 2, "a target price finds its row")
+	AssertEq(RS.ProfitLimit(offers, nil, 999), 0, "an unknown target price shows nothing")
+	AssertEq(RS.ProfitLimit(offers, 99, nil), 3, "a target index past the end stops at the last row")
+	AssertEq(RS.ProfitLimit(nil, 1, nil), 0, "no offers: no row shows profit")
 	local itemRows = {
 		{ id = 1, price = 1000, unitPrice = 1000 },
 		{ id = 2, price = 50000, unitPrice = 2500 },
 	}
-	AssertEq(RS.ProfitLimit(itemRows, nil, nil, 2500), 2, "the target price matches a non-commodity row's UNIT price")
+	AssertEq(RS.ProfitLimit(itemRows, nil, 2500), 2, "the target price matches a non-commodity row's UNIT price")
 
 	local qty, reason = RS.ValidateQuantity(nil, 10)
 	AssertEq(reason, "empty", "no quantity typed")
