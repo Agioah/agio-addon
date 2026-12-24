@@ -2082,16 +2082,18 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		local clock = _G.debugprofilestop or function() return 0 end
 		local t0 = clock()
-		local hits, total = {}, 0
+		local hits = {} ---@type table[]
+		local total = 0
 		-- No category picked: no list (the item list says so, see ItemsEmptyText). The index not built yet: the list waits for it
 		-- (BROWSE_INDEX_CHANGED reads the list again when it is ready).
 		if navMode == "categories" and type(selectedCatFilters) == "table" then
 			if CatalogIndex() == nil then
 				SetLoadingLabel(Text("browse_waiting"))
 			end
-			hits, total = N.KnownHits(selectedCatFilters)
+			local known, count = N.KnownHits(selectedCatFilters)
+			hits, total = known or {}, count or 0
 		end
-		N.ShowLazyRows(hits or {})
+		N.ShowLazyRows(hits)
 		Agio.Log("info", "ah", "browse.list", "Browse list read from the known items", {
 			mode = navMode, results = #hits, loaded = #browseItems, total = total,
 		}, math.floor(clock() - t0 + 0.5))
