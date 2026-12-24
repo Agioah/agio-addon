@@ -231,8 +231,6 @@ Agio.Strings.Register("mail", {
 	mail_hide_item_tip = { es = "Ignorar objeto en Envío", en = "Ignore item in Send" },
 	mail_restore_item_tip = { es = "Restaurar objeto en Envío", en = "Restore item in Send" },
 	mail_bag_locked = { es = "Bloqueado en bolsa — quita el candado desde la bolsa", en = "Locked in bag — unlock it from your bag" },
-	mail_item_hidden = { es = "%s ignorado en el buzón", en = "%s ignored in mail" },
-	mail_item_unhidden = { es = "%s restaurado en el buzón", en = "%s restored in mail" },
 	mail_toggle_ignored_show = { es = "Mostrar objetos ignorados", en = "Show ignored items" },
 	mail_toggle_ignored_hide = { es = "Volver a objetos enviables", en = "Back to sendable items" },
 	mail_ignored_hdr = { es = "Objetos ignorados · clic para restaurar", en = "Ignored items · click to restore" },
