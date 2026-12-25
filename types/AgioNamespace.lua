@@ -54,6 +54,7 @@
 ---@field HistoryStore AgioHistoryStore
 ---@field HistoryWanted AgioHistoryWanted
 ---@field HouseLatest AgioHouseLatest
+---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
 ---@field InventoryStatus AgioInventoryStatus
@@ -630,6 +631,7 @@ Agio = nil
 ---@field ViewDaySet function
 
 ---@class AgioHouseLatest
+---@field BucketName fun(houseKey: string): string|nil
 ---@field ExportActiveRows function
 ---@field Get function
 ---@field GetAbsentAt function
@@ -640,6 +642,13 @@ Agio = nil
 ---@field RecordFor function
 ---@field RouteAbsent function
 ---@field RouteReading function
+
+---@class AgioUsualPrice
+---@field ResetForTests function
+---@field Get fun(houseKey: string, itemKey: any): number|nil, integer
+---@field MarkScanDay fun(houseKey: string, atSec: number|nil): boolean
+---@field RecordFor fun(houseKey: string, itemKey: any, copper: number, atSec: number|nil): boolean
+---@field ScanDays fun(houseKey: string): integer
 
 ---@class AgioPriceFeed
 ---@field ClearLive fun(reason: string)
@@ -989,6 +998,10 @@ Agio = nil
 ---@field Set fun(kind: string, tbl: any): boolean
 
 ---@class AgioPriceEngine
+---@field GetMarketValue function
+---@field GetScanDays function
+---@field GetUsualPrice function
+---@field HasMarketData function
 ---@field BuildHourlySeries function
 ---@field buy unknown
 ---@field EnsureHistory function

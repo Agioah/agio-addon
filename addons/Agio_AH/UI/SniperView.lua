@@ -14,6 +14,11 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Pulsa «Iniciar Sniper» para buscar ofertas por debajo del mercado",
 			en = "Press «Start Sniper» to look for offers below the market",
 		},
+		sniper_empty_first = { es = "Haz un Full Scan para empezar.", en = "Run a Full Scan to get started." },
+		sniper_data_few = {
+			es = "Los datos son imprecisos sin varios días de historial.",
+			en = "The data is imprecise without several days of history.",
+		},
 		sniper_profit_header = { es = "GANANCIA", en = "PROFIT" },
 		sniper_tip_item_name = { es = "Objeto", en = "Item" },
 		sniper_tip_item_help = { es = "El objeto de la oferta, o la subasta si es un objeto único.", en = "The item of the offer, or the auction when it is a single item." },
@@ -632,9 +637,24 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	-- The header slot of the Buy column has no text; it scrolls with the other header labels.
 	local hBuy = Theme.CreateText(resultHdrView, "colhead", 10)
 
+	-- The data notice (Sniper texts, SniperEngine.GetDataNotice "few"): a muted line between the header and the lots, shown
+	-- while the open house has one or two Full Scan days and no market data. The lots start below it, and its height is
+	-- measured at each layout, so it never overlaps the lots at the maximum text size.
+	local NOTICE_PAD = 6
+	local noticeTxt = Theme.CreateText(center, "muted", 11)
+	noticeTxt:SetPoint("TOPLEFT", center, "TOPLEFT", CELL_PAD, -(HEAD_H + NOTICE_PAD))
+	noticeTxt:SetJustifyH("LEFT")
+	noticeTxt:SetWordWrap(true)
+	noticeTxt:Hide()
+	local noticeH = 0
+
 	local listBox = CreateFrame("Frame", nil, center)
-	listBox:SetPoint("TOPLEFT", 0, -HEAD_H)
-	listBox:SetPoint("BOTTOMRIGHT", 0, 0)
+	local function AnchorListBox()
+		listBox:ClearAllPoints()
+		listBox:SetPoint("TOPLEFT", 0, -(HEAD_H + noticeH))
+		listBox:SetPoint("BOTTOMRIGHT", 0, 0)
+	end
+	AnchorListBox()
 	listBox:SetClipsChildren(true)
 	listBox:EnableMouseWheel(true)
 
@@ -1110,6 +1130,42 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		return row
 	end
 
+	-- The text of the empty lots list: the Full Scan hint while the open house has no scan day and no market data.
+	local function EmptyText()
+		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "first" then
+			return Text("sniper_empty_first")
+		end
+		return Text("sniper_empty")
+	end
+
+	-- Shows the notice line when the open house has one or two scan days (and no market data), and lays the lots out below it.
+	local function LayoutNotice()
+		local h = 0
+		if noticeTxt:IsShown() then
+			local w = center:GetWidth() or 0
+			if w > 2 * CELL_PAD then
+				noticeTxt:SetWidth(w - 2 * CELL_PAD)
+			end
+			h = math.ceil(noticeTxt:GetStringHeight() or 0) + 2 * NOTICE_PAD
+		end
+		if h ~= noticeH then
+			noticeH = h
+			AnchorListBox()
+		end
+	end
+	local function ApplyNotice()
+		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "few" then
+			noticeTxt:SetText(Text("sniper_data_few"))
+			noticeTxt:Show()
+		else
+			noticeTxt:Hide()
+		end
+		LayoutNotice()
+	end
+	center:HookScript("OnSizeChanged", function()
+		LayoutNotice()
+	end)
+
 	RenderResults = function()
 		local groups = (Engine and Engine.GetGroups and Engine.GetGroups()) or {}
 		local lots = 0
@@ -1117,6 +1173,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			lots = lots + #(groups[i].auctions or {})
 		end
 		subText:SetText(Text("sniper_sub", lots, #groups))
+		ApplyNotice()
 		RefreshAside(groups)
 		flatEntries = {}
 		for i = 1, #groups do
@@ -1149,7 +1206,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		end
 
 		if total == 0 then
-			emptyState:Set(Text("sniper_empty"), "info")
+			emptyState:Set(EmptyText(), "info")
 			return
 		end
 		emptyState:Set(nil)
@@ -1327,6 +1384,10 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			if key == "sniperMaxPct" or key == "sniperMaxCrowdLots" then
 				SyncControls()
 			end
+		end)
+		-- A Full Scan that ends adds a scan day: the data notice and the empty text follow it at once.
+		Agio.Events.On("FULL_SCAN_FINISHED", function()
+			if RenderResults then RenderResults() end
 		end)
 	end
 

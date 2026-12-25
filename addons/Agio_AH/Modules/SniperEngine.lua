@@ -146,19 +146,49 @@ local function SetState(nextState, msg)
 	EmitUpdate()
 end
 
+-- The reference of an item in the open house, in copper (0 when there is none): the market value (typical) when there is one,
+-- else the usual price (the median of the complete Full Scans of the house, Agio_History/UsualPrice.lua). The latest lowest is never
+-- a reference: the Sniper's own browses write it, so every price would compare with itself and no lot would pass.
 local function ResolveMarketPrice(key)
-	if not key or key == "" then
+	local pe = Agio.PriceEngine
+	local house = Agio.AH.GetOpenHouseKey()
+	if not key or key == "" or not pe or not house then
 		return 0
 	end
-	-- The engine's market reference of the open house: the market value, else the latest lowest (see PriceEngine.GetReference).
-	if Agio.PriceEngine and type(Agio.PriceEngine.GetReference) == "function" then
-		local ref = Agio.PriceEngine.GetReference(key, { market = true, house = Agio.AH.GetOpenHouseKey() })
-		local m = tonumber(ref) or 0
-		if m > 0 then
-			return math.floor(m)
-		end
+	local market = pe.GetMarketValue(key, { house = house })
+	if (tonumber(market) or 0) > 0 then
+		return math.floor(market)
 	end
-	return 0
+	local usual = pe.GetUsualPrice(key, { house = house })
+	return math.floor(tonumber(usual) or 0)
+end
+
+-- The usual prices live in the load-on-demand history addon (Agio_History/UsualPrice.lua): the Sniper loads it before it reads
+-- them. Ensure returns at once when it is loaded.
+local function EnsureUsualStore(reason)
+	if Agio.HistoryStore and Agio.HistoryStore.Ensure then
+		Agio.HistoryStore.Ensure(reason)
+	end
+end
+
+--- The notice of the open house when no market data covers it (see PriceEngine.HasMarketData): "first" with no complete Full
+--- Scan day yet, "few" with one or two days (the Sniper still works), nil with three or more days or with market data.
+---@return string|nil
+function SniperEngine.GetDataNotice()
+	local pe = Agio.PriceEngine
+	local house = Agio.AH.GetOpenHouseKey()
+	if not pe or not house or pe.HasMarketData(house) then
+		return nil
+	end
+	EnsureUsualStore("sniper.notice")
+	local days = pe.GetScanDays(house)
+	if days <= 0 then
+		return "first"
+	end
+	if days <= 2 then
+		return "few"
+	end
+	return nil
 end
 
 local function Now()
@@ -1100,6 +1130,13 @@ function SniperEngine.IsSubCategoryEnabled(subId)
 	return IsSubCategoryEnabled(CurrentSelection(), subId)
 end
 
+--- The reference of an item in the open house (see ResolveMarketPrice), for the offline tests.
+---@param key string
+---@return integer
+function SniperEngine.ResolveMarketPriceForTests(key)
+	return ResolveMarketPrice(key)
+end
+
 --- Offline tests: the BiS item IDs resolved from the current class selection (nil/empty when no class is selected).
 ---@return integer[]
 function SniperEngine.ResolveBisItemIdsForTests()
@@ -1148,6 +1185,7 @@ function SniperEngine.Start()
 		SetState(STATE_IDLE, Agio.Strings.T("ah_sniper", "status_ah_closed"))
 		return false, Agio.Enums.PurchaseRefusal.AH_CLOSED
 	end
+	EnsureUsualStore("sniper.start")
 	EnsureRuntimeHooks()
 	BuildCategoryQueue()
 	catCursor = 1

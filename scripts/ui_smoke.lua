@@ -686,6 +686,7 @@ local CORE = {
 	"Agio/Core/Sync.lua",
 	"Agio_History/HistoryCodec.lua",
 	"Agio_History/History365.lua",
+	"Agio_History/UsualPrice.lua",
 	"Agio/Adapters/AH/AuctionApi.lua",
 	"Agio/Adapters/AH/AuctionGate.lua",
 	"Agio/Adapters/AH/AuctionQueryService.lua",
