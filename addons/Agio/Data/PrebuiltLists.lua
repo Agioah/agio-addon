@@ -39,10 +39,12 @@ local function CopyArray(src)
 	return out
 end
 
--- Only the raid consumables are in the addon. The other five lists (enchanting materials, cloths, ores and herbs,
--- leveling BiS gear, PvP consumables, bags and utilities) are published on the website (agioah.com). A list a player
--- already loaded from one of them stays in `shoppingLists` as an ordinary list: Sync walks only CATALOG, and
--- KeyFromListId returns nil for a key that is not here, so the list records no tombstone and nothing is re-created.
+-- The addon ships seven prebuilt lists: the raid consumables, the cloths, ores and herbs, and five cheap dungeon lists, one
+-- per role (`card = "dungeon"`: the Welcome shows them on one card, a chip each). The other prebuilt lists (enchanting
+-- materials, PvP consumables, bags and utilities) are published on the website (agioah.com). A list a player already loaded
+-- from one of them stays in `shoppingLists` as an ordinary list: Sync walks only CATALOG, and KeyFromListId returns nil for
+-- a key that is not here, so the list records no tombstone and nothing is re-created.
+-- The items are item ids only: a list holds no quantity and no price.
 local CATALOG = {
 	{
 		key = "raid_consumes",
@@ -74,6 +76,117 @@ local CATALOG = {
 			13928, -- Grilled Squid
 			20520, -- Dark Rune
 			12820, -- Winterfall Firewater
+		},
+	},
+	{
+		key = "craft_mats",
+		nameKey = "preset_list_craft_mats_name",
+		descKey = "preset_list_craft_mats_desc",
+		defaultSelected = true,
+		items = {
+			2589,  -- Linen Cloth
+			2592,  -- Wool Cloth
+			4306,  -- Silk Cloth
+			4338,  -- Mageweave Cloth
+			14047, -- Runecloth
+			14256, -- Felcloth
+			14342, -- Mooncloth
+			2772,  -- Iron Ore
+			3858,  -- Mithril Ore
+			10620, -- Thorium Ore
+			12359, -- Thorium Bar
+			12360, -- Arcanite Bar
+			8831,  -- Purple Lotus
+			8838,  -- Sungrass
+			8845,  -- Ghost Mushroom
+			13463, -- Dreamfoil
+			13464, -- Golden Sansam
+			13465, -- Mountain Silversage
+			13466, -- Plaguebloom
+			13467, -- Icecap
+			13468, -- Black Lotus
+			4304,  -- Thick Leather
+			8170,  -- Rugged Leather
+			15407, -- Cured Rugged Hide
+			7076,  -- Essence of Earth
+			7078,  -- Essence of Fire
+			7080,  -- Essence of Water
+			7082,  -- Essence of Air
+			12363, -- Arcane Crystal
+		},
+	},
+	{
+		key = "dungeon_healer",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_healer_role",
+		nameKey = "preset_list_dungeon_healer_name",
+		items = {
+			13443, -- Superior Mana Potion
+			6149,  -- Greater Mana Potion
+			20747, -- Lesser Mana Oil
+			9179,  -- Elixir of Greater Intellect
+			13931, -- Nightfin Soup
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_tank",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_tank_role",
+		nameKey = "preset_list_dungeon_tank_name",
+		items = {
+			13445,  -- Elixir of Greater Defense
+			250334, -- Elixir of Fortitude
+			13927,  -- Cooked Glossy Mightfish
+			12404,  -- Dense Sharpening Stone
+			12643,  -- Dense Weightstone
+			3928,   -- Superior Healing Potion
+			14530,  -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_caster",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_caster_role",
+		nameKey = "preset_list_dungeon_caster_name",
+		items = {
+			9155,  -- Arcane Elixir
+			20746, -- Lesser Wizard Oil
+			13443, -- Superior Mana Potion
+			13931, -- Nightfin Soup
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_ranged",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_ranged_role",
+		nameKey = "preset_list_dungeon_ranged_name",
+		items = {
+			9187,  -- Elixir of Greater Agility
+			13928, -- Grilled Squid
+			6149,  -- Greater Mana Potion
+			18042, -- Thorium Headed Arrow
+			15997, -- Thorium Shells
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_melee",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_melee_role",
+		nameKey = "preset_list_dungeon_melee_name",
+		items = {
+			9187,  -- Elixir of Greater Agility
+			9206,  -- Elixir of Greater Strength
+			20452, -- Smoked Desert Dumplings
+			12404, -- Dense Sharpening Stone
+			12643, -- Dense Weightstone
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
 		},
 	},
 }
@@ -302,6 +415,22 @@ function PrebuiltLists.ApplySelection(store, selection)
 		end
 	end
 	return PrebuiltLists.Sync(store)
+end
+
+--- The lists the player has now, by key: a list is `true` when it is ticked on this account (enabled) and the player has not
+--- deleted it. Reads the store only; a missing state means nothing is created.
+---@param store table|nil
+---@return table<string, boolean>
+function PrebuiltLists.CreatedSelection(store)
+	local sel = {}
+	local state = type(store) == "table" and store.shoppingListPresets or nil
+	for i = 1, #CATALOG do
+		local key = CATALOG[i].key
+		local enabled = type(state) == "table" and type(state.enabled) == "table" and state.enabled[key] == true
+		local deleted = type(state) == "table" and type(state.deletedPresets) == "table" and state.deletedPresets[key] == true
+		sel[key] = enabled and not deleted
+	end
+	return sel
 end
 
 ---@param key string

@@ -2,18 +2,78 @@ return function(Test, AssertEq, AssertTrue)
 	local Prebuilt = Agio.PrebuiltLists
 	local BuyLists = Agio.MODULES and Agio.MODULES.BuyLists
 
-	Test("PrebuiltLists: the catalog is the raid consumables only, with valid unique ItemIds", function()
+	-- The expected items of each list, in order (the issue's table for the dungeon lists; the site's craft_mats list).
+	local ORDER = { "raid_consumes", "craft_mats", "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+	local DUNGEON = { "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+	local EXPECTED = {
+		raid_consumes = { 13510, 13511, 13512, 13452, 13454, 9155, 9264, 21546, 13445, 250334, 13447, 13442, 13446, 13444,
+			13457, 13456, 13458, 13459, 12404, 20452, 13928, 20520, 12820 },
+		craft_mats = { 2589, 2592, 4306, 4338, 14047, 14256, 14342, 2772, 3858, 10620, 12359, 12360, 8831, 8838, 8845, 13463,
+			13464, 13465, 13466, 13467, 13468, 4304, 8170, 15407, 7076, 7078, 7080, 7082, 12363 },
+		dungeon_healer = { 13443, 6149, 20747, 9179, 13931, 3928, 14530 },
+		dungeon_tank = { 13445, 250334, 13927, 12404, 12643, 3928, 14530 },
+		dungeon_caster = { 9155, 20746, 13443, 13931, 3928, 14530 },
+		dungeon_ranged = { 9187, 13928, 6149, 18042, 15997, 3928, 14530 },
+		dungeon_melee = { 9187, 9206, 20452, 12404, 12643, 3928, 14530 },
+	}
+	-- The names of each list and role, in both languages (the strings of WelcomeStrings.lua).
+	local NAMES = {
+		raid_consumes = { "Consumibles de raid", "Raid consumables" },
+		craft_mats = { "Telas, menas y hierbas", "Cloths, ores and herbs" },
+		dungeon_healer = { "Mazmorra: sanador", "Dungeon: healer" },
+		dungeon_tank = { "Mazmorra: tanque", "Dungeon: tank" },
+		dungeon_caster = { "Mazmorra: DPS mágico", "Dungeon: caster DPS" },
+		dungeon_ranged = { "Mazmorra: DPS a distancia", "Dungeon: ranged DPS" },
+		dungeon_melee = { "Mazmorra: DPS cuerpo a cuerpo", "Dungeon: melee DPS" },
+	}
+	local ROLES = {
+		dungeon_healer = { "Sanador", "Healer" },
+		dungeon_tank = { "Tanque", "Tank" },
+		dungeon_caster = { "DPS mágico", "Caster DPS" },
+		dungeon_ranged = { "DPS a distancia", "Ranged DPS" },
+		dungeon_melee = { "DPS cuerpo a cuerpo", "Melee DPS" },
+	}
+
+	local function Join(ids)
+		return table.concat(ids, ",")
+	end
+
+	-- The characters of a UTF-8 text (its continuation bytes are not counted).
+	local function Chars(text)
+		return #(text:gsub("[\128-\191]", ""))
+	end
+
+	local function FindById(store, id)
+		for _, list in ipairs(store.shoppingLists) do
+			if list.id == id then
+				return list
+			end
+		end
+		return nil
+	end
+
+	local function AllTicked()
+		local sel = {}
+		for _, key in ipairs(ORDER) do
+			sel[key] = true
+		end
+		return sel
+	end
+
+	Test("PrebuiltLists: the catalog holds the raid consumables, the cloths, ores and herbs and the five dungeon lists, in order", function()
 		local cat = Prebuilt.Catalog()
-		AssertEq(#cat, 1, "one prebuilt list")
-		AssertEq(cat[1].key, "raid_consumes", "the list is the raid consumables")
+		local keys = {}
+		for i, preset in ipairs(cat) do
+			keys[i] = preset.key
+		end
+		AssertEq(Join(keys), table.concat(ORDER, ","), "the keys in order")
 		-- The addon ships only the flag sets of the item table; the ids of this client build come from the test fixture.
 		local itemSet = {}
 		for _, id in ipairs(assert(loadfile("../tests/fixtures/item_ids.lua"))().ids()) do
 			itemSet[id] = true
 		end
 		for _, preset in ipairs(cat) do
-			AssertTrue(type(preset.key) == "string" and preset.key ~= "", "preset key")
-			AssertTrue(#preset.items >= 10, "preset has items: " .. preset.key)
+			AssertEq(Join(preset.items), Join(EXPECTED[preset.key]), "the items of " .. preset.key)
 			local seen = {}
 			for _, id in ipairs(preset.items) do
 				AssertTrue(type(id) == "number" and id > 0 and math.floor(id) == id, "positive integer id")
@@ -21,6 +81,114 @@ return function(Test, AssertEq, AssertTrue)
 				seen[id] = true
 				AssertTrue(itemSet[id] == true, "id exists in the item table of this build: " .. tostring(id))
 			end
+		end
+		AssertTrue(Prebuilt.ByKey("dungeon_tank") ~= nil and Prebuilt.KeyFromListId("preset:dungeon_tank") == "dungeon_tank", "a dungeon list is a preset")
+		AssertEq(Prebuilt.KeyFromListId("preset:enchant_mats"), nil, "a list of the website is not a preset of the addon")
+	end)
+
+	Test("PrebuiltLists: the first run ticks the raid consumables and the cloths, ores and herbs, and no dungeon list", function()
+		local sel = Prebuilt.DefaultSelection()
+		AssertEq(sel.raid_consumes, true, "the raid consumables are ticked")
+		AssertEq(sel.craft_mats, true, "the cloths, ores and herbs are ticked")
+		for _, key in ipairs(DUNGEON) do
+			AssertEq(sel[key], false, key .. " starts unticked")
+		end
+	end)
+
+	Test("PrebuiltLists: a list holds item ids only: no quantity and no price in the catalog or in a synced list", function()
+		local allowed = { key = true, nameKey = true, descKey = true, recommended = true, defaultSelected = true, card = true,
+			roleKey = true, items = true }
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			for field in pairs(preset) do
+				AssertTrue(allowed[field] == true, "no field " .. field .. " in " .. preset.key)
+			end
+			for _, id in ipairs(preset.items) do
+				AssertEq(type(id), "number", "an item of " .. preset.key .. " is a bare id")
+			end
+		end
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		Prebuilt.ApplySelection(store, AllTicked())
+		for _, list in ipairs(store.shoppingLists) do
+			for _, rec in ipairs(list.items) do
+				local fields = 0
+				for field in pairs(rec) do
+					fields = fields + 1
+					AssertEq(field, "id", "a record of " .. list.id .. " holds only its id")
+				end
+				AssertEq(fields, 1, "one field per record")
+			end
+		end
+	end)
+
+	Test("PrebuiltLists: every list and role has its names in both languages, and a list name is at most 30 characters", function()
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			local names = Agio.Strings.Entry("welcome", preset.nameKey)
+			AssertTrue(names ~= nil and names.es ~= "" and names.en ~= "", "both names of " .. preset.key)
+			AssertEq(names.es, NAMES[preset.key][1], "the Spanish name of " .. preset.key)
+			AssertEq(names.en, NAMES[preset.key][2], "the English name of " .. preset.key)
+			AssertTrue(Chars(names.es) <= 30 and Chars(names.en) <= 30, "at most 30 characters: " .. preset.key)
+			if preset.roleKey then
+				local role = Agio.Strings.Entry("welcome", preset.roleKey)
+				AssertEq(role.es, ROLES[preset.key][1], "the Spanish role of " .. preset.key)
+				AssertEq(role.en, ROLES[preset.key][2], "the English role of " .. preset.key)
+			end
+		end
+		for _, key in ipairs({ "s_lists_dungeon_title", "s_lists_dungeon_desc", "s_lists_dungeon_picked", "s_lists_roles_hint" }) do
+			local entry = Agio.Strings.Entry("welcome", key)
+			AssertTrue(entry ~= nil and entry.es ~= "" and entry.en ~= "", "both texts of " .. key)
+		end
+	end)
+
+	Test("PrebuiltLists: each dungeon role makes its own list, named in both languages, with its own items", function()
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		local res = Prebuilt.ApplySelection(store, { dungeon_healer = true, dungeon_melee = true })
+		AssertEq(res.created, 2, "two lists are created")
+		local healer = FindById(store, "preset:dungeon_healer")
+		local melee = FindById(store, "preset:dungeon_melee")
+		AssertTrue(healer ~= nil and melee ~= nil, "the two lists exist")
+		AssertEq(Join((function()
+			local ids = {}
+			for i, rec in ipairs(healer.items) do
+				ids[i] = rec.id
+			end
+			return ids
+		end)()), Join(EXPECTED.dungeon_healer), "the healer list holds the healer items")
+		AssertEq(healer.name, Agio.Strings.T("welcome", "preset_list_dungeon_healer_name"), "the list has its name in the language of the addon")
+		AssertEq(healer.names.es, NAMES.dungeon_healer[1], "the Spanish name is stored")
+		AssertEq(healer.names.en, NAMES.dungeon_healer[2], "the English name is stored")
+		AssertEq(melee.names.en, NAMES.dungeon_melee[2], "the melee list keeps its English name")
+		AssertEq(FindById(store, "preset:dungeon_tank"), nil, "an unpicked role creates no list")
+	end)
+
+	Test("PrebuiltLists: a dungeon list the player deleted is not created again, and reopening shows what exists", function()
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		Prebuilt.ApplySelection(store, { raid_consumes = true, dungeon_healer = true, dungeon_tank = true })
+		-- The player deletes the list itself (BuyLists.DeleteNode takes it out of the store), then the tombstone is recorded.
+		for i, list in ipairs(store.shoppingLists) do
+			if list.id == "preset:dungeon_healer" then
+				table.remove(store.shoppingLists, i)
+				break
+			end
+		end
+		Prebuilt.RecordDeletedPreset(store, "dungeon_healer")
+		local sel = Prebuilt.CreatedSelection(store)
+		AssertEq(sel.raid_consumes, true, "the raid list exists")
+		AssertEq(sel.dungeon_tank, true, "the tank list exists")
+		AssertEq(sel.dungeon_healer, false, "the deleted healer list is not shown as created")
+		AssertEq(sel.craft_mats, false, "a list never created is not shown as created")
+		local again = Prebuilt.ApplySelection(store, sel)
+		AssertEq(again.created, 0, "finishing the welcome again creates nothing")
+		AssertEq(FindById(store, "preset:dungeon_healer"), nil, "the deleted list does not come back")
+		local back = Prebuilt.ApplySelection(store, { dungeon_healer = true })
+		AssertEq(back.created, 1, "a list the player ticks again is created again")
+	end)
+
+	Test("PrebuiltLists: CreatedSelection reads an empty or missing store as nothing created", function()
+		local none = Prebuilt.CreatedSelection({})
+		local nilStore = Prebuilt.CreatedSelection(nil)
+		for _, key in ipairs(ORDER) do
+			AssertEq(none[key], false, "nothing created in a new store: " .. key)
+			AssertEq(nilStore[key], false, "nothing created without a store: " .. key)
 		end
 	end)
 

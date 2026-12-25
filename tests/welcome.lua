@@ -500,4 +500,163 @@ Test("Welcome: a missing ReloadUI saves the choices and shows the welcome's noti
 	end)
 end)
 
+-- ---------------------------------------------------------------------------
+-- Shopping lists step: the cards, the dungeon chips, the names, the reopening (issue #103)
+-- ---------------------------------------------------------------------------
+
+local DUNGEON_KEYS = { "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+
+-- Opens the welcome on the lists step (step 7, index 7 of the nine).
+local function OpenListsStep()
+	Welcome.ForTests.reset()
+	Welcome.Open("command")
+	Welcome.ForTests.goTo(7)
+	return Welcome.ForTests.listRoles()
+end
+
+-- The keys of the lists a store holds, in the order of its shoppingLists (the dungeon ones and the rest).
+local function PresetIds(store)
+	local ids = {}
+	for _, list in ipairs(store.shoppingLists) do
+		if type(list.id) == "string" and list.id:sub(1, 7) == "preset:" then
+			ids[#ids + 1] = list.id
+		end
+	end
+	return table.concat(ids, ",")
+end
+
+Test("Welcome lists: a first run ticks the raid consumables and the cloths, ores and herbs, and no dungeon list", function()
+	WindowStubs({}, function()
+		Welcome.ForTests.reset()
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid consumables are ticked")
+		AssertEq(d.lists.craft_mats, true, "the cloths, ores and herbs are ticked")
+		for _, key in ipairs(DUNGEON_KEYS) do
+			AssertEq(d.lists[key], false, key .. " starts unticked")
+		end
+	end)
+end)
+
+Test("Welcome lists: the dungeon card has five role chips in order, none on at the start", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		AssertEq(#roles, 5, "five chips")
+		for i, role in ipairs(roles) do
+			AssertEq(role.preset.key, DUNGEON_KEYS[i], "chip " .. i .. " is " .. DUNGEON_KEYS[i])
+			AssertTrue(not role.chip._active, "chip " .. i .. " starts off")
+		end
+	end)
+end)
+
+Test("Welcome lists: zero, one and several picked roles make the lists they name, and no others", function()
+	-- Zero: no chip clicked, the commit creates no dungeon list.
+	WindowStubs({}, function()
+		OpenListsStep()
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats", "only the two ticked cards are created")
+	end)
+	-- One: the healer chip only.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, true, "the healer chip is on")
+		AssertEq(roles[2].chip._active, false, "the tank chip stays off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats,preset:dungeon_healer", "one dungeon list")
+	end)
+	-- Several: the tank and the melee chips; a second click on a chip switches it off again.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[2].chip:GetScript("OnClick")()
+		roles[5].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, false, "a second click switches the healer off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats,preset:dungeon_tank,preset:dungeon_melee", "two dungeon lists")
+	end)
+end)
+
+Test("Welcome lists: the lists the step creates carry their names in both languages", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[3].chip:GetScript("OnClick")()
+		Welcome.ForTests.commit()
+		local caster = nil
+		for _, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_caster" then
+				caster = list
+			end
+		end
+		AssertTrue(caster ~= nil, "the caster list is created")
+		AssertEq(caster.names.es, "Mazmorra: DPS mágico", "its Spanish name")
+		AssertEq(caster.names.en, "Dungeon: caster DPS", "its English name")
+		local craft = nil
+		for _, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:craft_mats" then
+				craft = list
+			end
+		end
+		AssertEq(craft.names.es, "Telas, menas y hierbas", "the cloths list, Spanish")
+		AssertEq(craft.names.en, "Cloths, ores and herbs", "the cloths list, English")
+	end)
+end)
+
+Test("Welcome lists: the step's texts never show a price or a quantity", function()
+	local keys = { "s_lists_kicker", "s_lists_title", "s_lists_sub", "s_lists_has", "s_lists_badge", "s_lists_more",
+		"s_lists_dungeon_title", "s_lists_dungeon_desc", "s_lists_dungeon_picked", "s_lists_roles_hint" }
+	for _, preset in ipairs(Agio.PrebuiltLists.Catalog()) do
+		keys[#keys + 1] = preset.nameKey
+		keys[#keys + 1] = preset.descKey or preset.nameKey
+		if preset.roleKey then
+			keys[#keys + 1] = preset.roleKey
+		end
+	end
+	for _, key in ipairs(keys) do
+		local entry = Agio.Strings.Entry("welcome", key)
+		AssertTrue(entry ~= nil, "the text " .. key .. " exists")
+		for _, lang in ipairs({ "es", "en" }) do
+			local text = string.lower(entry[lang] or "")
+			AssertTrue(not text:find("precio", 1, true) and not text:find("price", 1, true), "no price in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("cantidad", 1, true) and not text:find("quantity", 1, true), "no quantity in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("%f[%a]oro%f[^%a]") and not text:find("%f[%a]gold%f[^%a]"), "no gold amount in " .. key .. " (" .. lang .. ")")
+		end
+	end
+end)
+
+Test("Welcome lists: a dungeon list the player deleted is not ticked on reopening, and finishing does not create it", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { dungeon_healer = true, dungeon_tank = true })
+		-- The player deletes the healer list (BuyLists.DeleteNode takes it out of the store), then its tombstone is recorded.
+		for i, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_healer" then
+				table.remove(Agio.db.shoppingLists, i)
+				break
+			end
+		end
+		Agio.PrebuiltLists.RecordDeletedPreset(Agio.db, "dungeon_healer")
+		local roles = OpenListsStep()
+		AssertEq(roles[1].chip._active, false, "the deleted healer chip is off")
+		AssertEq(roles[2].chip._active, true, "the tank chip is on: its list exists")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:dungeon_tank", "finishing keeps the tank list and does not create the deleted one")
+	end)
+end)
+
+Test("Welcome lists: reopening shows the lists that exist now, and the first run's defaults are not used", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "skipped", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { raid_consumes = true, dungeon_caster = true })
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid list exists: ticked")
+		AssertEq(d.lists.craft_mats, false, "the cloths list was never created: not ticked on reopening")
+		AssertEq(d.lists.dungeon_caster, true, "the caster list exists: ticked")
+		AssertEq(d.lists.dungeon_tank, false, "a role never picked stays off")
+		local roles = OpenListsStep()
+		AssertEq(roles[3].chip._active, true, "the caster chip shows what exists")
+		AssertEq(roles[1].chip._active, false, "the healer chip does not")
+	end)
+end)
+
 end
