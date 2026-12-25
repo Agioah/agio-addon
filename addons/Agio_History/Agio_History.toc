@@ -18,9 +18,10 @@
 ## Group: Agio
 ## Dependencies: Agio
 ## LoadOnDemand: 1
-## SavedVariables: AgioHistoryStore
+## SavedVariables: AgioHistoryStore, AgioHistoryUsual
 
 pricebook_history.lua
 HistoryCodec.lua
 History365.lua
+UsualPrice.lua
 PricebookPublish.lua

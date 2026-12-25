@@ -1105,6 +1105,23 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
   groups being sorted by their % of the market: its item, `Precio` (`Price`), `% del mercado` (`% of market`) and `Ganancia`
   (`Profit`). With no lot it shows the empty text `Aquí verás el mejor deal: el lote más barato frente a su precio de mercado`,
   its icon and text centred in the block below the caption. The results table empty message is centred in the results area below its headers.
+- **Sniper reference price (owner decision, 2026-12-25).** The Sniper and BiS compare every lot with one reference of the open
+  house, read through `Agio.PriceEngine` only: the market value (`GetMarketValue`, `typical`) when there is one, else the usual
+  price (`GetUsualPrice`, see `02-HISTORY365-MARKET-PROVIDER.md`). The latest lowest is never the reference: the Sniper's own
+  browses write it, so every price would compare with itself and no lot would pass. The reference is captured with each lot and
+  is the one used by the lots test, `SniperEngine.CheckBuy` (before buying), `% del mercado` and the profit. Other windows keep
+  their own reference.
+- **Sniper texts (owner decision, 2026-12-25).** They show only when the open house has no market data (`PriceEngine.HasMarketData`:
+  no Agio Sync prices and no desktop-app prices for that house); with Agio Sync or desktop-app prices active neither text shows and nothing changes.
+  By the number of complete Full Scan days of the open house (`PriceEngine.GetScanDays`):
+  - 0 days: the empty text of the lots list says `Haz un Full Scan para empezar.` (en: `Run a Full Scan to get started.`) instead of
+    the start text. The Sniper still starts; with no reference it finds no lot.
+  - 1 or 2 days: a muted line `Los datos son imprecisos sin varios días de historial.` (en: `The data is imprecise without several days
+    of history.`) sits between the results header and the lots. It stays visible also when there are lots, the lots list moves below
+    it, and it is measured so it never overlaps at the maximum text size. The Sniper works normally.
+  - 3 or more days: no text.
+  After a Full Scan ends the window updates by itself (`FULL_SCAN_FINISHED`). The usual prices are in the load-on-demand
+  addon `Agio_History`: the Sniper loads it when it starts and before it reads the notice (`HistoryStore.Ensure`).
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.
 - Each group line carries a **Ver** button, the same size as Comprar (`OfferGrid.BuyLabels`, at least 64 x 18). It loads that item in the Buy tab through `Agio.UI.AHFrame.ShowBuyItem`, where every auction and quantity is readable; it never buys.

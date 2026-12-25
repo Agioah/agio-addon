@@ -150,6 +150,15 @@ provider; its single adapter-access function is `ProviderAdapter`.
   "Auction House prices by house".
 - `GetHouseStats(itemKey, houseKey) -> table|nil`: the market figures of one house from the houses file.
 - `GetHouseReference(itemKey, houseKey) -> copper|nil`: the reference price of one house from the houses file (`typical`, else `lowest`).
+- `GetMarketValue(itemKey, opts) -> copper|nil, ageDays`: the market value only (`typical`), never the lowest. `opts.house`
+  reads another house from its houses file; the own house or no house reads the faction's `GetPrice`. The Sniper's market reference
+  is this value, else `GetUsualPrice` (see "Usual price per house" below).
+- `GetUsualPrice(itemKey, { house }) -> copper|nil, days`: the usual price of an item in one house, the median of the lowest unit
+  buyout of the days of its last 14 with a complete Full Scan of that house. `days` is how many days it takes. nil without a day.
+- `GetScanDays(house) -> days`: how many of the last 14 days had a complete Full Scan of the house (0 to 14). Cheap: it reads
+  one short string.
+- `HasMarketData(house) -> boolean`: whether a real market source covers the house right now: the Agio Sync houses file (or its
+  pricebook, for the own house) or the desktop-app data of the house. The player's own scans never count.
 - `GetSeries(itemKey, range, nowDay, nowHour)`: the series of `History365` for the price charts, filled on missing
   hours/days from the published pricebook history when present. `range` is one of `1D`, `7D`, `14D`, `30D`, `60D`, `90D` (the
   year range `1A` does not exist in the price charts). `1D` and `7D` are built from the **hourly samples** by
@@ -303,6 +312,29 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   `AgioDB.houseFullScan`.
 - The day of the last passive snapshot of each series is stored here too (`PriceLatest.PassiveDay`).
 
+### Usual price per house (`AgioHistoryUsual.usualLow`, `Agio_History/UsualPrice.lua`)
+
+- The usual price is the player's own estimate of the normal price of an item in a house, from the Full Scans only. It lives in
+  the load-on-demand addon `Agio_History`, in its own saved global `AgioHistoryUsual` (not in the history series
+  `AgioHistoryStore`). It loads with the Auction House, not at login. While the addon is not loaded `GetUsualPrice` returns nil
+  and `GetScanDays` returns 0. A Full Scan (of any house, the neutral one included) and the Sniper load the addon first
+  (`HistoryStore.Ensure`).
+- Only a **complete** Full Scan of a house writes it: the scan's write phase, for every scanned item, with that UTC day's
+  lowest unit buyout (`RecordScanRow` in `Data/AuctionScanner.lua`, in the same chunks as the rest of the scan). A
+  cancelled, timed-out, failed or empty-refused scan writes nothing. Browses, searches, item reads and the Sniper never write it.
+  A later complete scan of the same day replaces that day's value. Items are keyed `i:<id>`, as the scan keys them today.
+- Scope: `region.ruleset.house` as `HouseLatest` does (the neutral house and the two faction houses never mix).
+- Storage (packed, base-36 whole numbers, a UTC day key = `floor(unix / 86400)`):
+  - `AgioHistoryUsual.usualLow["<region>.<ruleset>.<house>"][itemKey] = "<day>:<copper>,<day>:<copper>,..."`, days ascending,
+    at most the 14 most recent days of the item.
+  - `AgioHistoryUsual.usualLowDays["<region>.<ruleset>.<house>"] = "<day>,<day>,..."`, the days with a complete scan of the
+    house, at most 14.
+- Reading: only the days of the last 14 (today minus 13 to today) count. `GetUsualPrice` is the median of their lowest prices
+  (the mean of the two middle values when the count is even, floored). `GetScanDays` counts the scan days of the same window.
+- An entry older than 14 days is ignored at read time and dropped by the first prune of its bucket in a session.
+- Size, measured on LuaJIT for 15,000 items x 14 days in one house: about 2.2 MB of saved text (about 134 bytes per item), and
+  about 2 ms per 200-item chunk of the write.
+
 ### History (`AgioHistoryStore`, addon `Agio_History`)
 
 - The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is loaded at login: the Auction House
@@ -435,6 +467,7 @@ file. Its names are a contract with Agio Sync:
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
+- On `done`, the complete scan also writes the usual price of every item and the scan day of the house (see "Usual price per house").
 - On `done`, the scan's hourly samples are stored at once, the session's live minimums are dropped, and the Buy lists
   re-render from the stored latest prices without any list query; the selected item is searched once (see
   `03-AH-UI-AND-FLIP-RADAR.md`).

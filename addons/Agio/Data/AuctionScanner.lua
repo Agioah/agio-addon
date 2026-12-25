@@ -373,6 +373,10 @@ local function RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
 	if house and Agio.HouseLatest then
 		Agio.HouseLatest.RecordFor(house, key, row.min, stamp)
 	end
+	-- The usual price (Agio_History/UsualPrice.lua): only this complete scan writes it, one day per house and item.
+	if house and Agio.UsualPrice then
+		Agio.UsualPrice.RecordFor(house, key, row.min, stamp)
+	end
 	if history then
 		local provider = Agio.MarketProvider and Agio.MarketProvider.GetItemPrices and Agio.MarketProvider.GetItemPrices(key) or nil
 		history.RecordScan(key, row.min, row.totalQty, row.listings, todayKey, provider and provider.typical or nil, hourKey, house)
@@ -406,7 +410,10 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		end
 
 		fullState = "writing"
-		local history = WritesHistory(house) and HistoryNow("fullscan.write") or nil
+		-- The history addon is loaded before the first row: it holds the usual price too (Agio_History/UsualPrice.lua), and
+		-- the neutral house's scan does not load it otherwise.
+		local loaded = HistoryNow("fullscan.write")
+		local history = WritesHistory(house) and loaded or nil
 		local limit = math.min(idx + FULL_SCAN_CHUNK - 1, totalItems)
 		for i = idx, limit do
 			RecordScanRow(history, house, keys[i], byItem[keys[i]], todayKey, nil, stamp)
@@ -448,6 +455,9 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 			Agio.HouseLatest.MarkFullScan(house, stamp)
 			-- The house's readings changed: the listeners (the side panel, the Buy list) refresh from the store now.
 			Agio.HouseLatest.Notify(house, nil, "fullscan")
+		end
+		if house and Agio.UsualPrice then
+			Agio.UsualPrice.MarkScanDay(house, stamp)
 		end
 		EmitFullScanFinished("done", totalItems)
 	end
@@ -848,7 +858,8 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 	local todayKey = DayKey(stamp)
 	local hourKey = (Agio.HistoryStore and Agio.HistoryStore.HourKey) and Agio.HistoryStore.HourKey(stamp) or math.floor(stamp / 3600)
 	local updated = 0
-	local history = WritesHistory(house) and HistoryNow("fullscan.replicate") or nil
+	local loaded = HistoryNow("fullscan.replicate")
+	local history = WritesHistory(house) and loaded or nil
 	for id, row in pairs(byItem) do
 		RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
 		updated = updated + 1
@@ -859,6 +870,9 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 	if house and Agio.HouseLatest then
 		Agio.HouseLatest.MarkFullScan(house, stamp)
 		Agio.HouseLatest.Notify(house, nil, "fullscan")
+	end
+	if house and Agio.UsualPrice then
+		Agio.UsualPrice.MarkScanDay(house, stamp)
 	end
 
 	local meta = EnsureMeta()
