@@ -958,6 +958,10 @@ Agio = nil
 ---@field SELECTION_STEPS string[]
 ---@field SELECT_WARN_MS number
 ---@field SELECT_LOG_GAP_SEC number
+---@field SELECT_WATCH_SEC number
+---@field ANSWER_EVENTS table<string, boolean>
+---@field AnswerBegin fun(eventName: string): number|nil
+---@field AnswerEnd fun(startMs: number|nil)
 ---@field CountFrame fun(elapsed: number, watched: number, dropKB: number|nil): boolean
 ---@field Log fun(measure: table|nil)
 ---@field Watch fun()

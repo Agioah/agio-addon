@@ -383,8 +383,8 @@ Agio.Strings.Register("cfg", {
 		en = "Opening the Auction House: %d ms of Agio (%s); slowest frame of the game: %d ms at %.1f s",
 	},
 	cfg_rep_selection = {
-		es = "Selección más lenta de la sesión: %d ms en %s (%s); memoria liberada: %d KB",
-		en = "Slowest selection of the session: %d ms in %s (%s); memory freed: %d KB",
+		es = "Selección más lenta de la sesión: %d ms (clic %d ms, respuesta %d ms, fotograma más lento %d ms a los %.1f s). Ruta: %s. Pasos: %s. Memoria liberada en el peor paso: %d KB",
+		en = "Slowest selection of the session: %d ms (click %d ms, answer %d ms, slowest frame %d ms at %.1f s). Route: %s. Steps: %s. Memory freed in the worst step: %d KB",
 	},
 	cfg_rep_route_buy = { es = "Compra", en = "Buy" },
 	cfg_rep_route_browse = { es = "Ver subasta", en = "Browse" },

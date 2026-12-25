@@ -1352,17 +1352,15 @@ function PriceEngine.WarmTopSellers(onDone)
 	StartWarmUp(adapter, version, callbacks)
 end
 
---- The item keys ("i:<id>") the player's data knows: the Agio Sync pricebook and the latest prices of the realm series, each
---- once, sorted. It lists the items only (the browse mode's offline index); every price is still read through this engine.
----@return string[]
--- The normalized keys of a list, sorted and without a repeat: the list is sorted in full only when it is not already in order.
+-- The normalized keys of a list, sorted and without a repeat: the keys are normalized once, the list is sorted in full only when
+-- it is not already in order, and the repeats (next to each other once sorted) are dropped in place. No table of its own.
 local function SortedUniqueKeys(list)
-	local out, seen, inOrder = {}, {}, true
+	local out, inOrder = {}, true
 	for i = 1, #list do
 		local key = NormalizeKey(list[i])
-		if key and not seen[key] then
-			seen[key] = true
-			if out[#out] and key < out[#out] then
+		if key then
+			local last = out[#out]
+			if last ~= nil and key < last then
 				inOrder = false
 			end
 			out[#out + 1] = key
@@ -1370,6 +1368,18 @@ local function SortedUniqueKeys(list)
 	end
 	if not inOrder then
 		table.sort(out)
+	end
+	local n, prev = 0, nil
+	for i = 1, #out do
+		local key = out[i]
+		if key ~= prev then
+			n = n + 1
+			out[n] = key
+			prev = key
+		end
+	end
+	for i = #out, n + 1, -1 do
+		out[i] = nil
 	end
 	return out
 end

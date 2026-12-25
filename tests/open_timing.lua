@@ -3,17 +3,52 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 	local Agio = _G.Agio
 	local Timing = Agio.OpenTiming
 
-	-- Runs fn with a fixed profiler clock; advance(ms) moves it. Restores the clock and the measure after.
+	-- Runs fn with a fixed profiler clock; advance(ms) moves it. Restores the clock and the measure after. The client's frames
+	-- are off inside (a click is then closed at once); a test that watches the frames uses WithSelectionFrame inside.
 	local function WithClock(fn)
-		local savedClock = _G.debugprofilestop
+		local savedClock, savedCreate = _G.debugprofilestop, _G.CreateFrame
 		local now = 100
 		_G.debugprofilestop = function() return now end
+		_G.CreateFrame = nil
 		Timing.ResetForTests()
 		local ok, err = pcall(fn, function(ms) now = now + ms end)
 		_G.debugprofilestop = savedClock
+		_G.CreateFrame = savedCreate
 		Timing.ResetForTests()
 		if not ok then error(err, 0) end
 	end
+
+	-- Runs fn with a fake client frame for the watch of a click (its OnUpdate is kept, so a test runs the frames by hand).
+	local function WithSelectionFrame(fn)
+		local savedCreate = _G.CreateFrame
+		local frame = { scripts = {} }
+		function frame.SetScript(self, name, handler)
+			self.scripts[name] = handler
+		end
+		_G.CreateFrame = function() return frame end
+		local ok, err = pcall(fn, frame)
+		_G.CreateFrame = savedCreate
+		if not ok then error(err, 0) end
+	end
+
+	-- Runs the frames of a click's watch until it ends: frame i lasts slow[i] seconds, the others 16 ms. Returns the frame count.
+	local function RunSelectionFrames(frame, slow)
+		local count = 0
+		while frame.scripts.OnUpdate do
+			count = count + 1
+			assert(count < 1000, "the watch does not end")
+			frame.scripts.OnUpdate(frame, slow[count] or 0.016)
+		end
+		return count
+	end
+
+	-- A listener of a search answer that costs the time the test sets (nil: no cost). It is registered once for the file.
+	local answerWork = { advance = nil }
+	Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_UPDATED", function()
+		if answerWork.advance then
+			answerWork.advance(30)
+		end
+	end)
 
 	-- Runs fn with a fake client frame for the watch and a collector that answers the given KB readings in turn (the last one
 	-- repeats). The frame keeps the OnUpdate its SetScript gives it, so a test runs the frames by hand.
@@ -341,7 +376,7 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 		AssertEq(calls[1].level, "warn", "a slow click is a warning")
 		AssertEq(calls[1].evt, "select.slow", "the event")
 		AssertEq(calls[1].data.route, "buy", "the route in the line")
-		AssertEq(calls[1].data.stepsMs, 60, "the milliseconds in the line")
+		AssertEq(calls[1].data.clickMs, 60, "the click's milliseconds in the line")
 		AssertEq(calls[2].data.route, "browse", "the second line is the 112 s click")
 	end)
 
@@ -355,15 +390,155 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 				Timing.MarkSelection(5)
 				Timing.FinishSelection()
 			end)
-			local es = { selection = "Selección más lenta de la sesión: %d ms en %s (%s); memoria liberada: %d KB",
+			local es = { selection = "Selección más lenta de la sesión: %d ms (clic %d ms, respuesta %d ms, fotograma más lento %d ms a los %.1f s). Ruta: %s. Pasos: %s. Memoria liberada en el peor paso: %d KB",
 				routes = { lists = "Listas de compra" } }
-			local en = { selection = "Slowest selection of the session: %d ms in %s (%s); memory freed: %d KB",
+			local en = { selection = "Slowest selection of the session: %d ms (click %d ms, answer %d ms, slowest frame %d ms at %.1f s). Route: %s. Steps: %s. Memory freed in the worst step: %d KB",
 				routes = { lists = "Buy lists" } }
 			local textEs = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), es)
 			local textEn = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), en)
-			AssertTrue(textEs:find("Selección más lenta de la sesión: 12 ms en Listas de compra (offers 0, history 0, search 0, list 0, rows 12, chart 0, event 0); memoria liberada: 0 KB", 1, true) ~= nil, textEs)
-			AssertTrue(textEn:find("Slowest selection of the session: 12 ms in Buy lists", 1, true) ~= nil, textEn)
+			AssertTrue(textEs:find("Selección más lenta de la sesión: 12 ms (clic 12 ms, respuesta 0 ms, fotograma más lento 0 ms a los 0.0 s). Ruta: Listas de compra. Pasos: offers 0, history 0, search 0, list 0, rows 12, chart 0, event 0. Memoria liberada en el peor paso: 0 KB", 1, true) ~= nil, textEs)
+			AssertTrue(textEn:find("Slowest selection of the session: 12 ms (click 12 ms, answer 0 ms, slowest frame 0 ms at 0.0 s). Route: Buy lists. Steps:", 1, true) ~= nil, textEn)
 		end)
 		end)
+	end)
+
+	Test("Selection measure: a click that raised an error is dropped; the next frame starts a new measure, a click in the same frame does not", function()
+		WithClock(function(advance)
+			local now = { sec = 10 }
+			WithGetTime(now, function()
+				local ok = pcall(function()
+					Timing.BeginSelection("buy")
+					error("SelectItem failed")
+				end)
+				AssertEq(ok, false, "the click raised an error")
+				AssertEq(Timing.BeginSelection("browse"), false, "a click in the same frame is part of the one that raised: not measured")
+				AssertEq(Timing.Slowest(), nil, "the click that raised is never ranked")
+				now.sec = 10.016
+				AssertEq(Timing.BeginSelection("lists"), true, "the next frame starts a new measure")
+				advance(4)
+				Timing.MarkSelection(3)
+				AssertEq(Timing.FinishSelection(), 4, "the new click is measured")
+				AssertEq(Timing.Slowest().route, "lists", "the route of the new click")
+			end)
+		end)
+	end)
+
+	Test("Selection measure: the answer and the slowest frame join the click, and the slowest selection is the worst of the three", function()
+		local calls = Capture(function()
+			WithClock(function(advance)
+				local now = { sec = 20 }
+				WithGetTime(now, function()
+					WithSelectionFrame(function(frame)
+						Timing.BeginSelection("buy")
+						advance(6)
+						Timing.MarkSelection(1)
+						AssertEq(Timing.FinishSelection(), 6, "the click's milliseconds")
+						local started = Timing.AnswerBegin("COMMODITY_SEARCH_RESULTS_UPDATED")
+						advance(30)
+						Timing.AnswerEnd(started)
+						AssertEq(Timing.AnswerBegin("CHAT_MSG_SAY"), nil, "an event that is not an answer is not timed")
+						local count = RunSelectionFrames(frame, { 0.016, 0.12 })
+						AssertTrue(count > 100 and count < 130, "the watch runs for about 2 s, frame by frame: " .. count)
+						AssertEq(frame.scripts.OnUpdate, nil, "the watch is over and its script is removed")
+						local slow = Timing.Slowest()
+						AssertEq(slow.ms, 120, "ranked by the worst of the three: the frame")
+						AssertEq(slow.clickMs, 6, "the click")
+						AssertEq(slow.answerMs, 30, "the answer")
+						AssertEq(slow.frameMs, 120, "the slowest frame")
+						AssertTrue(math.abs(slow.frameAtSec - 0.016) < 1e-9, "the slowest frame at 0.016 s of the watch")
+						AssertEq(slow.route, "buy", "the route")
+						AssertEq(slow.dropKB, 0, "no collection in the frames: nothing freed")
+					end)
+				end)
+			end)
+		end)
+		AssertEq(#calls, 1, "one line for the click: the frame is over 100 ms")
+		AssertEq(calls[1].level, "warn", "a slow frame is a warning")
+		AssertEq(calls[1].evt, "select.slow", "the event")
+		AssertEq(calls[1].data.clickMs, 6, "the click in the line")
+		AssertEq(calls[1].data.answerMs, 30, "the answer in the line")
+		AssertEq(calls[1].data.slowestMs, 120, "the slowest frame in the line")
+		AssertTrue(math.abs(calls[1].data.slowestAtSec - 0.016) < 1e-9, "its moment in the line")
+		AssertEq(calls[1].data.steps, "offers 6, history 0, search 0, list 0, rows 0, chart 0, event 0", "the steps in the line")
+	end)
+
+	Test("Selection measure: a new click closes the watch of the one before (logged once); an answer after the watch is not counted", function()
+		local now = { sec = 40 }
+		local calls = Capture(function()
+			WithClock(function(advance)
+				WithGetTime(now, function()
+					WithSelectionFrame(function(frame)
+						Timing.BeginSelection("lists")
+						advance(5)
+						Timing.FinishSelection()
+						RunSelectionFrames(frame, {})
+						AssertEq(Timing.AnswerBegin("ITEM_SEARCH_RESULTS_UPDATED"), nil, "the watch is over: a late answer is not timed")
+						now.sec = 50
+						Timing.BeginSelection("buy")
+						advance(60)
+						Timing.FinishSelection()
+						AssertTrue(Timing.AnswerBegin("ITEM_SEARCH_RESULTS_UPDATED") ~= nil, "the watch of this click is open")
+						now.sec = 51
+						Timing.BeginSelection("browse")
+						advance(4)
+						Timing.FinishSelection()
+						RunSelectionFrames(frame, {})
+						AssertEq(Timing.Slowest().route, "buy", "the slowest is the 60 ms click, still the one of the session")
+					end)
+				end)
+			end)
+		end)
+		AssertEq(#calls, 1, "the 60 ms click is logged once; the 5 ms and the 4 ms clicks are not")
+		AssertEq(calls[1].data.route, "buy", "the line is the click that was closed")
+		AssertEq(calls[1].data.clickMs, 60, "its click")
+	end)
+
+	Test("Selection measure: the event hub times the listeners of a search answer while the click is watched, and no other event", function()
+		local now = { sec = 60 }
+		WithClock(function(advance)
+			WithGetTime(now, function()
+				WithSelectionFrame(function(frame)
+					Timing.BeginSelection("buy")
+					advance(3)
+					Timing.FinishSelection()
+					answerWork.advance = advance
+					Agio.Events.FireWoWEventForTests("ITEM_SEARCH_RESULTS_UPDATED", 920001)
+					answerWork.advance = nil
+					Agio.Events.FireWoWEventForTests("CHAT_MSG_SAY", "a line with no listener")
+					RunSelectionFrames(frame, {})
+					local slow = Timing.Slowest()
+					AssertEq(slow.answerMs, 30, "the listeners of the answer: 30 ms, added to the click")
+					AssertEq(slow.ms, 30, "ranked by the answer")
+					AssertEq(slow.clickMs, 3, "the click")
+				end)
+			end)
+		end)
+	end)
+
+	Test("Selection measure: an answer over 50 ms makes the line a warning, and a click with normal times writes nothing", function()
+		local now = { sec = 90 }
+		local calls = Capture(function()
+			WithClock(function(advance)
+				WithGetTime(now, function()
+					WithSelectionFrame(function(frame)
+						Timing.BeginSelection("buy")
+						advance(2)
+						Timing.FinishSelection()
+						local started = Timing.AnswerBegin("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+						advance(55)
+						Timing.AnswerEnd(started)
+						RunSelectionFrames(frame, {})
+						now.sec = 200
+						Timing.BeginSelection("lists")
+						advance(3)
+						Timing.FinishSelection()
+						RunSelectionFrames(frame, { 0.09 })
+					end)
+				end)
+			end)
+		end)
+		AssertEq(#calls, 1, "the answer line only: the normal click is not written")
+		AssertEq(calls[1].data.answerMs, 55, "the answer in the line")
+		AssertEq(calls[1].data.route, "buy", "its route")
 	end)
 end

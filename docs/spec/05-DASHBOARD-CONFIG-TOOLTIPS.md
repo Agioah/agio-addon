@@ -497,9 +497,10 @@ is greyed. Its rows:
     `Agio.Log`, `Agio.SafeCall` and `Agio.Guard` (see "Uncaught errors" below). Nothing else is listed: no `data` table of an
     entry, so no gold, copper, owner or item value. Two timing lines come after the addons, when there is one: the last
     opening of the Auction House (`cfg_rep_opening`: the total of Agio's steps, the steps, the slowest frame and its moment)
-    and the slowest selection of the session (`cfg_rep_selection`: its milliseconds, the route (Buy, Ver subasta or Buy lists),
-    the steps and the memory it gave back). Both come from `OpenTiming` (see "Auction House timing" in
-    `03-AH-UI-AND-FLIP-RADAR.md`); neither has an item or a player name.
+    and the slowest selection of the session (`cfg_rep_selection`: its ranked milliseconds, the click ms of Agio, the answer ms
+    (the time Agio spends on the server's answer after the click), the slowest frame and its moment, the route (Buy, Ver subasta
+    or Buy lists), the memory freed in the worst step and the steps). Both come from `OpenTiming` (see "Auction House timing"
+    in `03-AH-UI-AND-FLIP-RADAR.md`); neither has an item or a player name.
   - **Web** (es: Web, `cfg_about_web`): **Copy** (es: Copiar) opens the shared dialog with `agioah.com` selected for copying.
   - **Privacy**: every message and stack line is sanitized by `Agio.ErrorReport.Sanitize`. It keeps the visible name of an
     item link, drops colour codes and money textures, cuts everything before `Interface\AddOns` (other drive paths become

@@ -13,6 +13,10 @@
 -- windows and its frame rate are not measured. The frames are simulated (1/60 s steps, the callbacks run back to back), and
 -- a "frame" here is the sum of the addon's callbacks in that step.
 --
+-- The selections and the answer after a click: the server's answer is simulated (200 offers in four result events, a few frames
+-- after the click), the calls and repaints one selection makes are counted through the closures that hold them, and the memory
+-- of one click and of its answer is read per call with the collector stopped.
+--
 -- Output: one table per route (median and maximum over the ten openings), the frames and textures created on a repeated
 -- opening, the garbage of an opening with the collector stopped, the longest callbacks, and the functions that the sampling
 -- hook saw most.
@@ -200,20 +204,24 @@ local setupMs = clockMs() - setupStart
 -- ---------------------------------------------------------------------------
 -- Measurement: own time per step (exclusive), by a stack of the wrapped functions
 -- ---------------------------------------------------------------------------
-local P = { on = false, stack = {}, top = 0, cur = nil }
+local P = { on = false, stack = {}, top = 0, cur = nil, kb = false }
+-- The children's time and memory of each open call, by depth: numbers in arrays, so the profiler allocates nothing itself.
+local childMs, childKB = {}, {}
 
-local function Record(name, incl, excl)
+--- Adds one call's own time (and, with P.kb, its own memory) to the current phase.
+local function Record(name, incl, excl, exclKB)
 	local cur = P.cur
 	if not cur then
 		return
 	end
 	local e = cur.steps[name]
 	if not e then
-		e = { excl = 0, incl = 0, n = 0 }
+		e = { excl = 0, incl = 0, n = 0, kb = 0 }
 		cur.steps[name] = e
 	end
 	e.excl = e.excl + excl
 	e.incl = e.incl + incl
+	e.kb = e.kb + exclKB
 	e.n = e.n + 1
 end
 
@@ -240,41 +248,71 @@ local function Measured(name, fn)
 			return fn(...)
 		end
 		local t0 = clockMs()
+		local k0 = P.kb and collectgarbage("count") or 0
 		P.top = P.top + 1
-		local frame = { child = 0 }
-		P.stack[P.top] = frame
+		local depth = P.top
+		childMs[depth], childKB[depth] = 0, 0
 		local a, b, c = fn(...)
 		local dt = clockMs() - t0
-		P.stack[P.top] = nil
+		local dk = P.kb and (collectgarbage("count") - k0) or 0
 		P.top = P.top - 1
-		local parent = P.stack[P.top]
-		if parent then
-			parent.child = parent.child + dt
+		if P.top > 0 then
+			childMs[P.top] = childMs[P.top] + dt
+			childKB[P.top] = childKB[P.top] + dk
 		end
-		Record(name, dt, dt - frame.child)
+		Record(name, dt, dt - childMs[depth], dk - childKB[depth])
 		return a, b, c
 	end
 end
 
--- Listeners of the client event: each one is measured under its own file and line.
-local function WrapListeners(eventName)
-	local fn = hub.__scripts.OnEvent
+-- ---------------------------------------------------------------------------
+-- Upvalues: the locals of the addon's windows are reached through the closures that hold them (a dispatch of the event hub,
+-- a listener), so a repaint can be counted without changing the addon.
+-- ---------------------------------------------------------------------------
+--- The closure and the upvalue index that hold the upvalue named wanted: in fn, or in a closure fn holds (maxDepth levels).
+---@return function|nil owner, integer|nil index
+local function UpvalueOwner(fn, wanted, maxDepth, depth)
+	depth = depth or 0
 	local idx = 1
 	while true do
 		local name, value = debug.getupvalue(fn, idx)
 		if not name then
 			break
 		end
-		if name == "wowListeners" then
-			local list = value[eventName]
-			for k = 1, #list do
-				list[k] = Measured("listener " .. Label(list[k]), list[k])
+		if name == wanted then
+			return fn, idx
+		end
+		if depth < maxDepth and type(value) == "function" then
+			local owner, at = UpvalueOwner(value, wanted, maxDepth, depth + 1)
+			if owner then
+				return owner, at
 			end
-			return #list
 		end
 		idx = idx + 1
 	end
-	error("wowListeners not found")
+	return nil, nil
+end
+
+--- The value of the upvalue named wanted, through UpvalueOwner (nil when none).
+local function UpvalueValue(fn, wanted, maxDepth)
+	local owner, at = UpvalueOwner(fn, wanted, maxDepth or 0)
+	if not owner then
+		return nil
+	end
+	local _, value = debug.getupvalue(owner, at)
+	return value
+end
+
+---- Listeners of the client event: each one is measured under its own file and line.
+local function WrapListeners(eventName)
+	local list = UpvalueValue(hub.__scripts.OnEvent, "wowListeners", 2)[eventName]
+	if not list then
+		return 0
+	end
+	for k = 1, #list do
+		list[k] = Measured("listener " .. Label(list[k]), list[k])
+	end
+	return #list
 end
 
 local wrapped = 0
@@ -286,6 +324,23 @@ local function WrapField(owner, field, name)
 	else
 		notWrapped[#notWrapped + 1] = name
 	end
+end
+
+-- Replaces the function held by the upvalue named wanted of fn with its measured wrapper. The cell is shared by every closure
+--- of the same scope, so every call of the local goes through the wrapper.
+local function WrapUpvalue(fn, wanted, name)
+	local owner, at = UpvalueOwner(fn, wanted, 0)
+	if not owner then
+		notWrapped[#notWrapped + 1] = name
+		return
+	end
+	local _, value = debug.getupvalue(owner, at)
+	if type(value) ~= "function" then
+		notWrapped[#notWrapped + 1] = name
+		return
+	end
+	debug.setupvalue(owner, at, Measured(name, value))
+	wrapped = wrapped + 1
 end
 
 -- The window is built before its methods are wrapped (the client builds it at the prewarm or on the first opening).
@@ -720,6 +775,270 @@ for routeIndex, sel in ipairs(SEL_ROUTES) do
 	SELECTION[sel.key] = out
 end
 
+-- ---------------------------------------------------------------------------
+-- The server's answer after a click (#71): a stub of the search results the client keeps, and the result events the client
+-- sends in a row (UPDATED for the first page, ADDED for each next one, one event a few frames apart). Every event is timed as a
+-- whole (the event hub and its listeners), and the frames after the click are watched for 2 s.
+-- ---------------------------------------------------------------------------
+local ANSWER_ROWS = 200   -- offers of one answer, at every scale (the server's answer, not the data set)
+local ANSWER_PAGE = 50    -- offers of one event
+local ANSWER_WATCH_SEC = 2
+local answer = { itemID = nil, rows = {}, shown = 0, queries = 0 }
+
+if type(_G.C_AuctionHouse) ~= "table" then
+	_G.C_AuctionHouse = {}
+end
+local CAH = _G.C_AuctionHouse
+CAH.IsThrottledMessageSystemReady = function() return true end
+CAH.SendSearchQuery = function()
+	answer.queries = answer.queries + 1
+	return true
+end
+CAH.SearchForItemKeys = function() return true end
+CAH.HasSearchResults = function() return true end
+CAH.HasFullCommoditySearchResults = function() return true end
+CAH.HasFullItemSearchResults = function() return true end
+CAH.GetNumCommoditySearchResults = function(itemID)
+	return tonumber(itemID) == answer.itemID and answer.shown or 0
+end
+CAH.GetCommoditySearchResultInfo = function(itemID, index)
+	if tonumber(itemID) == answer.itemID and index <= answer.shown then
+		return answer.rows[index]
+	end
+	return nil
+end
+CAH.GetNumItemSearchResults = function(itemKey)
+	local id = type(itemKey) == "table" and tonumber(itemKey.itemID) or tonumber(itemKey)
+	return id == answer.itemID and answer.shown or 0
+end
+CAH.GetItemSearchResultInfo = function(itemKey, index)
+	local id = type(itemKey) == "table" and tonumber(itemKey.itemID) or tonumber(itemKey)
+	if id == answer.itemID and index <= answer.shown then
+		return answer.rows[index]
+	end
+	return nil
+end
+
+-- The offers of one answer: commodity rows (a unit price) or item auction rows (a buyout), invented and deterministic.
+local function AnswerRows(id, commodity)
+	local rows = {}
+	local base = 800 + Rand(20000)
+	for i = 1, ANSWER_ROWS do
+		local unit = base + Rand(3000)
+		local qty = 1 + Rand(20)
+		if commodity then
+			rows[i] = { unitPrice = unit, quantity = qty, numOwnerItems = 0, containsOwnerItem = false, totalNumberOfOwners = 1, timeLeftSeconds = 2 }
+		else
+			rows[i] = {
+				auctionID = 9000000 + i, itemKey = { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 },
+				buyoutAmount = unit * qty, bidAmount = 0, minBid = unit * qty, quantity = qty,
+				containsOwnerItem = false, numOwnerItems = 0, timeLeftSeconds = 2, totalNumberOfOwners = 1,
+			}
+		end
+	end
+	return rows
+end
+
+-- The repaints and work an answer can trigger, counted through the closures that hold them. The listeners of the answer
+-- events are measured as the openings' listeners are (each one under its file and line).
+local answerWraps = false
+local function WrapAnswerPath()
+	if answerWraps then
+		return
+	end
+	answerWraps = true
+	local QueryApi = Agio.AH.Query
+	WrapField(QueryApi, "RecordSearchAnswer", "query.record")
+	WrapField(QueryApi, "GetSearchOffers", "query.offers")
+	WrapField(Agio.PriceFeed, "Publish", "feed.publish")
+	WrapField(Agio.PriceLatest, "Put", "latest.put")
+	WrapField(Agio.PriceLatest, "Publish", "latest.publish")
+	-- The windows that take the live prices: each subscriber's onChange, under its name (PriceFeed reads it at each delivery).
+	local subscriptions = UpvalueValue(Agio.PriceFeed.Publish, "subscriptions", 2) or {}
+	for _, sub in ipairs(subscriptions) do
+		if type(sub.opts) == "table" and type(sub.opts.onChange) == "function" then
+			sub.opts.onChange = Measured("subscriber " .. tostring(sub.name), sub.opts.onChange)
+		end
+	end
+	-- The client's search-result calls: how many of them one answer makes (each one is a call into the client).
+	for _, name in ipairs({ "GetNumCommoditySearchResults", "GetCommoditySearchResultInfo", "GetNumItemSearchResults", "GetItemSearchResultInfo" }) do
+		WrapField(_G.C_AuctionHouse, name, "client." .. name)
+	end
+	-- The Buy tab's own answer handler: the listener of the search events that holds it (its "handler" upvalue).
+	local handle = nil
+	for _, name in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED" }) do
+		local list = UpvalueValue(hub.__scripts.OnEvent, "wowListeners", 2)[name] or {}
+		for k = 1, #list do
+			local candidate = UpvalueValue(list[k], "handler", 0)
+			if type(candidate) == "function" and UpvalueOwner(candidate, "RenderOffers", 0) then
+				handle = candidate
+			end
+		end
+	end
+	assert(handle, "the Buy tab's search answer handler is not found")
+	WrapUpvalue(handle, "RenderItems", "render.items")
+	WrapUpvalue(handle, "RenderOffers", "render.offers")
+	-- The helpers of the offers paint, reached through the original RenderOffers (the wrapper keeps it as "fn").
+	local renderOffers = UpvalueValue(UpvalueValue(handle, "RenderOffers", 0), "fn", 0)
+	for _, inner in ipairs({ "LotSummary", "SelectionSummary", "ProfitLastRow", "LayoutOfferArea", "LayoutCenterTop", "SetOffersTitle", "IsFavoriteEntry", "CurrentBatch" }) do
+		WrapUpvalue(renderOffers, inner, "offers." .. inner)
+	end
+	local blocksOfView = UpvalueValue(renderOffers, "blocks", 0)
+	if type(blocksOfView) == "table" then
+		WrapField(blocksOfView, "SyncQtyMax", "offers.blocks.syncQtyMax")
+		WrapField(blocksOfView, "ShowEmpty", "offers.blocks.showEmpty")
+	end
+	WrapField(Agio.AH, "GetOpenHouseKey", "house.openKey")
+	local columns = UpvalueValue(renderOffers, "OfferColumns", 0)
+	if type(columns) == "table" then
+		WrapField(columns, "GetVisible", "offers.columns")
+	end
+	local chart = UpvalueValue(handle, "sideChart", 0)
+	if type(chart) == "table" then
+		WrapField(chart, "Refresh", "chart.refresh")
+	end
+	-- The answers of the other windows are measured too: each listener of the four answer events.
+	for _, name in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED", "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED" }) do
+		WrapListeners(name)
+	end
+end
+
+-- One click's answer: the events are scheduled as timers, a few frames apart, so the frames of the watch run between them.
+-- Each event adds its milliseconds (the whole dispatch) to `into.ms`.
+local function ScheduleAnswer(id, commodity, rows, into)
+	answer.itemID = id
+	answer.rows = rows
+	answer.shown = 0
+	local prefix = commodity and "COMMODITY_SEARCH_RESULTS_" or "ITEM_SEARCH_RESULTS_"
+	local names = { prefix .. "UPDATED", prefix .. "ADDED", prefix .. "ADDED", prefix .. "ADDED" }
+	for page = 1, #names do
+		local eventName = names[page]
+		_G.C_Timer.After(0.25 + (page - 1) * 3 * FRAME, function()
+			answer.shown = math.min(ANSWER_ROWS, page * ANSWER_PAGE)
+			local t0 = clockMs()
+			hub.__scripts.OnEvent(hub, eventName, id)
+			into.ms = into.ms + (clockMs() - t0)
+			into.events = into.events + 1
+		end)
+	end
+end
+
+-- Merges the steps of one phase into a total: name -> { excl, n }.
+local function MergeSteps(total, steps)
+	for name, e in pairs(steps) do
+		local t = total[name]
+		if not t then
+			t = { excl = 0, n = 0, kb = 0 }
+			total[name] = t
+		end
+		t.excl = t.excl + e.excl
+		t.n = t.n + e.n
+		t.kb = t.kb + e.kb
+	end
+end
+
+local ANSWER_ROUTES = {
+	{ key = "buy", open = OpenAuctioneer, close = CloseAuctioneer, select = function(id) return BuyViewOf():SelectItemById(id) end, answers = true },
+	{ key = "browse", open = OpenBrowse, close = CloseBrowse, select = function(id) return BuyViewOf():SelectItemById(id) end, answers = false },
+	{ key = "lists", open = OpenAuctioneer, close = CloseAuctioneer, select = function(id) return Agio.UI.AHFrame.ShowBuyItem(id) end, answers = true },
+}
+local ANSWER = {}
+WrapAnswerPath()
+for routeIndex, route in ipairs(ANSWER_ROUTES) do
+	route.open()
+	smoke.RunTimers()
+	Simulate(SETTLE_SEC, NewWatch())
+	local out = { click = {}, answer = {}, slowest = {}, over50 = {}, queries = {}, offers = {}, steps = {}, events = {} }
+	for round = 1, ROUNDS do
+		-- Commodity and item auction alternate; the ids are new in each round (cold), as a player's first click of an item.
+		local commodity = round % 2 == 1
+		local id = 100000 + 3 * (9000 + 100 * routeIndex + round)
+		if (id % 2 == 0) ~= commodity then
+			id = id + 3
+		end
+		local into = { ms = 0, events = 0 }
+		local queries0 = answer.queries
+		local rows = AnswerRows(id, commodity)
+		P.cur = { steps = {} }
+		P.on = true
+		local t0 = clockMs()
+		route.select(id)
+		local clickMs = clockMs() - t0
+		local clickSteps = P.cur.steps
+		P.cur = { steps = {} }
+		if route.answers then
+			ScheduleAnswer(id, commodity, rows, into)
+		end
+		local watch = Simulate(ANSWER_WATCH_SEC, NewWatch())
+		local answerSteps = P.cur.steps
+		P.on = false
+		P.cur = nil
+		MergeSteps(out.steps, clickSteps)
+		MergeSteps(out.steps, answerSteps)
+		table.insert(out.click, clickMs)
+		table.insert(out.answer, into.ms)
+		table.insert(out.events, into.events)
+		table.insert(out.slowest, watch.slowestFrameMs)
+		table.insert(out.over50, watch.watchOver50)
+		table.insert(out.queries, answer.queries - queries0)
+		table.insert(out.offers, route.answers and answer.shown or 0)
+	end
+	route.close()
+	Simulate(1, NewWatch())
+	ANSWER[route.key] = out
+	-- A round's steps are summed over the rounds: the report divides them by ROUNDS.
+	out.rounds = ROUNDS
+end
+
+-- The memory of one selection and its answer (the collector stopped), per call: where the garbage of a click comes from.
+local ANSWER_GARBAGE_ROUNDS = 3
+local ANSWER_KB = {}
+for routeIndex, route in ipairs(ANSWER_ROUTES) do
+	route.open()
+	smoke.RunTimers()
+	Simulate(1, NewWatch())
+	local g = { total = {}, steps = {}, offers = 0, click = {}, clickTotal = {} }
+	for round = 1, ANSWER_GARBAGE_ROUNDS do
+		local commodity = round % 2 == 1
+		local id = 100000 + 3 * (15000 + 100 * routeIndex + round)
+		if (id % 2 == 0) ~= commodity then
+			id = id + 3
+		end
+		local rows = AnswerRows(id, commodity)
+		local into = { ms = 0, events = 0 }
+		collectgarbage("collect")
+		collectgarbage("stop")
+		local k0 = collectgarbage("count")
+		P.cur = { steps = {} }
+		P.on, P.kb = true, true
+		route.select(id)
+		local clickSteps = P.cur.steps
+		P.cur = { steps = {} }
+		if route.answers then
+			ScheduleAnswer(id, commodity, rows, into)
+		end
+		Simulate(ANSWER_WATCH_SEC, NewWatch())
+		local answerSteps = P.cur.steps
+		P.on, P.kb = false, false
+		P.cur = nil
+		local kb = collectgarbage("count") - k0
+		collectgarbage("restart")
+		g.total[#g.total + 1] = kb
+		MergeSteps(g.steps, clickSteps)
+		MergeSteps(g.steps, answerSteps)
+		MergeSteps(g.click, clickSteps)
+		g.clickTotal[#g.clickTotal + 1] = kb
+		route.close()
+		Simulate(1, NewWatch())
+		route.open()
+		smoke.RunTimers()
+		Simulate(1, NewWatch())
+	end
+	route.close()
+	Simulate(1, NewWatch())
+	ANSWER_KB[route.key] = g
+end
+
 -- Garbage and created objects: collector stopped, no hook, no timing. One opening per round, then the watch.
 local garbage = {}
 for _, route in ipairs(ROUTES) do
@@ -952,6 +1271,106 @@ for _, sel in ipairs(SEL_ROUTES) do
 		end
 		Out(string.format("| %s | %s | %s | %s | %s | %s | %s |", sel.key, kind, Fmt(Median(k.ms)), Fmt(Max(k.ms)), Fmt(Median(k.kb)),
 			Top(k.sampling.self, 4), Top(k.sampling.incl, 6)))
+	end
+end
+
+
+-- The memory of the selections and answers, per route (KB, the collector stopped), the largest steps first.
+Out("")
+Out("## Garbage of one selection and its answer (KB, the collector stopped; the largest steps first)")
+for _, route in ipairs(ANSWER_ROUTES) do
+	local g = ANSWER_KB[route.key]
+	Out(string.format("Route %s: %s KB in total per selection (median of %d).", route.key, Fmt(Median(g.total)), ANSWER_GARBAGE_ROUNDS))
+	local order = {}
+	for name in pairs(g.steps) do
+		order[#order + 1] = name
+	end
+	table.sort(order, function(x, y) return g.steps[x].kb > g.steps[y].kb end)
+	for i = 1, math.min(#order, 10) do
+		local e = g.steps[order[i]]
+		Out(string.format("  %s: %s KB, %.1f calls per selection", order[i], Fmt(e.kb / ANSWER_GARBAGE_ROUNDS), e.n / ANSWER_GARBAGE_ROUNDS))
+	end
+	Out(string.format("  the click alone (no answer): %s KB in total per click (median of %d); largest steps:", Fmt(Median(g.clickTotal)), ANSWER_GARBAGE_ROUNDS))
+	local clickOrder = {}
+	for name in pairs(g.click) do
+		clickOrder[#clickOrder + 1] = name
+	end
+	table.sort(clickOrder, function(x, y) return g.click[x].kb > g.click[y].kb end)
+	for i = 1, math.min(#clickOrder, 6) do
+		local e = g.click[clickOrder[i]]
+		Out(string.format("    %s: %s KB, %.1f calls per click", clickOrder[i], Fmt(e.kb / ANSWER_GARBAGE_ROUNDS), e.n / ANSWER_GARBAGE_ROUNDS))
+	end
+end
+
+-- The answer, per route: the click, the answer's events, the slowest frame of the watch, and the calls per selection.
+local ANSWER_REPAINTS = {
+	"render.items", "render.offers", "chart.refresh", "query.record", "query.offers", "feed.publish", "latest.put",
+	"latest.publish", "index.join", "emit HOUSE_PRICES_UPDATED", "emit BROWSE_INDEX_CHANGED", "emit ITEM_INFO_UPDATED",
+	"emit AH_BUY_SELECTION_CHANGED",
+}
+local ANSWER_PREFIXES = { "subscriber ", "client.", "index.", "emit HOUSE_", "emit BROWSE_", "emit ITEM_", "emit AH_" }
+--- The steps of a route that the repaint table names: the fixed ones and the ones under a prefix (any route ran them).
+local function RepaintNames()
+	local names, seen = {}, {}
+	local function add(name)
+		if not seen[name] then
+			seen[name] = true
+			names[#names + 1] = name
+		end
+	end
+	for _, name in ipairs(ANSWER_REPAINTS) do
+		add(name)
+	end
+	for _, route in ipairs(ANSWER_ROUTES) do
+		for name in pairs(ANSWER[route.key].steps) do
+			for _, prefix in ipairs(ANSWER_PREFIXES) do
+				if name:sub(1, #prefix) == prefix then
+					add(name)
+				end
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+Out("")
+Out(string.format("## After one click: the server's answer (%d offers in 4 events, the first 0.25 s after the click), %d s of frames",
+	ANSWER_ROWS, ANSWER_WATCH_SEC))
+Out("| Route | Click ms, median / max | Answer ms (Agio's events), median / max | Slowest frame in 2 s, ms, median / max | Frames over 50 ms, median | Queries sent per click | Rows delivered |")
+Out("|---|---:|---:|---:|---:|---:|---:|")
+for _, route in ipairs(ANSWER_ROUTES) do
+	local a = ANSWER[route.key]
+	Out(string.format("| %s | %s / %s | %s / %s | %s / %s | %d | %s | %d |", route.key, Fmt(Median(a.click)), Fmt(Max(a.click)),
+		Fmt(Median(a.answer)), Fmt(Max(a.answer)), Fmt(Median(a.slowest)), Fmt(Max(a.slowest)), Median(a.over50),
+		Fmt(Median(a.queries)), Median(a.offers)))
+end
+Out("")
+Out("Calls per selection (average over the rounds; the click and its answer together):")
+local repaintHeader = { "| Call | " }
+for _, route in ipairs(ANSWER_ROUTES) do
+	repaintHeader[#repaintHeader + 1] = route.key .. " | "
+end
+Out(table.concat(repaintHeader))
+Out("|---|" .. string.rep("---:|", #ANSWER_ROUTES))
+for _, name in ipairs(RepaintNames()) do
+	local cells = { "| " .. name .. " | " }
+	for _, route in ipairs(ANSWER_ROUTES) do
+		local e = ANSWER[route.key].steps[name]
+		cells[#cells + 1] = string.format("%.1f | ", e and e.n / ROUNDS or 0)
+	end
+	Out(table.concat(cells))
+end
+Out("")
+for _, route in ipairs(ANSWER_ROUTES) do
+	local steps, order = ANSWER[route.key].steps, {}
+	for name in pairs(steps) do
+		order[#order + 1] = name
+	end
+	table.sort(order, function(x, y) return steps[x].excl > steps[y].excl end)
+	Out(string.format("Own time per selection, route %s, the most expensive first (ms, calls):", route.key))
+	for i = 1, math.min(#order, 12) do
+		local e = steps[order[i]]
+		Out(string.format("  %s: %s ms, %.1f calls", order[i], Fmt(e.excl / ROUNDS), e.n / ROUNDS))
 	end
 end
 

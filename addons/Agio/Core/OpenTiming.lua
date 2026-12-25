@@ -194,38 +194,159 @@ function OpenTiming.Last()
 end
 
 -- ---------------------------------------------------------------------------
--- Selections: a click on an item row (Buy tab, Ver subasta, Buy lists window). Its steps are numbers in a fixed array, so a
--- normal click allocates nothing; the slowest selection of the session is copied into one record made once. A slow one is
--- logged (warn) at most once every SELECT_LOG_GAP_SEC seconds.
+-- Selections: a click on an item row (Buy tab, Ver subasta, Buy lists window). The click is measured as the openings are, with
+-- its steps as numbers in a fixed array. After the click the frames are watched for SELECT_WATCH_SEC, and the time Agio spends
+-- on the server's answer (the Auction House result events that arrive in that watch) is added to the click. The slowest
+-- selection of the session is ranked by the worst of the click, the answer and the slowest frame.
 OpenTiming.SELECTION_STEPS = { "offers", "history", "search", "list", "rows", "chart", "event" }
 OpenTiming.SELECT_WARN_MS = 50
 OpenTiming.SELECT_LOG_GAP_SEC = 10
+-- How long the frames are watched after a click.
+OpenTiming.SELECT_WATCH_SEC = 2
+-- The client events that carry the server's answer to a search or a browse query.
+OpenTiming.ANSWER_EVENTS = {
+	COMMODITY_SEARCH_RESULTS_UPDATED = true, COMMODITY_SEARCH_RESULTS_ADDED = true,
+	ITEM_SEARCH_RESULTS_UPDATED = true, ITEM_SEARCH_RESULTS_ADDED = true,
+	AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = true, AUCTION_HOUSE_BROWSE_RESULTS_ADDED = true,
+}
 local SELECT_STEP_COUNT = #OpenTiming.SELECTION_STEPS
 
+-- The click in progress: its route, its GetTime (the frame it runs in), its steps and its memory.
 local selActive = false
 local selRoute = nil
+local selFrameSec = nil
 local selStartMs, selMarkAt, selMemKB = 0, 0, 0
 local selMarks = {}
 for i = 1, SELECT_STEP_COUNT do selMarks[i] = 0 end
+local selClickMs, selClickDropKB = 0, 0
+-- The number of the click (each click gets a new one), and whether its watch of the frames is still open.
+local selNo = 0
+local selOpen = false
+local selWatcher = nil
+local selWatched, selMemLast = 0, 0
+local selFrames, selSlowFrames = 0, 0
+local selFrameMs, selFrameAtSec = 0, 0
+local selAnswerMs, selAnswerCount = 0, 0
+-- The most memory one step gave back (the click or one frame): the "worst step".
+local selMaxDropKB = 0
 local selLastLogSec = nil
--- The slowest selection of the session: ms, route, dropKB, atSec, set, and the milliseconds of each step.
-local slowest = { ms = 0, route = nil, dropKB = 0, atSec = 0, set = false, steps = {} }
+-- The slowest selection of the session: its rank (the worst of its three times) and the parts of it.
+local slowest = { set = false, no = 0, ms = 0, clickMs = 0, answerMs = 0, frameMs = 0, frameAtSec = 0, dropKB = 0, route = nil, steps = {} }
 for i = 1, SELECT_STEP_COUNT do slowest.steps[i] = 0 end
 
 local function ClockSec()
 	return type(_G.GetTime) == "function" and _G.GetTime() or 0
 end
 
---- Starts the measure of one click on an item row. route is "buy", "browse" or "lists". Returns false when a selection is being
---- measured already (a click inside a click is part of it): the caller then does not finish it.
+--- Copies the current click into the slowest one of the session when it is the slowest (or it is the same click). Fixed
+--- fields only: nothing is allocated.
+local function Rank()
+	local score = math.max(selClickMs, selAnswerMs, selFrameMs)
+	if slowest.set and slowest.no ~= selNo and score <= slowest.ms then
+		return
+	end
+	slowest.set = true
+	slowest.no = selNo
+	slowest.ms = score
+	slowest.clickMs = selClickMs
+	slowest.answerMs = selAnswerMs
+	slowest.frameMs = selFrameMs
+	slowest.frameAtSec = selFrameAtSec
+	slowest.dropKB = selMaxDropKB
+	slowest.route = selRoute
+	for i = 1, SELECT_STEP_COUNT do
+		slowest.steps[i] = selMarks[i]
+	end
+end
+
+--- Ends the watch of the current click: ranks it, and logs it (warn) when it was slow and the last log is at least
+--- SELECT_LOG_GAP_SEC seconds ago. The watch's frame script is removed first, so nothing runs after it.
+local function CloseSelection()
+	if not selOpen then
+		return
+	end
+	selOpen = false
+	if selWatcher then
+		selWatcher:SetScript("OnUpdate", nil)
+	end
+	Rank()
+	local slow = selClickMs > OpenTiming.SELECT_WARN_MS or selAnswerMs > OpenTiming.SELECT_WARN_MS
+		or selFrameMs > OpenTiming.FRAME_WARN_MS
+	local nowSec = ClockSec()
+	if slow and (selLastLogSec == nil or nowSec - selLastLogSec >= OpenTiming.SELECT_LOG_GAP_SEC) then
+		selLastLogSec = nowSec
+		Agio.Log("warn", "ah", "select.slow", "Slow selection of an item in the Auction House", {
+			route = selRoute,
+			clickMs = math.floor(selClickMs + 0.5),
+			answerMs = math.floor(selAnswerMs + 0.5),
+			answers = selAnswerCount,
+			slowestMs = math.floor(selFrameMs + 0.5),
+			slowestAtSec = selFrameAtSec,
+			slowFrames = selSlowFrames,
+			frames = selFrames,
+			dropKB = math.floor(selMaxDropKB + 0.5),
+			steps = OpenTiming.SelectionStepsText(),
+		}, math.floor(selClickMs + 0.5))
+	end
+end
+
+--- The watch's frame script: counts one frame after the click, and ends the watch when SELECT_WATCH_SEC have passed. The
+--- function is the same on every click, so the script is set without an allocation.
+local function SelectionFrame(_, elapsed)
+	local memNow = MemoryKB()
+	local dropKB = math.max(0, selMemLast - memNow)
+	selMemLast = memNow
+	local ms = elapsed * 1000
+	selFrames = selFrames + 1
+	if ms > OpenTiming.SLOW_FRAME_MS then
+		selSlowFrames = selSlowFrames + 1
+	end
+	if dropKB > selMaxDropKB then
+		selMaxDropKB = dropKB
+	end
+	if ms > selFrameMs then
+		selFrameMs = ms
+		selFrameAtSec = selWatched
+		Rank()
+	end
+	selWatched = selWatched + elapsed
+	if selWatched >= OpenTiming.SELECT_WATCH_SEC then
+		CloseSelection()
+	end
+end
+
+--- The frame that runs the watch, made once. nil when the client has no frames (the offline tests).
+---@return table|nil
+local function SelectionWatcher()
+	if selWatcher then
+		return selWatcher
+	end
+	if type(_G.CreateFrame) ~= "function" then
+		return nil
+	end
+	selWatcher = _G.CreateFrame("Frame")
+	return selWatcher
+end
+
+--- Starts the measure of one click on an item row. route is "buy", "browse" or "lists". Returns false when the click is part of
+--- a click of the same frame (a click inside a click): the caller then does not finish it. A click still open from an earlier
+--- frame (its finish never came, an error stopped it) is dropped and this click starts a new measure. The watch of the
+--- click before is closed (and logged) here.
 ---@param route string
 ---@return boolean started
 function OpenTiming.BeginSelection(route)
+	local nowSec = ClockSec()
 	if selActive then
-		return false
+		if selFrameSec == nowSec then
+			return false
+		end
+		selActive = false
 	end
+	CloseSelection()
 	selActive = true
 	selRoute = route
+	selFrameSec = nowSec
+	selNo = selNo + 1
 	for i = 1, SELECT_STEP_COUNT do
 		selMarks[i] = 0
 	end
@@ -256,40 +377,56 @@ function OpenTiming.SelectionStepsText()
 	return table.concat(out, ", ")
 end
 
---- Ends the measure of a click: records it as the slowest of the session when it is, and logs it (warn) when it is slow and
---- the last log is at least SELECT_LOG_GAP_SEC seconds ago. Returns the milliseconds of the click, nil when none was started.
+--- Ends the synchronous work of a click and starts the watch of the frames and of the answer. Returns the milliseconds of the
+--- click, nil when none was started. Without the client's frames the click is closed (and logged) at once.
 ---@return number|nil totalMs
 function OpenTiming.FinishSelection()
 	if not selActive then
 		return nil
 	end
 	selActive = false
-	local totalMs = math.max(0, NowMs() - selStartMs)
-	local dropKB = math.max(0, selMemKB - MemoryKB())
-	local nowSec = ClockSec()
-	if not slowest.set or totalMs > slowest.ms then
-		slowest.set = true
-		slowest.ms = totalMs
-		slowest.route = selRoute
-		slowest.dropKB = dropKB
-		slowest.atSec = nowSec
-		for i = 1, SELECT_STEP_COUNT do
-			slowest.steps[i] = selMarks[i]
-		end
+	selClickMs = math.max(0, NowMs() - selStartMs)
+	local memNow = MemoryKB()
+	selClickDropKB = math.max(0, selMemKB - memNow)
+	selMaxDropKB = selClickDropKB
+	selWatched, selMemLast = 0, memNow
+	selFrames, selSlowFrames, selFrameMs, selFrameAtSec = 0, 0, 0, 0
+	selAnswerMs, selAnswerCount = 0, 0
+	Rank()
+	selOpen = true
+	local watcher = SelectionWatcher()
+	if watcher then
+		watcher:SetScript("OnUpdate", SelectionFrame)
+	else
+		CloseSelection()
 	end
-	if totalMs > OpenTiming.SELECT_WARN_MS and (selLastLogSec == nil or nowSec - selLastLogSec >= OpenTiming.SELECT_LOG_GAP_SEC) then
-		selLastLogSec = nowSec
-		Agio.Log("warn", "ah", "select.slow", "Slow selection of an item in the Auction House", {
-			route = selRoute,
-			steps = OpenTiming.SelectionStepsText(),
-			stepsMs = math.floor(totalMs + 0.5),
-			dropKB = math.floor(dropKB + 0.5),
-		}, math.floor(totalMs + 0.5))
-	end
-	return totalMs
+	return selClickMs
 end
 
---- The slowest click of the session as { ms, route, dropKB, atSec, steps = text }, nil when none was measured.
+--- The start of the time Agio spends on a client event of the server's answer: the time in ms, or nil when the event is not an
+--- answer or no click's watch is open. Called by the event hub around the listeners of the event.
+---@param eventName string
+---@return number|nil startMs
+function OpenTiming.AnswerBegin(eventName)
+	if not selOpen or not OpenTiming.ANSWER_EVENTS[eventName] then
+		return nil
+	end
+	return NowMs()
+end
+
+--- The end of the time that AnswerBegin started: the milliseconds are added to the answer of the watched click.
+---@param startMs number|nil what AnswerBegin returned (nil does nothing)
+function OpenTiming.AnswerEnd(startMs)
+	if not startMs or not selOpen then
+		return
+	end
+	selAnswerMs = selAnswerMs + math.max(0, NowMs() - startMs)
+	selAnswerCount = selAnswerCount + 1
+	Rank()
+end
+
+--- The slowest click of the session as { ms, clickMs, answerMs, frameMs, frameAtSec, route, dropKB, steps = text }, where ms is
+--- the worst of the three times. nil when none was measured.
 ---@return table|nil
 function OpenTiming.Slowest()
 	if not slowest.set then
@@ -300,16 +437,23 @@ function OpenTiming.Slowest()
 		parts[i] = string.format("%s %d", OpenTiming.SELECTION_STEPS[i], math.floor(slowest.steps[i] + 0.5))
 	end
 	return {
-		ms = math.floor(slowest.ms + 0.5), route = slowest.route, dropKB = math.floor(slowest.dropKB + 0.5),
-		atSec = slowest.atSec, steps = table.concat(parts, ", "),
+		ms = math.floor(slowest.ms + 0.5), clickMs = math.floor(slowest.clickMs + 0.5),
+		answerMs = math.floor(slowest.answerMs + 0.5), frameMs = math.floor(slowest.frameMs + 0.5),
+		frameAtSec = slowest.frameAtSec, route = slowest.route, dropKB = math.floor(slowest.dropKB + 0.5),
+		steps = table.concat(parts, ", "),
 	}
 end
 
 function OpenTiming.ResetForTests()
 	last, watcher, markedAt = nil, nil, 0
 	watchNo = watchNo + 1
-	selActive, selRoute, selLastLogSec = false, nil, nil
-	slowest.set, slowest.ms, slowest.route = false, 0, nil
+	if selWatcher then
+		selWatcher:SetScript("OnUpdate", nil)
+	end
+	selWatcher = nil
+	selActive, selOpen, selRoute, selFrameSec, selLastLogSec = false, false, nil, nil, nil
+	selNo, selMaxDropKB = 0, 0
+	slowest.set, slowest.no, slowest.ms, slowest.route = false, 0, 0, nil
 	for i = 1, SELECT_STEP_COUNT do
 		selMarks[i], slowest.steps[i] = 0, 0
 	end

@@ -118,7 +118,8 @@ end
 ---   errors: { { time = text, message = text, stack = text }, ... } (oldest first, at most ERROR_COUNT)
 ---   secrets: the player's own names
 ---   opening: { total, steps = text, slowestMs, slowestAtSec }, the last opening of the Auction House (OpenTiming)
----   selection: { ms, route, steps = text, dropKB }, the slowest item selection of the session (OpenTiming.Slowest)
+---   selection: { ms, clickMs, answerMs, frameMs, frameAtSec, route, steps = text, dropKB }, the slowest item selection of the
+---     session (OpenTiming.Slowest): ms is the worst of the click, the answer and the slowest frame
 --- `labels` holds the texts (already in the player's language): version, client, language, skin, modules, others,
 --- none, errorsHeader (one %d), noErrors, errorLine (%d, time, message), hidden, path, opening, selection, routes (buy, browse, lists).
 ---@param facts table
@@ -157,8 +158,9 @@ function Report.Build(facts, labels)
 	local selection = facts.selection
 	if type(selection) == "table" then
 		local routes = labels.routes or {}
-		add(string.format(labels.selection or "Slowest selection of the session: %d ms in %s (%s); memory freed: %d KB",
-			selection.ms, routes[selection.route] or "?", selection.steps, selection.dropKB))
+		add(string.format(labels.selection or "Slowest selection of the session: %d ms (click %d ms, answer %d ms, slowest frame %d ms at %.1f s). Route: %s. Steps: %s. Memory freed in the worst step: %d KB",
+			selection.ms, selection.clickMs, selection.answerMs, selection.frameMs, selection.frameAtSec,
+			routes[selection.route] or "?", selection.steps, selection.dropKB))
 	end
 	add("")
 	local errors = type(facts.errors) == "table" and facts.errors or {}
