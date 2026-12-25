@@ -153,7 +153,8 @@ Each row is one item and one direction.
   the others. It asks in batches of 50 through the auction gate, for the open house only: the Auction
   House window's browse answer writes each price into
   `HouseLatest` for the open house, and `HOUSE_PRICES_UPDATED` recomputes the rows. A second click stops it; a Full Scan, the
-  Sniper or another price refresh makes it wait or refuses it. It never scans automatically and never blocks a purchase.
+  Sniper or another price refresh makes it wait or refuses it. It asks only for the prices of those items: the button
+  never starts, needs or asks for a Full Scan (owner decision, 2026-12-25). It never scans automatically and never blocks a purchase.
 - **Live updates:** `HOUSE_PRICES_UPDATED` updates the rows the window shows. The window decides which keys to recompute (`Model.UpdateKeys`).
 - **Escape:** the window is registered for Escape through `Theme.Window.RegisterEscClose` (the same deferred path as the Mail
   window): inside combat the registration waits for `PLAYER_REGEN_ENABLED`. The shell does not register it by itself (`escape = false`).
