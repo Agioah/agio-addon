@@ -83,7 +83,7 @@ end
 --- rows are painted and summed; rows with `unitPrice >= P_net` are ignored by the batch.
 ---@param offers table[]|nil
 ---@param lastIndex any
----@param include fun(index: integer): boolean|nil optional: keeps a row out of the batch when it returns false
+---@param include? fun(index: integer): boolean keeps a row out of the batch when it returns false
 ---@return table batch { last, targetPrice, netTarget, units, stacks, cost, profit, roiPct, rows }
 function BuyLot.ProfitBatch(offers, lastIndex, include)
 	local list = type(offers) == "table" and offers or {}
