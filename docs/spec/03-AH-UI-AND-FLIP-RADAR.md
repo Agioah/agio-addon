@@ -1117,10 +1117,10 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
   row is always listed, after Weapons and Armor, and always works: it has no SYNC badge and no toast. The categories appear once the Auction House has loaded them.
 - **The BiS list (owner decision, 2026-12-25).** The BiS scan works without Agio Sync, for every class.
   - **Without Agio Sync** it scans the short list that ships with Agio (`Agio/Data/BisShort.lua`): gear for
-    levels 45 to 60. It holds, for each specialization of a class, each slot and each level from 45 to 60, the two best PvE items
-    that a character of that level can use, among the ones that can be sold in the Auction House and ask for level 45 or more. The
-    order is the one of level 60. PvP rewards and items with no known source are not in it. The category is named "BiS nivel 45-60"
-    (en: "BiS level 45-60").
+    levels 55 to 60. It holds, for each specialization of a class, each slot and each level from 55 to 60, the two best PvE items
+    that a character of that level can use, among the ones that can be sold in the Auction House and ask for level 55 or more. The
+    order is the one of level 60. PvP rewards and items with no known source are not in it. The category is named "BiS nivel 55-60"
+    (en: "BiS level 55-60").
   - **With the Agio Sync list** the scan covers both, each item once: the short list and the longer one, for every level. The
     category is named "BiS Leveling" (en: "Leveling BiS"), as before. The stored list works with the app closed.
   - Every window reads the list through `Agio.PriceEngine` (`GetBisLevelingItemIds`, `GetBisLevelingClasses`,

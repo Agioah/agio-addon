@@ -21,7 +21,7 @@ if Agio.Strings and Agio.Strings.Register then
 		status_resuming = { es = "Reanudando Sniper...", en = "Resuming Sniper..." },
 		status_new_scan = { es = "Nuevo escaneo...", en = "New scan..." },
 		cat_bis_leveling = { es = "BiS Leveling", en = "Leveling BiS" },
-		cat_bis_short = { es = "BiS nivel 45-60", en = "BiS level 45-60" },
+		cat_bis_short = { es = "BiS nivel 55-60", en = "BiS level 55-60" },
 		status_browse_done = { es = "%s: %d objetos, %d bajo el umbral", en = "%s: %d items, %d under the threshold" },
 		status_reviewed = { es = "Revisado %d/%d · %d gangas", en = "Checked %d/%d · %d deals" },
 		status_no_answer_category = { es = "Sin respuesta · siguiente categoría", en = "No answer · next category" },
@@ -186,7 +186,7 @@ local function ResetKeyBatchState()
 	batchBrowseSeen = nil
 end
 
--- The BiS category has its item list: the shipped level 45-60 list (Agio.BisShort) always has one, and Agio Sync adds to it.
+-- The BiS category has its item list: the shipped level 55-60 list (Agio.BisShort) always has one, and Agio Sync adds to it.
 ---@return boolean
 local function BisAvailable()
 	local pe = Agio.PriceEngine
@@ -195,7 +195,7 @@ end
 
 --- Category list for the Sniper UI and scan queue: always inserts the virtual BiS category at position 3 (right after
 --- Weapons and Armor). It is always usable: its name tells which list it scans, "BiS Leveling" when Agio Sync published
---- the list, "BiS nivel 45-60" (the shipped short list) otherwise.
+--- the list, "BiS nivel 55-60" (the shipped short list) otherwise.
 ---@return table[]
 function SniperEngine.GetCategories()
 	local raw = (Agio.AH and Agio.AH.Query and Agio.AH.Query.GetCategories and Agio.AH.Query.GetCategories()) or {}

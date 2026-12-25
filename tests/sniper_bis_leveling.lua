@@ -29,7 +29,7 @@ return function(Test, AssertEq, AssertTrue)
 		Change(function(sel) return Rules.SetAllSubCategories(sel, Engine.GetCategories(), parentId, on) end)
 	end
 
-	-- The shipped level 45-60 list (Agio.BisShort) is empty unless a test gives it one (WithShipped): the Agio Sync tests below
+	-- The shipped level 55-60 list (Agio.BisShort) is empty unless a test gives it one (WithShipped): the Agio Sync tests below
 	-- then read the Sync list alone, as before the shipped list existed.
 	local EMPTY_SHIPPED = { classes = {}, class_item_ids = {} }
 	-- A small shipped list for the tests of the join: WARRIOR and PALADIN share 103.
@@ -155,18 +155,18 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local now = _G.time()
 		local ok, err = pcall(function()
-			-- Without Agio Sync: the shipped list is the scan's, so the category is usable and named "BiS nivel 45-60"
+			-- Without Agio Sync: the shipped list is the scan's, so the category is usable and named "BiS nivel 55-60"
 			WithShipped(SHIPPED_FIXTURE, function()
 				WithBisExtras(nil, nil, {}, function()
 					_G.GetLocale = function() return "esMX" end
 					local cats = Engine.GetCategories()
 					AssertEq(#cats, 4, "the BiS category is listed without Agio Sync")
 					AssertEq(cats[3].id, "bis_leveling", "third category is bis_leveling")
-					AssertEq(cats[3].name, "BiS nivel 45-60", "without Agio Sync it is named after the shipped list (es)")
+					AssertEq(cats[3].name, "BiS nivel 55-60", "without Agio Sync it is named after the shipped list (es)")
 					AssertEq(cats[3].missingList, nil, "the category has no missing-list state")
 					AssertEq(#cats[3].itemIds, 3, "the shipped IDs are the category's items")
 					_G.GetLocale = function() return "enUS" end
-					AssertEq(Engine.GetCategories()[3].name, "BiS level 45-60", "without Agio Sync it is named after the shipped list (en)")
+					AssertEq(Engine.GetCategories()[3].name, "BiS level 55-60", "without Agio Sync it is named after the shipped list (en)")
 				end)
 			end)
 
@@ -268,10 +268,10 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 			local sawBisChip, sawSyncBadge = false, false
 			for _, t in ipairs(capturedTexts) do
-				if t == "BiS nivel 45-60" then sawBisChip = true end
+				if t == "BiS nivel 55-60" then sawBisChip = true end
 				if t == "SYNC" then sawSyncBadge = true end
 			end
-			AssertEq(sawBisChip, true, "BiS nivel 45-60 is shown without Agio Sync")
+			AssertEq(sawBisChip, true, "BiS nivel 55-60 is shown without Agio Sync")
 			AssertEq(sawSyncBadge, false, "no SYNC badge: the category works without Agio Sync")
 
 			capturedTexts = {}
@@ -282,7 +282,7 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 			local catNames = {}
 			for _, t in ipairs(capturedTexts) do
-				if t == "Armas" or t == "Armaduras" or t == "BiS Leveling" or t == "BiS nivel 45-60" or t == "Contenedores" then
+				if t == "Armas" or t == "Armaduras" or t == "BiS Leveling" or t == "BiS nivel 55-60" or t == "Contenedores" then
 					catNames[#catNames + 1] = t
 				end
 			end

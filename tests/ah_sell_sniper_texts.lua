@@ -567,7 +567,7 @@ return function(Test, AssertEq, AssertTrue)
 		return view
 	end
 
-	Test("Sniper chip: without Agio Sync the BiS chip reads BiS nivel 45-60 and shows no SYNC badge", function()
+	Test("Sniper chip: without Agio Sync the BiS chip reads BiS nivel 55-60 and shows no SYNC badge", function()
 		local prevCats = Agio.AH.Query.GetCategories
 		local prevDB, prevTWDB, prevCreate = Agio.db, _G.AgioDB, _G.CreateFrame
 		Agio.AH.Query.GetCategories = function()
@@ -583,14 +583,14 @@ return function(Test, AssertEq, AssertTrue)
 					local plain, shownBadges = 0, 0
 					for i = 1, #made do
 						local m = made[i]
-						if m.role == "text" and m.widget:GetText() == "BiS nivel 45-60" then
+						if m.role == "text" and m.widget:GetText() == "BiS nivel 55-60" then
 							plain = plain + 1
 						end
 						if m.role == "badge" and m.widget:GetText() == "SYNC" and m.parent._shown then
 							shownBadges = shownBadges + 1
 						end
 					end
-					AssertEq(plain, 1, "the chip reads BiS nivel 45-60 (the shipped list), usable without Agio Sync")
+					AssertEq(plain, 1, "the chip reads BiS nivel 55-60 (the shipped list), usable without Agio Sync")
 					AssertEq(shownBadges, 0, "no SYNC badge: the category does not need Agio Sync")
 				end)
 			end)

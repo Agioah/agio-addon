@@ -1,4 +1,4 @@
-"""Generates addons/Agio/Data/BisShort.lua: the short best-in-slot list of level 45-60 that ships with Agio.
+"""Generates addons/Agio/Data/BisShort.lua: the short best-in-slot list of level 55-60 that ships with Agio.
 
 Usage: python -I scripts/gen-bis-short.py <easybis-checkout> <path/to/ItemSparse.csv>
   easybis-checkout   the Easy BIS repository (its Data/Lists.lua and Data/Meta.lua are read, never run)
@@ -7,8 +7,8 @@ Usage: python -I scripts/gen-bis-short.py <easybis-checkout> <path/to/ItemSparse
 Rule, per class block of Data/Lists.lua and per `L <spec> pve <slot> <entries>` line:
   - walk the entries best first (the order of the line);
   - skip an entry whose flags hold p (PvP reward), v (Premier piece), u (no known source) or the phase 9 digit;
-  - skip an id that is not in the item table, a Bonding other than 0 or 2, and a RequiredLevel outside 45..60;
-  - for each character level from 45 to 60, take the first 2 that pass and that the level can use; each taken item also takes its twin (the other faction's id, field 4 of the entry)
+  - skip an id that is not in the item table, a Bonding other than 0 or 2, and a RequiredLevel outside 55..60;
+  - for each character level from 55 to 60, take the first 2 that pass and that the level can use; each taken item also takes its twin (the other faction's id, field 4 of the entry)
     when the twin is in the table and passes the Bonding and level rules. The twin has no flags of its own in the
     line, so it inherits the flags the entry passed with.
 Entries are `id:score:flags:twin:limit:rank:suffix` (Data/Lists.lua header). The output has one list per class token,
@@ -21,7 +21,7 @@ import re
 import sys
 
 PICKS_PER_SLOT = 2
-LEVEL_MIN = 45
+LEVEL_MIN = 55
 LEVEL_MAX = 60
 BONDING_OK = ("0", "2")
 SKIP_FLAGS = ("p", "v", "u")
@@ -157,8 +157,8 @@ def render(commit, build, by_token):
         "local Agio = _G.Agio or {}",
         "_G.Agio = Agio",
         "",
-        "-- The short best-in-slot list of level 45-60 (Agio.BisShort): per class, the two best PvE items of each specialization,",
-        "-- slot and character level (45 to 60) that the Auction House sells, with their twins. Same shape as the Agio Sync",
+        "-- The short best-in-slot list of level 55-60 (Agio.BisShort): per class, the two best PvE items of each specialization,",
+        "-- slot and character level (55 to 60) that the Auction House sells, with their twins. Same shape as the Agio Sync",
         "-- dataset: class_item_ids by token, and the ordered classes (id, token). Agio.PriceEngine reads it joined with the",
         "-- Agio Sync list (Adapters/MarketProviderAdapter.lua), and the BiS category scans that join.",
         "Agio.BisShort = {",

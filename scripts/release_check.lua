@@ -1239,8 +1239,8 @@ local function RunRuntime(phaseId, model)
 		end
 	end)
 
-	-- The Sniper tab: the BiS category is usable without Agio Sync (it scans the shipped level 45-60 list), so it must be listed
-	-- and have items in every run. Its name is the one of its list: "BiS Leveling" with the Agio Sync list, else "BiS nivel 45-60".
+	-- The Sniper tab: the BiS category is usable without Agio Sync (it scans the shipped level 55-60 list), so it must be listed
+	-- and have items in every run. Its name is the one of its list: "BiS Leveling" with the Agio Sync list, else "BiS nivel 55-60".
 	Step("sniper tab", function()
 		local label = Agio.Strings.T("ah", "ah_tab_sniper")
 		ClickTab(label)

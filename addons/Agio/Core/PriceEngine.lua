@@ -369,7 +369,7 @@ function PriceEngine.GetExtraDataset(key)
 	return adapter.GetExtraDataset(key)
 end
 
---- Every item ID of the BiS list: the shipped level 45-60 list (Data/BisShort.lua) joined with the Agio Sync `bis_leveling`
+--- Every item ID of the BiS list: the shipped level 55-60 list (Data/BisShort.lua) joined with the Agio Sync `bis_leveling`
 --- dataset when Agio Sync wrote one, each ID once, sorted. nil when both are empty. Read-only.
 ---@return integer[]|nil
 function PriceEngine.GetBisLevelingItemIds()
@@ -402,7 +402,7 @@ function PriceEngine.GetBisLevelingItemIdsForClasses(denyMap)
 	return adapter.GetBisLevelingItemIdsForClasses(denyMap)
 end
 
---- True when Agio Sync published the BiS list. The BiS category is named "BiS Leveling" then, and "BiS nivel 45-60" otherwise.
+--- True when Agio Sync published the BiS list. The BiS category is named "BiS Leveling" then, and "BiS nivel 55-60" otherwise.
 ---@return boolean
 function PriceEngine.HasBisSyncList()
 	local adapter = ProviderAdapter()
