@@ -98,8 +98,8 @@
   `false` with `bind_on_pickup` (bind type 1), `quest` (bind type 4) or `account_bound` (`C_Item.IsItemBindToAccount` or
   `C_Item.IsItemBindToAccountUntilEquip`). Bind on equip and every other bind type give `true`. The item catalog
   (`Agio.ItemCatalog.IsAuctionable`) answers first when it stores the item, with the same bind rule plus the account-bound
-  bind types 7, 8 and 9 and the `Agio.ItemIds.accountBound` list. `nil` while neither the catalog nor the client template
-  knows the item: the item is requested and judged on the next call. Client verdicts are cached per item ID.
+  bind types 7, 8 and 9. `nil` while neither the catalog nor the client template knows the item: the item is requested
+  and judged on the next call. Client verdicts are cached per item ID.
 - `ITEM_INFO_LOADED` (`Agio.Contracts.EVENTS`, payload `itemID`): emitted when the client reports an item that
   `ItemInfo.Request` asked for (`ITEM_DATA_LOAD_RESULT` with success), so a window that showed a placeholder reads the
   name, icon and quality again.

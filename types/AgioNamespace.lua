@@ -699,7 +699,6 @@ Agio = nil
 
 ---@class AgioItemIds
 ---@field build string
----@field accountBound table<integer, boolean>
 ---@field noDisenchant table<integer, boolean>
 
 ---@class AgioItemInfo

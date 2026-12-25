@@ -4,22 +4,29 @@ What changed for players in each version. The section of a version is also its t
 
 ## 0.18.0
 
-Tell us what fails at agioah.com/report or in the issues of the project on GitHub.
+Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.
+Every action needs your click. Tell us what fails at agioah.com/report.
 
-- Auction house: the profit column is calculated only with the middle click, in Buy and in Sell. The left click only
-  selects.
-- Auction house: buying a batch of one row shows its number of items.
-- Auction house: buying a non-stackable item works again.
-- Auction house: the quantity you typed stays after a purchase, in units and in stacks.
-- Auction house: the Stack and Max buttons stay hidden for non-stackable items and for items whose stack size is not known yet.
-- Auction house: on a non-stackable item, the middle click marks the cheapest profitable rows, and Comprar buys the cheapest one of them, one piece per click.
-- Auction house: a category without results no longer stops the window.
-- Auction house: when a price is over your limit, the quote bar turns red and says it. The confirmation is short.
-- Notices are short. The Agio Sync notice no longer covers the screen.
-- Disenchanting: Agio recognises the new items of the current game version that cannot be disenchanted.
-- The windows show their opening animation, also the first time and when the game takes a moment to draw them.
-- Agio is open source: the code is public under the GPL-3.0 license, and the addon carries its license and the credits
-  of the projects it uses.
+### Auction house
+
+- Non-stackable items can be bought again, one per click. The middle click marks the profitable ones, and the buy button
+  takes the cheapest first.
+- The quantity you typed stays after a purchase. Stack and Max appear only on stackable items.
+- Only the middle click calculates the profit. A batch of one row shows its quantity.
+- The buy bar turns red when a price is over your limit. The post button says what is missing.
+- Less work when the window opens, and a category without results no longer stops it.
+- Other addons can no longer change your shopping lists. List items no longer keep a quantity or a maximum price.
+
+### Prices and disenchanting
+
+- Prices from another desktop app show their real age, and are no longer hidden when Agio Sync has no price.
+- New items that cannot be disenchanted no longer show a disenchant value.
+
+### Mail and windows
+
+- New Mailbox page in the configuration. The gold you typed stays until you close the window.
+- Shorter notices, visible opening animations, the size of a window while you resize it, and clearer help texts.
+- Agio is open source (GPL-3.0).
 
 ## 0.18.0-beta1
 

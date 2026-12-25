@@ -2,15 +2,13 @@
 -- (see the README in that folder).
 --
 -- Item flags of one WoW Forever client build, read from the game's own DB2 exports.
--- Source: wago.tools DB2 ItemSparse (Bonding, Flags_0), offline CSV files of the same build.
+-- Source: wago.tools DB2 ItemSparse (Flags_0), offline CSV files of the same build.
 -- Build: 1.60.1.71619
 -- Generated: 2026-12-25
--- Sets: noDisenchant 2235 items, accountBound 33 items.
+-- Sets: noDisenchant 2235 items.
 --
 -- noDisenchant: the client does not let the item be disenchanted (ItemSparse.Flags_0 has 0x8000).
--- accountBound: the item is bound to the account (ItemSparse.Flags_0 has 0x8000000, or ItemSparse.Bonding
--- is 7, 8 or 9).
--- Both sets map itemID -> true, ascending itemID. An id that is in neither set has neither flag.
+-- The set maps itemID -> true, ascending itemID. An id that is not in it does not have the flag.
 
 local Agio = _G.Agio or {}
 _G.Agio = Agio
@@ -242,12 +240,6 @@ local ItemIds = {
 		[287090]=true, [287620]=true, [287621]=true, [287622]=true, [287623]=true, [287624]=true, [287625]=true, [287626]=true, [287627]=true, [287628]=true,
 		[287647]=true, [287648]=true, [287971]=true, [287972]=true, [287973]=true, [287974]=true, [287975]=true, [287976]=true, [287977]=true, [287978]=true,
 		[287979]=true, [287980]=true, [288185]=true, [289303]=true, [291005]=true,
-	},
-	accountBound = {
-		[13582]=true, [13583]=true, [13584]=true, [226694]=true, [229368]=true, [231828]=true, [231829]=true, [232454]=true, [232455]=true, [232456]=true,
-		[232457]=true, [244228]=true, [244229]=true, [244230]=true, [244231]=true, [244352]=true, [275818]=true, [287963]=true, [287964]=true, [287966]=true,
-		[287967]=true, [287968]=true, [287969]=true, [287971]=true, [287972]=true, [287973]=true, [287974]=true, [287975]=true, [287976]=true, [287977]=true,
-		[287978]=true, [287979]=true, [287980]=true,
 	},
 }
 Agio.ItemIds = ItemIds
