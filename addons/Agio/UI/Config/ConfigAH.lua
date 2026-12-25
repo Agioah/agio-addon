@@ -165,7 +165,7 @@ function Page.Create(ctx)
 	-- confirmation, the safe-buy ceiling, the refresh key and the layout reset), Vender (the default duration) and Columnas
 	-- (the offer grid, built only while Agio_AH runs).
 	local function BuySection(b)
-		b.Section(CT("cfg_sec_ah_buy"))
+		b.Section(CT("cfg_sec_ah_buy"), nil, "cfg_sec_ah_buy")
 		b.Seg(CT("cfg_ah_confirm"), { "ahAskMode", "ahGoblinMode" },
 			{
 				{ value = "ask", label = CT("cfg_ah_confirm_ask") },
@@ -183,14 +183,14 @@ function Page.Create(ctx)
 			function() return Agio.Config.Get("ahRefreshHotkey") == true end,
 			function(v) Agio.Config.Set("ahRefreshHotkey", v) end, { hint = CT("cfg_refresh_help"), kw = "cfg_kw_hotkey" })
 
-		b.Section(CT("cfg_sec_ah_restore"))
+		b.Section(CT("cfg_sec_ah_restore"), nil, "cfg_sec_ah_restore")
 		b.Action(CT("cfg_ah_layout_label"), {
 			{ label = CT("cfg_reset"), fn = ResetAHLayoutOnly },
 		}, { hint = CT("cfg_ah_layout_help") })
 	end
 
 	local function SellSection(b)
-		b.Section(CT("cfg_sec_ah_sell"))
+		b.Section(CT("cfg_sec_ah_sell"), nil, "cfg_sec_ah_sell")
 		b.Seg(CT("cfg_default_sell_duration"), "defaultSellDuration",
 			{
 				{ value = 2, label = CT("cfg_duration_hours", 2) },
@@ -207,7 +207,7 @@ function Page.Create(ctx)
 	local function ColumnsSection(b, page)
 		if not Agio.Modules.Has("ah") then return end
 		b.PageReset(ResetOfferGridDefaults)
-		b.Section(CT("cfg_sec_columns"), true)
+		b.Section(CT("cfg_sec_columns"), true, "cfg_sec_columns")
 		b.Custom(function(api)
 			CreateOfferColumnsGrid(page, api)
 		end, CT("cfg_cols_label_offers"), nil, { kw = "cfg_kw_columns" })

@@ -143,13 +143,13 @@ function Page.Create(ctx)
 	local pages = {}
 
 	pages["game"] = function(b)
-		b.Section(CT("cfg_sec_game_loot"))
+		b.Section(CT("cfg_sec_game_loot"), nil, "cfg_sec_game_loot")
 		b.Toggle(CT("cfg_fast_loot"), "fastLootEnabled",
 			function() return Agio.Config.Get("fastLootEnabled") == true end,
 			function(v) Agio.Config.Set("fastLootEnabled", v) end,
 			{ hint = CT("cfg_fast_loot_desc"), kw = "cfg_kw_fastloot" })
 
-		b.Section(CT("cfg_sec_game_finder"))
+		b.Section(CT("cfg_sec_game_finder"), nil, "cfg_sec_game_finder")
 		b.Toggle(CT("cfg_finder_shortcut"), "itemFinderShortcut",
 			function() return Agio.Config.Get("itemFinderShortcut") == true end,
 			function(v) Agio.Config.Set("itemFinderShortcut", v) end,

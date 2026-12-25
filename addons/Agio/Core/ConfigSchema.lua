@@ -186,6 +186,10 @@ local CORE_FIELDS = {
 	F("inventory", Kind.TABLE, Page.STATE, nil),
 	-- Account-wide: the first-run welcome (UI/Welcome.lua) has been shown on this account. Not a preference.
 	F("welcomeStatus", Kind.TABLE, Page.STATE, nil),
+	-- Account-wide: the guided tours (UI/Tour.lua). tourSeen[window][section] = true once a section's tour reached its last
+	-- step; tourSilenced[window] = true once the player left a window's tour (Leave, Escape or closing the window). Not preferences.
+	F("tourSeen", Kind.TABLE, Page.STATE, nil),
+	F("tourSilenced", Kind.TABLE, Page.STATE, nil),
 }
 
 -- The constructor of a field, for a module's schema: Agio.ConfigSchema.Field(key, kind, page, default, extra).

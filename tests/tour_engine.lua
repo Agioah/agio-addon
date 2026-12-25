@@ -1,0 +1,579 @@
+-- Tests of the guided tour engine (addons/Agio/UI/Tour.lua, docs/spec/01-CORE-API.md "Guided tour"): the contract, the boxes of
+-- the zones, the card's place, the automatic start and its blocks, the marks (Listo marks; Salir, Escape and closing silence),
+-- the section change, the skipped steps, one automatic tour per opening, the click on the dimmed area, the "?" button and the
+-- shared state. The frames are the stub of tests/motion_windows.lua with geometry: a zone is a frame with a position and a size.
+return function(Test, AssertEq, AssertTrue)
+
+local Agio = _G.Agio
+local Tour = Agio.Tour
+local Motion = Agio.Motion
+local Theme = Agio.Theme
+
+local KEYS = {
+	main = "tour_test",
+	bare = "tour_test_bare",
+	paged = "tour_test_paged",
+	leader = "tour_test_leader",
+	compact = "tour_test_compact",
+}
+
+local function Fire(obj, script, ...)
+	local list = obj._scripts[script]
+	if list then
+		for i = 1, #list do
+			list[i](obj, ...)
+		end
+	end
+end
+
+local function NoOp() end
+
+local Methods = {}
+
+local function NewFrame(kind, name, parent)
+	local f = {
+		_kind = kind or "Frame",
+		_name = name,
+		_parent = parent,
+		_children = {},
+		_scripts = {},
+		_shown = true,
+		_alpha = 1,
+		_l = 0,
+		_t = 0,
+		_w = 100,
+		_h = 100,
+		_text = "",
+		_points = {},
+		_level = 1,
+	}
+	if type(parent) == "table" and parent._children then
+		parent._children[#parent._children + 1] = f
+	end
+	return setmetatable(f, {
+		__index = function(_, k)
+			if type(k) ~= "string" or not k:match("^%u") then
+				return nil
+			end
+			return Methods[k] or NoOp
+		end,
+	})
+end
+
+function Methods.SetAlpha(self, a) self._alpha = a end
+function Methods.GetAlpha(self) return self._alpha end
+function Methods.Show(self)
+	if not self._shown then
+		self._shown = true
+		Fire(self, "OnShow")
+	end
+end
+function Methods.Hide(self)
+	if self._shown then
+		self._shown = false
+		Fire(self, "OnHide")
+	end
+end
+function Methods.SetShown(self, v)
+	if v then
+		Methods.Show(self)
+	else
+		Methods.Hide(self)
+	end
+end
+function Methods.IsShown(self) return self._shown == true end
+function Methods.IsVisible(self)
+	local f = self
+	while f do
+		if f._shown ~= true then
+			return false
+		end
+		f = f._parent
+	end
+	return true
+end
+function Methods.SetScript(self, ev, fn) self._scripts[ev] = fn and { fn } or nil end
+function Methods.HookScript(self, ev, fn)
+	local list = self._scripts[ev] or {}
+	list[#list + 1] = fn
+	self._scripts[ev] = list
+end
+function Methods.SetSize(self, w, h) self._w, self._h = w, h end
+function Methods.SetWidth(self, w) self._w = w end
+function Methods.SetHeight(self, h) self._h = h end
+function Methods.GetWidth(self) return self._w end
+function Methods.GetHeight(self) return self._h end
+function Methods.GetLeft(self) return self._l end
+function Methods.GetRight(self) return self._l + self._w end
+function Methods.GetTop(self) return self._t end
+function Methods.GetBottom(self) return self._t - self._h end
+function Methods.SetPoint(self, ...) self._points[#self._points + 1] = { ... } end
+function Methods.ClearAllPoints(self) self._points = {} end
+function Methods.SetAllPoints(self) end
+function Methods.GetFrameLevel(self) return self._level or 1 end
+function Methods.SetFrameLevel(self, lv) self._level = lv end
+function Methods.GetParent(self) return self._parent end
+function Methods.GetEffectiveScale() return 1 end
+function Methods.IsMouseOver() return false end
+function Methods.SetText(self, v) self._text = tostring(v or "") end
+function Methods.GetText(self) return self._text end
+function Methods.GetStringWidth(self) return 6 * #tostring(self._text or "") end
+function Methods.GetStringHeight() return 14 end
+function Methods.CreateTexture(self) return NewFrame("Texture", nil, self) end
+function Methods.CreateFontString(self) return NewFrame("FontString", nil, self) end
+function Methods.CreateAnimationGroup()
+	local group = { _anims = {} }
+	group.CreateAnimation = function(g, kind)
+		local anim = { _kind = kind }
+		g._anims[#g._anims + 1] = anim
+		return anim
+	end
+	group.SetScript = function() end
+	group.Play = function() end
+	group.Stop = function() end
+	return group
+end
+
+--- A zone: a frame at (l, t) of the size w x h in the screen coordinates of the stub client.
+local function Zone(l, t, w, h, parent)
+	local f = NewFrame("Frame", nil, parent)
+	f._l, f._t, f._w, f._h = l, t, w, h
+	return f
+end
+
+local clock = 0
+local pending = {}
+
+--- Runs fn with the stub client. Motion runs are ticked to their end; the saved state is put back.
+local function WithStub(fn)
+	local saved = {
+		createFrame = _G.CreateFrame,
+		uiparent = _G.UIParent,
+		special = _G.UISpecialFrames,
+		combat = _G.InCombatLockdown,
+		getTime = _G.GetTime,
+		timer = _G.C_Timer,
+		db = Agio.db,
+		tips = _G.GameTooltip,
+	}
+	local uiparent = NewFrame("Frame", "UIParent")
+	uiparent._l, uiparent._t, uiparent._w, uiparent._h = 0, 800, 1000, 800
+	_G.UIParent = uiparent
+	_G.UISpecialFrames = {}
+	_G.CreateFrame = function(kind, name, parent)
+		return NewFrame(kind, name, parent)
+	end
+	local combat = false
+	_G.InCombatLockdown = function() return combat end
+	clock = 0
+	_G.GetTime = function() return clock end
+	pending = {}
+	_G.C_Timer = { After = function(delay, cb) pending[#pending + 1] = { delay = delay, cb = cb } end }
+	_G.GameTooltip = NewFrame("Frame", "GameTooltip", uiparent)
+	Agio.db = { welcomeStatus = { state = "done", at = 1 } }
+	local env = { setCombat = function(v) combat = v end }
+	Tour.ForTests.reset()
+	local ok, err = pcall(fn, uiparent, env)
+	Tour.ForTests.reset()
+	Motion.TickForTests(100)
+	Motion.SetSuppressed(false)
+	_G.CreateFrame = saved.createFrame
+	_G.UIParent = saved.uiparent
+	_G.UISpecialFrames = saved.special
+	_G.InCombatLockdown = saved.combat
+	_G.GetTime = saved.getTime
+	_G.C_Timer = saved.timer
+	_G.GameTooltip = saved.tips
+	Agio.db = saved.db
+	if not ok then
+		error(err, 0)
+	end
+end
+
+local function Settle()
+	Motion.TickForTests(5)
+	Motion.TickForTests(5)
+end
+
+--- Runs the armed timers (the automatic starts) in order; returns their delays.
+local function RunPending()
+	local list = pending
+	pending = {}
+	local delays = {}
+	for i = 1, #list do
+		delays[i] = list[i].delay
+		list[i].cb()
+	end
+	return delays
+end
+
+local seq = 0
+
+--- A window of the tests with three zones. `key` names its tours; `sections` gives it pages (Shell's sections).
+local function MakeWindow(key, sections)
+	seq = seq + 1
+	local f = Theme.Window.Create({
+		key = key,
+		name = "AgioTourTest" .. seq,
+		title = "Prueba",
+		sections = sections,
+	})
+	f._l, f._t, f._w, f._h = 100, 700, 600, 400
+	f.zoneA = Zone(120, 680, 120, 40, f)
+	f.zoneB = Zone(300, 600, 200, 60, f)
+	f.zoneC = Zone(120, 400, 80, 40, f)
+	f:Hide()
+	return f
+end
+
+local function Strings()
+	Agio.Strings.Register("tour_test", {
+		a_title = { es = "Título", en = "Title" },
+		a_text = { es = "Texto corto.", en = "Short text." },
+		mode_ask = { es = "Pregunta", en = "Ask" },
+	})
+end
+
+local function StepsFor()
+	return {
+		{ at = function(w) return w.zoneA end, title = "a_title", text = "a_text" },
+		{ at = function(w) return w.zoneB end, title = "a_title", text = "a_text", mouse = "left" },
+		{ at = function() return nil end, title = "a_title", text = "a_text" },
+		{ at = function(w) return w.zoneC end, title = "a_title", text = "a_text", reveal = function(w) w.revealed = true end },
+	}
+end
+
+local function RegisterTour(key, section, steps)
+	Tour.Register({ window = key, section = section, strings = "tour_test", steps = steps })
+end
+
+-- ----------------------------------------------------------------------------
+
+Test("tour contract: Get falls back to the window's \"_\" tour; a section has its own tour", function()
+	local def = { window = "tour_contract", section = "_", strings = "tour_test", steps = {} }
+	Tour.Register(def)
+	AssertTrue(Tour.Get("tour_contract", "anything") == def, "a section without its own tour falls back to _")
+	AssertTrue(Tour.Get("tour_contract", nil) == def, "nil section reads _")
+	local other = { window = "tour_contract", section = "b", strings = "tour_test", steps = {} }
+	Tour.Register(other)
+	AssertTrue(Tour.Get("tour_contract", "b") == other, "a section has its own tour")
+	AssertTrue(Tour.Get("tour_contract", "_") == def, "_ still reads the window's default")
+	AssertTrue(Tour.Get("tour_no_such_window", "_") == nil, "a window without tours has none")
+end)
+
+Test("tour boxes: a zone is its box; a list joins its visible frames; nil members, hidden and empty ones are ignored", function()
+	WithStub(function()
+		local root = NewFrame("Frame", "root")
+		local a = Zone(10, 100, 50, 20, root)
+		local b = Zone(40, 90, 30, 30, root)
+		local hidden = Zone(500, 500, 10, 10, root)
+		hidden._shown = false
+		local empty = Zone(0, 0, 0, 0, root)
+		local box = Tour.ForTests.box(a)
+		AssertEq(box.L, 10, "left of a zone")
+		AssertEq(box.R, 60, "right of a zone")
+		AssertEq(box.T, 100, "top of a zone")
+		AssertEq(box.B, 80, "bottom of a zone")
+		local joined = Tour.ForTests.box({ a, nil, b, hidden, empty })
+		AssertEq(joined.L, 10, "joined left")
+		AssertEq(joined.R, 70, "joined right takes the visible ones only")
+		AssertEq(joined.B, 60, "joined bottom")
+		AssertEq(Tour.ForTests.box({ hidden, empty, nil }), nil, "nothing visible means no zone")
+		AssertEq(Tour.ForTests.box(nil), nil, "nil means no zone")
+	end)
+end)
+
+Test("tour card: right of the zone when it fits; another side when it does not; always on the screen", function()
+	WithStub(function()
+		local zone = { L = 100, B = 300, R = 200, T = 350 }
+		local x, top, side = Tour.ForTests.place(zone, 260, 120)
+		AssertEq(side, "right", "the card goes right of the zone first")
+		AssertEq(x, 200 + 18, "a gap of 18 px from the outline")
+		AssertEq(top, 350, "its top edge is the zone's top")
+		local farRight = { L = 900, B = 300, R = 980, T = 350 }
+		local x2, _, side2 = Tour.ForTests.place(farRight, 260, 120)
+		AssertTrue(side2 ~= "right", "no room on the right: another side")
+		AssertTrue(x2 >= 0 and x2 + 260 <= 1000, "the card stays on the screen horizontally")
+	end)
+end)
+
+Test("tour automatic start: blocked by an unfinished welcome, combat, suppression and a module's hold; a manual start ignores holds", function()
+	WithStub(function(_, env)
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Agio.db.welcomeStatus = nil
+		AssertEq(Tour.ForTests.autoBlock(w), "welcome_unfinished", "an unfinished welcome blocks the automatic start")
+		Agio.db.welcomeStatus = { state = "skipped", at = 1 }
+		env.setCombat(true)
+		AssertEq(Tour.ForTests.autoBlock(w), "combat", "combat blocks it")
+		env.setCombat(false)
+		Motion.SetSuppressed(true)
+		AssertEq(Tour.ForTests.autoBlock(w), "suppressed", "suppressed animations (QA, the viewer, smoke) block it")
+		Motion.SetSuppressed(false)
+		local held = true
+		Tour.AddHold(function() return held end)
+		AssertEq(Tour.ForTests.autoBlock(w), "hold", "a module's hold blocks the automatic start")
+		AssertEq(Tour.Start(w, "auto"), false, "the automatic start does not run while held")
+		held = false
+		AssertEq(Tour.ForTests.autoBlock(w), nil, "nothing blocks it now")
+		Tour.AddHold(function() return true end)
+		AssertEq(Tour.Start(w, "button"), true, "the manual start ignores the holds")
+	end)
+end)
+
+Test("tour first time: the section starts, Listo marks only that section, and it never starts again by itself", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		AssertTrue(Tour.ForTests.run() ~= nil, "the first visit runs the tour")
+		Tour.Next() -- the zone B
+		Settle()
+		Tour.Next() -- the zone C (the step without a zone was skipped and not counted)
+		Settle()
+		AssertTrue(Tour.ForTests.run() ~= nil, "still running on the last zone")
+		Tour.Next() -- Listo
+		Settle()
+		AssertEq(Tour.ForTests.run(), nil, "Listo ends the tour")
+		AssertEq(Agio.db.tourSeen[KEYS.main]["_"], true, "Listo marks the section")
+		AssertEq(Agio.db.tourSilenced, nil, "Listo silences nothing")
+		w:Hide()
+		w:Show()
+		Settle()
+		AssertEq(Tour.ForTests.run(), nil, "a seen section does not start again by itself")
+	end)
+end)
+
+Test("tour leave: Salir silences the window without marking it; Escape silences it and leaves the window open", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		Tour.Leave()
+		Settle()
+		AssertEq(Agio.db.tourSilenced[KEYS.main], true, "Salir silences the window")
+		AssertEq(Agio.db.tourSeen, nil, "Salir marks nothing")
+		w:Hide()
+		Agio.db.tourSilenced = nil
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		Tour.OnKey("ESCAPE")
+		Settle()
+		AssertEq(Agio.db.tourSilenced[KEYS.main], true, "Escape silences the window")
+		AssertTrue(w:IsShown(), "Escape leaves the tour, the window stays open")
+		w:Hide()
+	end)
+end)
+
+Test("tour close: closing the window during its tour silences it; combat ends the tour without silencing it", function()
+	WithStub(function(_, env)
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		AssertTrue(Tour.ForTests.run() ~= nil, "running")
+		w:Hide()
+		AssertEq(Tour.ForTests.run(), nil, "closing ends the tour")
+		AssertEq(Agio.db.tourSilenced[KEYS.main], true, "closing the window silences it")
+		Agio.db.tourSilenced = nil
+		w:Show()
+		Settle()
+		Tour.Start(w, "button")
+		AssertTrue(Tour.ForTests.run() ~= nil, "the \"?\" runs the tour again")
+		env.setCombat(true)
+		Tour.Finish(Tour.ForTests.run(), "combat", false)
+		AssertEq(Agio.db.tourSilenced, nil, "combat does not silence")
+		AssertEq(Tour.ForTests.run(), nil, "combat ends the tour at once")
+		env.setCombat(false)
+		w:Hide()
+	end)
+end)
+
+Test("tour section change: a page change ends the old tour without marking, and the new section starts its own first time", function()
+	WithStub(function()
+		Strings()
+		local sections = { { id = "a", label = "A" }, { id = "b", label = "B" } }
+		RegisterTour(KEYS.paged, "a", StepsFor())
+		RegisterTour(KEYS.paged, "b", StepsFor())
+		local w = MakeWindow(KEYS.paged, sections)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		AssertEq(Tour.ForTests.run().section, "a", "the first section runs")
+		w:SetSection("b")
+		AssertEq(Tour.ForTests.run(), nil, "the section change ends the old tour")
+		AssertEq(Agio.db.tourSeen, nil, "a section change marks nothing")
+		AssertEq(Agio.db.tourSilenced, nil, "a section change silences nothing")
+		RunPending()
+		AssertEq(Tour.ForTests.run().section, "b", "the new section starts by itself the first time")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour steps: a step without a zone is skipped and not counted; reveal runs only for the step shown", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		local list = Tour.ForTests.visibleSteps({ window = w, key = KEYS.main, section = "_", def = Tour.Get(KEYS.main, "_"), bad = {} })
+		AssertEq(#list, 3, "three steps have a zone")
+		Tour.TryAuto(w)
+		Settle()
+		AssertEq(w.revealed, nil, "reveal did not run for the first step")
+		Tour.Next()
+		Settle()
+		Tour.Next()
+		Settle()
+		AssertEq(w.revealed, true, "reveal runs when its step is shown")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour errors: an `at` that fails skips its step and the tour goes on", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", {
+			{ at = function() error("boom") end, title = "a_title", text = "a_text" },
+			{ at = function(w) return w.zoneB end, title = "a_title", text = "a_text" },
+		})
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		AssertTrue(Tour.ForTests.run() ~= nil, "the tour starts on the step that works")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour text: a step's text may be a function of the window that returns its key", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", {
+			{ at = function(w) return w.zoneA end, title = "a_title", text = function() return "mode_ask" end },
+		})
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		AssertEq(Tour.ForTests.ui().body:GetText(), Agio.Strings.T("tour_test", "mode_ask"), "the text is the key the function returns")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour one per opening: a second new section waits for the grace time after the last click, and never after the player left", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.paged, "_", StepsFor())
+		RegisterTour(KEYS.paged, "b", StepsFor())
+		local w = MakeWindow(KEYS.paged)
+		w:Show()
+		Settle()
+		RunPending() -- the opening's own start, armed by the show
+		Tour.TryAuto(w)
+		Tour.Finish(Tour.ForTests.run(), "section", false)
+		w._agioTourOpen.autos = 1
+		w._activeSection = "b"
+		Tour.ForTests.setClick(0)
+		clock = 0.5
+		Tour.NotifySection(w)
+		local delays = RunPending()
+		AssertEq(#delays, 1, "one automatic start is armed for the new section")
+		AssertEq(delays[1] >= 1.0, true, "it waits 1.5 s after the last click (0.5 s passed)")
+		w._agioTourOpen.left = true
+		w._activeSection = "_"
+		Tour.NotifySection(w)
+		AssertEq(#RunPending(), 0, "after the player left a tour in this opening, nothing starts")
+	end)
+end)
+
+Test("tour dim click: a click on the dimmed area goes on; on the last step it only pulses the main button", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", {
+			{ at = function(w) return w.zoneA end, title = "a_title", text = "a_text" },
+			{ at = function(w) return w.zoneC end, title = "a_title", text = "a_text" },
+		})
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		Tour.OnDimClick()
+		Settle()
+		AssertEq(Tour.ForTests.run().cur, 2, "the click went to the next step")
+		Tour.OnDimClick()
+		Settle()
+		AssertTrue(Tour.ForTests.run() ~= nil, "on the last step the click does not finish the tour")
+		AssertEq(Agio.db.tourSeen, nil, "the click on the last step marks nothing")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour button: the \"?\" of the title bar shows only for a window with a tour for its section", function()
+	WithStub(function()
+		Strings()
+		local w = MakeWindow(KEYS.bare)
+		w:Show()
+		Settle()
+		AssertEq(w.helpButton:IsShown(), false, "no tour, no \"?\"")
+		RegisterTour(KEYS.bare, "_", StepsFor())
+		w:RelayoutShell()
+		AssertEq(w.helpButton:IsShown(), true, "a tour shows the \"?\"")
+	end)
+end)
+
+Test("tour docked windows: a window opened by another one waits for a click inside it", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local leader = MakeWindow(KEYS.leader)
+		local follower = MakeWindow(KEYS.main)
+		Theme.Window.KeepTogether(leader, follower)
+		AssertEq(Theme.Window.IsFollower(follower), true, "the follower is marked")
+		AssertEq(Theme.Window.IsFollower(leader), false, "the leader is not")
+		follower:Show()
+		AssertEq(#RunPending(), 0, "a docked window does not start by itself")
+		AssertEq(Tour.ForTests.run(), nil, "no tour runs")
+	end)
+end)
+
+Test("tour state sharing: two windows that share their state count as one tour (Farm's two windows)", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		RegisterTour(KEYS.compact, "_", StepsFor())
+		Tour.ShareState(KEYS.compact, KEYS.main)
+		local w = MakeWindow(KEYS.compact)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		Tour.Next()
+		Settle()
+		Tour.Next()
+		Settle()
+		Tour.Next()
+		Settle()
+		AssertEq(Agio.db.tourSeen[KEYS.main]["_"], true, "Listo marks the shared state")
+		AssertEq(Agio.db.tourSeen[KEYS.compact], nil, "the window's own key is not written")
+	end)
+end)
+
+end

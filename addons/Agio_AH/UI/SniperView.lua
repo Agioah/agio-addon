@@ -100,6 +100,11 @@ end
 local SniperView = {}
 Agio.UI.SniperView = SniperView
 
+-- The guided tour's zones of the built view (set by Create; read through SniperView.TourZone when a step is shown). Nil before
+-- the view is built.
+local tourZones = nil
+local tourReveal = nil
+
 local MAX_PCT_STEPS = { 50, 60, 70, 80, 85, 90 }
 -- Non-stackable groups: more than N lots within 5 percentage points of the best price hides the whole item. 0 = off.
 local CROWD_STEPS = { 0, 3, 5, 10 }
@@ -343,6 +348,7 @@ end
 ---@field GetSelectedItem fun(self: AHSniperView): table|nil
 ---@field SelectItemForTests fun(self: AHSniperView, group: table|nil)
 ---@field SetBisExpandedForTests fun(self: AHSniperView, expanded: boolean)
+---@field SetGroupExpandedForTests fun(self: AHSniperView, groupKey: string, expanded: boolean)
 ---@field SetCategoryExpandedForTests fun(self: AHSniperView, catId: string|nil, expanded: boolean)
 
 --- A chip of the category list (pooled): a category, a BiS class or a subcategory.
@@ -450,6 +456,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		label:SetJustifyH("LEFT")
 		label:SetWordWrap(true)
 		label:SetText(Text(labelKey))
+		return label
 	end
 
 	-- The options of the market threshold, each in the colour of its market tone (the scale of PctToken), and of the crowd limit.
@@ -483,8 +490,8 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		fixedWidth = true,
 		labelOf = FormatCrowdStep,
 	})
-	ThresholdRow(1, "sniper_pct_label", pctSel)
-	ThresholdRow(2, "sniper_crowd_label", crowdSel)
+	local pctLabel = ThresholdRow(1, "sniper_pct_label", pctSel)
+	local crowdLabel = ThresholdRow(2, "sniper_crowd_label", crowdSel)
 
 	local buttonsTop = CARD_PAD_Y + 2 * (CTRL_H + CARD_ROW_GAP)
 	local startBtn = Theme.Button.Create(cfgCard, { text = Text("sniper_start"), variant = "primary", icon = "play", width = 116, height = CTRL_H })
@@ -1524,6 +1531,12 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		RenderResults()
 	end
 
+	-- Offline tests: expands or collapses one lot group (by its key) without a click on its row.
+	function root:SetGroupExpandedForTests(groupKey, expanded)
+		expandedGroups[groupKey] = expanded and true or nil
+		RenderResults()
+	end
+
 	-- Offline tests: expands or collapses the BiS class list without a click on its row.
 	function root:SetBisExpandedForTests(expanded)
 		bisExpanded = expanded == true
@@ -1543,7 +1556,59 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		RenderCategories()
 	end
 
+	-- The guided tour's zones (UI/Tours/Sniper.lua): a frame, or a list of frames of which the shown ones make the zone.
+	tourZones = {
+		start = { startBtn, clearBtn, statusTxt, progTrack },
+		limits = { pctLabel, pctSel, crowdLabel, crowdSel },
+		categories = catsCard,
+		results = { colHdr, listBox },
+		summary = aside,
+		-- The % column header, and the data notices or the empty list that sit over the lots.
+		reference = { zHdrs[1], noticeTxt, emptyState.frame },
+	}
+	tourReveal = {
+		-- The % column is the first of the scrolling columns: it comes back into view.
+		reference = function()
+			if resultHBar then
+				resultHBar:SetOffset(0)
+			end
+		end,
+	}
+
 	return root
+end
+
+--- Guided tour: the live frames of one zone of the view, read when a step is shown. A frame, or the list of the zone's frames that
+--- are shown; nil when the zone is not there (the view is not built yet, or nothing of the zone is shown).
+---@param name string
+---@return table|nil
+function SniperView.TourZone(name)
+	local zone = tourZones and tourZones[name] or nil
+	if type(zone) == "function" then
+		zone = zone()
+	end
+	if zone == nil then
+		return nil
+	end
+	if zone.IsShown then
+		return zone:IsShown() and zone or nil
+	end
+	local shown = {}
+	for i = 1, #zone do
+		if zone[i]:IsShown() then
+			shown[#shown + 1] = zone[i]
+		end
+	end
+	return #shown > 0 and shown or nil
+end
+
+--- Guided tour: brings a zone into view with the view's own horizontal scroll. It changes nothing else.
+---@param name string
+function SniperView.TourReveal(name)
+	local reveal = tourReveal and tourReveal[name] or nil
+	if reveal then
+		reveal()
+	end
 end
 
 return SniperView

@@ -223,6 +223,7 @@ local function BuildFrame()
 			character = id
 			RefreshActive()
 		end, { header = DashboardText("dash_character_header"), tooltip = DashboardText("dash_character_tip"), minWidth = 190 })
+		f.characterPicker = characterPicker -- the guided tour lights the filter
 		-- The shell keeps the head on the bottom line of the heading (the prototype's .hd: flex-end).
 		f.head:SetHeight(characterPicker:GetHeight())
 		characterPicker:SetPoint("RIGHT", f.head, "RIGHT", 0, 0)
@@ -274,6 +275,8 @@ local function BuildFrame()
 		end,
 	})
 
+	-- Each section publishes its zones for the guided tour in `tourParts[key]` (set by its view, nil when it has none).
+	f.tourParts = {}
 	-- The tabs: each section has its host below the content (and its aside host in the aside), built with the window's
 	-- period and character. A tab whose build fails is logged and has no section content.
 	local ctx = {
@@ -309,6 +312,7 @@ local function BuildFrame()
 		local ok, view = Agio.SafeCall("dashboard", "tab.build", entry.build, host, viewCtx)
 		if ok and type(view) == "table" then
 			entry.view = view
+			f.tourParts[entry.key] = view.tourParts
 		else
 			Agio.Log("warn", "dashboard", "dashboard.tab.failed", "Dashboard tab not built", { key = entry.key })
 			host:Hide()

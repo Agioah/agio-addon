@@ -51,6 +51,8 @@ end
 ---@field footerBar Frame the footer strip (the bottom tabs or the gold strip)
 ---@field _persistLayout function|nil the window's own layout save (the drag stop saves it)
 ---@field _updateGold fun()|nil refreshes the gold text of the bottom strip
+---@field tourParts table the frames of the guided tour's zones (UI/Tours): fullScan, status, source, lists, buy, side
+---@field tourSection fun(): string|nil the tour section of the window now ("buy_browse" in browse mode, else nil: the tab's section)
 ---@field _loadingBar Frame the test hook of the Auction House loading bar
 ---@field _fullScanBtn Button the test hook of the Full Scan button
 ---@field _viewOf fun(key: string): Frame|nil the test hook of a tab's view
@@ -876,6 +878,24 @@ local function BuildFrame()
 
 	f._loadingBar = ahLoadingBar -- the test hook of the bar (tests/full_scan_window.lua)
 	f._fullScanBtn = fullScanBtn -- the test hook of the Full Scan button (tests/full_scan_window.lua)
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua), read only: the footer's Full Scan and its status (shown in every
+	-- section, hidden in browse mode), the browse source line, the lists window's title bar (a function: the window is built on
+	-- its first show) and the views' own parts. A tour lights a zone and never changes it.
+	f.tourParts = {
+		fullScan = fullScanBtn,
+		status = ahLoadingBar,
+		source = function() return sourceLine end,
+		lists = function()
+			local lists = rawget(_G, "AgioQuickBuyListFrame") -- the lists window's frame (QuickBuyList, K.FRAME_NAME)
+			return lists and lists.titleBar or nil
+		end,
+		buy = buyView.tourParts,
+		side = sideChart.tourParts,
+	}
+	-- The guided tour of the browse mode is its own (section "buy_browse"); the normal mode uses the section "buy".
+	f.tourSection = function()
+		return InBrowse() and "buy_browse" or nil
+	end
 	-- The test hook of the QA tester: the view of a tab ("buy", "sell", "sniper"), nil while that tab is not built yet.
 	f._viewOf = function(key)
 		if key == "buy" then return buyView end

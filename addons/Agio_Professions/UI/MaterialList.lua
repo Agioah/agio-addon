@@ -42,6 +42,9 @@ local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 ---@field empty FontString
 ---@field viewport Frame
 ---@field content Frame
+---@field footer Frame|nil
+---@field titlebar Frame
+---@field tourParts table<string, Frame|FontString|nil> the guided tour's zones (UI/Tours/Professions.lua), read live by the tour
 ---@field SetStatus fun(self: ProfMatListFrame, render: any)
 
 ---@param key string
@@ -423,6 +426,13 @@ local function Build()
 			end
 		end,
 	})
+	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+	h.tourParts = {
+		rows = ui.viewport,
+		empty = ui.empty,
+		footer = h.footer,
+		titlebar = h.titlebar,
+	}
 	MaterialList.Refresh()
 	return h
 end

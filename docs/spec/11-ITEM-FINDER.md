@@ -29,6 +29,7 @@ The panel reads no client bag or bank API of its own.
   moved. The text follows the text size and the language.
 - **Window content.** The list fills the window below the search box down to its bottom edge, and follows the window's size. The window keeps
   its size whatever the box holds.
+- **Guided tour.** The Item Finder has a tour covering its search box and results list. It starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
 
 ## The shortcut
 

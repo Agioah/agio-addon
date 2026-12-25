@@ -1597,6 +1597,7 @@ local function BuildTitleExtra(extra)
 		ShowGear(self)
 	end, { iconName = "gear", iconSize = 16, restAlpha = 0.7 })
 	gear:SetPoint("RIGHT", extra, "RIGHT", 0, 0)
+	ui.gear = gear
 	extra:SetWidth(22)
 end
 
@@ -2205,6 +2206,24 @@ local function Build()
 	})
 
 	-- The shell's header and the labels are set now, so the window is complete before it is first shown.
+	-- The guided tour's zones (UI/Tours/Professions.lua): the frames of each section, read live by the tour.
+	f.tourParts = {
+		profit = {
+			picker = ui.profPicker,
+			search = ui.searchBox,
+			filters = ui.filters,
+			reload = ui.reload,
+			head = ui.head,
+			rows = ui.box,
+			detail = ui.aside and (ui.aside.container or ui.aside.content) or nil,
+			gear = ui.gear,
+		},
+		recipes = sectionTabs.recipes and sectionTabs.recipes.tourParts or nil,
+		materials = sectionTabs.materials and sectionTabs.materials.tourParts or nil,
+		alts = sectionTabs.alts and sectionTabs.alts.tourParts or nil,
+		unknown = sectionTabs.unknown and sectionTabs.unknown.tourParts or nil,
+	}
+
 	ApplyLabels()
 	ShowSection(activeSection)
 	return f

@@ -800,7 +800,7 @@ Test("Configuration: the motion toggle is the last section after the minimap row
 	end
 	local ui = ReadSource("Agio/UI/Config/ConfigUI.lua")
 	local minimap = ui:find('cfg_ui_minimap', 1, true)
-	local motion = ui:find('b.Section(CT("cfg_sec_motion"))', 1, true)
+	local motion = ui:find('b.Section(CT("cfg_sec_motion")', 1, true)
 	local toggle = ui:find('b.Toggle(CT("cfg_motion")', 1, true)
 	AssertTrue(minimap and motion and toggle, "the motion section and its toggle exist")
 	AssertTrue(motion > minimap, "the motion section comes after the minimap row")

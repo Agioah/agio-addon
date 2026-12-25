@@ -48,7 +48,7 @@ function Page.Create(ctx)
 	-- The market alt and what it receives. The stored alt stays the current value even when it cannot receive mail now:
 	-- it is shown, but it cannot be picked again.
 	local function BuildAlts(b, Alts)
-		b.Section(CT("cfg_sec_mail_alts"))
+		b.Section(CT("cfg_sec_mail_alts"), nil, "cfg_sec_mail_alts")
 		local names, reachable = ReachableAltNames(Alts)
 		local market = Alts.GetMarketAlt() or ""
 		local values = { "" }
@@ -84,7 +84,7 @@ function Page.Create(ctx)
 	-- One row per ignored suggestion, each with its own Restore. There is no restore-all, and a restore shows no toast.
 	local function BuildIgnored(b, Alts)
 		local list = Alts.IgnoredSuggestions()
-		b.Section(CT("cfg_sec_mail_ignored") .. " (" .. tostring(#list) .. ")")
+		b.Section(CT("cfg_sec_mail_ignored") .. " (" .. tostring(#list) .. ")", nil, "cfg_sec_mail_ignored")
 		if #list == 0 then b.Note(CT("cfg_mail_sugg_empty")) end
 		for i = 1, #list do
 			local s = list[i]
@@ -116,7 +116,7 @@ function Page.Create(ctx)
 	end
 
 	local function BuildSaved(b, History)
-		b.Section(CT("cfg_sec_mail_saved"))
+		b.Section(CT("cfg_sec_mail_saved"), nil, "cfg_sec_mail_saved")
 		if History then
 			local hist = History.CountAll()
 			CountRow(b, CT("cfg_mail_hist"), hist, { hint = CT("cfg_mail_hist_help"), kw = "cfg_kw_mail_saved" }, function()
@@ -146,7 +146,7 @@ function Page.Create(ctx)
 		local Alts = Agio.MODULES and Agio.MODULES.MailAlts
 		local History = Agio.MODULES and Agio.MODULES.MailHistory
 
-		b.Section(CT("cfg_sec_mail"))
+		b.Section(CT("cfg_sec_mail"), nil, "cfg_sec_mail")
 		b.Toggle(CT("cfg_mail_auto_over50"), "mailAutoRefreshOver50",
 			function() return Agio.Config.Get("mailAutoRefreshOver50") == true end,
 			function(v) Agio.Config.Set("mailAutoRefreshOver50", v) end, { hint = CT("cfg_mail_auto_help"), kw = "cfg_kw_mail" })

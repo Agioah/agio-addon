@@ -19,6 +19,7 @@
   - **Offer columns** are chosen in the Columns section of the Auction House page of the configuration window (chips to show or
     hide, drag to reorder, reset); see `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Column chooser".
   - The Full Scan does not cover the window: its status shows in the loading bar of the footer.
+  - **Guided tour:** the Auction House has tours for `Comprar` (`buy` and `buy_browse`), `Vender` (`sell`), `Sniper` (`sniper`), `Mis Subastas` (`auctions`) and the quick buy lists window. Each section's tour starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
 - **AH-Scoped `R` Refresh:** active only while `AgioAHFrame:IsShown()`, strictly blocked when `InCombatLockdown()` or `GetCurrentKeyBoardFocus() ~= nil` or modifier keys are held, rate-limited (~0.4s).
 - **Quick search from other windows (`Agio_AH/Core/QuickSearch.lua`):** with the Auction House open at the auctioneer (never in browse mode), Shift + right click on an item of another window (bags, a tooltip's item, another addon's frame) searches that item in the Buy tab, as `AHFrame.ShowBuyItem`. The click does nothing on a bound bag item, on an item that cannot be auctioned, or on the Auction House window itself. The modifier is the preference `ahQuickSearchModifier`: `shift_right` (the default), `ctrl_right`, `alt_right` or `off`. The configuration window has no control for it, so the player keeps the default.
 

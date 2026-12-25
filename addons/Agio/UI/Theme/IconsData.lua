@@ -38,6 +38,7 @@ Agio.ThemeIcons = {
   gem = "Interface\\AddOns\\Agio\\Media\\Icons\\gem.png",
   grid = "Interface\\AddOns\\Agio\\Media\\Icons\\grid.png",
   hammer = "Interface\\AddOns\\Agio\\Media\\Icons\\hammer.png",
+  help = "Interface\\AddOns\\Agio\\Media\\Icons\\help.png",
   herb = "Interface\\AddOns\\Agio\\Media\\Icons\\herb.png",
   home = "Interface\\AddOns\\Agio\\Media\\Icons\\home.png",
   inbox = "Interface\\AddOns\\Agio\\Media\\Icons\\inbox.png",
