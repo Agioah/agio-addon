@@ -1380,8 +1380,10 @@ local function GoTo(index)
 	Refresh()
 end
 
---- The last step: saves the draft, closes the window and reloads the interface when a module changed. A reload is refused
---- in combat (nothing is saved then), so the player can finish after the combat.
+--- The last step: saves the draft, closes the window and reloads the interface when a module changed. The decision comes
+--- first and writes nothing: a reload in combat is refused (nothing is saved then), so the player can finish after the
+--- combat. A pending reload is asked first in the click (Agio.RequestReload, before any write), and the save, the status,
+--- the close and the notice are its work: the client reloads once the click ends, so they are saved.
 local function Finish()
 	local reload = ModulesChanged()
 	if reload and InCombat() then
@@ -1389,18 +1391,20 @@ local function Finish()
 		Agio.Kit.Notify(T("reload_combat"), "warn")
 		return
 	end
-	CommitDraft()
-	state.finished = true
-	SaveStatus("done")
-	state.frame:Hide()
-	Log("info", "welcome.finish", "Welcome finished", { reload = reload }, ElapsedMs(state.openedAt))
-	Agio.Kit.Notify(T("toast_done"), "success")
-	if reload then
-		if type(_G.ReloadUI) == "function" then
-			Agio.SafeCall("welcome", "welcome.reloadUI", _G.ReloadUI)
-		else
-			Agio.Kit.Notify(T("reload_unavailable"), "warn")
-		end
+	local function Save()
+		CommitDraft()
+		state.finished = true
+		SaveStatus("done")
+		state.frame:Hide()
+		Log("info", "welcome.finish", "Welcome finished", { reload = reload }, ElapsedMs(state.openedAt))
+		Agio.Kit.Notify(T("toast_done"), "success")
+	end
+	if not reload then
+		Save()
+		return
+	end
+	if not Agio.RequestReload("welcome.finish", Save) then
+		Agio.Kit.Notify(T("reload_unavailable"), "warn")
 	end
 end
 

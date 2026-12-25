@@ -287,7 +287,9 @@ skin, accent or class colour at once, and it is right at login.
 - A module page (Auction House, Tooltips, Mailbox, Professions, Deals, Farm) has a power switch in its header (and in the
   sidebar). It immediately disables or enables the **addon** in the WoW addon list without a confirmation modal and never calls
   `ReloadUI` automatically; instead, the footer **Reload UI** button appears and pulses until the player reloads (or reverts all
-  module switches back to their initial state).
+  module switches back to their initial state). The button asks for the reload through `Agio.RequestReload("config.reload")` (see
+  `docs/spec/01`) and, when `ReloadUI` is missing, shows the notice "ReloadUI not available" (`cfg_reload_unavailable`). A reload
+  the client refuses shows the core's refusal toast (`/reload` in the chat).
 - The page of a module that is off shows the banner "The <module> module is disabled." with an **Enable module** button; its
   rows are not built. The **Appearance**, **Alerts**, **Quality of life**, **Data** and **About** pages have no switch.
 - **Accounting** uses the same addon switch as the other modules (`Agio_Accounting`): the Dashboard and its configuration
@@ -725,8 +727,12 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      Agio Sync**. A notice says that the interface reloads when the player starts.
 - **Reload.** A module switch takes effect after a reload; the look applies at once. `ModulesChanged` compares the draft's modules
   with the state taken when the session first ran. On the last step the main button reads **Reload and start** while a reload is
-  pending: it saves, then reloads the interface, which is refused in combat with a warn toast and saves nothing. Otherwise it reads
-  **Start playing** and only saves and closes.
+  pending. Its click (and Enter, which runs the same action) first decides, with reads only and nothing written, whether a reload
+  is pending and whether combat refuses it: in combat it shows the warn toast and saves nothing. Otherwise it asks the core for the
+  reload first thing in the click (`Agio.RequestReload`, see `docs/spec/01`), and the save, the status, the close and the success
+  toast are its work: they are saved even though the interface reloads when the click ends. A reload that the client refuses keeps
+  the saved choices and shows the core's refusal toast. Without a pending reload the button reads **Start playing**, asks for no
+  reload and only saves and closes.
 - **Footer.** **Omitir** closes the window as a skip (with the info toast "Welcome skipped. Everything stays as it was." in the
   player's language) and is hidden on the last step. **Atrás** is shown from step 2. The main button reads **Start** on the first
   step and **Next** between the others. Enter runs the main button; Escape closes the window, as it does every standalone window.

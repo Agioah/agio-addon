@@ -22,6 +22,18 @@
     `false, message` after logging an `error` entry.
   - Privacy: never log secrets, tokens, or real account/realm/character identifiers.
 - `Agio.Events`: internal pub/sub (`On`, `Emit`) plus safe WoW event routing (`RegisterWoWEvent`).
+- `Agio.RequestReload(reason, work) -> boolean` (`Core/Modules.lua`): the one place where Agio asks the client to reload
+  (`_G.ReloadUI`). Its callers are the welcome's last step, the configuration's **Reload UI** button and the development key
+  (`Agio.DevTools.BindReload`). It calls `ReloadUI` first, before any other code of the click (no log, no protected call
+  before it), then runs `work` (optional) through `Agio.SafeCall`, then logs `reload.requested` (info, reason). The client
+  reloads only when the click's code has ended, so the work still runs and its writes are saved. A reload asked late in the
+  click (after the saves) is refused by the client; the caller therefore asks first and does its writes as the work. When
+  `ReloadUI` is missing it runs `work` and returns false: the caller shows its own notice.
+- Refusal: the client refuses a reload asked from addon code with `ADDON_ACTION_BLOCKED` or `ADDON_ACTION_FORBIDDEN` for the
+  addon `Agio` and a function name that contains `Reload`, fired during the call or just after it. One core listener logs it
+  (`reload.refused`, warn, reason) and shows one toast, es "WoW no permitió recargar. Escribe /reload en el chat." / en "WoW did
+  not allow the reload. Type /reload in the chat." (`core.reload_refused`). The choices already saved stay saved. The
+  Auction House buy listener ignores it (`Agio.IsReloadRefusal(addonName, funcName)`), so it is never logged as a purchase.
 - `Agio.Characters`: single account-wide character registry and identity contract.
   - `NormalizeIdentity(target)` accepts `Name`, `Name-Realm` and `Name - Realm`, trims/collapses whitespace and folds case/accents (`UTF-8` included). It also reads the Forever `UnitName("player")` second return as the surname (`fullName`).
   - `IsSelf(target[, me])` rejects the connected character in every spelling (bare or compound name, realm-qualified, case/space variants).

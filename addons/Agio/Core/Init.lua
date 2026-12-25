@@ -186,8 +186,7 @@ function Agio.DevTools.BindReload()
 			Agio.Log("debug", "core", "devtool.reload_held", "Reload ignored: a development tool is busy")
 			return
 		end
-		Agio.Log("info", "core", "devtool.reload", "Reload asked by the development key")
-		_G.ReloadUI()
+		Agio.RequestReload("devtool.reload")
 	end)
 	local function Bind()
 		_G.SetOverrideBindingClick(button, true, "ALT-CTRL-SHIFT-F11", "AgioDevReloadButton")

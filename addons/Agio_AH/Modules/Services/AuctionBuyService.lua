@@ -854,6 +854,10 @@ local OWN_ADDON = "Agio"
 ---@param addonName any
 ---@param funcName any
 function Buy.OnAddonActionBlocked(kind, addonName, funcName)
+	-- A refused reload of Agio is the core's (Agio.RequestReload logs and reports it): it is no purchase and is not logged here.
+	if Agio.IsReloadRefusal(addonName, funcName) then
+		return
+	end
 	local function Text(value)
 		return (not Api.IsSecret(value) and type(value) == "string") and value or nil
 	end

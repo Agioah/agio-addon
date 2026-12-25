@@ -889,9 +889,8 @@ local function BuildConfigContent(parent)
 	end
 	local reloadPulsing = false
 	local reloadBtn = Theme.Button.Create(actionBar, { text = CT("cfg_reload_ui"), width = 112, height = 28, onClick = function()
-		if type(_G.ReloadUI) == "function" then
-			Agio.SafeCall("config", "config.reloadUI", _G.ReloadUI)
-		else
+		-- The core asks the reload (Agio.RequestReload) and shows the refusal itself; this notice is for a missing ReloadUI only.
+		if not Agio.RequestReload("config.reload") then
 			Agio.Kit.Notify(CT("cfg_reload_unavailable"), "warn")
 		end
 	end })
