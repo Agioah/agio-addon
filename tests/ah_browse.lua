@@ -251,19 +251,6 @@ return function(Test, AssertEq, AssertTrue)
 	local hooks = f and f._browseHooks
 	assert(f and hooks, "browse: the window must build with the fake client")
 
-	-- Hides a frame the way the client does: a shown frame hides and runs its OnHide script. The buy lists window is built once
-	-- per run, by the first test that opens it (tests/quick_buy_list_layout.lua), and that test's frame stub only clears its
-	-- shown flag on Hide, so the script is run here when the hide did not run it. A frame that runs OnHide itself (this file's
-	-- stub) is left alone, so the script never runs twice.
-	local function HideAsClient(frame)
-		local wasShown = frame:IsShown()
-		frame:Hide()
-		local onHide = frame._scripts and frame._scripts.OnHide
-		if wasShown and not frame:IsShown() and onHide then
-			onHide(frame)
-		end
-	end
-
 	-- Ends a browse session the way the tests need it: the flag and the gate back to the closed house.
 	local function EndSession()
 		if f:IsShown() then
@@ -604,7 +591,7 @@ return function(Test, AssertEq, AssertTrue)
 		EndSession()
 	end)
 
-	Test("Browse window: the buy lists window keeps its close; its refresh is refused with a toast while browsing", function()
+	Test("Browse window: the buy lists window has no close button; its refresh is refused with a toast while browsing", function()
 		local QB = Agio.UI.QuickBuyList
 		assert(QB and QB.WindowForTests and QB.IsShown, "browse: the buy lists window is loaded")
 		AssertEq(QB.IsShown(), false, "the buy lists window is closed before the browse window opens")
@@ -613,7 +600,7 @@ return function(Test, AssertEq, AssertTrue)
 		local win = QB.WindowForTests()
 		assert(win and win.frame, "browse: the buy lists window is built")
 		AssertEq(win.frame:IsShown(), true, "its frame is on screen")
-		AssertEq(win.frame.closeButton:IsShown(), true, "its close button stays while browsing")
+		AssertEq(win.frame.closeButton:IsShown(), false, "it has no close button while browsing")
 		AssertEq(win.refresh:IsShown(), true, "its refresh button stays, and says why it is refused")
 		local notes = {}
 		local realNotify = Agio.Kit.Notify
@@ -623,32 +610,24 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(#notes, 1, "a refresh press in browse mode shows one toast")
 		AssertEq(notes[1], Agio.Strings.T("quickbuy", "refresh_refused_browse"), "with the browse refusal text")
 		AssertEq(QB.IsShown(), true, "the refusal leaves the list open")
-		QB.Hide()
-		AssertEq(QB.IsShown(), false, "its close closes the list while browsing")
+		AssertEq(QB.Toggle, nil, "there is no toggle: nothing can close the list but the browse window")
 		AssertEq(f:IsShown(), true, "the browse window stays open")
-		QB.Toggle()
-		AssertEq(QB.IsShown(), true, "the Listas button opens it again")
-		HideAsClient(win.frame)
-		AssertEq(QB.IsShown(), false, "Escape closes it too")
-		AssertEq(f:IsShown(), true, "the browse window stays open")
-		QB.Toggle()
-		AssertEq(QB.IsShown(), true, "the Listas button opens it once more")
 		f:Hide()
 		AssertEq(AH.IsBrowse(), false, "closing the browse window ends the session")
 		AssertEq(QB.IsShown(), false, "the buy lists window closes with it, as it does with the Auction House")
-		AssertEq(win.frame.closeButton:IsShown(), true, "its close button is still there")
+		AssertEq(win.frame.closeButton:IsShown(), false, "it still has no close button")
 	end)
 
-	Test("Buy lists window: outside browse mode it closes as before", function()
+	Test("Buy lists window: outside browse mode it opens with the Auction House and closes only with it, never by a toggle", function()
 		local QB = Agio.UI.QuickBuyList
 		AssertEq(AH.IsBrowse(), false, "no browse session")
+		AssertEq(QB.Toggle, nil, "there is no toggle entry point")
 		QB.Show()
 		AssertEq(QB.IsShown(), true, "the window opens")
-		QB.Hide()
-		AssertEq(QB.IsShown(), false, "Hide closes it")
 		QB.Show()
-		QB.Toggle()
-		AssertEq(QB.IsShown(), false, "the Listas button closes it")
+		AssertEq(QB.IsShown(), true, "a second opening keeps it open")
+		QB.CloseWithWindow()
+		AssertEq(QB.IsShown(), false, "the Auction House window closing closes it")
 	end)
 
 	-- ---------------------------------------------------------------------------

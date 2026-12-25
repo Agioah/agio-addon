@@ -92,12 +92,13 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(item.record, lino.items[1], "its record is the stored one")
 	end)
 
-	Test("Buy list wiring: the Listas button toggles the window, hiding the Auction House closes it, the Buy tab yields to it", function()
+	Test("Buy list wiring: the window opens with the Auction House and with browse mode, the Buy tab has no Listas button, the Auction House closes it", function()
 		local nav = ReadFile("Agio_AH/UI/BuyNavPanel.lua")
-		AssertTrue(nav:find('T("quick_btn")', 1, true) ~= nil, "the Listas button's tooltip is its text")
-		AssertTrue(nav:find('Agio.Kit.CreateIgnoreButton(N.left, ICON_SIZE, T("quick_btn")', 1, true) ~= nil,
-			"the Listas control is the icon alone (no text button)")
-		AssertTrue(nav:find('iconName = "lists"', 1, true) ~= nil, "the Listas icon is the registered lists glyph")
+		AssertEq(nav:find('T("quick_btn")', 1, true), nil, "no Listas button is built in the Buy tab")
+		AssertEq(nav:find("listsBtn", 1, true), nil, "no Listas button remains in the search row")
+		AssertEq(nav:find("listsHeadBtn", 1, true), nil, "and none in the browse header")
+		AssertEq(nav:find("QuickBuyList.Toggle", 1, true), nil, "nothing toggles the window")
+		AssertEq(nav:find('"quick_btn"', 1, true), nil, "the Listas text is not registered any more")
 		local icons = ReadFile("Agio/UI/Theme/Icons.lua"):gsub("\r\n", "\n")
 		AssertTrue(icons:find('lists = "list",', 1, true) ~= nil, "the lists icon is the prototype's list glyph, never a WoW icon")
 		AssertEq(Agio.Theme.Icons.Get("lists"), "Interface\\AddOns\\Agio\\Media\\Icons\\list.png",
@@ -105,8 +106,6 @@ return function(Test, AssertEq, AssertTrue)
 		local png = io.open("Agio/Media/Icons/list.png", "rb")
 		AssertTrue(png ~= nil, "the list glyph ships in the Media/Icons folder")
 		if png then png:close() end
-		AssertEq(nav:find('Theme.Button.Create(N.left, { text = T("quick_btn")', 1, true), nil, "no text Listas button remains")
-		AssertTrue(nav:find("Agio.UI.QuickBuyList.Toggle()", 1, true) ~= nil, "the button toggles the window")
 		local ah = ReadFile("Agio_AH/UI/AHFrame.lua")
 		AssertTrue(ah:find("Agio.UI.QuickBuyList.CloseWithWindow()", 1, true) ~= nil, "hiding the Auction House closes the window")
 		local showCount = 0
@@ -118,12 +117,27 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(ah:find("GetFavoriteStore", 1, true), nil, "the prewarm no longer reads the old favorites store")
 		local toc = ReadFile("Agio_AH/Agio_AH.toc")
 		AssertTrue(toc:find("UI\\QuickBuyList.lua", 1, true) ~= nil, "the window is in the TOC")
+		AssertTrue(toc:find("UI\\QuickBuyDock.lua", 1, true) ~= nil, "and its roll and drag module")
+		AssertTrue(toc:find("UI\\QuickBuyDock.lua", 1, true) < toc:find("UI\\QuickBuyList.lua", 1, true),
+			"the module is loaded before the window that uses it")
 		AssertTrue(toc:find("Modules\\ShoppingLists.lua", 1, true) ~= nil, "the fixed-list helpers are still loaded")
 		AssertTrue(toc:find("Modules\\QuickBuyPurchase.lua", 1, true) == nil, "the window has no purchase plan: the module is gone")
 		local view = ReadFile("Agio_AH/UI/BuyView.lua")
 		AssertTrue(view:find('owner = "buy"', 1, true) ~= nil, "the Buy tab's refresh owns its run")
 		AssertTrue(view:find('"quick_list"', 1, true) ~= nil, "the Buy tab's refresh yields to the buy list")
 		AssertEq(view:find("ahFavoritesScope", 1, true), nil, "the Buy view no longer follows the old favorites scope")
+	end)
+
+	Test("Buy list has no close path of its own: no close button shown, Escape not registered, no toggle entry point", function()
+		local src = ReadFile("Agio_AH/UI/QuickBuyList.lua")
+		AssertTrue(src:find("escape = false", 1, true) ~= nil, "the shell does not register Escape")
+		AssertTrue(src:find("frame.closeButton:Hide()", 1, true) ~= nil, "the shell's close button is hidden for good")
+		AssertEq(src:find("QuickBuyList.Toggle", 1, true), nil, "no Toggle")
+		AssertEq(src:find("UISpecialFrames", 1, true), nil, "the window does not touch UISpecialFrames")
+		AssertEq(src:find("dockBtn", 1, true), nil, "no dock arrow remains")
+		AssertEq(src:find("OnDockClick", 1, true), nil, "no dock arrow click remains")
+		AssertEq(src:find("UpdateDockButton", 1, true), nil, "no dock arrow update remains")
+		AssertEq(src:find("DOCK_LIST_GAP", 1, true), nil, "no gap of the dock arrow remains")
 	end)
 
 	-- ---------------------------------------------------------------------------
@@ -142,7 +156,7 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Buy list tooltips: every icon-only control has its i18n tooltip and an item shows the game item tooltip", function()
 		local src = ReadFile(QB)
 		for _, needle in ipairs({
-			'Agio.Kit.CreateIgnoreButton(ui.bar, K.ICON_BTN, T("tip_dock_left")',
+			'Agio.Kit.CreateIgnoreButton(ui.bar, K.ICON_BTN, T("tip_minimise")',
 			'Agio.Kit.CreateIgnoreButton(frame, K.ICON_BTN, T("tip_refresh")',
 			'Agio.Kit.CreateIgnoreButton(row, K.ICON_SLOT, T("tip_more")',
 			'Agio.Kit.CreateIgnoreButton(sec, K.ICON_SLOT, T("tip_group_more")',
@@ -172,7 +186,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(esCount, #keys, "every key has an es text")
 		AssertEq(enCount, #keys, "every key has an en text")
 		for _, key in ipairs(keys) do
-			if not key:match("^reason_") and not key:match("^dock_toast_") then
+			if not key:match("^reason_") then
 				AssertTrue(src:find('"' .. key .. '"', 1, true) ~= nil, "the key is used by the window: " .. key)
 			end
 		end

@@ -917,6 +917,7 @@ local AH_LISTS = {
 	"Agio_AH/Modules/KnownBrowse.lua",
 	"Agio_AH/UI/BuyNavPanel.lua",
 	"Agio_AH/UI/BuyView.lua",
+	"Agio_AH/UI/QuickBuyDock.lua",
 	"Agio_AH/UI/QuickBuyList.lua",
 	"Agio_AH/UI/SellBagsPanel.lua",
 	"Agio_AH/UI/SellPriceHint.lua",
@@ -2886,8 +2887,9 @@ do
 	Agio.db.ahHiddenTopSellers = nil
 end
 
--- Buy tab "Listas" and the quick buy list window: the Listas icon opens the docked window; its title bar names the
--- active list, the rows show the list root and groups, the Listas menu opens, and the close control closes it.
+-- The quick buy list window: no Listas icon in the Buy tab; the window opens with the Auction House (here: Show) and goes
+-- away only with it; its title bar names the active list, the rows show the list root and groups, the Listas menu opens,
+-- the minimise chevron rolls it into its strip and back, and it has no close button.
 local Quick = Agio.UI.QuickBuyList
 do
 	local Model = Agio.MODULES.BuyLists
@@ -2911,22 +2913,23 @@ do
 	local function Window()
 		return WidgetNamed("AgioQuickBuyListFrame")
 	end
-	Check("Listas: the icon next to the Buy search box opens and closes the quick buy list window", function()
-		local btn = ButtonTipped(quickRoot, Agio.Strings.T("ahnav", "quick_btn"))
-		assert(btn, "no Listas icon next to the Buy search box")
+	Check("Listas: the Buy tab has no Listas icon, and the window is opened and closed only by the Auction House", function()
+		assert(ButtonTipped(quickRoot, "Listas") == nil, "a Listas icon is still next to the Buy search box")
 		assert(not Quick.IsShown(), "the window starts closed")
-		btn:Click()
-		assert(Quick.IsShown() and Window() and Window():IsShown(), "the first click opens the window")
-		btn:Click()
-		assert(not Quick.IsShown(), "the second click closes it")
+		Quick.Show()
+		assert(Quick.IsShown() and Window() and Window():IsShown(), "the Auction House opens the window")
+		assert(Quick.Toggle == nil, "there is no toggle entry point")
+		Quick.CloseWithWindow()
+		assert(not Quick.IsShown(), "the Auction House closing closes it")
 	end)
-	Check("Listas: title bar, rows, groups, Listas menu and close control follow the buy lists window", function()
+	Check("Listas: title bar, rows, groups, Listas menu, minimise and no close control follow the buy lists window", function()
 		Quick.Show()
 		local w = Quick.WindowForTests()
 		assert(w and w.frame:IsShown(), "the window is shown")
 		assert(w.listName:GetText() == TitleText("Telas"), "the title bar names the active list, got " .. tostring(w.listName:GetText()))
-		assert(w.dockBtn ~= nil and w.listsBtn ~= nil and w.search ~= nil and w.orderBar ~= nil and w.status ~= nil,
+		assert(w.minimiseBtn ~= nil and w.listsBtn ~= nil and w.search ~= nil and w.orderBar ~= nil and w.status ~= nil,
 			"the window has its title controls, search, order bar and status")
+		assert(not w.closeButton:IsShown(), "the window has no close button")
 		local seen = {}
 		for i = 1, #w.rows do
 			local e = w.rows[i]._entry
@@ -2946,8 +2949,13 @@ do
 		local menu = Agio.Theme.Menu.Active()
 		assert(menu and menu:IsShown(), "the Listas menu opens")
 		Agio.Theme.Menu.Hide()
-		w.closeButton:Click()
-		assert(not Quick.IsShown(), "the close control closes the window")
+		-- The chevron folds the window into its strip; a second press opens it again (the roll ends with the client's frames).
+		w.minimiseBtn:Click()
+		assert(Quick.IsMinimised(), "the chevron minimises the window")
+		w.minimiseBtn:Click()
+		assert(not Quick.IsMinimised(), "a second press opens it again")
+		assert(Quick.IsShown(), "minimising never closes the window")
+		Quick.CloseWithWindow()
 	end)
 	Agio.db.shoppingLists = savedLists
 	Agio.db.windowLayout = savedLayout
@@ -2986,14 +2994,15 @@ Check("Escape: every Agio window is in UISpecialFrames, and the farm widget is n
 
 	local expected = {
 		"AgioAHFrame", -- checked only when the Auction House window is built in this run (this run does not build it)
-		"AgioDashboardFrame", "AgioConfigFrame", "AgioMailFrame",
-		"AgioQuickBuyListFrame", "AgioMessageModal",
+		"AgioDashboardFrame", "AgioConfigFrame", "AgioMailFrame", "AgioMessageModal",
 	}
 	for _, name in ipairs(expected) do
 		if WidgetNamed(name) then
 			assert(Registered(name), name .. " is not in UISpecialFrames: Escape does not close it")
 		end
 	end
+	-- The buy lists window goes away only with the Auction House: Escape does not close it.
+	assert(not Registered("AgioQuickBuyListFrame"), "the buy lists window is in UISpecialFrames: Escape must not close it")
 	assert(not Registered("AgioFarmWidget"), "the farm widget is in UISpecialFrames: Escape must not close it")
 	-- The Professions window closes with the profession window, never with Escape.
 	if WidgetNamed("AgioProfitAdvisor") then

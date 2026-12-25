@@ -2,12 +2,15 @@ local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
 
--- QuickBuyList: the buy lists window ("Listas de compra") of the Auction House, opened by the Listas icon of the Buy
--- tab. A window of Theme.Window.Create (frame AgioQuickBuyListFrame, layout key quickList). It is
--- always docked to the left or right edge of the Auction House window (4 px gap), follows its height and closes with it;
--- the width is 340 px by default and resizes between 300 and 460 px. The title bar holds the active list's name (with a
--- star for the fixed Favorites list), the dock-side arrow and the one Listas menu; the close button stays in every mode.
--- Under it: one search box ("Buscar o añadir…") with the shared ItemMatch matcher and the refresh icon, the suggestions
+-- QuickBuyList: the buy lists window ("Listas de compra") of the Auction House. It opens with the Auction House window
+-- (every tab, and browse mode) and closes only with it: it has no close button and no toggle. A window of
+-- Theme.Window.Create (frame AgioQuickBuyListFrame, layout key quickList). It is always docked to the left or right edge
+-- of the Auction House window (4 px gap), follows its height and closes with it; the width is 340 px by default and
+-- resizes between 300 and 460 px. The title bar holds the active list's name (with a star for the fixed Favorites list),
+-- the minimise chevron and the one Listas menu. Minimised, it rolls into a 44 px strip (the chevron, the word Listas
+-- written downwards and the item count); a click on the strip opens it again. A drag by the title bar or the strip moves
+-- it to the other side of the Auction House (QuickBuyDock.lua does the roll and the drag).
+-- Under the title bar: one search box ("Buscar o añadir…") with the shared ItemMatch matcher and the refresh icon, the suggestions
 -- box ("Añadir a <lista>", up to 5 items not in the list), the count and order bar (Manual, Nombre, Precio, % del
 -- mercado; manual keeps the stored order), the body (the list root items, its collapsible groups and the unresolved
 -- group) and the status bar ("Precios del último escaneo", "Actualizando precios: x de y", "Precios de hace N min").
@@ -16,10 +19,13 @@ Agio.UI = Agio.UI or {}
 -- Editing, export and import live in one "Editar como texto" dialog. Undo is a session stack in BuyListsTransfer.
 local Theme = Agio.Theme
 local Text = Theme.Text
-
+local Dock = Agio.UI.QuickBuyDock -- the roll and the drag of the window (QuickBuyDock.lua, loaded before this file)
 
 local QuickBuyList = {}
 Agio.UI.QuickBuyList = QuickBuyList
+
+---@class AgioQuickStrip: Button
+---@field _tooltip string
 
 ---@class AgioQuickMoreButton: Button
 ---@field _row any
@@ -89,8 +95,9 @@ K.SEARCH_H = 30
 K.SEARCH_TOP = 10
 K.SEARCH_GAP = 6
 K.ICON_BTN = 28
-K.DOCK_LIST_GAP = 6
-K.CLOSE_INSET, K.CLOSE_SIZE, K.CLOSE_GAP = 9, 28, 8
+K.CLOSE_INSET, K.CLOSE_SIZE, K.CLOSE_GAP = 9, 28, 8 -- the minimise button sits where the close button was
+K.STRIP_PAD = 12 -- the minimised strip: the chevron and the count sit this far from its top and bottom
+K.STRIP_TEXT_GAP = 10 -- and the word Listas starts this far below the chevron
 K.NAME_DY = 2
 K.EMPTY_ICON, K.EMPTY_GAP, K.EMPTY_PAD = 28, 8, 20
 K.PRICE_DX = 3
@@ -154,10 +161,8 @@ if Agio.Strings and Agio.Strings.Register then
 		tip_refresh = { es = "Actualizar los precios de la lista activa", en = "Refresh the active list's prices" },
 		tip_more = { es = "Más acciones", en = "More actions" },
 		tip_group_more = { es = "Acciones del grupo", en = "Group actions" },
-		tip_dock_left = { es = "Pegar a la izquierda de la subasta", en = "Pin to the left of the auction house" },
-		tip_dock_right = { es = "Pegar a la derecha de la subasta", en = "Pin to the right of the auction house" },
-		dock_toast_left = { es = "Lista pegada a la izquierda de la subasta.", en = "List pinned to the left of the auction house." },
-		dock_toast_right = { es = "Lista pegada a la derecha de la subasta.", en = "List pinned to the right of the auction house." },
+		tip_minimise = { es = "Minimizar listas", en = "Minimize lists" },
+		tip_show = { es = "Mostrar listas", en = "Show lists" },
 		refresh_progress = { es = "Actualizando precios: %d de %d", en = "Updating prices: %d of %d" },
 		status_last_scan = { es = "Precios del último escaneo", en = "Prices from the last scan" },
 		status_now = { es = "Precios actualizados ahora", en = "Prices updated now" },
@@ -430,6 +435,13 @@ local currentId = nil -- item highlighted in the list (session, synchronized wit
 local lastRefreshAt = nil -- GetTime of the last completed refresh (session)
 local dockPref = "right" -- preferred side of the Auction House (saved as dockSide)
 local placedSide = nil -- side the window is on now
+local minimized = false -- the window is rolled into its strip (saved as minimized; default open)
+local expandedW = K.DEFAULT_W -- the width the window has when open (saved as w; the strip width is not kept)
+---@type AgioQuickRoller
+local roller -- QuickBuyDock roller of the width (built with the window)
+---@type AgioQuickDrag
+local dragger -- QuickBuyDock drag that moves the window to the other side (built with the window)
+local stripPending = false -- a roll ended minimised while a drag holds the title bar: the strip shows when the drag ends
 local hookedAH = setmetatable({}, { __mode = "k" })
 local layoutToken = 0
 local counts = { render = 0, placement = 0 }
@@ -900,28 +912,52 @@ end
 -- Title bar, dock arrow and menus
 -- ---------------------------------------------------------------------------
 
-local function UpdateDockButton()
-	if not ui.dockBtn then
+--- The minimise chevron points to the side the window is docked to: it folds the window that way. The strip's chevron
+--- points back, to the Auction House, and opens it.
+local function UpdateMinimiseButton()
+	if not ui.minBtn then
 		return
 	end
 	local side = placedSide or dockPref
-	local otherLeft = side == "right"
-	ui.dockBtn._tooltip = otherLeft and T("tip_dock_left") or T("tip_dock_right")
-	local icon = otherLeft and "left" or "right"
-	if ui.dockBtn._icon then
-		Theme.Icons.Bind(ui.dockBtn._icon, icon)
+	ui.minBtn._tooltip = T("tip_minimise")
+	local icon = side == "left" and "chevron_left" or "chevron_right"
+	if ui.minBtn._icon then
+		Theme.Icons.Bind(ui.minBtn._icon, icon)
 	end
-	if ui.dockBtn._glowTex then
-		Theme.Icons.Bind(ui.dockBtn._glowTex, icon)
+	if ui.minBtn._glowTex then
+		Theme.Icons.Bind(ui.minBtn._glowTex, icon)
 	end
+	Theme.Icons.Bind(ui.stripChev, side == "left" and "chevron_right" or "chevron_left", "muted")
 end
 
-local function OnDockClick()
-	dockPref = dockPref == "right" and "left" or "right"
-	F.ApplyPlacement()
-	F.PersistLayout()
-	Toast(T(dockPref == "right" and "dock_toast_right" or "dock_toast_left"), "info", 2)
-	Agio.Log("info", K.LOG, "dock.side", "Quick buy list dock side changed", { side = dockPref })
+--- The minimised strip: the word Listas written downwards (one letter a line: the client has no rotated text) and the
+--- number of items of the active list. The strip's tooltip is its text.
+F.UpdateStrip = function()
+	if not ui.strip then
+		return
+	end
+	ui.stripText:SetText(Dock.Stacked(T("list_dropdown")))
+	local active = ActiveList()
+	ui.stripCount:SetText(tostring(active and CountOf(active) or 0))
+	ui.strip._tooltip = T("tip_show")
+end
+
+--- Which of the two views is on screen: the body (title bar, search, rows, status) or the strip. A minimised window
+--- shows the strip only; while it rolls open, the body is shown from the first frame, clipped by the roll.
+local function ShowChrome(expanded)
+	frame.titleBar:SetShown(expanded)
+	frame.footer:SetShown(expanded)
+	ui.search:SetShown(expanded)
+	ui.refreshBtn:SetShown(expanded)
+	ui.orderBar:SetShown(expanded)
+	ui.box:SetShown(expanded)
+	if not expanded then
+		ui.sug:Hide()
+	end
+	if frame._grip then
+		frame._grip:SetShown(expanded)
+	end
+	ui.strip:SetShown(not expanded)
 end
 
 F.LayoutTitleBar = function()
@@ -944,9 +980,7 @@ F.LayoutTitleBar = function()
 	ui.listsBtn._chev:ClearAllPoints()
 	ui.listsBtn._chev:SetPoint("RIGHT", ui.listsBtn, "RIGHT", -K.LIST_PAD, 0)
 	ui.listsBtn:ClearAllPoints()
-	ui.listsBtn:SetPoint("RIGHT", bar, "RIGHT", ui.leftOfClose, Theme.TitleBar.ContentY())
-	ui.dockBtn:ClearAllPoints()
-	ui.dockBtn:SetPoint("RIGHT", ui.listsBtn, "LEFT", -K.DOCK_LIST_GAP, Theme.TitleBar.ContentY())
+	ui.listsBtn:SetPoint("RIGHT", bar, "RIGHT", ui.leftOfMin, Theme.TitleBar.ContentY())
 	local star = active and IsFavorites(active) or false
 	-- The Agio logo, then the star (for Favorites) and the list name, as in the prototype's title.
 	-- Where the variation writes its titles at the left, the group starts at the bar's padding.
@@ -960,7 +994,7 @@ F.LayoutTitleBar = function()
 	local left = star and (starX + K.STAR_SIZE + K.STAR_GAP) or starX
 	ui.listName:ClearAllPoints()
 	ui.listName:SetPoint("LEFT", bar, "LEFT", left, Theme.TitleBar.ContentY() + K.NAME_DY)
-	local rightOffset = (ui.leftOfClose or -28) - listsW - 4 - K.ICON_BTN - K.NAME_GAP
+	local rightOffset = (ui.leftOfMin or -28) - listsW - K.NAME_GAP
 	local room = barW + rightOffset - left
 	local full = active and Model().LabelOf(active) or ""
 	if Theme.Enum("tt") == "upper" then
@@ -969,7 +1003,7 @@ F.LayoutTitleBar = function()
 	Text.Fit(ui.listName, full, Room(math.max(K.NAME_MIN_LABEL, room)))
 	ui.listName:SetJustifyH("LEFT")
 	ui.listName:SetWordWrap(false)
-	UpdateDockButton()
+	UpdateMinimiseButton()
 end
 
 -- ---------------------------------------------------------------------------
@@ -1753,6 +1787,15 @@ F.Render = function()
 	end
 	counts.render = counts.render + 1
 	currentId = CurrentItemId()
+	F.UpdateStrip()
+	if minimized then
+		-- Minimised: no row is drawn and no body is laid out; the next render (the opening) reads the geometry again.
+		entries = {}
+		contentH = 0
+		drawnValid = false
+		F.Draw()
+		return
+	end
 	-- The anchors of the body come first, so this render reads the box it draws in (one LayoutMain per render).
 	F.LayoutMain()
 	ReadGeometry(drawnGeom)
@@ -1779,8 +1822,9 @@ F.Render = function()
 end
 
 --- Draws again only when the geometry changed since the last render (a size change of the window or its body).
+--- While the window rolls or is minimised its size changes are not a reason to draw: the roll end draws once.
 F.RenderIfGeometryChanged = function()
-	if built and GeometryChanged() then
+	if built and not minimized and not (roller and roller.IsRunning()) and GeometryChanged() then
 		F.Render()
 	end
 end
@@ -2807,6 +2851,10 @@ local function ApplySizeBounds()
 			frame:SetMaxResize(K.MAX_W, maxH)
 		end
 	end
+	-- A strip and a roll in progress have widths of their own: only an open window keeps the width bounds.
+	if minimized or (roller and roller.IsRunning()) then
+		return
+	end
 	local w = frame:GetWidth() or 0
 	if w > K.MAX_W then
 		frame:SetWidth(K.MAX_W)
@@ -2822,12 +2870,17 @@ F.SyncFrameSize = function()
 	if syncingFrameSize or not frame then
 		return
 	end
+	-- The strip and a roll have their own width: the open width is kept as it was, and a resize of an open window is kept.
+	if minimized or (roller and roller.IsRunning()) then
+		return
+	end
 	local ah = AHFrame()
 	local ahH = ah and ah.GetHeight and ah:GetHeight() or 0
 	local w = frame:GetWidth() or 0
 	local h = frame:GetHeight() or 0
 	local targetW = Clamp(w, K.MIN_W, K.MAX_W)
 	local targetH = ahH > 0 and ahH or h
+	expandedW = targetW
 	if math.abs(w - targetW) < 0.5 and math.abs(h - targetH) < 0.5 then
 		return
 	end
@@ -2866,9 +2919,10 @@ F.ApplyPlacement = function()
 	end
 	frame:SetClampedToScreen(true)
 	ApplySizeBounds()
-	UpdateDockButton()
+	UpdateMinimiseButton()
 end
 
+--- Restores the saved state at once (no roll): the side, the order, the open width or the strip, and the active list.
 local function RestoreLayout()
 	if not frame then
 		return
@@ -2879,7 +2933,11 @@ local function RestoreLayout()
 	end
 	dockPref = L.dockSide == "left" and "left" or "right"
 	order = SanitizeOrder(L.order)
-	frame:SetWidth(Clamp(L.w or K.DEFAULT_W, K.MIN_W, K.MAX_W))
+	minimized = L.minimized == true
+	stripPending = false
+	expandedW = Clamp(L.w or K.DEFAULT_W, K.MIN_W, K.MAX_W)
+	frame:SetWidth(minimized and Dock.STRIP_W or expandedW)
+	ShowChrome(not minimized)
 	if type(L.activeList) == "string" then
 		local stored = Model().GetLists()
 		for i = 1, #stored do
@@ -2899,7 +2957,7 @@ F.PersistLayout = function()
 		return
 	end
 	ApplySizeBounds()
-	local data = { dockSide = dockPref, w = math.floor((frame:GetWidth() or K.DEFAULT_W) + 0.5), order = order }
+	local data = { dockSide = dockPref, w = math.floor(expandedW + 0.5), order = order, minimized = minimized }
 	local active = ActiveList()
 	if active and type(active.id) == "string" then
 		data.activeList = active.id
@@ -2934,8 +2992,69 @@ F.HookAH = function()
 	Agio.Log("debug", K.LOG, "window.hook_ah", "Quick buy list follows the Auction House", {})
 end
 
+--- Minimises the window (rolls it into the strip) or opens it again (rolls it back to its width). The state is kept at
+--- once and saved; a press during a roll turns it back from the width it has.
+F.SetMinimised = function(on)
+	minimized = on and true or false
+	if minimized then
+		CloseGroupField()
+		Theme.Menu.Hide()
+	else
+		ShowChrome(true)
+	end
+	UpdateMinimiseButton()
+	roller.Start(minimized and Dock.STRIP_W or expandedW)
+	F.PersistLayout()
+	Agio.Log("info", K.LOG, "window.minimise", "Quick buy list minimised or opened", { minimized = minimized })
+end
+
+--- A roll ended: a minimised window shows its strip; an open one draws its body once at its final width. A strip is not
+--- shown while a press holds the title bar (a hidden frame gets no release): it shows when that press is over.
+F.RollEnded = function()
+	if minimized then
+		if dragger and dragger.IsPressed() then
+			stripPending = true
+		else
+			stripPending = false
+			ShowChrome(false)
+		end
+		F.Render()
+	else
+		F.Render()
+		F.ScheduleLayout()
+	end
+end
+
+--- Shows the strip that a roll ended under a drag, once the drag is over.
+F.SettleStrip = function()
+	if stripPending and minimized then
+		stripPending = false
+		ShowChrome(false)
+		F.Render()
+	end
+end
+
+--- The drop of a drag: the window docks to that side of the Auction House, and the side is remembered.
+F.SetDockSide = function(side)
+	if side ~= "left" and side ~= "right" then
+		return
+	end
+	dockPref = side
+	F.ApplyPlacement()
+	F.PersistLayout()
+	Agio.Log("info", K.LOG, "dock.side", "Quick buy list docked", { side = side })
+end
+
 F.OnWindowHidden = function()
 	CloseGroupField()
+	-- A roll or a drag in progress ends where it is: the next opening restores the saved state at once.
+	if roller then
+		roller.Cancel()
+	end
+	if dragger then
+		dragger.Cancel()
+	end
+	stripPending = false
 	if refresh then
 		refresh.Stop("window_closed")
 	end
@@ -2994,11 +3113,17 @@ local function Build()
 		maxW = K.MAX_W,
 		maxH = K.MAX_H,
 		logo = false,
+		-- Escape does not close it: only the Auction House does.
+		escape = false,
 	})
 	frame = shell
 	frame._persistLayout = F.PersistLayout
 	-- Always docked: no free move or undock.
 	frame:SetMovable(false)
+	-- No close button: the window goes away only with the Auction House window (the shell's button is hidden for good).
+	if frame.closeButton then
+		frame.closeButton:Hide()
+	end
 	ui.bar = frame.titleBar
 	if ui.bar then
 		ui.bar:SetScript("OnDragStart", nil)
@@ -3011,8 +3136,9 @@ local function Build()
 	ui.measure = Text.Create(frame, "dim")
 	ui.measure:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
 	ui.measure:SetAlpha(0)
-	-- The title's right controls end 8 px left of the close button (28 px, 9 px from the edge), as in the prototype.
-	ui.leftOfClose = -(K.CLOSE_INSET + K.CLOSE_SIZE + K.CLOSE_GAP)
+	-- The title's right controls end 8 px left of the minimise button (28 px, 9 px from the edge), as in the prototype: the
+	-- Listas menu sits where the close button of the other windows is, left of the minimise button.
+	ui.leftOfMin = -(K.CLOSE_INSET + K.CLOSE_SIZE + K.CLOSE_GAP)
 
 	ui.logo = _G.CreateFrame("Frame", nil, ui.bar)
 	ui.logo:SetSize(K.LOGO_SIZE, K.LOGO_SIZE)
@@ -3026,10 +3152,11 @@ local function Build()
 	ui.listName:SetJustifyH("LEFT")
 	ui.listName:SetWordWrap(false)
 	ui.listName:SetPoint("LEFT", ui.bar, "LEFT", K.LOGO_X, Theme.TitleBar.ContentY() + K.NAME_DY)
-	ui.dockBtn = Agio.Kit.CreateIgnoreButton(ui.bar, K.ICON_BTN, T("tip_dock_left"), OnDockClick, {
-		iconName = "left", iconSize = 14, restAlpha = 0.85,
-	})
-	ui.dockBtn:SetPoint("RIGHT", ui.bar, "RIGHT", ui.leftOfClose, Theme.TitleBar.ContentY())
+	-- The minimise chevron sits where the close button of the other windows is.
+	ui.minBtn = Agio.Kit.CreateIgnoreButton(ui.bar, K.ICON_BTN, T("tip_minimise"), function()
+		F.SetMinimised(not minimized)
+	end, { iconName = "chevron_right", iconSize = 14, restAlpha = 0.85 })
+	ui.minBtn:SetPoint("RIGHT", ui.bar, "RIGHT", -K.CLOSE_INSET, Theme.TitleBar.ContentY())
 	ui.listsBtn = Theme.Button.Create(ui.bar, { text = T("list_dropdown"), variant = "small", width = 58, height = K.LIST_H, onClick = function()
 		F.OpenListMenu()
 	end })
@@ -3037,7 +3164,7 @@ local function Build()
 	ui.listsBtn._chev:SetSize(K.LIST_CHEV, K.LIST_CHEV)
 	ui.listsBtn._chev:SetPoint("RIGHT", ui.listsBtn, "RIGHT", -K.LIST_PAD, 0)
 	Agio.Theme.Icons.Bind(ui.listsBtn._chev, "chevron_down", "muted")
-	ui.listsBtn:SetPoint("RIGHT", ui.bar, "RIGHT", ui.leftOfClose, Theme.TitleBar.ContentY())
+	ui.listsBtn:SetPoint("RIGHT", ui.bar, "RIGHT", ui.leftOfMin, Theme.TitleBar.ContentY())
 
 	-- Search row.
 	ui.search = Theme.Fields.CreateSearchBox(frame, {
@@ -3171,6 +3298,50 @@ local function Build()
 	ui.status = frame.statusText
 	ui.status:SetText(T("status_last_scan"))
 
+	-- The minimised strip: the window's whole area while it is minimised. It shows the chevron pointing back to the Auction
+	-- House, the word Listas written downwards and the active list's item count; a click opens the window.
+	ui.strip = _G.CreateFrame("Button", nil, frame) --[[@as AgioQuickStrip]]
+	ui.strip:SetAllPoints(frame)
+	ui.strip:SetFrameLevel((frame:GetFrameLevel() or 0) + 10)
+	ui.stripChev = ui.strip:CreateTexture(nil, "ARTWORK")
+	ui.stripChev:SetSize(K.LIST_CHEV, K.LIST_CHEV)
+	ui.stripChev:SetPoint("TOP", ui.strip, "TOP", 0, -K.STRIP_PAD)
+	ui.stripText = Text.Create(ui.strip, "text", K.SIZE_CELL)
+	ui.stripText:SetPoint("TOP", ui.stripChev, "BOTTOM", 0, -K.STRIP_TEXT_GAP)
+	ui.stripText:SetJustifyH("CENTER")
+	ui.stripText:SetWordWrap(false)
+	ui.stripCount = Text.Create(ui.strip, "muted", K.SIZE_DIM)
+	ui.stripCount:SetPoint("BOTTOM", ui.strip, "BOTTOM", 0, K.STRIP_PAD)
+	ui.stripCount:SetJustifyH("CENTER")
+	ui.stripCount:SetWordWrap(false)
+	ui.strip:SetScript("OnEnter", function(self)
+		Theme.Tooltip.Show(self, self._tooltip or "", "ANCHOR_LEFT")
+	end)
+	ui.strip:SetScript("OnLeave", function()
+		Theme.Tooltip.Hide()
+	end)
+	ui.strip:Hide()
+
+	-- The roll of the width and the drag to the other side. Both act on the title bar (the body's grip) and on the strip.
+	roller = Dock.NewRoller(frame, function()
+		F.RollEnded()
+	end)
+	dragger = Dock.NewDrag({
+		frame = frame,
+		house = AHFrame,
+		gap = K.DOCK_GAP,
+		onDock = function(side)
+			F.SetDockSide(side)
+		end,
+		onEnd = function()
+			F.SettleStrip()
+		end,
+	})
+	dragger.Attach(ui.bar)
+	dragger.Attach(ui.strip, function()
+		F.SetMinimised(false)
+	end)
+
 	frame:HookScript("OnShow", function()
 		F.HookAH()
 		F.ScheduleLayout()
@@ -3212,7 +3383,7 @@ local function Build()
 	end)
 	Theme.OnChange(function()
 		if built then
-			UpdateDockButton()
+			UpdateMinimiseButton()
 			F.Render()
 		end
 	end)
@@ -3431,17 +3602,15 @@ function QuickBuyList.CloseWithWindow()
 	QuickBuyList.Hide()
 end
 
-function QuickBuyList.Toggle()
-	if frame and frame:IsShown() then
-		QuickBuyList.Hide()
-	else
-		QuickBuyList.Show()
-	end
-end
-
 ---@return boolean
 function QuickBuyList.IsShown()
 	return frame ~= nil and frame:IsShown()
+end
+
+--- True while the window is rolled into its strip (the saved state, also when the window is hidden).
+---@return boolean
+function QuickBuyList.IsMinimised()
+	return minimized
 end
 
 --- Opens the "Editar como texto" dialog of the active list (the Listas menu does the same).
@@ -3475,7 +3644,14 @@ function QuickBuyList.WindowForTests()
 		closeButton = frame.closeButton,
 		listName = ui.listName,
 		titleStar = ui.titleStar,
-		dockBtn = ui.dockBtn,
+		minimiseBtn = ui.minBtn,
+		strip = ui.strip,
+		stripText = ui.stripText,
+		stripCount = ui.stripCount,
+		minimised = minimized,
+		rolling = roller ~= nil and roller.IsRunning(),
+		expandedW = expandedW,
+		dragger = dragger,
 		listsBtn = ui.listsBtn,
 		search = ui.search,
 		refresh = ui.refreshBtn,
