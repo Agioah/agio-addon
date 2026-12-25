@@ -2469,7 +2469,6 @@ local function NodeSig(node, includeName)
 	for i = 1, #(node.items or {}) do
 		local r = node.items[i]
 		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or "")))
-			.. ":" .. tostring(r.want or "") .. ":" .. tostring(r.maxPrice or "")
 	end
 	for i = 1, #(node.groups or {}) do
 		out[#out + 1] = "G:" .. tostring(node.groups[i].name or "") .. "{" .. NodeSig(node.groups[i], false) .. "}"

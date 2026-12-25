@@ -204,9 +204,9 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- ---------------------------------------------------------------- hidden items (account state)
-	Test("Top sellers hidden items: hide, restore one, restore all; kept in the account and apart from the Sell list", function()
+	Test("Top sellers hidden items: hide and restore one by one; kept in the account and apart from the Sell list", function()
 		Agio.db = Agio.db or {}
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 		AssertEq(Config.IsTopSellerHidden(910001), false, "not hidden at first")
 		AssertEq(Config.HideTopSeller(910001, "Lino"), true, "hide succeeds")
 		AssertEq(Config.HideTopSeller(910002, "Lana"), true, "a second hide succeeds")
@@ -217,10 +217,10 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Config.UnhideTopSeller(910001), true, "restore one succeeds")
 		AssertEq(Config.IsTopSellerHidden(910001), false, "910001 is back in the list")
 		AssertEq(Config.UnhideTopSeller(910001), false, "a second restore of it changes nothing")
-		AssertEq(Config.RestoreAllTopSellers(), 1, "restore all restores what is left")
+		AssertEq(Config.UnhideTopSeller(910002), true, "the last one is restored too")
 		AssertEq(#Config.GetHiddenTopSellers(), 0, "nothing hidden afterwards")
 		AssertEq(Config.HideTopSeller(nil, "x"), false, "an item without an id is not hidden")
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 	end)
 
 	Test("Top sellers hidden items: the list is state of the account, not a preference of the configuration", function()
@@ -230,7 +230,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Top sellers hidden items: saved in the account (AgioDB), kept across sessions and characters, restore works after a reload", function()
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 		AssertEq(Config.HideTopSeller(910003, "Hilo"), true, "hide succeeds")
 		AssertEq(Config.HideTopSeller(910004, "Tela"), true, "a second hide succeeds")
 
@@ -255,8 +255,8 @@ return function(Test, AssertEq, AssertTrue)
 		Config.Init()
 		AssertEq(Config.IsTopSellerHidden(910003), false, "the restore is saved too")
 		AssertEq(Config.IsTopSellerHidden(910004), true, "the other item stays hidden")
-		Config.RestoreAllTopSellers()
-		AssertEq(#Config.GetHiddenTopSellers(), 0, "restore all works after the reload")
+		AssertEq(Config.UnhideTopSeller(910004), true, "the last one is restored after the reload")
+		AssertEq(#Config.GetHiddenTopSellers(), 0, "nothing hidden afterwards")
 	end)
 
 	-- ---------------------------------------------------------------- row prices

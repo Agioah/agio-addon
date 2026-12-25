@@ -4,9 +4,9 @@ Agio.MODULES = Agio.MODULES or {}
 
 -- BuyListsTransfer: the JSON exchange of the Buy tab's lists, format `agio-lists` version 1 (no frames):
 --   { "format": "agio-lists", "version": 1,
---     "lists": [ { "name": "Telas", "items": [ { "id": 14047, "want": 80, "maxPrice": 1000 } ],
+--     "lists": [ { "name": "Telas", "items": [ { "id": 14047 } ],
 --                  "groups": [ { "name": "Lino", "items": [ { "name": "Rollo de lino" } ], "groups": [] } ] } ] }
--- An item has `id` or `name` (`id` wins); `want` (units) and `maxPrice` (copper per unit) are optional; `groups` nest.
+-- An item has `id` or `name` (`id` wins); `groups` nest. Any other field of an item (an older `want` or `maxPrice`) is ignored.
 -- A name that matches no item is kept in the group "Sin resolver" / "Unresolved" of its list, as text, never dropped.
 -- ★ Favoritos / Favorites is the fixed list of the store (D17): it is exported under its translated label and its name is
 -- ignored on an edit. Importing as new adds every list with a unique name, a repeated name taking " (2)", " (3)"...
@@ -75,15 +75,6 @@ end
 local function ItemId(v)
 	local n = PositiveInt(v)
 	return n and n <= MAX_ID and n or nil
-end
-
---- A whole number of copper, zero or more, or nil.
-local function Copper(v)
-	local n = tonumber(v)
-	if n and n >= 0 and n % 1 == 0 then
-		return n
-	end
-	return nil
 end
 
 local function IsFavoritesName(name)
@@ -190,8 +181,6 @@ local function ExportItem(rec, nameOf)
 	else
 		out.name = rec.term
 	end
-	out.want = rec.want
-	out.maxPrice = rec.maxPrice
 	return out
 end
 
@@ -314,17 +303,15 @@ local function ReadNode(raw, name, plan, resolveName, depth)
 			if not id and text ~= "" then
 				id = resolveName(text)
 			end
-			local want = isTable and PositiveInt(entry.want) or nil
-			local maxPrice = isTable and Copper(entry.maxPrice) or nil
 			if id then
 				if not HasId(id) then
-					node.items[#node.items + 1] = { id = id, want = want, maxPrice = maxPrice }
+					node.items[#node.items + 1] = { id = id }
 					plan.counts.items = plan.counts.items + 1
 				end
 			else
 				plan.skipped[#plan.skipped + 1] = label
 				if text ~= "" then
-					node.terms[#node.terms + 1] = { term = text, want = want, maxPrice = maxPrice }
+					node.terms[#node.terms + 1] = { term = text }
 				end
 			end
 		end
@@ -466,7 +453,7 @@ local function KeepTerms(target, src, result)
 	local model = Model()
 	for i = 1, #src.terms do
 		local t = src.terms[i]
-		if model.KeepUnresolved(target, model.TermRecord(t.term, t.want, t.maxPrice)) then
+		if model.KeepUnresolved(target, model.TermRecord(t.term)) then
 			result.unresolved = result.unresolved + 1
 		end
 	end
@@ -481,12 +468,10 @@ local function MergeNode(target, src, result)
 		if not HasItem(target, it.id) then
 			local ok = model.AddItem(target, it.id)
 			if ok then
-				model.SetItemField(target, it.id, "want", it.want)
-				model.SetItemField(target, it.id, "maxPrice", it.maxPrice)
 				result.items = result.items + 1
 			else
 				result.failed = result.failed + 1
-				if model.KeepUnresolved(target, { id = it.id, want = it.want, maxPrice = it.maxPrice }) then
+				if model.KeepUnresolved(target, { id = it.id }) then
 					result.unresolved = result.unresolved + 1
 				end
 			end

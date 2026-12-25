@@ -1389,7 +1389,7 @@ return function(Test, AssertEq, AssertTrue)
     end
 
     Test("DealsWindow: the ignore icon hides a row at once; the header icon counts the ignored items and toggles the ignored view; the ignored view lists them with restore; restore lists them again", function()
-        Agio.Deals.Hidden.RestoreAll()
+        Agio.db.dealsHiddenItems = nil
         local ok, err = pcall(function()
             Scenario(nil, function()
                 W.Show()
@@ -1423,12 +1423,12 @@ return function(Test, AssertEq, AssertTrue)
                 W.Hide()
             end)
         end)
-        Agio.Deals.Hidden.RestoreAll()
+        Agio.db.dealsHiddenItems = nil
         if not ok then error(err, 0) end
     end)
 
     Test("DealsWindow: the ignored view is session state: it starts off each time the window opens", function()
-        Agio.Deals.Hidden.RestoreAll()
+        Agio.db.dealsHiddenItems = nil
         local ok, err = pcall(function()
             Scenario(nil, function()
                 W.Show()
@@ -1444,7 +1444,7 @@ return function(Test, AssertEq, AssertTrue)
                 W.Hide()
             end)
         end)
-        Agio.Deals.Hidden.RestoreAll()
+        Agio.db.dealsHiddenItems = nil
         if not ok then error(err, 0) end
     end)
 

@@ -465,7 +465,7 @@ local PAGES = {
 	{ module = "cfg_mod_tooltips", name = "Tooltips",
 		keys = { "cfg_tt_preview_title", "cfg_sec_tt_lines", "cfg_tt_lines_title", "cfg_tt_reset_label" } },
 	{ module = "cfg_mod_mail", name = "Buzon",
-		keys = { "cfg_sec_mail", "cfg_mail_auto_over50", "cfg_sec_mail_saved" } },
+		keys = { "cfg_sec_mail", "cfg_mail_auto_over50", "cfg_sec_mail_alts", "cfg_sec_mail_saved" } },
 	{ module = "cfg_mod_ui", name = "Apariencia",
 		keys = { "cfg_sec_style", "cfg_font_offset", "cfg_motion", "cfg_ui_minimap" } },
 	{ module = "cfg_mod_toasts", name = "Avisos",

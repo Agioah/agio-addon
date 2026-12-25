@@ -1202,21 +1202,30 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(w.goldInput.silver:GetText(), "99", "silver 99")
 		AssertEq(w.goldInput.copper:GetText(), "70", "copper 70")
 		Ctl().Frame():Hide()
+		w.goldInput:SetCopper(499970)
 		c.money = 100
 		MailPanel.OnPlayerMoney()
 		AssertEq(w.goldInput:GetCopper(), 499970, "a closed panel does not re-clamp")
 		ClearCap(w)
 	end)
 
-	Run("Mail panel: closing the mailbox empties the gold field, so reopening shows empty parts", function()
+	Run("Mail panel: the gold amount stays while the player changes section, and only closing the window empties it", function()
 		Setup({ money = 1000000 })
 		MailPanel.OnMailShow()
 		local w = Ctl().Widgets
 		TypeGold(w.goldInput.gold, "150")
 		AssertEq(w.goldInput:GetCopper(), 999970, "the amount is set before the close")
-		for _, fn in ipairs(w.bottomBar._hooks.OnHide or {}) do
-			fn(w.bottomBar)
+		for _, id in ipairs({ "open", "alts", "send" }) do
+			Ctl().Frame():SetSection(id)
+			-- The offline frames do not pass a hide on to their children: run the bottom bar's own handlers.
+			for _, fn in ipairs(w.bottomBar._hooks and w.bottomBar._hooks.OnHide or {}) do
+				fn(w.bottomBar)
+			end
+			AssertEq(w.goldInput:GetCopper(), 999970, "the amount stays in the section " .. id)
 		end
+		Ctl().Frame():SetSection("open")
+		local onHide = Ctl().Frame():GetScript("OnHide")
+		onHide(Ctl().Frame())
 		AssertEq(w.goldInput:GetCopper(), 0, "the close resets the amount")
 		AssertEq(w.goldInput.gold:GetText(), "0", "the gold part shows 0 again")
 		ClearCap(w)
@@ -3060,7 +3069,10 @@ return function(Test, AssertEq, AssertTrue)
 		ctl.Refresh()
 		local row = FindPreviewRow(1001)
 		AssertTrue(row ~= nil, "the row of item 1001 is listed")
-		Click(row._hideBtn)
+		local ignored = CaptureNotices(function()
+			Click(row._hideBtn)
+		end)
+		AssertEq(#ignored, 0, "ignoring an item shows no notice")
 		AssertEq(#FSM.GetHiddenItems(), 1, "the item is ignored")
 		AssertTrue(w.sendHeadEye:IsShown(), "the header eye shows in the bulk send section")
 		Click(w.sendHeadEye)
@@ -3071,7 +3083,7 @@ return function(Test, AssertEq, AssertTrue)
 			Click(hiddenRow._restoreBtn)
 		end)
 		AssertEq(#FSM.GetHiddenItems(), 0, "the restore eye button restores the item")
-		AssertTrue(Contains(restored, Str("mail_item_unhidden", "Hilo de Lino")), "a toast confirms the restore")
+		AssertEq(#restored, 0, "restoring an item shows no notice")
 
 		-- The row click restores too: a second ignored item is ignored, opened in the ignored view and its row clicked.
 		local row2 = FindPreviewRow(1002)

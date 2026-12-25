@@ -28,7 +28,9 @@ addon itself, like every module (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`).
 - Every price is read through `Agio.PriceEngine`. The module reads no other price source.
 - The house data is the one the Agio Sync app writes. `Model.Availability()` reads `PriceEngine.GetHousesAvailability()`:
   the sync connection, the three houses (Horde, Alliance and Blackwater) and the age of the file.
-- A direction lists rows only when the sync is connected and both houses of that direction are in the file.
+- A direction lists rows only when both of its houses have prices (`Model.DirectionReady`). The prices come from the player's
+  own scans or from the Agio Sync file; Deals opens and works without Agio Sync. With no direction ready the list is empty and
+  its empty state says: "Escanea las dos casas para comparar sus precios. Usa los precios de Agio Sync si los tienes."
 - The houses are named for the player's faction: the faction house is "Horde" or "Alliance" and the neutral house is
   "Blackwater".
 
@@ -52,9 +54,11 @@ A direction is a pair of houses. There are two:
 Each row is one item and one direction.
 
 - **Buy price:** the lowest reading of the source house. An item with no buy price has no row.
-- **Sell price:** in the destination house, the lower of the lowest listed price and the typical price when the house has active
-  listings; the typical price alone when it has none. An item with no sell price has no row. The row keeps which one it used
-  (`sellSource`: `lowest` or `typical`).
+- **Sell price:** in the destination house, which must have a current listing of the item: the lower of its lowest listed price
+  and its typical price, or the lowest when there is no typical price. The row keeps which one it used (`sellSource`: `lowest` or
+  `typical`).
+- **Nobody sells it, no row (locked by the owner, 2026-12-24).** An item that nobody sells now in the destination house is not
+  listed and no search shows it. The typical price alone never makes a row.
 - **Net:** the sell price after the cut of the destination house (`Money.CutPctFor` / `Money.NetAfterCut`).
 - **Profit:** net minus buy price. **Margin:** profit divided by buy price.
 - **Sales:** the units sold per day in the destination house (`salesPerDay`, unknown when the house has no sales data).
@@ -97,25 +101,36 @@ Each row is one item and one direction.
 - **Live preferences:** while the window is open, a change of the directions updates the route picker (a direction that is
   switched off is replaced by the first one on) and a change of the sales filter applies at once. A change of the opening
   direction or section applies at the next open.
-- **Title bar:** the SYNC badge (accent while Agio Sync runs, warning when it is stopped) and, while an Auction House is open,
-  the refresh icon, left of the close button.
+- **Title bar:** the SYNC badge (accent while Agio Sync runs, warning when it is stopped), the ignore icon and, while an Auction
+  House is open, the refresh icon, left of the close button. The ignore icon is the toggle of the ignored view (see "Ignored
+  items"); its tooltip is "Ignorados" (en: "Ignored"), without a number.
 - **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch`, and `;` separates
   several searches.
 - **Columns:** the item (its icon and name; the name is fixed and first), then the shown columns of the `deals` grid in their saved
   order (`dealsColumns`, `dealsColumnOrder`): `Buy`, `Sell`, `Net`, `Profit`, `Margin`, `Sales` and `Age`. Column widths are computed by
   the addon; a player cannot resize a column. The column chooser is the Columns section of the Deals page of the configuration window.
+  When the list is too narrow for every fixed column, the window hides `Age` first (header `VISTO`, en: `SEEN`), then `Sales`
+  (header `VENTAS`, en: `SALES`), keeping at least 60 px for the name (`FIT_DROP_ORDER`, `LayoutColumns`). This is layout only:
+  the saved choice of columns does not change, and the columns come back when the window is wider.
 - **Sorting:** the default is profit, descending. A header click sorts by that column; a second click reverses it. The sort is a
   session state and returns to the default when the window closes.
 - **Age text:** `now` when the age is under one minute; `%d min` (for example `35 min`) under one hour; `%d hrs` (for example `2 hrs`)
   under one day; `%d d` from one day on. The age is measured from the price's own time, not from the window.
-- **Warnings** (one line under the search box):
-  - the Agio Sync app is not connected: an empty state explains how to install and open it, then `/reload`;
-  - the sync is stopped: `Agio Sync is stopped. Latest data: <age> old.` (or without the age when it is unknown);
-  - the house data is more than one day old.
-- **Footer status** (the shell's status line): `<route> · N ignorados` with the ignored items, live (it follows an ignore or a
-  restore); `Actualizando precios: i/n` while a price refresh runs; `Sin Agio Sync` without the add-on.
-- **Deposit note:** "The deposit is not included in the profit." under the list. The empty state says there are no profitable items
-  in the direction.
+- **Warnings** (one line under the search box, shown only while Agio Sync is present, `Model.SyncPresent`):
+  - the sync is stopped: `Agio Sync está detenido. Últimos datos de hace <age>.` (en: `Agio Sync is stopped. Latest data: <age>
+    old.`), or `Agio Sync está detenido.` when the age is unknown;
+  - the house data is more than one day old: `Los datos de las casas tienen más de 1 día.` (en: `The house data is more than 1
+    day old.`).
+  - Without Agio Sync there is no warning. A direction without prices shows the empty state described under "Prices and houses".
+- **Footer status** (the shell's status line): the route alone (`<route>`, for example `Blackwater → Horde`), live; `Actualizando
+  precios: i/n` while a price refresh runs. The footer does not show the ignored count.
+- **Deposit note:** "The deposit is not included in the profit." under the list. The empty state says "No hay objetos con ganancia
+  en esta dirección." (en: "No profitable items in this direction.").
+- **Ignored items.** Each row has an ignore icon (`Ignorar`, en: "Ignore"). Ignoring hides the item from the Deals lists
+  (`Agio.Deals.Hidden`). The ignore icon in the title bar switches the ignored view on and off: in that view the rows are the
+  ignored items, each row shows a `Restaurar` (en: "Restore") button instead of its ignore icon, and one click restores that
+  item only. The view is session state and is off each time the window opens. Its empty state is "No hay objetos ignorados."
+  (en: "No ignored items.").
 - **Selection and click:** the first click on a row selects it (its aside shows the detail). A second click on the selected row loads
   the item in the Auction House window when `Agio_AH` is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast asks the player to
   open the Auction House. The window never buys. A new route clears the selection; a filter that hides the row leaves the aside empty.
@@ -146,8 +161,7 @@ Each row is one item and one direction.
 Module `deals` through `Agio.Log`:
 
 - `window.shown` (info: direction, section, sales filter), `window.section` (debug: the section chosen), `window.selected`
-  (debug: a row selected or cleared, no item id),
-  `window.ignored_view` (debug: the ignored view switched), `window.refused` (info, when Agio Sync is absent);
+  (debug: a row selected or cleared, no item id), `window.ignored_view` (debug: the ignored view switched);
 - `rows.built` (info, at the end of a build), `rows.cancelled` (debug), `rows.build_failed` (error, with the rows built so far);
 - `refresh.started` (info: house, items, started or waiting) and `refresh.stopped` (info: its reason);
 - `config.direction_refused` (warn) when a write would turn off the last direction.
@@ -162,7 +176,7 @@ Logs carry item ids and counts, never names.
   route chosen in the menu rebuilds the rows and the count), the count text (always plural), the on-open preferences, the live
   updates, the sales filter, the age text, the arrow texture, the rows with prices at most 3 hours old, and the refresh button
   (shown only with an Auction House open, the batch of the items on screen, the second click that stops it, and the footer status
-  with the progress while it runs), the footer status with the ignored count, the first click that selects a row and the second
+  with the progress while it runs), the footer status as the route alone, the first click that selects a row and the second
   that opens it, the aside (its empty state, its detail, its search and ignore buttons), and the ESC registration in combat.
 - `tests/deals_config_page.lua`: the Deals page of the configuration window (the direction switches, the last-direction rule,
   the open options, the sales filter).

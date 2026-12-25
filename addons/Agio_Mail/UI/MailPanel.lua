@@ -1462,14 +1462,13 @@ local function BuildFrame()
 	-- Restores one ignored item from the ignored list (the row click and the row's eye button): it leaves the ignored
 	-- list, goes back to the sendable list, and a toast confirms it. When the last ignored item is restored the view
 	-- returns to the sendable list at once.
-	local function RestoreIgnoredItem(itemID, itemName)
+	local function RestoreIgnoredItem(itemID)
 		if BulkSendRunning() or not itemID then
 			return
 		end
 		if MailFSM and MailFSM.UnhideItem then
 			MailFSM.UnhideItem(itemID)
 		end
-		Agio.Kit.Notify(T("mail_item_unhidden", itemName or tostring(itemID)), "success")
 		if #((MailFSM and MailFSM.GetHiddenItems and MailFSM.GetHiddenItems()) or {}) == 0 then
 			showIgnored = false
 			NMailSendPanel.previewOffset = 0
@@ -1573,13 +1572,12 @@ local function BuildFrame()
 						local itemID = self._parentRow._itemID
 						local itemName = self._parentRow._itemName or tostring(itemID)
 						if self._parentRow._isIgnored then
-							RestoreIgnoredItem(itemID, itemName)
+							RestoreIgnoredItem(itemID)
 						else
 							if MailFSM and MailFSM.HideItem then
 								MailFSM.HideItem(itemID, itemName)
 							end
 							selection[itemID] = nil
-							Agio.Kit.Notify(T("mail_item_hidden", itemName), "info")
 							RenderPreview(nil, true)
 						end
 					end), { iconSize = 16, restAlpha = 1 }) ---@cast hideBtn MailHideButton
@@ -1594,7 +1592,7 @@ local function BuildFrame()
 						if BulkSendRunning() or not parent or not parent._itemID then
 							return
 						end
-						RestoreIgnoredItem(parent._itemID, parent._itemName or tostring(parent._itemID))
+						RestoreIgnoredItem(parent._itemID)
 					end), { iconName = "eye", iconSize = 16, restAlpha = 1 }) ---@cast restoreBtn MailHideButton
 					row._restoreBtn = restoreBtn
 					restoreBtn._parentRow = row
@@ -1611,7 +1609,7 @@ local function BuildFrame()
 					row:SetScript("OnClick", Guard("row.toggle", function(self)
 						if self._isGroup or self._isPlan or self._isIgnored then
 							if self._isIgnored then
-								RestoreIgnoredItem(self._itemID, self._itemName)
+								RestoreIgnoredItem(self._itemID)
 							end
 							return
 						end
@@ -2840,7 +2838,7 @@ local function BuildFrame()
 	end)
 
 	-- Typing clamps the gold field at once: it never shows more than the money the character can send (the cap the
-	-- MAIL_SHOW and PLAYER_MONEY events set). The field is emptied when the bottom bar hides, as the mailbox closes.
+	-- MAIL_SHOW and PLAYER_MONEY events set). The field is emptied only when the window closes (see its OnHide).
 	for _, box in ipairs({ NMailSendPanel.goldInput.gold, NMailSendPanel.goldInput.silver, NMailSendPanel.goldInput.copper }) do
 		box:HookScript("OnTextChanged", Guard("gold.clamp", function(_, userInput)
 			if userInput and NMailSendPanel.goldInput:GetCopper() > moneyCap then
@@ -2848,9 +2846,6 @@ local function BuildFrame()
 			end
 		end))
 	end
-	NMailSendPanel.bottomBar:HookScript("OnHide", Guard("gold.reset", function()
-		NMailSendPanel.goldInput:SetCopper(0)
-	end))
 
 	NMailSendPanel.toInput:HookScript("OnTextChanged", function(_, userInput)
 		-- A new recipient starts a new selection (never during a bulk send: see ReconcileRecipient).
@@ -2917,6 +2912,7 @@ local function BuildFrame()
 		if MailFSM then
 			MailFSM.StopOpenAllOnClose()
 		end
+		ClearMoney()
 		HideContactsPicker()
 		HideSuggest()
 		HideTooltip()
@@ -3138,6 +3134,16 @@ if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS t
 	Agio.Events.On(Agio.Contracts.EVENTS.BAG_LOCK_CHANGED, function()
 		if mainFrame and mainFrame:IsShown() and MailPanel._renderPreview then
 			MailPanel._renderPreview()
+		end
+	end)
+end
+
+-- The configuration's Mailbox page changed the market alt, what it receives, an ignored suggestion or the saved data: an open
+-- window redraws at once (the next time it is shown it reads them anyway).
+if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS then
+	Agio.Events.On(Agio.Contracts.EVENTS.MAIL_SETTINGS_CHANGED, function()
+		if mainFrame and mainFrame:IsShown() and refreshUI then
+			refreshUI()
 		end
 	end)
 end

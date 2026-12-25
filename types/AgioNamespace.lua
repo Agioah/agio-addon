@@ -332,8 +332,6 @@ Agio = nil
 ---@field point unknown
 ---@field relPoint unknown
 ---@field ResetTooltipLines function
----@field RestoreAllHiddenSellItems function
----@field RestoreAllTopSellers function
 ---@field RestoreModuleSchemasForTests function
 ---@field SaveLayout function
 ---@field Set fun(key: string, value: unknown)
@@ -416,6 +414,7 @@ Agio = nil
 ---@field INVENTORY_CHANGED unknown
 ---@field ITEM_INFO_LOADED unknown
 ---@field LANGUAGE_CHANGED unknown
+---@field MAIL_SETTINGS_CHANGED string
 ---@field LOOT_RECORDED unknown
 ---@field MAIL_CLIENT_CALL_BEGIN unknown
 ---@field MAIL_CLIENT_CALL_END unknown

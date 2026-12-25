@@ -28,6 +28,7 @@ configuration window (`Agio_Farm/UI/ConfigFarmPage.lua`) and the Quality of life
 | Key                      | Default                  | Page                       | Effect                                                                                                                                                                                                                                                                                                                             |
 | ------------------------ | ------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `farmValueMode`          | `best`                   | Farm                       | Valuation of every item (see "Item values"). A change values every stored item again.                                                                                                                                                                                                                                              |
+| `farmGreyAtVendor`       | `true`                   | Farm                       | Values a grey (poor quality) item at the NPC vendor price whatever `farmValueMode` is ("Valorar los objetos grises a precio de vendedor"). Off: grey items follow the value mode. See "Item values". |
 | `farmWindowAlpha`        | `1.0`                    | Farm                       | Opacity of the widget, from `0.3` to `1.0` in steps of `0.05` (30% to 100% on the slider). Applied at show and live.                                                                                                                                                                                                               |
 | `farmAutoStart`          | `false`                  | Farm                       | Starts a session from idle by itself: at the first `PLAYER_ENTERING_WORLD` of the client run (after the saved snapshot is restored or archived), and when the preference is turned on in game while no session runs. A session that exists is never replaced. Turning it off stops nothing. See "Session start by the preference". |
 | `farmLootAlertEnabled`   | `true`                   | Farm, "LOOT ALERT" section | Alerts (sound, and the animation of the most valuable line) when a looted item stack is worth more than the threshold, while the session records. On by default. See "Valuable loot alert".                                                                                                                                        |
@@ -105,6 +106,9 @@ whole and positive (anything else counts as no price):
 - **`best`:** the highest of auction, disenchant and vendor. A tie keeps the earlier one in that order. No price gives `0`
   and no source.
 - `auction` and `vendor` take only their own source.
+- **Grey items** (`farmGreyAtVendor`, default on): an item the core reports as grey (poor quality) is valued at the vendor price
+  whatever `farmValueMode` is, because grey items do not sell at the auction. While the item's quality is not cached it follows
+  the value mode. A change of the preference values every stored item again (`FarmSession`, `ModeFor`).
 
 The source of the value (`auction`, `disenchant`, `vendor` or none) is kept per item. An item with no price is still counted
 (units and quantity) with a value of `0`, and logs `farm.price.missing` (warn). Prices are read only through
@@ -149,9 +153,9 @@ name, icon, quality }`.
 - The frame is movable by dragging its body (any place that is not a button) and resizable from the corner grip
   (`Theme.Window.Create`, the size limits in "Geometry" below).
 - `/agio farm` (no argument) toggles it. Its close button hides it and remembers that it is closed.
-- It is not an Escape window: it does not register with `UISpecialFrames`, so Escape does not close it.
-- **Full mode** (460 px wide; its height follows the content: it ends at the bottom of the most valuable box with the
-  panel's bottom pad, 200 px at the default font): on the left, the stats "Time" (running time), "Coins" (the coins
+- **Escape does not close it (locked by the owner, 2026-12-24).** It is the one exception to the rule that Escape closes the
+  windows of Agio: Escape is pressed often while farming. It does not register with `UISpecialFrames`.
+- **Full mode** (460 px wide and 300 px high by default, the prototype's size; the height is not cut to the content): on the left, the stats "Time" (running time), "Coins" (the coins
   looted, in gold, silver and copper), "Items" (the items value) and "Gold per hour", then the most valuable item box
   (the item alone, with no heading, star or label: its icon, name in its quality colour, quantity and value; "No items
   yet" when empty). On the right, the item list. A chevron tab on the divider hides and shows the list; the choice is
@@ -166,13 +170,12 @@ name, icon, quality }`.
   (`%d items`, es: `%d obj.`). The texts are fitted to the strip: with little room the coins and the time are cut with an
   ellipsis, and they are left out when less than 24 px would remain for them. The item count keeps its full text: it takes
   its room first, and the minimum width always leaves room for it.
-- **Geometry.** Each view has its own resize limits. The full view resizes between 380 x 200 px and 640 px wide, with its
-  maximum height clamped to the bottom of the most valuable box (200 px at the default font), so it never grows into an
-  empty area below it; the frame is also clamped to that height when it opens or refreshes. The compact view resizes
-  between 260 x 200 px and 640 x 320 px (the ten rows the list can hold above the footer). The window remembers one size
-  per mode: the switch leaves the size of the view it leaves in `windowLayout.farmWidget.sizes`, and the view it enters
-  takes the size stored for it (cut to its limits), or its default (full 460 px wide, clamped to the box height; compact
-  260 x 240 px). The open size is `windowLayout.farmWidget` (`w`, `h`); the shell keeps a saved size within the limits of
+- **Geometry.** Each view has its own resize limits. The full view resizes between 380 x 200 px and 640 px wide; its maximum
+  height is the height of its content (the summary and the most valuable box), but never less than the 300 px default, and
+  at most 600 px. The compact view resizes between 260 x 200 px and 640 x 320 px (the ten rows the list can hold above the
+  footer, and never less than its 240 px default). The frame is clamped to its limits when it refreshes. The window remembers
+  one size per mode: the switch leaves the size of the view it leaves in `windowLayout.farmWidget.sizes`, and the view it enters
+  takes the size stored for it (cut to its limits), or its default (full 460 x 300 px; compact 260 x 240 px). The open size is `windowLayout.farmWidget` (`w`, `h`); the shell keeps a saved size within the limits of
   its view when the window opens, so a compact window saved at 260 px wide reopens at 260 px.
 - **List:** the 10 most recent entries with a value above 0, newest first (`FarmWidget.VisibleRecent`); in compact mode the
   same entries without the pinned item. Each row has the quality border, the icon, the name in its quality colour, `x<qty>`
@@ -184,7 +187,8 @@ name, icon, quality }`.
   toast ("Farm session paused."); reset shows a success toast ("Farm session reset."). Each text is registered in `es` and `en`.
 - **Valuable loot toast:** each valuable stack (see "Valuable loot alert") shows a success toast "Valuable loot: <item> · <value>"
   (es: "Botín valioso: <item> · <value>") while the widget is open. While it is closed the toast is an info toast, shown for
-  5 seconds, that asks to open it: "Open the farm widget." (es: "Abre el widget de Farm.").
+  5 seconds, with the same item and value followed by the request to open the widget: "Valuable loot: <item> · <value>. Open the
+  farm widget." (es: "Botín valioso: <item> · <value>. Abre el widget de Farm.").
 - **Opacity:** `farmWindowAlpha`, clamped to 0.3 to 1.0, applied at show and on `CONFIG_CHANGED`. It fades the whole widget
   (background, borders, panels, rules and icons); the texts stay 5 percentage points less transparent (`alpha + 0.05`),
   so they remain readable at every opacity.

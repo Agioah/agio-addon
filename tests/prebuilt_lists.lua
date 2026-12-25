@@ -46,8 +46,6 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		AssertTrue(list ~= nil, "preset list created")
 		list.name = "My Flasks"
-		list.items[1].want = 10
-		list.items[1].maxPrice = 500
 		local removedId = list.items[2].id
 
 		if BuyLists and BuyLists.RemoveItem then
@@ -62,8 +60,6 @@ return function(Test, AssertEq, AssertTrue)
 		local syncRes = Prebuilt.Sync(store)
 		AssertEq(syncRes.merged, 0, "tombstoned item not re-added")
 		AssertEq(list.name, "My Flasks", "rename preserved")
-		AssertEq(list.items[1].want, 10, "want preserved")
-		AssertEq(list.items[1].maxPrice, 500, "maxPrice preserved")
 
 		-- Deleting the preset list records a preset tombstone
 		if BuyLists and BuyLists.DeleteNode then
