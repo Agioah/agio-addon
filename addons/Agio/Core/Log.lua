@@ -13,16 +13,19 @@
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 
--- Two stores, and two builds (Agio.DEV_MODE is true only in a development build, see DevMode.lua):
+-- Two stores, in both builds (Agio.DEV_MODE is true only in a development build, see DevMode.lua):
 --   The session ring: memory only, the newest RING_MAX entries. The log viewer reads it. Nothing in it survives a reload.
 --   The saved store AgioLogDB: the entries kept across sessions, DAYS_KEPT days at most, DAY_MAX entries per day.
 --
--- Levels, by build:
---   Player build (Agio.DEV_MODE is not true): the ring keeps every level; the saved store keeps warn and error only. The
---     level is fixed, so there are no log settings for the player (the preferences debugLogEnabled and logLevel are
---     ignored, not deleted).
---   Development build: with debug mode off, the ring keeps the logLevel preference and the saved store keeps warn and
---     error; with debug mode on, the ring keeps debug and up and the saved store keeps the logLevel preference.
+-- Debug mode (Agio.LogDebugOn, in both builds): the debugLogEnabled preference, off by default, read only once the
+-- configuration is ready. It is the one rule of the measures (OpenTiming, search timing) and of the debug lines.
+--
+-- Levels:
+--   Debug mode off, player build: the ring keeps every level; the saved store keeps warn and error only. The logLevel
+--     preference is ignored (not deleted).
+--   Debug mode off, development build: the ring keeps the logLevel preference and the saved store keeps warn and error.
+--   Debug mode on, either build: the ring keeps debug and up and the saved store keeps the logLevel preference (info by
+--     default).
 --
 -- Saved shape (schema 3), oldest day first:
 --   AgioLogDB = { schema = 3, days = { { day = "YYYY-MM-DD", dropped = n, entries = { line, ... } }, ... } }
@@ -231,16 +234,18 @@ local function DevBuild()
 	return Agio.DEV_MODE == true
 end
 
---- True when debug mode is on: development build only, with the debugLogEnabled preference on.
+--- True when debug mode is on: the debugLogEnabled preference, once the configuration is ready. Off by default, in both
+--- builds. The one rule of the debug mode: the measures (OpenTiming, search timing) and the debug lines read it.
 ---@return boolean
-local function DebugOn()
-	return DevBuild() and ConfigReady() and Agio.Config.Get("debugLogEnabled") == true
+function Agio.LogDebugOn()
+	return ConfigReady() and Agio.Config.Get("debugLogEnabled") == true
 end
 
---- The logLevel preference as a level number, development build only (nil otherwise).
+--- The logLevel preference as a level number (nil before the configuration is ready). A player build reads it only in
+--- debug mode (see RingThreshold and PersistThreshold).
 ---@return number|nil
 local function LevelPreference()
-	if not (DevBuild() and ConfigReady()) then
+	if not ConfigReady() then
 		return nil
 	end
 	return LEVELS[Agio.Config.Get("logLevel")]
@@ -249,19 +254,19 @@ end
 --- The lowest level the session ring keeps.
 ---@return number
 local function RingThreshold()
-	if not DevBuild() then
+	if Agio.LogDebugOn() then
 		return LEVELS.debug
 	end
-	if DebugOn() then
-		return LEVELS.debug
+	if DevBuild() then
+		return LevelPreference() or LEVELS.info
 	end
-	return LevelPreference() or LEVELS.info
+	return LEVELS.debug
 end
 
 --- The lowest level saved to AgioLogDB.
 ---@return number
 local function PersistThreshold()
-	if DebugOn() then
+	if Agio.LogDebugOn() then
 		return LevelPreference() or LEVELS.debug
 	end
 	return LEVELS.warn

@@ -69,6 +69,7 @@
 ---@field Kit AgioKit
 ---@field LocalTime AgioLocalTime
 ---@field Log fun(level: string, mod: string, evt: string, msg: string, data?: table, duration?: number, op?: string)
+---@field LogDebugOn fun(): boolean
 ---@field LOG_DAY_MAX unknown
 ---@field LOG_DAYS_KEPT unknown
 ---@field LOG_RING_MAX unknown

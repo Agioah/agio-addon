@@ -94,7 +94,16 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	-- Debug mode (debugLogEnabled, the switch of the search timing's drawn line) is on between Begin and End and restored by
+	-- End. Written to the saved table: Config.Set would write its own log line into the captured events.
+	local savedDebugMode = nil
+
 	local function Begin(ready)
+		if not Agio.db then
+			Agio.Config.Init()
+		end
+		savedDebugMode = Agio.db.debugLogEnabled
+		Agio.db.debugLogEnabled = true
 		-- Views left over from earlier tests drop their parked queries before this test starts.
 		Agio.Events.Emit("AH_CLOSED")
 		-- The window is open for the test (AUCTION_HOUSE_SHOW in the game): queries are sent only while it is.
@@ -125,6 +134,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	local function End()
 		Agio.Events.Emit("AH_CLOSED")
+		Agio.db.debugLogEnabled = savedDebugMode
 		_G.GetTime = realGetTime
 		_G.CreateFrame = beginCreateFrame
 		Agio.Kit.Notify, Agio.Kit.ShowModal, Agio.Log = realNotify, realModal, realLog
@@ -1684,6 +1694,29 @@ return function(Test, AssertEq, AssertTrue)
 			local rows = Events("search.timing")
 			AssertTrue(#rows >= 2, "a record for the selection and one for the reload")
 			AssertEq(rows[#rows].data.trigger, "purchase_reload", "trigger purchase_reload on the reload of this view")
+		end)
+	end)
+
+	Test("ST16 Debug mode off: the drawn line is not written and the record still ends; a lost search still writes its line", function()
+		WithSearchFixture(true, function(fx)
+			Agio.db.debugLogEnabled = false
+			fx.Select(2589)
+			Advance(0.25)
+			fx.ShowOffers()
+			AssertEq(Count("search.timing"), 0, "no drawn line with debug mode off")
+			AssertEq(Count("search.timing.lost"), 0, "the drawn search is not lost")
+			AssertEq(RunTimer(Agio.MODULES.SearchTiming.LOST_AFTER_SEC), true, "the 15 s timer is armed")
+			AssertEq(Count("search.timing.lost"), 0, "the record ended when drawn: its timer writes nothing")
+		end)
+		WithSearchFixture(true, function(fx)
+			Agio.db.debugLogEnabled = false
+			fx.Select(2589)
+			Advance(15)
+			AssertEq(RunTimer(Agio.MODULES.SearchTiming.LOST_AFTER_SEC), true, "the 15 s timer is armed")
+			local lost = Events("search.timing.lost")
+			AssertEq(#lost, 1, "the lost line is written with debug mode off")
+			AssertEq(lost[1].data.reason, "no_results", "the reason")
+			AssertEq(Count("search.timing"), 0, "no drawn line")
 		end)
 	end)
 

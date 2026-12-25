@@ -3,34 +3,56 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 	local Agio = _G.Agio
 	local Timing = Agio.OpenTiming
 
+	-- Debug mode (the debugLogEnabled preference, Agio.LogDebugOn) is the only switch of the measures: it is on inside the
+	-- helpers below and restored after them. A test of the off state sets it itself.
+	-- The preference is written to the saved table: Config.Set would write its own log line into the capture of a test. The
+	-- measure reads the preference at each call, so no event is needed.
+	local function SetDebug(on)
+		Agio.db.debugLogEnabled = on == true
+	end
+	local function WithDebug(on, fn)
+		local saved = Agio.Config.Get("debugLogEnabled") == true
+		SetDebug(on)
+		local ok, err = pcall(fn)
+		SetDebug(saved)
+		if not ok then error(err, 0) end
+	end
+	if not Agio.db then
+		Agio.Config.Init()
+	end
+
 	-- Runs fn with a fixed profiler clock; advance(ms) moves it. Restores the clock and the measure after. The client's frames
 	-- are off inside (a click is then closed at once); a test that watches the frames uses WithSelectionFrame inside.
 	local function WithClock(fn)
-		local savedClock, savedCreate = _G.debugprofilestop, _G.CreateFrame
-		local now = 100
-		_G.debugprofilestop = function() return now end
-		_G.CreateFrame = nil
-		Timing.ResetForTests()
-		local ok, err = pcall(fn, function(ms) now = now + ms end)
-		_G.debugprofilestop = savedClock
-		_G.CreateFrame = savedCreate
-		Timing.ResetForTests()
-		if not ok then error(err, 0) end
+		WithDebug(true, function()
+			local savedClock, savedCreate = _G.debugprofilestop, _G.CreateFrame
+			local now = 100
+			_G.debugprofilestop = function() return now end
+			_G.CreateFrame = nil
+			Timing.ResetForTests()
+			local ok, err = pcall(fn, function(ms) now = now + ms end)
+			_G.debugprofilestop = savedClock
+			_G.CreateFrame = savedCreate
+			Timing.ResetForTests()
+			if not ok then error(err, 0) end
+		end)
 	end
 
 	-- Runs fn with a fake client frame for the watch of a click (its OnUpdate is kept, so a test runs the frames by hand). The
 	-- memory reading is fixed: the real one falls whenever Lua collects, which depends on the tests that ran before.
 	local function WithSelectionFrame(fn)
-		local savedCreate, savedCollect = _G.CreateFrame, _G.collectgarbage
-		_G.collectgarbage = function() return 100 end
-		local frame = { scripts = {} }
-		function frame.SetScript(self, name, handler)
-			self.scripts[name] = handler
-		end
-		_G.CreateFrame = function() return frame end
-		local ok, err = pcall(fn, frame)
-		_G.CreateFrame, _G.collectgarbage = savedCreate, savedCollect
-		if not ok then error(err, 0) end
+		WithDebug(true, function()
+			local savedCreate, savedCollect = _G.CreateFrame, _G.collectgarbage
+			_G.collectgarbage = function() return 100 end
+			local frame = { scripts = {} }
+			function frame.SetScript(self, name, handler)
+				self.scripts[name] = handler
+			end
+			_G.CreateFrame = function() return frame end
+			local ok, err = pcall(fn, frame)
+			_G.CreateFrame, _G.collectgarbage = savedCreate, savedCollect
+			if not ok then error(err, 0) end
+		end)
 	end
 
 	-- Runs the frames of a click's watch until it ends: frame i lasts slow[i] seconds, the others 16 ms. Returns the frame count.
@@ -55,21 +77,23 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 	-- Runs fn with a fake client frame for the watch and a collector that answers the given KB readings in turn (the last one
 	-- repeats). The frame keeps the OnUpdate its SetScript gives it, so a test runs the frames by hand.
 	local function WithWatchFrame(memoryKB, fn)
-		local savedCreate, savedCollect = _G.CreateFrame, _G.collectgarbage
-		local frame = {}
-		function frame.SetScript(_, name, handler)
-			if name == "OnUpdate" then frame.script = handler end
-		end
-		_G.CreateFrame = function() return frame end
-		local reading = 0
-		_G.collectgarbage = function(option)
-			if option ~= "count" then return 0 end
-			reading = reading + 1
-			return memoryKB[math.min(reading, #memoryKB)]
-		end
-		local ok, err = pcall(fn, frame)
-		_G.CreateFrame, _G.collectgarbage = savedCreate, savedCollect
-		if not ok then error(err, 0) end
+		WithDebug(true, function()
+			local savedCreate, savedCollect = _G.CreateFrame, _G.collectgarbage
+			local frame = {}
+			function frame.SetScript(_, name, handler)
+				if name == "OnUpdate" then frame.script = handler end
+			end
+			_G.CreateFrame = function() return frame end
+			local reading = 0
+			_G.collectgarbage = function(option)
+				if option ~= "count" then return 0 end
+				reading = reading + 1
+				return memoryKB[math.min(reading, #memoryKB)]
+			end
+			local ok, err = pcall(fn, frame)
+			_G.CreateFrame, _G.collectgarbage = savedCreate, savedCollect
+			if not ok then error(err, 0) end
+		end)
 	end
 
 	-- Captures the lines Agio.Log receives while fn runs.
@@ -545,5 +569,217 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 		AssertEq(#calls, 1, "the answer line only: the normal click is not written")
 		AssertEq(calls[1].data.answerMs, 55, "the answer in the line")
 		AssertEq(calls[1].data.route, "buy", "its route")
+	end)
+
+	-- Debug mode: the measures run only while debugLogEnabled is on, in both builds (the player build too, off by default).
+	-- A build is set by Agio.DEV_MODE; the helpers below count every call that a measure could make.
+	local function WithBuild(devMode, fn)
+		local saved = Agio.DEV_MODE
+		Agio.DEV_MODE = devMode
+		local ok, err = pcall(fn)
+		Agio.DEV_MODE = saved
+		if not ok then error(err, 0) end
+	end
+
+	-- Runs fn with the frame, collector and profiler stand-ins counting their calls (they still answer). counts.frame is the
+	-- last frame made, so a test runs its frames by hand. Returns the counts.
+	local function WithCounters(fn)
+		local counts = { frames = 0, scripts = 0, collect = 0, clock = 0, frame = nil }
+		local savedCreate, savedCollect, savedClock = _G.CreateFrame, _G.collectgarbage, _G.debugprofilestop
+		local now = 100
+		_G.CreateFrame = function()
+			counts.frames = counts.frames + 1
+			local frame = {}
+			function frame.SetScript(_, name, handler)
+				if name == "OnUpdate" then
+					counts.scripts = counts.scripts + 1
+					frame.script = handler
+				end
+			end
+			counts.frame = frame
+			return frame
+		end
+		_G.collectgarbage = function()
+			counts.collect = counts.collect + 1
+			return 100
+		end
+		_G.debugprofilestop = function()
+			counts.clock = counts.clock + 1
+			return now
+		end
+		Timing.ResetForTests()
+		local ok, err = pcall(fn, counts)
+		_G.CreateFrame, _G.collectgarbage, _G.debugprofilestop = savedCreate, savedCollect, savedClock
+		Timing.ResetForTests()
+		if not ok then error(err, 0) end
+		return counts
+	end
+
+	-- Every entry point of the measure: one opening (with its frame) and one click (with an answer).
+	local function RunEverything()
+		Timing.Begin("browse")
+		Timing.Mark("house")
+		Timing.Finish()
+		Timing.Watch()
+		local started = Timing.BeginSelection("buy")
+		Timing.MarkSelection(1)
+		Timing.FinishSelection()
+		Timing.AnswerEnd(Timing.AnswerBegin("ITEM_SEARCH_RESULTS_UPDATED"))
+		return started
+	end
+
+	local function NoMeasureCalls(counts)
+		return counts.frames + counts.scripts + counts.collect + counts.clock
+	end
+
+	Test("Debug mode off, player build (the default): nothing is measured, no line is written, the report has no timing line", function()
+		WithBuild(nil, function()
+			SetDebug(false)
+			local counts, calls
+			calls = Capture(function()
+				counts = WithCounters(function()
+					AssertEq(RunEverything(), false, "a click is not started")
+					AssertEq(Timing.Last(), nil, "no opening is kept")
+					AssertEq(Timing.Slowest(), nil, "no click is kept")
+					local text = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), {})
+					AssertTrue(text:find("Auction House opening", 1, true) == nil, "the report has no opening line")
+					AssertTrue(text:find("Slowest selection", 1, true) == nil, "the report has no selection line")
+				end)
+			end)
+			AssertEq(NoMeasureCalls(counts), 0, "no frame, no memory read and no clock read")
+			AssertEq(#calls, 0, "no timing line is written")
+		end)
+	end)
+
+	Test("Debug mode off, development build: nothing is measured, the same as a player build", function()
+		WithBuild(true, function()
+			SetDebug(false)
+			local counts, calls
+			calls = Capture(function()
+				counts = WithCounters(function()
+					AssertEq(RunEverything(), false, "a click is not started")
+					AssertEq(Timing.Last(), nil, "no opening is kept")
+					AssertEq(Timing.Slowest(), nil, "no click is kept")
+				end)
+			end)
+			AssertEq(NoMeasureCalls(counts), 0, "no frame, no memory read and no clock read")
+			AssertEq(#calls, 0, "no timing line is written")
+		end)
+	end)
+
+	Test("Debug mode on, player build: an opening and a click are measured, the line is written and the report has it", function()
+		WithBuild(nil, function()
+			SetDebug(true)
+			local counts, calls, text
+			calls = Capture(function()
+				counts = WithCounters(function(c)
+					Timing.Begin("browse")
+					Timing.Mark("house")
+					Timing.Finish()
+					AssertTrue(c.frame.script ~= nil, "the watch of the opening runs")
+					RunFrames(c.frame, {})
+					AssertEq(RunEverything(), true, "a click is started")
+					text = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), {})
+				end)
+			end)
+			AssertTrue(counts.frames > 0 and counts.clock > 0 and counts.collect > 0, "the measure reads the frames, the clock and the memory")
+			local opening = 0
+			for _, c in ipairs(calls) do
+				if c.evt == "open.timing" then opening = opening + 1 end
+			end
+			AssertEq(opening, 1, "one opening line")
+			AssertTrue(text:find("Auction House opening", 1, true) ~= nil, "the report has the opening line")
+			AssertTrue(text:find("Slowest selection", 1, true) ~= nil, "the report has the selection line")
+		end)
+	end)
+
+	Test("Debug mode turned off during an opening's watch: the next frame stops the watch, nothing is logged or kept", function()
+		WithBuild(nil, function()
+			SetDebug(true)
+			local calls = Capture(function()
+				WithCounters(function(c)
+					Timing.Begin("auctioneer")
+					Timing.Mark("house")
+					Timing.Finish()
+					c.frame.script(c.frame, 0.016)
+					AssertTrue(c.frame.script ~= nil, "the watch still runs with debug mode on")
+					SetDebug(false)
+					c.frame.script(c.frame, 0.016)
+					AssertEq(c.frame.script, nil, "the watch stops at its next frame")
+					AssertEq(Timing.Last(), nil, "no opening is kept with debug mode off")
+				end)
+			end)
+			AssertEq(#calls, 0, "no line is written by the stopped watch")
+		end)
+	end)
+
+	Test("Debug mode turned off during a click's watch: the next frame ends the click without ranking or logging it", function()
+		WithBuild(nil, function()
+			SetDebug(true)
+			local calls = Capture(function()
+				WithCounters(function(c)
+					AssertEq(Timing.BeginSelection("buy"), true, "the click starts with debug mode on")
+					Timing.MarkSelection(1)
+					Timing.FinishSelection()
+					AssertTrue(c.frame.script ~= nil, "the watch of the click runs")
+					SetDebug(false)
+					c.frame.script(c.frame, 0.2)
+					AssertEq(c.frame.script, nil, "the watch of the click stops at its next frame")
+					AssertEq(Timing.Slowest(), nil, "the click is not kept")
+					AssertEq(Timing.BeginSelection("buy"), false, "no click starts with debug mode off")
+				end)
+			end)
+			AssertEq(#calls, 0, "no line is written for the click")
+		end)
+	end)
+
+	Test("Debug mode off again: a measure from before is dropped by the next opening, and debug mode on measures the next one", function()
+		WithBuild(nil, function()
+			SetDebug(true)
+			WithCounters(function(c)
+				Timing.Begin("browse")
+				Timing.Finish()
+				AssertTrue(c.frame.script ~= nil, "the first watch runs")
+				SetDebug(false)
+				Timing.Begin("auctioneer")
+				AssertEq(c.frame.script, nil, "the earlier watch is ended by the next opening, even with debug mode off")
+				AssertEq(Timing.Last(), nil, "no measure is kept with debug mode off")
+				SetDebug(true)
+				Timing.Begin("browse")
+				AssertEq(Timing.Last().route, "browse", "with debug mode on again the next opening is measured")
+				AssertEq(Timing.Last().open, true, "and it is open")
+			end)
+		end)
+	end)
+
+	Test("Debug mode off: the error report has no timing line after a measured opening and click, and the line returns with debug mode", function()
+		WithBuild(nil, function()
+			SetDebug(true)
+			local labels = {
+				opening = "Auction House opening: %d ms (%s); slowest frame %d ms at %.1f s",
+				selection = "Slowest selection of the session: %d ms (click %d ms, answer %d ms, slowest frame %d ms at %.1f s). Route: %s. Steps: %s. Memory freed in the worst step: %d KB",
+				routes = { buy = "Buy" },
+			}
+			WithClock(function(advance)
+				Timing.Begin("browse")
+				advance(7)
+				Timing.Mark("house")
+				Timing.Finish()
+				Timing.BeginSelection("buy")
+				advance(3)
+				Timing.MarkSelection(1)
+				Timing.FinishSelection()
+				local on = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), labels)
+				AssertTrue(on:find("Auction House opening: 7 ms", 1, true) ~= nil, "debug mode on: the opening line")
+				AssertTrue(on:find("Slowest selection of the session: 3 ms", 1, true) ~= nil, "debug mode on: the selection line")
+				SetDebug(false)
+				local off = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), labels)
+				AssertTrue(off:find("Auction House opening", 1, true) == nil, "debug mode off: no opening line")
+				AssertTrue(off:find("Slowest selection", 1, true) == nil, "debug mode off: no selection line")
+				SetDebug(true)
+				local back = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), labels)
+				AssertTrue(back:find("Auction House opening: 7 ms", 1, true) ~= nil, "debug mode on again: the measure of this session is shown again")
+			end)
+		end)
 	end)
 end

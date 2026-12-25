@@ -423,11 +423,14 @@ The account characters list and the friends cache are not on this page any more.
 
 Sidebar item **Data** (`cfg_mod_data`), pinned at the foot of the sidebar. Its sections, in order:
 
-- **LOG (DEVELOPMENT)** (es: REGISTRO (DESARROLLO)): only in a development build (`Agio.DEV_MODE`). **Debug mode** (`debugLogEnabled`,
-  hint "Only in the development build.", es: Solo en la versión de desarrollo.) and the row **Log** (es: Registro) with
-  **Open log** (es: Abrir registro; it becomes **Close log**, es: Cerrar registro) and **Clear log** (es: Limpiar registro). Open
-  shows the last 120 entries of the log in a read-only box under the row, inline in this page (there is no separate window); Clear
-  empties the log and refreshes an open box. A player build has none of these rows.
+- **LOG** (es: REGISTRO), in every build. **Debug mode** (`debugLogEnabled`, es: Modo depuración; off by default) is a toggle in every
+  build with the hint "Measures the Auction House and saves more detail in the log. Keep it off for normal play." (es: "Mide la subasta
+  y guarda más detalle en el registro. Déjalo apagado para jugar normal."). It follows the window's Save and Cancel and applies at once,
+  with no reload. Turning it on starts the Auction House measures and the debug detail of the log (see `01-CORE-API.md`, Logging).
+  The log viewer rows only exist in a development build (`Agio.DEV_MODE`): **Log** (es: Registro) with **Open log** (es: Abrir registro;
+  it becomes **Close log**, es: Cerrar registro) and **Clear log** (es: Limpiar registro). Open shows the last 120 entries of the log in
+  a read-only box under the row, inline in this page (there is no separate window); Clear empties the log and refreshes an open box.
+  A player build has the debug toggle and not the log viewer rows.
 - **INVENTORY** (es: INVENTARIO): the chips of **When counting what you have, include** (`inventorySources`), one per owned-stock
   source: **Bags**, **Bank**, **Mailbox** and **Auctions** (es: Bolsas, Banco, Buzón, Subasta). All on by default. This is a
   core preference, so it works without the Accounting module (see `docs/spec/01-CORE-API.md`, section 5).
@@ -495,7 +498,8 @@ is greyed. Its rows:
     addons that are installed and enabled, by name (Auctionator, Auctioneer, TradeSkillMaster, Postal); and Agio's own last
     three errors from the session log (time, message, two stack lines). The errors are Agio's `error` entries, which come from
     `Agio.Log`, `Agio.SafeCall` and `Agio.Guard` (see "Uncaught errors" below). Nothing else is listed: no `data` table of an
-    entry, so no gold, copper, owner or item value. Two timing lines come after the addons, when there is one: the last
+    entry, so no gold, copper, owner or item value. Two timing lines come after the addons, when there is one and debug mode is on
+    (`Agio.LogDebugOn`; with debug mode off a timing is neither measured nor kept, so neither line appears): the last
     opening of the Auction House (`cfg_rep_opening`: the total of Agio's steps, the steps, the slowest frame and its moment)
     and the slowest selection of the session (`cfg_rep_selection`: its ranked milliseconds, the click ms of Agio, the answer ms
     (the time Agio spends on the server's answer after the click), the slowest frame and its moment, the route (Buy, Ver subasta
