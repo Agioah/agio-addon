@@ -1893,7 +1893,17 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(w.box:IsShown(), false, "the body is hidden in the strip")
 			AssertEq(#w.rows, 0, "no row is drawn while minimised")
 			AssertEq(w.stripCount:GetText(), tostring(Model.CountOf(telas)), "the strip shows the item count of the active list")
-			AssertEq(w.stripText:GetText(), Dock.Stacked(T("list_dropdown")), "the word Listas, written downwards")
+			AssertEq(w.stripText, nil, "the strip has no word: it has no text field for one")
+			local strip = w.strip
+			local shown = {}
+			for _, o in ipairs(created) do
+				if o._kind == "FontString" and o._parent == strip then
+					shown[#shown + 1] = o._text
+				end
+			end
+			AssertEq(#shown, 1, "the strip has one text, the count")
+			AssertEq(shown[1], tostring(Model.CountOf(telas)), "and it is the item count, with no word")
+			AssertEq(strip._tooltip, T("tip_show"), "the strip's tooltip says the click shows the lists")
 			local saved = Agio.db.windowLayout.quickList
 			AssertEq(saved.minimized, true, "the state is saved")
 			AssertEq(saved.w, 340, "the open width is kept, not the strip's")
