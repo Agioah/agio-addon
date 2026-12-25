@@ -57,6 +57,7 @@ Adapters\AddonsAdapter.lua
 Adapters\BagLockAdapter.lua
 Core\PackedRow.lua
 Core\Pricebook.lua
+Core\WebPrices.lua
 Adapters\MarketProviderAdapter.lua
 Core\Sync.lua
 Data\AuctionScanner.lua

@@ -61,6 +61,36 @@ The market provider reads every row through these functions: the pricebook row o
 house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and the newest hour of a table
 (`NewestHourOf`). The keys of the rows (the item ids) are read as before, whatever the form of the row.
 
+## Website price files (`Agio.WebPrices`)
+
+A player without Agio Sync can download price files from the website into the optional folder `Agio_WebPrices` (not in this
+repository and not in the release ZIP). Its TOC (`Agio_WebPrices.toc`) depends on `Agio` and lists a fixed set of all possible
+house files (`<region>-<ruleset>-<faction>.lua`); files listed in the TOC that are missing on disk are normal and ignored by the
+client, since the player copies only their own downloaded house files (normally their own faction house and the neutral house).
+Each present file calls `Agio.WebPrices.Add(tbl)` once per house before login.
+
+- **Format.** Each table uses `schema = "agio.web_prices"`, `schema_version = 1`, `region`, `ruleset`, `faction`, `as_of_hour`
+  (UTC unix hours), `columns`, `packed = true`, `items` (same packed row format as Agio Sync, read through `Agio.PackedRow`),
+  and optional `history` (same packed string format as Agio Sync, last 30 days daily only, no hourly points).
+- **Validation.** A broken table or a newer `schema_version` is ignored with one warning log and one short notice per session.
+- **Scope filtering.** Accepted tables wait in memory until the player's region, ruleset and faction are known; then only the
+  houses of the player's region and ruleset are kept and the others are dropped. If valid files were loaded but none match the
+  player's region and ruleset, one short notice per session names `agioah.com`.
+- **Storage and decoding.** Nothing is written to `SavedVariables` and nothing is decoded until an item, house or history
+  series is read.
+- **Precedence.**
+  1. **Agio Sync** always wins for any house it has.
+  2. **Website price files (`Agio.WebPrices`)** answer when Agio Sync has no data for that house. Against the other desktop
+     app's data, website price files take precedence when Agio Sync is absent for that house; the other desktop app's data
+     remains the fallback when neither Agio Sync nor a web file covers the item or house.
+  3. **Player's own scan vs. web file:** per item, the newest of the own scan and the web file wins (`asOfHour` / `asOfDay`);
+     two sources are never mixed in one item.
+  4. Without `Agio_WebPrices`, nothing changes.
+- **Age, freshness and label.** Web file rows carry `asOfHour` (from the row or the file's `as_of_hour`) and `asOfDay`, so age
+  and freshness behave like any other price. Source label: es `"Descarga web"`, en `"Web download"`.
+- **Deals.** With own + neutral web files and no Agio Sync, `Agio_Deals` runs normally and reports without error that the other
+  faction has no data.
+
 ## Desktop-app data (fallback)
 
 The fallback is read by `MarketProviderAdapter.lua` and only for an item that Agio Sync does not price. It never replaces an

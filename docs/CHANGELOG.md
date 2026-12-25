@@ -49,6 +49,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 
 ### Prices and disenchanting
 
+- Agio can now read price and 30-day history files downloaded from agioah.com without running Agio Sync.
 - The price history that Agio records on its own is now saved between sessions, so the charts grow day by day.
 - Prices from another desktop app show their real age, and are no longer hidden when Agio Sync has no price.
 - New items that cannot be disenchanted no longer show a disenchant value.

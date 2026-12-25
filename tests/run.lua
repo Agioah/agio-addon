@@ -95,6 +95,9 @@ local function Test(name, fn)
 	if _G.Agio.Pricebook then
 		_G.Agio.Pricebook.ResetForTests()
 	end
+	if _G.Agio.WebPrices then
+		_G.Agio.WebPrices.ResetForTests()
+	end
 	-- Each test starts with the auction house closed (the open house is set by the tests that open it).
 	if _G.Agio.AH and _G.Agio.AH.ResetForTests then
 		_G.Agio.AH.ResetForTests()
@@ -292,6 +295,7 @@ _G.TestPricebookHistory = assert(loadfile("../tests/fixtures/pricebook_history.l
 -- and tests/pricebook_registry.lua publishes to the registry itself.
 assert(loadfile("Agio/Core/PackedRow.lua"))()
 assert(loadfile("Agio/Core/Pricebook.lua"))()
+assert(loadfile("Agio/Core/WebPrices.lua"))()
 assert(loadfile("Agio_Prices/pricebook_active.lua"))("Agio_Prices", _G.TestAddonNs)
 assert(loadfile("Agio_Prices/pricebook_status.lua"))("Agio_Prices", _G.TestAddonNs)
 assert(loadfile("Agio_History/pricebook_history.lua"))("Agio_History", _G.TestAddonNs)
@@ -4887,6 +4891,7 @@ for _, name in ipairs({ "accounting", "auctions", "buy", "config", "deals", "far
 end
 
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
+assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 -- The references are resolved against the core as it loads: no history store left by a test.
 _G.AgioHistoryStore = nil

@@ -82,6 +82,7 @@
 ---@field MarketProvider AgioMarketProvider
 ---@field PackedRow AgioPackedRow
 ---@field Pricebook AgioPricebook
+---@field WebPrices AgioWebPrices
 ---@field moduleRegistry AgioModuleRegistry
 ---@field ErrorReport AgioErrorReport
 ---@field Guard fun(mod: string, evt: string, fn: function|nil): function|nil
@@ -886,6 +887,8 @@ Agio = nil
 ---@field GetActiveSeriesId function
 ---@field GetAllItemKeys function
 ---@field GetItemPrices AgioMarketProviderGetItemPrices
+---@field HasWebHistory fun(): boolean
+---@field HasWebHouse fun(houseKey: string|nil): boolean
 ---@field SeriesIdOf function
 ---@field typical unknown
 
@@ -1031,6 +1034,23 @@ Agio = nil
 ---@field ResetForTests fun()
 ---@field Set fun(kind: string, tbl: any): boolean
 
+---@class AgioWebPrices
+---@field SCHEMA string
+---@field SCHEMA_VERSION integer
+---@field Add fun(tbl: any): boolean
+---@field ApplyScope fun(region: string|nil, ruleset: string|nil)
+---@field GetHouse fun(faction: string|nil): table|nil
+---@field HasHouse fun(faction: string|nil): boolean
+---@field HasAnyHouse fun(): boolean
+---@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field GetItemIds fun(faction: string|nil): integer[]
+---@field GetAsOfHour fun(faction: string|nil): number|nil
+---@field GetAsOfDay fun(faction: string|nil): number|nil
+---@field GetHistoryRaw fun(faction: string|nil, itemId: number|nil): string|nil
+---@field HasHistory fun(faction: string|nil): boolean
+---@field SourceLabel fun(): string
+---@field ResetForTests fun()
+
 ---@class AgioPriceEngine
 ---@field GetMarketValue function
 ---@field GetScanDays function
@@ -1062,6 +1082,7 @@ Agio = nil
 ---@field GetTopSellers function
 ---@field GetVendorInfo AgioPriceEngineGetVendorInfo
 ---@field HasPricebookHistory function
+---@field SourceLabel fun(source: string|nil): string|nil
 ---@field HasSalesData fun(onReady: fun()|nil): boolean|nil
 ---@field IsHistoryAllItems function
 ---@field ProviderAgeDays fun(): number|nil

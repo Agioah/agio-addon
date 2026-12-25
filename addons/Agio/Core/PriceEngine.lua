@@ -328,7 +328,7 @@ end
 ---@param today number
 ---@return number|nil
 local function ProviderRowAgeDays(provider, today)
-	if provider and provider.fromApp then
+	if provider and (provider.fromApp or provider.fromWeb) then
 		if provider.asOfHour then
 			return AgeDaysSince(provider.asOfHour * 3600)
 		end
@@ -337,6 +337,16 @@ local function ProviderRowAgeDays(provider, today)
 		end
 	end
 	return PriceEngine.ProviderAgeDays()
+end
+
+--- Localized source label for a price provenance tag (currently "web_prices" -> "Descarga web" / "Web download").
+---@param source string|nil
+---@return string|nil
+function PriceEngine.SourceLabel(source)
+	if source == "web_prices" and Agio.WebPrices and type(Agio.WebPrices.SourceLabel) == "function" then
+		return Agio.WebPrices.SourceLabel()
+	end
+	return nil
 end
 
 --- Whether each real data source can be used right now. `typical` is true when the provider or the pricebook history
@@ -348,10 +358,13 @@ function PriceEngine.GetAvailability()
 	local provider = stats ~= nil and (tonumber(stats.rows) or 0) > 0
 	local adapter = ProviderAdapter()
 	local history = adapter ~= nil and type(adapter.HasHistory) == "function" and adapter.HasHistory() or false
+	local webHistory = adapter ~= nil and type(adapter.HasWebHistory) == "function" and adapter.HasWebHistory() or false
 	return {
 		provider = provider,
+		providerSource = provider and (stats and stats.source or "provider") or nil,
 		providerAgeDays = provider and PriceEngine.ProviderAgeDays() or nil,
 		pricebookHistory = history,
+		historySource = webHistory and "web_prices" or (history and "provider" or nil),
 		typical = provider or history,
 		demand = provider,
 		longTerm = provider,
@@ -723,6 +736,9 @@ function PriceEngine.HasMarketData(house)
 		return false
 	end
 	if type(adapter.HasExternalHouse) == "function" and adapter.HasExternalHouse(house) then
+		return true
+	end
+	if type(adapter.HasWebHouse) == "function" and adapter.HasWebHouse(house) then
 		return true
 	end
 	if house == Agio.AH.PlayerHouseKey() then
