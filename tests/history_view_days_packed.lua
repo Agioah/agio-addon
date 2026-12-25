@@ -12,7 +12,6 @@ local function Fresh()
 	Agio.db = nil
 	Agio.Config.Init()
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 end
 

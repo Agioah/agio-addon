@@ -25,7 +25,6 @@ end
 
 local function Fresh()
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 end
 
@@ -34,7 +33,7 @@ local function Db()
 	InSeries(HORDE, function()
 		H.GetSeries("i:0", "7D", H.TodayKey(), H.HourKey())
 	end)
-	return Agio.historyDB
+	return Agio.History365.EnsureDB()
 end
 
 -- Runs fn with no provider prices, then restores them. The adapter stays: it names the series.

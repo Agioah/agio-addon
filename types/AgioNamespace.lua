@@ -50,7 +50,6 @@
 ---@field HandleSlashCommand unknown
 ---@field History365 AgioHistory365
 ---@field HistoryCodec AgioHistoryCodec
----@field historyDB AgioHistoryStoreData
 ---@field HistoryStore AgioHistoryStore
 ---@field HistoryWanted AgioHistoryWanted
 ---@field HouseLatest AgioHouseLatest
@@ -586,6 +585,7 @@ Agio = nil
 
 ---@class AgioHistory365
 ---@field EnsureDB function
+---@field IsBound fun(): boolean
 ---@field FlushHourly function
 ---@field GetSeries function
 ---@field MarkViewed function
@@ -614,6 +614,7 @@ Agio = nil
 ---@field viewed table?
 
 ---@class AgioHistoryStore
+---@field ADDON_NAME string
 ---@field BuildRelevance function
 ---@field CHANGED_EVENT unknown
 ---@field Ensure function

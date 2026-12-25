@@ -43,7 +43,6 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db = nil
 		Agio.Config.Init()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 		H.ResetLRU()
 		S.ResetForTests()
 		Agio.MarketProvider.ResetForTests()

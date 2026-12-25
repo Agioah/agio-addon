@@ -772,6 +772,8 @@ if not Agio then
 	osExit(1)
 end
 Agio.Config.Init()
+-- The client fires ADDON_LOADED of the history addon after its files: that binds its saved store (History365.lua).
+FireEvent("AgioEventHub", "ADDON_LOADED", "Agio_History")
 
 -- Every icon name a window asks for during the run (Theme.Icons logs `unknown_icon` for a name it cannot resolve): the
 -- check "Icons" at the end fails when any was unknown. Agio.Log is read at call time, so the wrapper sees every module.

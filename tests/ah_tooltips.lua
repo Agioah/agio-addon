@@ -79,7 +79,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("ItemTooltip: market, minimum, demand, stock and NPC lines follow Configuración -> Tooltips", function()
 		local H = Agio.History365
-		Agio.historyDB = nil
+		_G.AgioHistoryStore = nil
 		H.ResetLRU()
 		local id = 990001
 		local key = "i:" .. tostring(id)

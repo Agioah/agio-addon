@@ -1066,7 +1066,7 @@ return function(Test, AssertEq, AssertTrue)
 		Scanner.ResetForTests()
 		-- The status creates the history meta on first use; the cooldown of an earlier scan is cleared for this one.
 		Scanner.GetFullScanStatus()
-		Agio.historyDB.meta.lastFullScanAt = nil
+		Agio.History365.EnsureDB().meta.lastFullScanAt = nil
 		local ok, err = pcall(fn, timers)
 		Api.CanReplicate, Api.ReplicateItems = saved.CanReplicate, saved.ReplicateItems
 		Api.CanReadReplicated, Api.GetNumReplicateItems = saved.CanReadReplicated, saved.GetNumReplicateItems
@@ -1220,7 +1220,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle again")
 			local H = Agio.History365
 			AssertEq(Agio.PriceLatest.Get("i:1001").lowest, 4000, "the lowest unit price is recorded")
-			AssertTrue(Agio.historyDB.meta.lastFullScanAt ~= nil, "the cooldown starts")
+			AssertTrue(Agio.History365.EnsureDB().meta.lastFullScanAt ~= nil, "the cooldown starts")
 			AssertEq((Scanner.CanFullScan()), false, "our own press is on cooldown after the capture")
 			AssertEq(toasts[1].kind, "success", "done is a success notice")
 			AssertEq(toasts[1].message, "Full Scan finished: 2 items updated in 0s", "the external notice")
@@ -1746,7 +1746,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#finished, 1, "one scan finished")
 			AssertEq(finished[1].outcome, "empty", "the server answered with an empty list: empty")
 			AssertEq(toasts[#toasts].message, "Full Scan finished: the server returned no auctions", "the empty notice")
-			AssertTrue(Agio.historyDB.meta.lastFullScanAt ~= nil, "the cooldown starts, as an empty answer always did")
+			AssertTrue(Agio.History365.EnsureDB().meta.lastFullScanAt ~= nil, "the cooldown starts, as an empty answer always did")
 		end)
 	end)
 
@@ -1894,7 +1894,7 @@ return function(Test, AssertEq, AssertTrue)
 			FireSettle(timers)
 			AssertEq(#finished, 1, "scan A ends as done")
 			-- The cooldown of A is cleared for B; B waits for an empty answer.
-			Agio.historyDB.meta.lastFullScanAt = nil
+			Agio.History365.EnsureDB().meta.lastFullScanAt = nil
 			for i = #list, 1, -1 do
 				list[i] = nil
 			end
