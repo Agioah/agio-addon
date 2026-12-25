@@ -8,6 +8,8 @@ _G.Agio = Agio
 --   AgioHistoryUsual.usualLow["<region>.<ruleset>.<house>"][itemKey] = "<day>:<copper>,<day>:<copper>,..."   days ascending, at most 14
 --   AgioHistoryUsual.usualLowDays["<region>.<ruleset>.<house>"]     = "<day>,<day>,..."                       days with a complete scan, at most 14
 -- While this addon is not loaded, Agio.UsualPrice does not exist and PriceEngine returns nil / 0.
+-- The saved global is bound at ADDON_LOADED of this addon, like the history store (History365.lua): before it nothing is
+-- read or created, and every read goes to the global, never to a cached table.
 -- Whole numbers are base-36 text (as Core/PriceLatest.lua). A day is the UTC day key (floor(unix / 86400)). The item key is the
 -- plain "i:<id>" the scan keys its rows with. A later complete scan of the same day replaces that day's copper.
 -- Only the last 14 days count when read (today minus 13 to today); an older entry is ignored and dropped by the first prune
@@ -24,6 +26,9 @@ local HOUSE_KEYS = { horde = true, alliance = true, neutral = true }
 local SECONDS_PER_DAY = 86400
 -- Buckets already pruned in this session, by bucket name.
 local pruned = {}
+-- Whether the saved global is bound (ADDON_LOADED of this addon, see the listener at the end of this file).
+local bound = false
+local warnedUnbound = false
 
 local function NowSec()
 	if type(_G.time) == "function" then
@@ -173,9 +178,17 @@ local function Prune(name, bucket)
 	}, math.max(0, ClockMs() - startMs))
 end
 
--- The saved global of this addon, with its two tables (created when missing).
----@return table
+-- The saved global of this addon, with its two tables (created when missing, after the bind). nil before the bind: nothing
+-- is read or created then, and a read answers nothing (one warning per session).
+---@return table|nil
 local function Store()
+	if not bound then
+		if not warnedUnbound then
+			warnedUnbound = true
+			Agio.Log("warn", "house", "usual.unbound", "The saved usual prices are not loaded yet: reads are empty and writes are not kept until ADDON_LOADED", {})
+		end
+		return nil
+	end
 	local db = _G[STORE_NAME]
 	if type(db) ~= "table" then
 		db = {}
@@ -186,7 +199,8 @@ local function Store()
 	return db
 end
 
--- The saved bucket of one house in the active scope. nil while the scope is unresolved; created on a write only.
+-- The saved bucket of one house in the active scope. nil while the scope is unresolved or the store is not bound; created
+-- on a write only.
 ---@param houseKey string
 ---@param create boolean
 ---@return table|nil
@@ -199,6 +213,9 @@ local function Bucket(houseKey, create)
 		return nil
 	end
 	local db = Store()
+	if not db then
+		return nil
+	end
 	local bucket = db.usualLow[name]
 	if type(bucket) ~= "table" and create then
 		bucket = {}
@@ -220,10 +237,11 @@ local function DaysOf(houseKey)
 		return nil, nil
 	end
 	local name = Agio.HouseLatest.BucketName(houseKey)
-	if not name then
+	local db = name and Store() or nil
+	if not db then
 		return nil, nil
 	end
-	return Store().usualLowDays[name], name
+	return db.usualLowDays[name], name
 end
 
 --- Stores the lowest unit buyout of an item that a complete Full Scan of a house read at atSec. The day is the UTC day of
@@ -291,7 +309,11 @@ function UsualPrice.MarkScanDay(houseKey, atSec)
 	while #days > WINDOW_DAYS do
 		table.remove(days, 1)
 	end
-	Store().usualLowDays[name] = PackDays(days)
+	local db = Store()
+	if not db then
+		return false
+	end
+	db.usualLowDays[name] = PackDays(days)
 	return true
 end
 
@@ -348,6 +370,21 @@ end
 -- Offline tests: the prune of a bucket runs again at its next access.
 function UsualPrice.ResetForTests()
 	pruned = {}
+end
+
+-- The client sets this addon's saved globals after its files run and before ADDON_LOADED: the store is bound here, once
+-- per session. Another addon's ADDON_LOADED is not this one's.
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
+		if addonName ~= Agio.HistoryStore.ADDON_NAME or bound then
+			return
+		end
+		bound = true
+		pruned = {}
+		if type(_G[STORE_NAME]) ~= "table" then
+			_G[STORE_NAME] = {}
+		end
+	end)
 end
 
 return UsualPrice

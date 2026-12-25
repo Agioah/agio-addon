@@ -9,7 +9,6 @@ local S = Agio.AuctionScanner
 
 local function Fresh()
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 end
 

@@ -131,7 +131,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- A fresh history store for the test (the bookkeeping of the scans starts empty).
 	local function FreshHistory()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = {}
+		_G.AgioHistoryStore = {}
 		History.ResetLRU()
 		History.EnsureDB()
 	end

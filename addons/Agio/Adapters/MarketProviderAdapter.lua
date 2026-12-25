@@ -1947,7 +1947,8 @@ end
 
 Bridge.InstallExternalAppHook()
 if Agio.Events and Agio.Events.RegisterWoWEvent then
-	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(addonName)
+	-- The client's event listeners get the event name first, then the addon name (see Core/Events.lua).
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
 		if addonName == EXT_ADDON_NAME then
 			Bridge.InstallExternalAppHook()
 		end

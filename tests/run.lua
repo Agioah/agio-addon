@@ -309,6 +309,8 @@ _G.Agio.MarketProvider.GetActiveSeriesId = function() return _G.Agio.TestSeriesI
 assert(loadfile("Agio_History/HistoryCodec.lua"))()
 assert(loadfile("Agio_History/History365.lua"))()
 assert(loadfile("Agio_History/UsualPrice.lua"))()
+-- The client fires ADDON_LOADED of the addon after its files and its saved data: that binds the store (History365.lua).
+_G.Agio.Events.FireWoWEventForTests("ADDON_LOADED", "Agio_History")
 -- Relevance: the offline tests treat every item as relevant unless they say otherwise (tests/history_relevance.lua removes it).
 _G.Agio.HistoryStore.RegisterRelevanceRule("tests", function() return true end)
 -- The scanner registers its client event at load: the wrapper keeps the listeners it registers, so the Full Scan
@@ -735,6 +737,8 @@ assert(loadfile("../tests/ah_browse.lua"))()(Test, AssertEq, AssertTrue)
 -- After the browse mode: it builds a second Auction House window, and the browse tests go on with the first one.
 assert(loadfile("../tests/window_language.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/column_header_tips.lua"))()(Test, AssertEq, AssertTrue)
+-- The client's load order for saved data (SavedVariables): three luajit sessions per scenario, each with the real files.
+assert(loadfile("../tests/client_order.lua"))()(Test, AssertEq, AssertTrue)
 
 -- Guard: the deployable modules never load or reference Phase 1 mock data.
 Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", function()
@@ -942,7 +946,6 @@ end)
 Test("History365: pack/unpack, latest-reading minimum of the day, LRU capacity and 90-day purge", function()
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 
 	local packed = H.Pack(14500, 16000, 15200)
@@ -987,7 +990,6 @@ Test("PriceEngine: cascade history_today -> provider -> history_14d -> vendor", 
 	local H = Agio.History365
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 
@@ -1108,7 +1110,6 @@ Test("AuctionScanner: Full Scan guards (AH open, busy, 15m cooldown) and replica
 	local S = Agio.AuctionScanner
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	S.ResetForTests()
 
@@ -1157,7 +1158,6 @@ Test("AuctionScanner: Daily passive scanner pauses on open AH and runs 1x per UT
 	local Bridge = Agio.MarketProvider
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 	S.ResetForTests()
@@ -1421,7 +1421,6 @@ end)
 Test("Vendor prices: the NPC sell price is the client's item data, the NPC buy price is what a merchant showed", function()
 	local PE = Agio.PriceEngine
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	Agio.History365.ResetLRU()
 	local today = 20750
 	Agio.History365.RecordSnapshot("i:7777", 5000, 6000, 5500, today)
@@ -1448,7 +1447,6 @@ Test("CraftProfit: evaluates recipe with NPC vendor cost < AH, -5% cut and Forma
 	local H = Agio.History365
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 
@@ -1514,7 +1512,6 @@ Test("CraftProfit: BuildCraftTree recursive sub-recipe optimization and cycle gu
 	local CP = Agio.MODULES.CraftProfit
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 
@@ -1816,7 +1813,6 @@ Test("ItemTooltip: BuildLinesForTests builds lines from PriceEngine, Accounting 
 	local A = Agio.Accounting
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 	A.ResetForTests()
@@ -1850,7 +1846,6 @@ Test("ItemTooltip: the demand line is always shown: the dash without a demand an
 	local TT = Agio.MODULES.ItemTooltip
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	H.RecordSnapshot("i:8889", 9000, 10000, 9500, H.TodayKey())
 	local function demandLine(id)
@@ -1876,7 +1871,6 @@ Test("History365 & PriceEngine accept WoW itemKey table { itemID = 2589 }", func
 	local H = Agio.History365
 	local PE = Agio.PriceEngine
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 
@@ -1912,7 +1906,6 @@ Test("ItemKey: ToID, Normalize (table/number/link/item string suffix) and GetNam
 	local IK = Agio.ItemKey
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	IK.ResetForTests()
 	Agio.Config.Init()
@@ -1946,7 +1939,6 @@ Test("Contracts: MakeItem, MakeOffer, MakePricePoint, MakeLedgerEntry and EVENTS
 	local C = Agio.Contracts
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.ItemKey.ResetForTests()
 	Agio.Config.Init()
@@ -2059,7 +2051,6 @@ Test("Accounting: AH mail deposit reconciliation, outbid ah_refund, itemKey reve
 	local A = Agio.Accounting
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 	A.ResetForTests()
@@ -3271,7 +3262,6 @@ Test("Config tooltipLineOrder: GetTooltipLineOrder, sanitize, MoveTooltipLine, R
 	-- ItemTooltip.BuildLines respects order & individual toggle
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 	H.RecordSnapshot("i:2589", 2000, 3500, 3400, H.TodayKey())
@@ -3322,7 +3312,6 @@ Test("Item catalog & Accounting: resolves Linen Cloth -> i:2589 through FindByNa
 
 	-- Clean accounting & history metadata so resolution must rely on the item catalog
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	A.ResetForTests()
 	Agio.ClearLog()
 
@@ -3405,7 +3394,7 @@ end)
 
 Test("Accounting: the item catalog is the first step of the name chain (no itemMeta index), and each step is logged", function()
 	local A = Agio.Accounting
-	local prev = { _G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, Agio.historyDB }
+	local prev = { _G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, rawget(_G, "AgioHistoryStore") }
 	local logged = {}
 	_G.GetInboxHeaderInfo = function(i)
 		if i == 1 then
@@ -3426,7 +3415,7 @@ Test("Accounting: the item catalog is the first step of the name chain (no itemM
 	end
 	local ok, err = pcall(function()
 		-- The catalog stores Linen Cloth; a legacy itemMeta naming another id is never read.
-		Agio.historyDB = { itemMeta = { ["i:9999"] = "Linen Cloth|1|132900" } }
+		_G.AgioHistoryStore = { itemMeta = { ["i:9999"] = "Linen Cloth|1|132900" } }
 		SeedItemCatalog({ [2589] = StoredItem("Linen Cloth") })
 		A.ResetForTests()
 		local cap = A.CaptureInboxTake(1, 1795600000)
@@ -3444,7 +3433,7 @@ Test("Accounting: the item catalog is the first step of the name chain (no itemM
 			AssertTrue(logged[i].step ~= "itemMeta", "no itemMeta step is logged")
 		end
 	end)
-	_G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, Agio.historyDB =
+	_G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, _G.AgioHistoryStore =
 		prev[1], prev[2], prev[3], prev[4], prev[5], prev[6]
 	Agio.ItemCatalog.ResetForTests()
 	assert(ok, err)
@@ -3801,7 +3790,6 @@ end)
 local function ResetPriceFixtures()
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.MarketProvider.ResetForTests()
 	return H
@@ -4874,7 +4862,7 @@ end)
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 -- The references are resolved against the core as it loads: no history store left by a test.
-Agio.historyDB = nil
+_G.AgioHistoryStore = nil
 assert(loadFile("../tests/core_api_refs.lua"))()(Test, AssertEq, AssertTrue, ioOpen, ioPopen)
 assert(loadFile("../tests/regressions_meta.lua"))()(Test, AssertEq, AssertTrue, ioOpen)
 

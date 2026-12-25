@@ -128,32 +128,33 @@ end
 -- The scanner's bookkeeping when the history store is not loaded: kept for this session only.
 local sessionMeta = {}
 
--- The bookkeeping (the store's meta: last full scan, passive days) without loading the history addon. nil while the
--- store is not loaded.
+-- The bookkeeping (the store's meta) of the bound store, read through the history addon on every call (nothing cached).
+-- nil while the store is not bound (the addon is not loaded, or its saved data is not loaded yet).
 ---@return table|nil
-local function PeekMeta()
-	local db = Agio.historyDB
-	return (type(db) == "table" and type(db.meta) == "table") and db.meta or nil
-end
-
--- The bookkeeping (the store's meta). It never loads the history addon: the Auction House loads it when it opens, and
--- the full scan (the only writer of the bookkeeping) runs inside that window. Without the loaded store the state is kept
--- for this session only.
----@return table
-local function EnsureMeta()
+local function StoreMeta()
 	local history = Agio.History365
-	if history then
-		-- Opens the store so the bookkeeping written now is the one read next time.
-		history.EnsureDB()
+	if not history or type(history.IsBound) ~= "function" or not history.IsBound() then
+		return nil
 	end
-	local db = Agio.historyDB
-	if type(db) ~= "table" then
-		return sessionMeta
-	end
+	local db = history.EnsureDB()
 	if type(db.meta) ~= "table" then
 		db.meta = {}
 	end
 	return db.meta
+end
+
+-- The bookkeeping (the store's meta) without loading the history addon: nil while the store is not bound.
+---@return table|nil
+local function PeekMeta()
+	return StoreMeta()
+end
+
+-- The bookkeeping (the store's meta). It never loads the history addon: the Auction House loads it when it opens, and
+-- the full scan (the only writer of the bookkeeping) runs inside that window. Without the bound store the state is kept
+-- for this session only.
+---@return table
+local function EnsureMeta()
+	return StoreMeta() or sessionMeta
 end
 
 -- Series of the active scopes (nil while unresolved): the passive snapshot runs once a day per series.

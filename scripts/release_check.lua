@@ -1155,9 +1155,11 @@ local function RunRuntime(phaseId, model)
 		return sideChart
 	end
 
-	-- The login: the core's boot frame, then PLAYER_LOGIN, as the client fires them.
+	-- The login: ADDON_LOADED of every module whose files ran (the core first), then PLAYER_LOGIN, as the client fires them.
 	Step("login", function()
-		stub.FireEvent("ADDON_LOADED", "Agio")
+		for _, mod in ipairs(model.release) do
+			stub.FireEvent("ADDON_LOADED", mod.name)
+		end
 		stub.FireEvent("PLAYER_LOGIN")
 	end)
 

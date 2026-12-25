@@ -318,7 +318,8 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   the load-on-demand addon `Agio_History`, in its own saved global `AgioHistoryUsual` (not in the history series
   `AgioHistoryStore`). It loads with the Auction House, not at login. While the addon is not loaded `GetUsualPrice` returns nil
   and `GetScanDays` returns 0. A Full Scan (of any house, the neutral one included) and the Sniper load the addon first
-  (`HistoryStore.Ensure`).
+  (`HistoryStore.Ensure`). Its saved global is bound at this addon's own `ADDON_LOADED`, as the history store is (see
+  History above): before it a read answers nothing and a write is not kept, with one `warn` (`house`, `usual.unbound`).
 - Only a **complete** Full Scan of a house writes it: the scan's write phase, for every scanned item, with that UTC day's
   lowest unit buyout (`RecordScanRow` in `Data/AuctionScanner.lua`, in the same chunks as the rest of the scan). A
   cancelled, timed-out, failed or empty-refused scan writes nothing. Browses, searches, item reads and the Sniper never write it.
@@ -342,6 +343,16 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   player opens a window. Later calls return at once once it is loaded. The load is logged as `load.start` (info, with its
   reason). The other reasons are `ah.open` (the Auction House window opens), `ah.browse`, `dashboard.open` (the Dashboard
   opens) and `chart.series` (a price chart asks for a series).
+- **When the store is bound.** The client runs the addon's files, then sets the saved global `AgioHistoryStore` (a fresh table
+  from the account's saved data, or nothing when the account has none), then fires `ADDON_LOADED` for `Agio_History`. The
+  store is bound at that `ADDON_LOADED`, once per session, and `Load` runs right after the bind (it rebuilds the core latest
+  map when the series changed and schedules the retention purge). Nothing binds, creates or keeps a reference to the global
+  before it: the files run without touching it, and every read goes to the global itself, never to a table cached earlier.
+  - Before the bind a read answers an empty store and a write is not kept. The first such call logs one `warn`
+    (`history`, `store.unbound`). No client path asks for the store before `ADDON_LOADED`.
+  - `Agio.HistoryStore.Ensure(reason)` returns true only when the store is bound; `PRICE_HISTORY_CHANGED` is emitted after the
+    load. A load that returns without a bound store is an `error` (`load.failed`, with `filesRun`) and the retry
+    waits a minute, as a failed load does.
 - **Relevance (`Agio.HistoryStore.IsRelevant`).** Only the items that matter to the player keep a history: owned stock, a
   ledger movement in the last 90 days, a favourite, a shopping list item, a sniper item, or an item viewed in the Auction
   House in the last 14 days (`History.MarkViewed`). Every other item has only its latest price.
@@ -491,6 +502,9 @@ file. Its names are a contract with Agio Sync:
 
 ## Tests
 
+`tests/client_order.lua` runs the client's load order with the real files, in three luajit sessions per scenario (the files, the
+saved globals restored as fresh tables, `ADDON_LOADED`, the login, the logout that writes them). The `Agio_History` scenario
+writes and reads back the daily, hourly, viewed and usual prices across the sessions.
 `tests/price_local.lua` covers: the packed record (3 and 5 fields), the full-scan facts and the latest-wins rule, the scan
 through the real replicate handler, the no-provider and no-seed cases (nothing estimated), seed provenance, the
 14-day and `maxAgeDays` limits, provider provenance with per-field ages, `GetAvailability`, the cost and sell values,

@@ -43,7 +43,7 @@ return function(ctx)
 		for i = 1, #names do
 			before[names[i]] = rawget(_G, names[i])
 		end
-		local historyStore, historyDb = rawget(_G, "AgioHistoryStore"), Agio.historyDB
+		local historyStore = rawget(_G, "AgioHistoryStore")
 		local getCurrent = Agio.Characters.GetCurrent
 		local known = true
 		local ok, err = pcall(function()
@@ -63,7 +63,7 @@ return function(ctx)
 		for i = 1, #names do
 			_G[names[i]] = before[names[i]]
 		end
-		_G.AgioHistoryStore, Agio.historyDB = historyStore, historyDb
+		_G.AgioHistoryStore = historyStore
 		Bridge.ResetForTests()
 		if not ok then
 			error(err, 0)
@@ -284,6 +284,29 @@ return function(ctx)
 		end
 	end)
 
+	Test("Global AppHelper hook is installed again when the external addon loads after Agio (its ADDON_LOADED)", function()
+		local hookKey = string.char(84, 83, 77) .. "_APPHELPER_LOAD_DATA"
+		local prev = rawget(_G, hookKey)
+		local ok, err = pcall(WithCharacter, function()
+			Bridge.ResetForTests()
+			Bridge.InstallExternalAppHook()
+			-- The external addon defines its own global when its files run, after Agio's hook: that replaces the hook.
+			_G[hookKey] = function() end
+			Agio.Events.FireWoWEventForTests("ADDON_LOADED", "Agio_Mail")
+			AssertEq(Bridge.GetItemPrices("i:13464"), nil, "another addon's ADDON_LOADED does not reinstall the hook")
+			Agio.Events.FireWoWEventForTests("ADDON_LOADED", string.char(84, 114, 97, 100, 101, 83, 107, 105, 108, 108, 77, 97, 115, 116, 101, 114))
+			_G[hookKey]("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde",
+				Block(1728003600, DATA, { { 13464, 100, 5, 180 } }))
+			local got = Bridge.GetItemPrices("i:13464")
+			AssertEq(got and got.lowest, 100, "the hook is back: the payload is ingested")
+		end)
+		_G[hookKey] = prev
+		Bridge.ResetForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	Test("downloadTime-tracked ingestion deduplicates and coexists with user scans", function()
 		local gate = Agio.AH.Gate
 		AssertTrue(type(gate.IsAHOpen) == "function" and type(gate.SetAHOpen) == "function", "the Auction House gate is loaded")
@@ -353,7 +376,6 @@ return function(ctx)
 	-- starts its own: a stored day is then read as the test writes it.
 	local function FreshHistory()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 		H.ResetLRU()
 	end
 

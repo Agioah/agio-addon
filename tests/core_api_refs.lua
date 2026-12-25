@@ -39,7 +39,6 @@ local SKIPPED_FILES = {
 -- covers every path under Agio.A. An entry that no longer matches an unresolved reference fails the test (remove it).
 local ALLOWLIST = {
 	["Agio.db.*"] = "saved configuration root: Config.Init (Config.lua) sets Agio.db, and the offline run never calls it at load",
-	["Agio.historyDB.*"] = "history store: History.EnsureDB (History365.lua) creates Agio.historyDB on first use, not at load",
 	-- KNOWN PENDING (owner decision, 2026-12-10): parts that were designed but never built. They are listed so the guard
 	-- passes; each one must be built (or its call removed) and then taken out of this list.
 	["Agio.MODULES.ReagentSearch"] = "PENDING: reagent search queue of the Buy view (docs/spec/08-PROFESSIONS-HUB.md) was never built",

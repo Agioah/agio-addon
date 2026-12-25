@@ -17,6 +17,10 @@ _G.Agio = Agio
 --   viewed[itemKey]         UTC day of the last browse or selection in the Auction House (relevance for 14 days)
 --   meta                    bookkeeping (lastFullScanAt, passiveScanDays)
 -- Item names are not stored: the item catalog and the client resolve them. The store holds only the current shape
+--
+-- Binding (see Bind): the client sets the saved global AFTER this file runs and BEFORE ADDON_LOADED of this addon. So the
+-- store is bound at that ADDON_LOADED, and nothing reads, creates or keeps a reference to the global before it. Every read
+-- goes to the global, never to a cached table: a table kept from before the bind would be replaced by the client's one.
 
 local History = {}
 Agio.History365 = History
@@ -50,8 +54,22 @@ local warnedNoSeries = false
 -- Hourly readings of the current Auction House session, per series, item and hour (see BufferReading). They reach the
 -- store in FlushHourly.
 local pendingHourly = {}
+-- Whether the saved global is bound (the client loaded this addon's saved data: ADDON_LOADED, see Bind).
+local bound = false
+local warnedUnbound = false
 
 History.CHANGED_EVENT = Store.CHANGED_EVENT
+
+-- The store is not bound yet (before ADDON_LOADED of this addon): nothing is read or kept. One warning per session.
+---@param action string  what was attempted, for the log
+local function Unbound(action)
+	if not warnedUnbound then
+		warnedUnbound = true
+		Agio.Log("warn", "history", "store.unbound", "The saved price history is not loaded yet: reads are empty and writes are not kept until ADDON_LOADED", {
+			action = action,
+		})
+	end
+end
 
 ---@return number
 local function NowMs()
@@ -216,17 +234,19 @@ local function RebuildLatest(series, reset)
 	return #keys
 end
 
---- The store (AgioHistoryStore) with its tables in the current shape. Creates it when missing. Sets Agio.historyDB.
+--- The store (AgioHistoryStore) with its tables in the current shape, read from the saved global on every call (nothing is
+--- cached). Creates the global only after the bind. Before the bind it answers an empty store that keeps nothing, and logs
+--- one warning per session (Unbound): no client path asks for it before ADDON_LOADED.
 ---@return table
 function History.EnsureDB()
-	local db = Agio.historyDB
+	if not bound then
+		Unbound("db")
+		return { prices = {}, hourly = {}, viewed = {}, meta = { schema = Codec.SCHEMA } }
+	end
+	local db = _G[STORE_NAME]
 	if type(db) ~= "table" then
-		db = _G[STORE_NAME]
-		if type(db) ~= "table" then
-			db = {}
-			_G[STORE_NAME] = db
-		end
-		Agio.historyDB = db
+		db = {}
+		_G[STORE_NAME] = db
 	end
 	-- The tables are checked on every call: a store set by a test may lack one.
 	if type(db.prices) ~= "table" then db.prices = {} end
@@ -248,6 +268,10 @@ History.Unpack = Codec.Unpack
 ---@param marketCopper number|nil
 ---@param hourKey number|nil  defaults to the client clock hour
 local function BufferReading(series, key, marketCopper, hourKey)
+	if not bound then
+		Unbound("buffer")
+		return
+	end
 	if not Store.IsRelevant(key) then
 		return
 	end
@@ -822,8 +846,31 @@ Store.RegisterRelevance("viewed", function(add)
 	end
 end)
 
+--- Whether the saved store is bound: the client has loaded this addon's saved data (ADDON_LOADED ran, see Bind).
+---@return boolean
+function History.IsBound()
+	return bound
+end
+
+--- Binds the store to the saved global the client has set: the saved table of the account, or a new one when it has none.
+--- Only the ADDON_LOADED listener below calls it, once. What was cached before the bind is dropped (the decoded records,
+--- the buffered readings) and the relevance set is rebuilt from the bound store.
+local function Bind()
+	if bound then
+		return
+	end
+	if type(_G[STORE_NAME]) ~= "table" then
+		_G[STORE_NAME] = {}
+	end
+	bound = true
+	lruMap = {}
+	lruOrder = {}
+	pendingHourly = {}
+	Store.InvalidateRelevance()
+end
+
 --- Loads the store for this session: rebuilds the core latest map when it does not hold the active series, and schedules
---- the retention purge after the login work. Runs once, when the addon loads.
+--- the retention purge after the login work. Runs once, right after Bind, at ADDON_LOADED of this addon.
 local function Load()
 	local db = History.EnsureDB()
 	local L = Agio.PriceLatest
@@ -852,6 +899,13 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("PLAYER_LOGOUT", function()
 		History.FlushHourly()
 	end)
+	-- The client sets this addon's saved globals after its files run and before this event: the store is bound here, then
+	-- loaded. Once per session; another addon's ADDON_LOADED is not this one's.
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
+		if addonName ~= Store.ADDON_NAME or bound then
+			return
+		end
+		Bind()
+		Load()
+	end)
 end
-
-Load()
