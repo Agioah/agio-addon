@@ -229,8 +229,11 @@ return function(Test, AssertEq, AssertTrue)
 
 	--- Runs the title or text of a step in one language, by switching the interface language of the test stub.
 	local function TextOf(key, lang)
+		local savedLang = Agio.db.uiLanguage
 		Agio.db.uiLanguage = lang
-		return Agio.Strings.T(STRINGS, key)
+		local text = Agio.Strings.T(STRINGS, key)
+		Agio.db.uiLanguage = savedLang
+		return text
 	end
 
 	local function CharCount(s)
@@ -317,7 +320,6 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(MOUSE_HINTS[step.mouse] == true, "step " .. i .. " has a known mouse hint")
 			end
 		end
-		Agio.db.uiLanguage = "es"
 	end)
 
 	Test("Buy lists tour: the steps walk the window from top to bottom (lists, adding, prices, order, items, groups), no two neighbours start alike", function()
@@ -333,7 +335,6 @@ return function(Test, AssertEq, AssertTrue)
 		for i = 2, #steps do
 			AssertTrue(FirstWord(steps[i - 1].text) ~= FirstWord(steps[i].text), "steps " .. (i - 1) .. " and " .. i .. " do not start alike")
 		end
-		Agio.db.uiLanguage = "es"
 	end)
 
 	Test("Buy lists tour: the Spanish texts are neutral with tú, never voseo", function()
@@ -348,7 +349,6 @@ return function(Test, AssertEq, AssertTrue)
 				end
 			end
 		end
-		Agio.db.uiLanguage = "es"
 	end)
 
 	Test("Buy lists tour: with the window open on a list of items and a group, every zone is a shown frame", function()

@@ -194,12 +194,14 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 			AssertEq(avail.providerSource, "web_prices", "availability providerSource is web_prices")
 			AssertEq(Agio.Sync.IsPresent(), false, "Agio.Sync.IsPresent stays false")
 
-			local savedLocale = _G.GetLocale
-			_G.GetLocale = function() return "esMX" end
-			AssertEq(Agio.PriceEngine.SourceLabel("web_prices"), "Descarga web", "es source label")
-			_G.GetLocale = function() return "enUS" end
-			AssertEq(Agio.PriceEngine.SourceLabel("web_prices"), "Web download", "en source label")
-			_G.GetLocale = savedLocale
+			local savedLang = Agio.db.uiLanguage
+			Agio.db.uiLanguage = "es"
+			local esLabel = Agio.PriceEngine.SourceLabel("web_prices")
+			Agio.db.uiLanguage = "en"
+			local enLabel = Agio.PriceEngine.SourceLabel("web_prices")
+			Agio.db.uiLanguage = savedLang
+			AssertEq(esLabel, "Descarga web", "es source label")
+			AssertEq(enLabel, "Web download", "en source label")
 		end)
 	end)
 
