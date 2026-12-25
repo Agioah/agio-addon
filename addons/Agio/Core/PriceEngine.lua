@@ -1467,6 +1467,30 @@ function PriceEngine.GetTopSellers()
 	return BuildTopSellers(adapter, version, callbacks)
 end
 
+--- Whether the provider has units sold per day for at least one item (Agio Sync or the desktop app): the question the
+--- "Más vendidos" view asks before it is offered. It is answered from the ranking cached for the current provider data
+--- version, whose entries are exactly those items, so the answer is a yes or a no at once. While that ranking is not built
+--- yet, the chunked warm-up builds it (WarmTopSellers), and the answer is nil until then: onReady runs when the ranking is
+--- ready, and the question is asked again. Without a provider the answer is false.
+---@param onReady fun()|nil
+---@return boolean|nil
+function PriceEngine.HasSalesData(onReady)
+	local adapter = ProviderAdapter()
+	if not adapter or type(adapter.GetAllItemKeys) ~= "function" or type(adapter.GetDataVersion) ~= "function" then
+		return false
+	end
+	adapter.GetAllItemKeys()
+	local version = adapter.GetDataVersion()
+	if not (topSellers and topSellers.version == version) then
+		PriceEngine.WarmTopSellers(onReady)
+	end
+	-- A synchronous warm-up (the offline tests, a client without the timer) has built the ranking by now.
+	if topSellers and topSellers.version == version then
+		return #topSellers.list > 0
+	end
+	return nil
+end
+
 
 --- Test seam: forgets the in-session ranking and any warm-up, as a new session starts.
 function PriceEngine.ResetForTests()

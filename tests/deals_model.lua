@@ -925,6 +925,20 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	Test("Arbitrage texts: without both houses' prices the empty state asks for a Full Scan in both houses, in Spanish and English", function()
+		local saved = _G.GetLocale
+		local ok, err = pcall(function()
+			_G.GetLocale = function() return "esES" end
+			AssertEq(Strings.T("empty_no_prices"), "Haz un Full Scan en las dos casas para comparar sus precios.", "es empty state")
+			_G.GetLocale = function() return "enUS" end
+			AssertEq(Strings.T("empty_no_prices"), "Run a Full Scan in both auction houses to compare their prices.", "en empty state")
+		end)
+		_G.GetLocale = saved
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	Test("Arbitrage texts: the direction label, the house names and the age text follow the client language", function()
 		local saved = _G.GetLocale
 		local ok, err = pcall(function()

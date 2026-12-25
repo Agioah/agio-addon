@@ -447,4 +447,44 @@ return function(Test, AssertEq, AssertTrue)
 			error(err, 0)
 		end
 	end)
+
+	-- ---------------------------------------------------------------- sales data (the "Más vendidos" offer)
+	Test("Sales data: no provider, or a provider with no units sold per day, answers false", function()
+		WithProvider(nil, function()
+			AssertEq(PE.HasSalesData(), false, "no provider")
+		end)
+		WithProvider(FakeProvider({ [Key(1)] = { typical = 1000 }, [Key(2)] = {} }), function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "prices but no units sold")
+		end)
+	end)
+
+	Test("Sales data: one item with units sold per day answers true, and the answer follows the provider data version", function()
+		local rows = { [Key(1)] = { typical = 1000 }, [Key(2)] = { sold = 0.5 } }
+		local provider = FakeProvider(rows)
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), true, "one item sold")
+			rows[Key(2)] = nil
+			provider.Bump()
+			AssertEq(PE.HasSalesData(), false, "the new data version has no sales: false")
+			rows[Key(1)] = { sold = 3 }
+			provider.Bump()
+			AssertEq(PE.HasSalesData(), true, "and true again when the data have sales")
+		end)
+	end)
+
+	Test("Sales data: while the ranking is built in chunks the answer is nil; onReady gets the answer once it is built", function()
+		WithTimer(function(queue)
+			WithProvider(FakeProvider(BigRows(0)), function()
+				PE.ResetForTests()
+				local ready = 0
+				AssertEq(PE.HasSalesData(function() ready = ready + 1 end), nil, "the ranking is not built yet")
+				AssertEq(ready, 0, "onReady waits for the warm-up")
+				Drain(queue)
+				AssertEq(ready, 1, "onReady ran once the ranking was built")
+				AssertEq(PE.HasSalesData(), true, "the answer is then read from the cached ranking")
+			end)
+		end)
+	end)
 end

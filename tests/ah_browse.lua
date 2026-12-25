@@ -346,6 +346,27 @@ return function(Test, AssertEq, AssertTrue)
 		BI.Invalidate("test")
 	end)
 
+	Test("Browse open without sales data: Más vendidos is not offered, the mode switch is hidden and the list is Categorías", function()
+		local realHasSales = Agio.PriceEngine.HasSalesData
+		Agio.PriceEngine.HasSalesData = function() return false end
+		local ok, err = pcall(function()
+			AHFrame.OpenBrowse()
+			local buy = f._viewOf("buy")
+			-- The view asks the sales-data question again, as on show or on a provider data change.
+			buy:RefreshTopSellersOfferedForTests()
+			local st = buy:ModeSwitchForTests()
+			AssertEq(st.topOffered, false, "Más vendidos is not offered without sales data")
+			AssertEq(st.shown, false, "the mode switch is hidden with one view left")
+			AssertEq(st.mode, "categories", "the list is Categorías")
+			AssertEq(st.contentTop < 49 + 36, true, "the list starts higher than with the switch")
+		end)
+		Agio.PriceEngine.HasSalesData = realHasSales
+		EndSession()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	Test("Browse window: a picked category loads its rows lazily by chunks while keeping the full list count", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRead = BI.ReadKnown
@@ -1156,7 +1177,12 @@ return function(Test, AssertEq, AssertTrue)
 	-- Runs body with the big catalogue and a queue of timers; every change is put back, also when body fails.
 	local function WithBigCatalogue(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
+		local realHasSales = Agio.PriceEngine.HasSalesData
 		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
+		-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
+		Agio.PriceEngine.HasSalesData = function() return true end
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
 		local keys, classes = {}, { 7, 2, 4, 0, 9, 15, 8, 1 }
 		for i = 1, BIG do
 			keys[i] = "i:" .. tostring(900000 + i)
@@ -1181,6 +1207,7 @@ return function(Test, AssertEq, AssertTrue)
 			body(env)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		Agio.PriceEngine.HasSalesData = realHasSales
 		_G.C_Item, _G.C_Timer = realItemApi, realTimer
 		BI.Invalidate("test")
 		if not ok then

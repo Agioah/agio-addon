@@ -1015,6 +1015,7 @@ Agio = nil
 ---@field GetTopSellers function
 ---@field GetVendorInfo AgioPriceEngineGetVendorInfo
 ---@field HasPricebookHistory function
+---@field HasSalesData fun(onReady: fun()|nil): boolean|nil
 ---@field IsHistoryAllItems function
 ---@field ProviderAgeDays fun(): number|nil
 ---@field sell unknown

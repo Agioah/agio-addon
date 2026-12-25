@@ -3721,7 +3721,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Replaces the core ranking of Top sellers for fn: one row per id, in the order given.
 	local function WithTopSellers(ids, fn)
 		local PE = Agio.PriceEngine
-		local prev = PE.GetTopSellers
+		local prev, prevHas = PE.GetTopSellers, PE.HasSalesData
 		PE.GetTopSellers = function()
 			local out = {}
 			for i = 1, #ids do
@@ -3729,8 +3729,10 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return out
 		end
+		-- The tab is offered only with sales data: the ranking given here has some.
+		PE.HasSalesData = function() return #ids > 0 end
 		local ok, err = pcall(fn)
-		PE.GetTopSellers = prev
+		PE.GetTopSellers, PE.HasSalesData = prev, prevHas
 		if not ok then error(err, 0) end
 	end
 
@@ -3856,6 +3858,11 @@ return function(Test, AssertEq, AssertTrue)
 	end))
 
 	Test("D16 buyListTab: the last chosen tab is saved and restored; an unknown value reads as cats; ratios survive", Undoable(function()
+		-- The tab is offered only with sales data: this test has some.
+		local PEsales = Agio.PriceEngine
+		local realHasSales = PEsales.HasSalesData
+		PEsales.HasSalesData = function() return true end
+		OnUndo(function() PEsales.HasSalesData = realHasSales end)
 		local prevLayout = Agio.db.windowLayout and Agio.db.windowLayout.ah
 		local saved = {}
 		if type(prevLayout) == "table" then

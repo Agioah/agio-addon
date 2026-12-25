@@ -509,6 +509,27 @@ return function(ctx)
 		end)
 	end)
 
+	Test("Sales data: Agio Sync's units sold per day alone answer true, and so do the desktop app's (TradeSkillMaster) alone", function()
+		local PE = Agio.PriceEngine
+		WithCharacter(function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "nothing loaded: no sales data")
+			WithSyncBook({ [13474] = { salesPerDay = 3 } }, 1, function()
+				Bridge.ResetForTests()
+				PE.ResetForTests()
+				AssertEq(PE.HasSalesData(), true, "Agio Sync alone")
+				AssertEq(#PE.GetTopSellers(), 1, "the ranking lists the item Sync sells")
+			end)
+			Bridge.ResetForTests()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "Agio Sync taken away: no sales data")
+			Bridge.IngestExternalAppData("AUCTIONDB_REGION_SALE", REGION, Block(1728000000, SALE, { { 13464, 41000, 11410, 5 } }))
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), true, "the desktop app alone")
+			AssertEq(PE.GetTopSellers()[1] and PE.GetTopSellers()[1].key, "i:13464", "the ranking lists the item the app sells")
+		end)
+	end)
+
 	-- The item key list (GetAllItemKeys): a build after a data change equals a full build. Added keys are merged into the last
 	-- list, a dropped key sorts the list in full, and unchanged data keeps the same list.
 	local function ReferenceKeys(rows)

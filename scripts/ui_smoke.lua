@@ -949,6 +949,11 @@ Load(ROOT .. "/Agio_AH/UI/AHFrame.lua")
 for _, p in ipairs(QA_FILES) do
 	Load(p)
 end
+-- The Buy tab offers "Más vendidos" only with sales data (PriceEngine.HasSalesData). The reference looks (the theme snapshots
+-- and the prototype) are the state with sales data, so the stub holds for the whole run, before any window is built; the
+-- checks of the state without sales data hold "no" for a moment and restore it. Restored at the end of the run.
+local realHasSalesData = Agio.PriceEngine.HasSalesData
+Agio.PriceEngine.HasSalesData = function() return true end
 -- The smoke checks the final state of every window: the session suppresses the animations, as the QA tester and the viewer do.
 Agio.Motion.SetSuppressed(true)
 -- The windows are checked opaque, whatever the player's uiTransparency says (session only, never written).
@@ -2805,6 +2810,24 @@ do
 		assert(OrderButtonOf(topRoot), "the order button is back in Más vendidos")
 	end)
 
+	Check("Más vendidos: without sales data the mode switch is hidden, the list starts at the mode top and only it is drawn there", function()
+		Agio.PriceEngine.HasSalesData = function() return false end
+		local ok, err = pcall(function()
+			topRoot:RefreshTopSellersOfferedForTests()
+			local st = topRoot:ModeSwitchForTests()
+			assert(st.topOffered == false, "Más vendidos is not offered without sales data")
+			assert(st.shown == false, "the mode switch is still shown with one view left")
+			assert(st.contentTop == 49, "the list does not start at the mode top (49): " .. tostring(st.contentTop))
+			assert(st.mode == "categories", "the list moves to Categorías, which has no header line: the tree starts at the mode top")
+			assert(#ShownAtY(topRoot, -st.contentTop) == 1, "something other than the list is drawn where the list starts")
+		end)
+		Agio.PriceEngine.HasSalesData = function() return true end
+		topRoot:RefreshTopSellersOfferedForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	Check("Más vendidos: no provider data shows the missing market data text; all hidden shows its own text", function()
 		Agio.PriceEngine.GetTopSellers = function() return {} end
 		topRoot:Refresh()
@@ -3934,6 +3957,9 @@ do
 		assert(not f:IsShown(), "the finder does not close")
 	end)
 end
+
+-- Back to the state the rest of the run expects: the sales-data stub is removed for good.
+Agio.PriceEngine.HasSalesData = realHasSalesData
 
 if _G.__TW_WRITE_TRACE then
 	_G.__TW_WRITE_TRACE()
