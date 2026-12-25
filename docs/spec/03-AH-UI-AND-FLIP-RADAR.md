@@ -1006,7 +1006,8 @@ auction house.
   transfer edit. Groups hold one level (`too_deep` otherwise). `DeleteNode` of a group moves its items to the list root for
   every list; `MoveItem` moves records between root and groups of any list, Favorites included.
 - **Names that follow the language (issue #102).** Only the lists Agio delivers carry a name in both languages: the prebuilt
-  list of the addon (`preset:raid_consumes`) and a ready-made list copied from agioah.com, with its groups. Such a list or
+  lists of the addon (`preset:raid_consumes`, `preset:craft_mats`, `preset:dungeon_healer` and the other dungeon lists, see
+  `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, step 7) and a ready-made list copied from agioah.com, with its groups. Such a list or
   group holds `names = { es, en }` beside its plain `name`. The text it shows is `BuyLists.LabelOf(node)`: the `names` entry of
   the language Agio shows (`Agio.Strings.Lang()`, Agio's own setting, the client's language when it is on automatic) when it
   holds one, else `name`. A language change shows the new name at once, with the lists window open too. The prebuilt list

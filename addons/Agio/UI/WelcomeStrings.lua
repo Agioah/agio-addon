@@ -161,6 +161,28 @@ Agio.Strings.Register("welcome", {
 		es = "Frascos, elixires, pociones, comida y piedras de afilar.",
 		en = "Flasks, elixirs, potions, food and sharpening stones.",
 	},
+	preset_list_craft_mats_name = { es = "Telas, menas y hierbas", en = "Cloths, ores and herbs" },
+	preset_list_craft_mats_desc = {
+		es = "Telas, minerales, barras, hierbas, cueros y esencias elementales.",
+		en = "Cloths, ores, bars, herbs, leathers and elemental essences.",
+	},
+	s_lists_dungeon_title = { es = "Mazmorras baratas", en = "Cheap dungeons" },
+	s_lists_dungeon_desc = {
+		es = "Consumibles baratos para mazmorras, una lista por rol.",
+		en = "Cheap consumables for dungeons, one list per role.",
+	},
+	s_lists_dungeon_picked = { es = "Listas elegidas: %d", en = "Lists picked: %d" },
+	s_lists_roles_hint = { es = "Elige uno o varios roles.", en = "Pick one or more roles." },
+	preset_list_dungeon_healer_role = { es = "Sanador", en = "Healer" },
+	preset_list_dungeon_tank_role = { es = "Tanque", en = "Tank" },
+	preset_list_dungeon_caster_role = { es = "DPS mágico", en = "Caster DPS" },
+	preset_list_dungeon_ranged_role = { es = "DPS a distancia", en = "Ranged DPS" },
+	preset_list_dungeon_melee_role = { es = "DPS cuerpo a cuerpo", en = "Melee DPS" },
+	preset_list_dungeon_healer_name = { es = "Mazmorra: sanador", en = "Dungeon: healer" },
+	preset_list_dungeon_tank_name = { es = "Mazmorra: tanque", en = "Dungeon: tank" },
+	preset_list_dungeon_caster_name = { es = "Mazmorra: DPS mágico", en = "Dungeon: caster DPS" },
+	preset_list_dungeon_ranged_name = { es = "Mazmorra: DPS a distancia", en = "Dungeon: ranged DPS" },
+	preset_list_dungeon_melee_name = { es = "Mazmorra: DPS cuerpo a cuerpo", en = "Dungeon: melee DPS" },
 
 	-- Step 8: done
 	s6_kicker = { es = "LISTO", en = "DONE" },

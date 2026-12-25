@@ -691,7 +691,7 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
   "Completada el dd/mm", "Omitida el dd/mm" or "Pendiente" beside that button. **Listo** saves
   `welcomeStatus = { state = "done", at }`; **Omitir** and the close button save `{ state = "skipped", at }`.
 - **Draft.** Opening the window copies the saved choices into a draft (the modules, the price history preset, the retention, the
-  auction house purchase mode and safe maximum, and the tooltip lines). The draft is written at the last step only (`CommitDraft`).
+  auction house purchase mode and safe maximum, the tooltip lines and the shopping lists). The draft is written at the last step only (`CommitDraft`).
   The look is the one exception: the variation, the accent and the navigation are applied at once, as a preview, through
   `Agio.Config.Set`. **Omitir** and the close button put the accent and the navigation back to the values the window opened with, and save the skip. The variation stays as chosen, as in the prototype.
 - **Steps.** The ids are `intro`, `modules`, `style`, `prices`, `retention`, `ah`, `lists`, `tooltips` and `done`. The counter
@@ -713,16 +713,34 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      instant card's text ends with "there is no undo.", drawn in the skin's red. A sample offer (13 gold against a usual price of 10
      gold) shows **High price** or **Good price** against the safe maximum. The stepper **Warn me when the price is too high**
      (`safeBuyMaxPctMarket`, 50% to 300% in steps of 5%, default 120%) sits under it.
-  7. **Shopping lists** (`lists`): one card for the prebuilt list of the addon, the raid consumables (recommended, on by
-     default), with its item count and a check. The panel on the right, **What it has (n)** (es: Qué trae), lists the items of
-     that list with their icon and name, in the item's quality colour, in one scrolling column down to the footer. Hovering an
-     item shows its game tooltip. The panel is dimmed while the list is not ticked. Names come from the game's item data as
-     they arrive. A line under the card points to agioah.com for the other lists (the switch
-     `SHOW_MORE_LISTS_LINK` in `Agio/UI/Welcome.lua` turns it off). The other five
-     prebuilt lists are on the website only; a list a player loaded from one of them stays as an ordinary list.
-     The prebuilt list is created with its name in both languages (`names`), so its name in the shopping lists window follows
-     the language of Agio at once ("Consumibles de raid" / "Raid consumables"). A list created before keeps the name it was
-     given (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Names that follow the language).
+  7. **Shopping lists** (`lists`): four cards on the left, and the panel **What it has (n)** (es: Qué trae) on the right.
+     - **Raid consumables** (`raid_consumes`, with the Recommended badge) and **Cloths, ores and herbs** (`craft_mats`): one
+       card each, with its item count and a check. Both are ticked on a first run.
+     - **Cheap dungeons**: one card with five role chips (toggles, Theme.Button chips with `role = "chip"`): **Healer**
+       (`dungeon_healer`), **Tank** (`dungeon_tank`), **Caster DPS** (`dungeon_caster`), **Ranged DPS** (`dungeon_ranged`) and
+       **Melee DPS** (`dungeon_melee`). Several chips may be on; none is on at the start. Each chip is one list of its own.
+       The card says how many lists are picked ("Lists picked: n" / "Listas elegidas: n") and a line under it says "Pick one
+       or more roles." / "Elige uno o varios roles.". The chips wrap to a second line when they do not fit the card at the
+       largest text size. The card is selected while one or more of its lists is picked.
+     - The panel lists the items of the list the player clicked last (a card or a chip); at the start it is the raid
+       consumables. It shows one scrolling column or two down to the footer, each item with its icon and name in the item's
+       quality colour; hovering an item shows its game tooltip. The panel is dimmed while that list is not ticked. Names come
+       from the game's item data as they arrive.
+     - A list holds items only: an item id, with no quantity and no price. No price and no quantity appear in the data, in the
+       step or in a tooltip of it.
+     - Opening: on a first run the defaults above are ticked. On any other opening (`/agio welcome`, the About page button)
+       each list is ticked when it exists now and the player has not deleted it. A list the player deleted (tombstone) is not
+       ticked, and finishing the welcome does not create it again; the player ticks it to bring it back. Finishing creates a
+       ticked list, or merges its new items into the list that exists (`Agio.PrebuiltLists.ApplySelection`).
+     - Names in both languages (`names`), so each list's name in the shopping lists window follows the language of Agio at
+       once: "Consumibles de raid" / "Raid consumables", "Telas, menas y hierbas" / "Cloths, ores and herbs", and
+       "Mazmorra: sanador" / "Dungeon: healer", "Mazmorra: tanque" / "Dungeon: tank", "Mazmorra: DPS mágico" / "Dungeon:
+       caster DPS", "Mazmorra: DPS a distancia" / "Dungeon: ranged DPS", "Mazmorra: DPS cuerpo a cuerpo" / "Dungeon: melee
+       DPS". A list created before keeps the name it was given (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Names that follow the
+       language).
+     - A line under the cards points to agioah.com for the other lists (the switch `SHOW_MORE_LISTS_LINK` in
+       `Agio/UI/Welcome.lua` turns it off). The other prebuilt lists (enchanting materials, PvP consumables, bags and
+       utilities) are on the website only; a list a player loaded from one of them stays as an ordinary list.
   8. **Tooltip prices** (`tooltips`): six selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
      `tooltipShowStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
      tooltip of a sample item with the checked lines, or "No lines: just the name." when none is checked.
