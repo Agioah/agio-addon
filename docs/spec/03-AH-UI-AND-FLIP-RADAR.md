@@ -977,8 +977,9 @@ auction house.
   own, and the Buy tab has no Listas icon.
 - **Minimise, as on the website.** The title bar has a minimise button: a chevron that points to the side the window is docked to
   (tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
-  Auction House. The strip shows a chevron that points the other way, the word "Listas" / "Lists" written downwards, and the
-  number of items of the active list. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
+  Auction House. The strip shows a chevron that points the other way, at its top, and the number of items of the active list,
+  at its bottom. It shows no word (no "Listas" / "Lists", in either language): the strip is only the chevron and the count, and
+  it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
 - **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
   end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each

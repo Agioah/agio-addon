@@ -39,18 +39,6 @@ function Dock.Ease(t)
 	return 1 - u * u * u
 end
 
---- The text of a vertical label: one character per line, so it reads downwards (the client has no rotated text).
---- Characters are whole UTF-8 sequences.
----@param text any
----@return string
-function Dock.Stacked(text)
-	local out = {}
-	for ch in tostring(text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-		out[#out + 1] = ch
-	end
-	return table.concat(out, "\n")
-end
-
 --- The roller of a window frame: Start(target) rolls its width to target; Cancel() stops it where it is (a window that
 --- hides). onEnd(target) runs when a roll reaches its target, once. A roll that is already at its target ends at once.
 ---@class AgioQuickRoller
