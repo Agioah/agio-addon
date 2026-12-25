@@ -38,7 +38,7 @@ Agio.Strings.Register("cfg", {
 	cfg_acc_col_avg_cost_help = { es = "Coste medio por unidad.", en = "Average cost per unit." },
 	cfg_acc_col_stock = { es = "PENDIENTE", en = "PENDING" },
 	cfg_acc_col_stock_name = { es = "Pendiente", en = "Pending" },
-	cfg_acc_col_stock_help = { es = "Ventas aún sin cobrar.", en = "Sales not yet collected." },
+	cfg_acc_col_stock_help = { es = "Objetos comprados que aún no has vendido.", en = "Items bought that you have not sold yet." },
 	cfg_acc_col_held = { es = "TIENES", en = "HELD" },
 	cfg_acc_col_held_name = { es = "Tienes", en = "Held" },
 	cfg_acc_col_held_help = { es = "Unidades que tienes ahora.", en = "Units you have now." },

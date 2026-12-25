@@ -31,7 +31,7 @@ Agio.Strings.Register("deals", {
 	cfg_deals_sync_running = { es = "Agio Sync está activo y tu app responde.", en = "Agio Sync is on and your app answers." },
 	cfg_deals_sync_off = { es = "App cerrada", en = "App closed" },
 	cfg_deals_sync_error = { es = "Error", en = "Error" },
-	cfg_deals_only_help = { es = "Oculta lo que casi nadie compra.", en = "Hides what almost nobody buys." },
+	cfg_deals_only_help = { es = "Oculta los objetos que no se venden.", en = "Hides the items that do not sell." },
 })
 
 local function T(key, ...)

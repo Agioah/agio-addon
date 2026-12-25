@@ -3138,6 +3138,16 @@ if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS t
 	end)
 end
 
+-- The configuration's Mailbox page changed the market alt, what it receives, an ignored suggestion or the saved data: an open
+-- window redraws at once (the next time it is shown it reads them anyway).
+if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS then
+	Agio.Events.On(Agio.Contracts.EVENTS.MAIL_SETTINGS_CHANGED, function()
+		if mainFrame and mainFrame:IsShown() and refreshUI then
+			refreshUI()
+		end
+	end)
+end
+
 -- The module's registration (Agio.Modules): its configuration page.
 Agio.Modules.Register({
 	key = "mail",
