@@ -94,7 +94,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(src:find("entry.frame:SetShown(open)", 1, true) ~= nil, "the box shows and hides with the toggle")
 		AssertTrue(src:find('api.Track(box, 0)', 1, true) ~= nil, "a closed box takes no height on the page")
 		AssertTrue(src:find('CT("cfg_debug_desc")', 1, true) ~= nil, "the debug mode row carries its hint")
-		AssertTrue(src:find('b.Section(CT("cfg_sec_log"))', 1, true) ~= nil, "the LOG section is built in every build")
+		AssertTrue(src:find('b.Section(CT("cfg_sec_log")', 1, true) ~= nil, "the LOG section is built in every build")
 		AssertTrue(src:find('b.Toggle(CT("cfg_debug_title")', 1, true) ~= nil, "the debug mode toggle is built in every build")
 		AssertTrue(src:find('if Agio.DEV_MODE == true then\n\t\t\tb.Custom(function(api)', 1, true) ~= nil,
 			"the log viewer rows are built in a development build only")

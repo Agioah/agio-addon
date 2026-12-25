@@ -504,7 +504,7 @@ function Page.Create(ctx)
 
 	pages["tooltips"] = function(b, page, tracked)
 
-		b.Section(CT("cfg_sec_tt_lines"))
+		b.Section(CT("cfg_sec_tt_lines"), nil, "cfg_sec_tt_lines")
 		b.Note(CT("cfg_tt_lines_help"))
 
 		-- The order and the visibility of the lines are stored once each (tooltipLineOrder and the six show keys).
@@ -512,7 +512,7 @@ function Page.Create(ctx)
 		for i = 1, #Agio.ConfigSchema.TOOLTIP_LINES do
 			showKeys[#showKeys + 1] = Agio.ConfigSchema.TOOLTIP_LINES[i].cfgKey
 		end
-		b.Section(CT("cfg_tt_lines_title"))
+		b.Section(CT("cfg_tt_lines_title"), nil, "cfg_tt_lines_title")
 		b.Custom(function(api) BuildLinesAndPreview(page, api) end, CT("cfg_tt_lines_title"), showKeys,
 			{ hint = CT("cfg_tt_lines_help"), kw = "cfg_kw_tooltip" })
 

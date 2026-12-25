@@ -2772,11 +2772,18 @@ return function(Test, AssertEq, AssertTrue)
 			ctl.OnInboxUpdate()
 			ctl.OnInboxUpdate()
 			AssertEq(summaryCalls, 0, "no synchronous GetSummary burst while C_Timer coalesces during OpenAll")
-			AssertEq(#scheduled, 1, "only one 0.05s render timer is armed for the burst")
-			AssertEq(scheduled[1].delay, 0.05, "coalesce delay is 0.05s")
+			-- Only the render timers count: the guided tour of the shown window arms its own 0.3 s start timer too.
+			local renders = {}
+			for _, timer in ipairs(scheduled) do
+				if timer.delay == 0.05 then
+					renders[#renders + 1] = timer
+				end
+			end
+			AssertEq(#renders, 1, "only one 0.05s render timer is armed for the burst")
+			AssertEq(renders[1].delay, 0.05, "coalesce delay is 0.05s")
 
 			-- Firing the coalesced timer performs a single inbox redraw.
-			scheduled[1].fn()
+			renders[1].fn()
 			AssertEq(summaryCalls, 1, "the coalesced timer executes one GetSummary redraw")
 
 			-- Finish OpenAll cleanly and restore synchronous state.

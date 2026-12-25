@@ -38,3 +38,4 @@ UI\AltsTab.lua
 UI\UnknownTab.lua
 UI\Advisor.lua
 UI\ConfigProfessionsPage.lua
+UI\Tours\Professions.lua

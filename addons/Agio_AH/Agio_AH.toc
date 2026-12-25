@@ -65,3 +65,8 @@ UI\SniperView.lua
 UI\FullScanStatus.lua
 Core\QuickSearch.lua
 UI\AHFrame.lua
+UI\Tours\Buy.lua
+UI\Tours\Sell.lua
+UI\Tours\Sniper.lua
+UI\Tours\Auctions.lua
+UI\Tours\Lists.lua

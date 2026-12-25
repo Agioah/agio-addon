@@ -796,6 +796,15 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 
 	return {
+		-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+		tourParts = {
+			search = searchBox,
+			filters = filters,
+			searchAll = searchAllBtn,
+			head = head,
+			rows = box,
+			empty = emptyText,
+		},
 		Refresh = Refresh,
 		Reprice = Reprice,
 		Cancel = Cancel,

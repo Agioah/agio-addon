@@ -202,6 +202,15 @@ colours; the default accent follows the active variation's `acc` token.
   window may change its bounds, as the Farm widget does for its content-driven height); the QA dev size overlay reads it.
   The overlay lives only in `Agio_QA` and is off by default; a player build has no QA addon.
 
+### 6.1 Help button of the title bar
+
+- A window with a guided tour for its current section shows a "?" button in its title bar, directly left of the native button
+  (left of the close button when there is none). It is the same size and family as the native button (`Theme.Button`
+  icon-button look, 28 px, dim at rest and text colour on hover), with the "?" drawn as text in the theme's button font; the
+  icon registry has no "?" glyph yet. Its tooltip is "Guía de esta ventana" / "Guide to this window".
+- The button is shown only while the window has a tour for its current section, and never in the welcome. The `titleExtra`
+  controls move left by the button's width when it is shown; the native and close buttons keep their places.
+
 ## 7. Live switch
 
 A change of `uiVariation`, `uiAccent`, `uiNavigation`, `uiFontOffset` or `uiLanguage` is applied at once, with no reload
@@ -238,3 +247,45 @@ this addon.
 - `scripts/ui_smoke_all.lua`: runs the smoke in 5 variations × 3 navigations, each against its snapshot in
   `tests/theme_snapshots/<variation>-<navigation>.txt`; snapshots are regenerated only for an intended look change
   (`luajit scripts/ui_smoke.lua <variation> <navigation> --write-snapshot` from `addons/`).
+
+## 10. Guided tour look
+
+The guided tour (`docs/spec/01-CORE-API.md`, "Guided tour") is drawn only with the theme. It covers one window, never the
+game, and it is above the window's content but below nothing else of the window.
+
+- **Veil.** Four rectangles painted with the `veil` role (the theme's veil colour, about 55 %) around the lit zone, over the
+  window's content; the title bar is not dimmed and keeps its clicks (it still drags, and its close and "?" buttons work).
+  They are children of one overlay frame parented to the window, above its content. A left click on the veil goes to the
+  next step; a small shield over the lit zone takes no clicks, so the lit area keeps its true colours.
+- **Outline.** An accent outline (the `acc` token, 2 px) drawn 6 px outside the zone, so that 6 px of air separate it from the
+  zone. It pulses once when a step arrives: its alpha goes from full to 0.45 and back in about 0.6 s. Its corners follow the
+  skin (square or rounded) through the theme.
+- **Card.** A `dialog` role card, 220 to 320 px wide following its text (wider only when the bottom controls need room at a
+  large text size), with 16 px padding: the section's icon at the left of the title (`acc`), the left-aligned wrapped title
+  (`item_title`, text colour) with an optional small mouse at the top right when the step has a mouse action (the active
+  button lit `primary` and breathing twice), the left-aligned wrapped text (`body`, dim), a full-width thin segmented
+  progress line (2 px, one segment per step; passed segments are full, the current one fills as the light arrives), and a
+  bottom row with the counter "2 de 7" / "2 of 7" (`small`, dim) at the left and **Salir** / Leave quiet (ghost),
+  **Atrás** / Back (ghost with the left icon, disabled on the first step), and **Siguiente** / Next (primary) or
+  **Listo** / Done (primary) on the last step at the right. Every text uses the theme text roles, so it scales with
+  `uiFontOffset` (the card grows in height and its text wraps); no window paints its own look.
+- **Placement.** The card sits right, then left, then below, then above the zone (with alignment fallbacks on each side),
+  with a gap of about 18 px from the zone: the first place on the screen that does not cover the outlined zone and avoids
+  covering window content wins; it may go outside the window. If no free side exists outside the window, it takes a side
+  that does not cover the outlined zone (or covers the least), clamped to the screen. The card keeps its place while its
+  zone does not change: text and progress never jump; a resize re-places it at once.
+- **Animation** (through `Agio.Motion`, with the animations setting; off means everything at once):
+  - the veil fades in over 0.25 s;
+  - the lit area and the outline glide from zone to zone in 0.25 s, ease out; a fast click starts the glide from where the
+    light is and never queues;
+  - the old card fades out in 0.1 s, its new text is set while it is hidden, and the new card arrives 0.15 s after the
+    light, fading in and sliding 8 px from the zone's side (it moves toward the zone while it appears);
+  - at the end the light opens to the whole window and the veil fades over about 0.2 s, then the overlay hides.
+- **Frames.** One overlay is built on the first tour and reused; it is parented to the window that runs the tour. It has
+  no `OnUpdate` when idle.
+- **Keys.** Left and Right move between steps, Enter moves on, Escape leaves the tour and silences the window; other keys go
+  to the game.
+
+The "?" button of the title bar (section 6.1) has the native button's size and family; its glyph is text in the button font
+until the icon registry has a "?" glyph.
+

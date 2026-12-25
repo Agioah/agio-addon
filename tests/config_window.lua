@@ -5,7 +5,7 @@
 --   assert(loadfile("../tests/config_window.lua"))()(Test, AssertEq, AssertTrue)
 -- Every global the tests replace (frames, Settings, GameMenuFrame, C_Timer...) is restored afterwards.
 
-return function(Test, AssertEq, AssertTrue)
+return function(Test, AssertEq, AssertTrue, loadFile)
 local Agio = _G.Agio
 assert(Agio and Agio.Theme and Agio.Config and Agio.Kit and Agio.Strings and Agio.UI.HubSettings, "config_window: the core modules must be loaded first")
 
@@ -294,7 +294,7 @@ end
 
 -- Loads an addon file fresh (its module-level state starts empty).
 local function LoadFresh(path)
-	local chunk, err = loadfile(path)
+	local chunk, err = loadFile(path)
 	assert(chunk, "no carga " .. path .. ": " .. tostring(err))
 	return chunk()
 end

@@ -51,6 +51,11 @@ end
 ---@field footerBar Frame the footer strip (the bottom tabs or the gold strip)
 ---@field _persistLayout function|nil the window's own layout save (the drag stop saves it)
 ---@field _updateGold fun()|nil refreshes the gold text of the bottom strip
+---@field _activeSection string|nil
+---@field _agioSections table[]|nil
+---@field helpButton Button|nil
+---@field tourParts table the frames of the guided tour's zones (UI/Tours): fullScan, status, source, lists, buy, side
+---@field tourSection fun(): string|nil the tour section of the window now ("buy_browse" in browse mode, else nil: the tab's section)
 ---@field _loadingBar Frame the test hook of the Auction House loading bar
 ---@field _fullScanBtn Button the test hook of the Full Scan button
 ---@field _viewOf fun(key: string): Frame|nil the test hook of a tab's view
@@ -557,6 +562,7 @@ local function BuildFrame()
 		end
 		local tabChanged = key ~= activeTab
 		activeTab = key
+		f._activeSection = key
 		if staleTab and key == staleTab and not listStaleOn and Agio.AH.Buy.IsListStale() then
 			listStaleOn = true
 			ShowStaleLook("tab_returned")
@@ -610,6 +616,12 @@ local function BuildFrame()
 		elseif key == "auctions" and auctionsView then
 			auctionsView:Refresh()
 		end
+		if f.RelayoutShell then
+			f:RelayoutShell()
+		end
+		if Agio.Tour and Agio.Tour.NotifySection then
+			Agio.Tour.NotifySection(f)
+		end
 	end
 
 	local tabDefs = {
@@ -617,6 +629,13 @@ local function BuildFrame()
 		{ key = "sell", labelKey = "ah_tab_sell", icon = "tag", group = "ah_group_trade" },
 		{ key = "sniper", labelKey = "ah_tab_sniper", icon = "target", group = "ah_group_tools" },
 		{ key = "auctions", labelKey = "ah_tab_auctions", railKey = "ah_tab_auctions_rail", icon = "gavel", group = "ah_group_tools" },
+	}
+	f._activeSection = activeTab
+	f._agioSections = {
+		{ id = "buy", icon = "cart" },
+		{ id = "sell", icon = "tag" },
+		{ id = "sniper", icon = "target" },
+		{ id = "auctions", icon = "gavel" },
 	}
 	local prevTab = nil
 	for i = 1, #tabDefs do
@@ -876,6 +895,24 @@ local function BuildFrame()
 
 	f._loadingBar = ahLoadingBar -- the test hook of the bar (tests/full_scan_window.lua)
 	f._fullScanBtn = fullScanBtn -- the test hook of the Full Scan button (tests/full_scan_window.lua)
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua), read only: the footer's Full Scan and its status (shown in every
+	-- section, hidden in browse mode), the browse source line, the lists window's title bar (a function: the window is built on
+	-- its first show) and the views' own parts. A tour lights a zone and never changes it.
+	f.tourParts = {
+		fullScan = fullScanBtn,
+		status = ahLoadingBar,
+		source = function() return sourceLine end,
+		lists = function()
+			local lists = rawget(_G, "AgioQuickBuyListFrame") -- the lists window's frame (QuickBuyList, K.FRAME_NAME)
+			return lists and lists.titleBar or nil
+		end,
+		buy = buyView.tourParts,
+		side = sideChart.tourParts,
+	}
+	-- The guided tour of the browse mode is its own (section "buy_browse"); the normal mode uses the section "buy".
+	f.tourSection = function()
+		return InBrowse() and "buy_browse" or nil
+	end
 	-- The test hook of the QA tester: the view of a tab ("buy", "sell", "sniper"), nil while that tab is not built yet.
 	f._viewOf = function(key)
 		if key == "buy" then return buyView end
@@ -1206,7 +1243,7 @@ local function BuildFrame()
 		end)
 	end
 
-	f:SetScript("OnShow", function()
+	f:HookScript("OnShow", function()
 		-- The window opens with the size and place of its mode, whatever the layout it was last laid out for.
 		SyncLayout()
 		f._updateGold()
@@ -1215,7 +1252,7 @@ local function BuildFrame()
 		SelectTab(activeTab)
 		Agio.OpenTiming.Mark("window.tab")
 	end)
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		-- A window hidden under the pointer takes the Full Scan tooltip with it.
 		if fullScanHovered then
 			fullScanHovered = false
@@ -1348,6 +1385,12 @@ local function BuildFrame()
 		RefreshSourceLine()
 		Agio.OpenTiming.Mark("mode.rest")
 		RenderBar()
+		if f.RelayoutShell then
+			f:RelayoutShell()
+		end
+		if Agio.Tour and Agio.Tour.NotifySection then
+			Agio.Tour.NotifySection(f)
+		end
 	end
 	AHFrame.ApplyMode = ApplyMode
 	-- Draws the active tab again (the lists of the mode just changed).

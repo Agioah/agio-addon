@@ -93,7 +93,7 @@ function Page.Create(ctx)
 	pages["about"] = function(b)
 		-- The version is the addon's own value (not a text): a read-only row, the value on the right. Its label is also its
 		-- search text, so the row is shown in the search results.
-		b.Section(CT("cfg_about_version_sec"))
+		b.Section(CT("cfg_about_version_sec"), nil, "cfg_about_version_sec")
 		local versionLabel = CT("cfg_about_version")
 		b.Custom(function(api)
 			api.ControlRow(versionLabel, function(row)
@@ -114,7 +114,7 @@ function Page.Create(ctx)
 		end
 		-- The welcome status is the value of the row (done with its day, skipped with its day, or pending), left of the
 		-- button that opens the welcome again.
-		b.Section(CT("cfg_about_welcome_sec"))
+		b.Section(CT("cfg_about_welcome_sec"), nil, "cfg_about_welcome_sec")
 		local welcomeLabel = CT("cfg_about_welcome")
 		b.Custom(function(api)
 			api.ControlRow(welcomeLabel, function(row)
@@ -126,7 +126,7 @@ function Page.Create(ctx)
 		end, welcomeLabel)
 
 		-- Help (#262): the error report (no request, no chat line, no pop-up by itself) and the website address.
-		b.Section(CT("cfg_about_help_sec"))
+		b.Section(CT("cfg_about_help_sec"), nil, "cfg_about_help_sec")
 		b.Action(CT("cfg_about_report"), {
 			{ label = CT("cfg_about_report_btn"), fn = function() ShowReport(CT) end },
 		}, { hint = CT("cfg_about_report_help"), kw = "cfg_kw_report" })
@@ -134,7 +134,7 @@ function Page.Create(ctx)
 			{ label = CT("cfg_about_web_btn"), fn = function() ShowWebsite(CT) end },
 		}, { hint = CT("cfg_about_web_help"), kw = "cfg_kw_web" })
 
-		b.Section(CT("cfg_about_start_sec"))
+		b.Section(CT("cfg_about_start_sec"), nil, "cfg_about_start_sec")
 		b.Action(CT("cfg_about_reset_all"), {
 			{ label = CT("cfg_reset"), fn = function() ctx.ConfirmResetAll() end },
 		}, { hint = CT("cfg_about_reset_help") })

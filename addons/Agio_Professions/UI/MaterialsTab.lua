@@ -379,6 +379,15 @@ function MaterialsTab.Create(host, ctx)
 		end
 	end
 
+	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+	self.tourParts = {
+		detach = self.detachBtn,
+		filters = self.filters,
+		total = self.total,
+		head = head,
+		rows = box,
+		empty = empty,
+	}
 	return self
 end
 

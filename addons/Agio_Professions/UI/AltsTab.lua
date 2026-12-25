@@ -667,6 +667,16 @@ function AltsTab.Create(host, asideHost, ctx)
 	end
 
 	self.Refresh()
+	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+	self.tourParts = {
+		head = head,
+		rows = box,
+		follow = self.hdrCols[4].cell,
+		kpi = aside.kpi,
+		kpiSub = aside.kpiSub,
+		detail = aside.detail,
+		hint = aside.detailHint,
+	}
 	return self
 end
 

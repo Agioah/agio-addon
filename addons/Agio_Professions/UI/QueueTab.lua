@@ -858,6 +858,16 @@ function QueueTab.Create(host, asideHost, ctx)
 		end
 	end
 
+	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+	self.tourParts = {
+		filters = self.filters,
+		head = head,
+		rows = box,
+		craft = self.craftBtn,
+		matsBtn = self.matsBtn,
+		clearBtn = self.clearBtn,
+	}
+
 	-- Place the aside once at build so nothing is left unanchored (empty queue state).
 	self.RefreshAside()
 	return self

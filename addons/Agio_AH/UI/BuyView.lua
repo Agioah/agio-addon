@@ -217,6 +217,7 @@ end
 
 --- The Buy view (BuyView.Create): its root frame and the methods the Auction House window and the tests call on it.
 ---@class AHBuyView: Frame
+---@field tourParts table the frames of the guided tour's zones (firstBuy is a function that returns the frame of the moment)
 ---@field SearchReagents fun(self: AHBuyView, payload: table): boolean
 ---@field CancelReagentSearch fun(self: AHBuyView)
 ---@field SetColumnWidths fun(self: AHBuyView, leftW: number, sideW: number)
@@ -4461,6 +4462,33 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 		end)
 	end
+
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/Buy.lua): the frames of this view, read only. A zone that is not
+	-- drawn now is hidden, and its step is skipped.
+	root.tourParts = {
+		search = N.searchBox,
+		refresh = N.refreshBtn,
+		modes = N.modeSeg.frame,
+		tree = N.navBox,
+		items = N.itemsBox,
+		offers = blocks.table,
+		offersEmpty = blocks.empty,
+		hint = blocks.hint,
+		-- The Comprar button of the first drawn offer row: the rows are built as the offers arrive, so it is read on demand.
+		firstBuy = function()
+			for i = 1, #offerRows do
+				local row = offerRows[i]
+				if row and row._buy and row:IsVisible() then
+					return row._buy
+				end
+			end
+			return nil
+		end,
+		bar = flipBar,
+		quantity = quickQtyBox,
+		unit = unitSelector and unitSelector.frame or nil,
+		stackSize = stackSizeLbl,
+	}
 
 	return root
 end

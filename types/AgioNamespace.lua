@@ -5,6 +5,7 @@
 -- its own class (TWAHApi, TWEnums, ...) is `table` here: the code class owns its fields. Type a field when its code is changed.
 
 ---@class AgioNS
+---@field Tour AgioTour
 ---@field Accounting AgioAccounting
 ---@field AccountingWindow AgioAccountingWindow
 ---@field AccountingItems AgioAccountingItems
@@ -435,6 +436,8 @@ Agio = nil
 ---@field seq unknown
 
 ---@class AgioDb
+---@field tourSeen table|nil the guided tour's seen marks: window key -> section -> true
+---@field tourSilenced table|nil the guided tour's silenced windows: window key -> true
 ---@field accountCharacters table
 ---@field accounting unknown
 ---@field expiredMails table
@@ -550,7 +553,26 @@ Agio = nil
 ---@class AgioFarmSessionGetSnapshot
 ---@field itemKey unknown
 
+---@class AgioTour guided tour engine (UI/Tour.lua): docs/spec/01-CORE-API.md, "Guided tour"
+---@field Register fun(def: table)
+---@field Get fun(window: string, section: string|nil): table|nil
+---@field AddHold fun(fn: fun(): boolean)
+---@field HasTour fun(window: table): boolean
+---@field Start fun(window: table, cause: string): boolean
+---@field Attach fun(frame: table, key: string)
+---@field Refresh fun(window: table)
+---@field NotifySection fun(window: table)
+---@field ShareState fun(key: string, stateKey: string)
+---@field TryAuto fun(window: table)
+---@field Next fun()
+---@field Back fun()
+---@field Leave fun()
+---@field OnDimClick fun()
+---@field OnKey fun(key: string)
+---@field ForTests table
+
 ---@class AgioFarmWidget
+---@field TourZones table<string, fun(window: table): table|table[]|nil> the frames each tour step lights, by step id
 ---@field AlertToast function
 ---@field FrameForTests fun(): Frame|nil
 ---@field IsShown function

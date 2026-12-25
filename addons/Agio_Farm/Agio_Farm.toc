@@ -30,3 +30,4 @@ UI\PriciestAnim.lua
 UI\FarmWidget.lua
 UI\FarmTab.lua
 UI\ConfigFarmPage.lua
+UI\Tours\Farm.lua
