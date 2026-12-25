@@ -87,6 +87,7 @@ local run = nil -- the running tour: { window, key, section, def, cur, started, 
 ---@type TourUi
 local ui = {} -- the overlay: built by EnsureUi (built = true) on the first tour
 local timerGen = 0 -- a pending automatic start is valid only while its generation is the current one
+local timerWindow = nil -- the window of the pending automatic start
 local waitWindow = nil -- a window opened by another one: its automatic start waits for a click inside it
 local lastClick = -1000 -- when the last mouse press was (seconds)
 
@@ -1172,14 +1173,16 @@ local function ScheduleAuto(window, why)
 		-- A second new section in the same opening waits until the player has stopped clicking, so it never interrupts one.
 		delay = math.max(delay, lastClick + GRACE - Now())
 	end
-	timerGen = timerGen + 1
-	local gen = timerGen
 	local Theme = Agio.Theme
 	if why == "open" and Theme and Theme.Window and Theme.Window.IsFollower and Theme.Window.IsFollower(window) then
 		-- A window opened by another one (docked to it) starts only after the player clicks inside it.
+		-- It leaves the pending start of its leader alone.
 		waitWindow = window
 		return
 	end
+	timerGen = timerGen + 1
+	timerWindow = window
+	local gen = timerGen
 	if type(_G.C_Timer) ~= "table" or type(_G.C_Timer.After) ~= "function" then
 		return
 	end
@@ -1226,7 +1229,10 @@ function Tour.Attach(frame, key)
 		ScheduleAuto(self, "open")
 	end)
 	frame:HookScript("OnHide", function(self)
-		timerGen = timerGen + 1
+		if timerWindow == self then
+			timerGen = timerGen + 1
+			timerWindow = nil
+		end
 		if waitWindow == self then
 			waitWindow = nil
 		end
@@ -1357,6 +1363,7 @@ Tour.ForTests = {
 			Teardown(run, "restart")
 		end
 		timerGen = timerGen + 1
+		timerWindow = nil
 		waitWindow = nil
 		lastClick = -1000
 		holds = {}
