@@ -11,7 +11,8 @@ return function(Test, AssertEq, AssertTrue)
 	-- batch the run sent, h.applied the entries it priced. h.guardReason is what the guard answers; h.Advance(sec) moves the clock
 	-- and runs the timers that are due.
 	local function Harness(owner)
-		local h = { clock = 100, timers = {}, batches = {}, applied = {} }
+		local h = { clock = 100, timers = {}, batches = {}, applied = {}, absent = {} }
+		h.ledger = { sent = 0, answered = 0, clean = true }
 		h.guardReason = nil
 		h.deps = {
 			owner = owner,
@@ -23,12 +24,31 @@ return function(Test, AssertEq, AssertTrue)
 					keys[i] = itemKeys[i].key
 				end
 				h.batches[#h.batches + 1] = keys
+				h.Sent()
 				return true
 			end,
 			apply = function(entry, copper) h.applied[#h.applied + 1] = { key = entry.key, copper = copper } end,
+			absent = function(keys)
+				for i = 1, #keys do
+					h.absent[#h.absent + 1] = keys[i]
+				end
+			end,
 			guard = function() return h.guardReason end,
+			browse = function()
+				return { sent = h.ledger.sent, answered = h.ledger.answered, clean = h.ledger.clean }
+			end,
 		}
 		h.run = PR.New(h.deps)
+		-- A browse query went out (a batch, or a player's search): counted as Query.SearchItemKeys and Query.Browse count it.
+		function h.Sent()
+			h.ledger.clean = h.ledger.answered >= h.ledger.sent
+			h.ledger.sent = h.ledger.sent + 1
+		end
+		-- A browse answer arrives: counted once, as the query service's listener counts it, then offered to the price refresh.
+		function h.Reply(items, now, complete)
+			h.ledger.answered = h.ledger.answered + 1
+			return PR.Dispatch(items, now, complete)
+		end
 		function h.Advance(sec)
 			h.clock = h.clock + sec
 			local ran = true
@@ -133,6 +153,60 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(PR.Dispatch({}, 100), false, "an empty answer in the same frame is not taken")
 			AssertEq(PR.Dispatch(Browse(h.batches[1]), 100), true, "the same answer again in the same frame is still true")
 			AssertEq(#h.applied, 2, "and is not priced again")
+		end)
+	end)
+
+	Test("PriceRefresh.Dispatch: the answer's completeness decides the absent items; nil reads the client's flag", function()
+		Scoped(function(runs)
+			local h = Harness("buy")
+			runs[#runs + 1] = h.run
+			AssertTrue(h.run.Start(Items("q:", 2), "buy-tab"), "the run starts")
+			-- The answer names only the first item of the batch: the second one is missing from it.
+			local partial = Browse({ h.batches[1][1] })
+			AssertEq(h.Reply(partial, 100, false), true, "an incomplete answer is taken for the batch")
+			AssertEq(#h.absent, 0, "incomplete: nothing is recorded absent")
+			AssertEq(#h.applied, 1, "the named item is priced")
+			AssertEq(h.Reply(partial, 101, true), false, "the batch is done: a later answer is not taken")
+		end)
+		Scoped(function(runs)
+			local h = Harness("buy")
+			runs[#runs + 1] = h.run
+			AssertTrue(h.run.Start(Items("q:", 2), "buy-tab"), "the run starts")
+			AssertEq(h.Reply(Browse({ h.batches[1][1] }), 100, true), true, "a complete answer is taken for the batch")
+			AssertEq(#h.absent, 1, "complete: the missing item is recorded absent")
+			AssertEq(h.absent[1], h.batches[1][2], "the item the complete answer does not hold")
+		end)
+		Scoped(function(runs)
+			local h = Harness("buy")
+			runs[#runs + 1] = h.run
+			AssertTrue(h.run.Start(Items("q:", 2), "buy-tab"), "the run starts")
+			local realApi = Agio.AH.Api.HasFullBrowseResults
+			Agio.AH.Api.HasFullBrowseResults = function() return true end
+			local ok, err = pcall(function()
+				AssertEq(h.Reply(Browse({ h.batches[1][1] }), 100), true, "nil completeness reads the client: complete")
+			end)
+			Agio.AH.Api.HasFullBrowseResults = realApi
+			AssertTrue(ok, tostring(err))
+			AssertEq(#h.absent, 1, "the client's complete flag records the missing item absent")
+		end)
+	end)
+
+	Test("PriceRefresh.Dispatch: the same empty complete answer asked by two listeners in one frame is taken once, and is not applied to the next batch", function()
+		Scoped(function(runs)
+			local h = Harness("buy")
+			runs[#runs + 1] = h.run
+			AssertTrue(h.run.Start(Items("q:", 120), "lists"), "the run starts: three batches")
+			-- One browse answer arrives once; the view and the quick list both listen to it.
+			h.ledger.answered = h.ledger.answered + 1
+			AssertEq(PR.Dispatch({}, 100, true), true, "the first listener takes the empty complete answer of the batch")
+			AssertEq(PR.Dispatch({}, 100, true), true, "the second listener in the same frame: already taken")
+			AssertEq(#h.absent, 50, "the batch's 50 items are recorded absent once")
+			AssertEq(#h.batches, 1, "the next batch waits for its own step")
+			h.Advance(PR.NEXT_STEP_SEC)
+			AssertEq(#h.batches, 2, "the next batch goes out after its step")
+			AssertEq(PR.Dispatch({}, 100, true), true, "the same answer in the same frame, after the next batch went out, is still true")
+			AssertEq(#h.absent, 50, "and it records nothing for the next batch")
+			AssertEq(h.run.IsRunning(), true, "the next batch still waits for its own answer")
 		end)
 	end)
 

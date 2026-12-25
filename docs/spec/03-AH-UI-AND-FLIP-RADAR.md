@@ -607,6 +607,17 @@ with the source and the number of offers.
   While known offers are on screen, the footer's loading label reads "Updating..." (es "Actualizando..."). It does not
   cover the offer grid. With no known offers, the view shows the "Loading offers..." label (es "Cargando ofertas...")
   as before. Either label hides after 4 s, or when the answer arrives, whichever comes first; the offers stay.
+- **Nobody sells it.** The client may send no answer at all to a search of an item that has no auctions. A search of the selected
+  item in the Buy tab with no answer 3 s after it was sent is checked once with a price query of that single item
+  (`Query.SearchItemKeys`, through the gate). It works the same in every auction house.
+  - The check answers without the item: the item has no offers. The loading label ends, the offer grid says "Nadie vende este
+    objeto ahora." (en: "Nobody sells this item right now."), and the absence is recorded for the open house as an empty search
+    answer is (`Query.RecordSearchAnswer` with no offers).
+  - The check answers with the item: the item is searched once more.
+  - The check has no answer in 6 s either: nothing is recorded, because no answer is not a proof. The loading label ends and the
+    grid says "La subasta no respondió. Pulsa R para intentar de nuevo." (en: "The auction house did not answer. Press R to try
+    again.").
+  - A new selection or the Auction House closing cancels the check. An empty search answer shows the first message at once.
 - **Sell (Vender).** Every pick of a bag row (a click, `auto`, `bag`, `post` or `show`) paints the known offers before the
   competition search goes out. When some are known and the search is sent or parked, the footer's loading label reads
   "Updating...". It is not shown when the search is skipped (the tab hidden, the item already listed or pending). The
@@ -888,8 +899,11 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   through the gate as its own kind: a purchase in flight holds it, a waiting player request goes first, a throttled step
   retries every 0.25 s and on `AH_THROTTLE_READY`, a step with no answer in 6 s is skipped and its late answer ignored.
   Answers are matched by item key; each one updates that row's price and %MKT at once through `ListPrices.Remember` and
-  `RecordSearchAnswer`. Only the keys that the answer prices (a minimum buyout above 0) are applied. An item that the answer
-  does not price keeps the price it had: a refresh never writes 0 or nothing over a known price. `ListPrices.Remember` writes a
+  `RecordSearchAnswer`. The keys that the answer prices (a minimum buyout above 0) are applied. An item of the batch that a
+  **complete** answer (`Api.HasFullBrowseResults`) does not hold has no offers in the open house: its absence is recorded
+  (`Query.RecordBrowseAbsent`) and its row shows no price. An answer that is not complete, a batch with no answer and an item
+  that is listed without a buyout prove nothing: the item keeps the price it had. An item of a buy list stays in its
+  list with no price: only the player removes it. `ListPrices.Remember` writes a
   copper value of 0 (an opened item with no offers shows 0) and writes nothing for a nil or non-numeric value. The same answer
   seen by a second listener in the same frame (same frame time, same item keys) is taken once and not priced again. The Sell view and the Sniper ignore answers for keys they did not ask for (`Query.SameItemKey`).
 - Progress shows in the footer bar ("Actualizando precios n/N", a filling bar; a running Full Scan keeps the bar). The icon
