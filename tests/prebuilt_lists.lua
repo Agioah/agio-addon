@@ -6,12 +6,9 @@ return function(Test, AssertEq, AssertTrue)
 		local cat = Prebuilt.Catalog()
 		AssertEq(#cat, 1, "one prebuilt list")
 		AssertEq(cat[1].key, "raid_consumes", "the list is the raid consumables")
-		-- The item table is delta-encoded: Decode() gives the ids of this client build (#260).
-		if not (Agio.ItemIds and type(Agio.ItemIds.Decode) == "function") then
-			assert(loadfile("Agio/Data/ItemIds.lua"))()
-		end
+		-- The addon ships only the flag sets of the item table; the ids of this client build come from the test fixture.
 		local itemSet = {}
-		for _, id in ipairs(Agio.ItemIds.Decode()) do
+		for _, id in ipairs(assert(loadfile("../tests/fixtures/item_ids.lua"))().ids()) do
 			itemSet[id] = true
 		end
 		for _, preset in ipairs(cat) do

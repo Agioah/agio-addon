@@ -698,10 +698,8 @@ Agio = nil
 ---@field sig unknown
 
 ---@class AgioItemIds
----@field accountBound unknown
----@field Decode function
----@field noDisenchant unknown
----@field order unknown
+---@field build string
+---@field noDisenchant table<integer, boolean>
 
 ---@class AgioItemInfo
 ---@field ToID fun(source: any): number|nil
