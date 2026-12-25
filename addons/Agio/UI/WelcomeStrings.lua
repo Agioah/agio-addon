@@ -176,8 +176,8 @@ Agio.Strings.Register("welcome", {
 	},
 	s6_card2_title = { es = "Precios más completos con Agio Sync", en = "Fuller prices with Agio Sync" },
 	s6_card2_text = {
-		es = "Agio Sync es una app opcional para tu computador que trae el historial de precios. Con ella se activan Deals, el escaneo BiS y más datos en el tooltip.",
-		en = "Agio Sync is an optional app for your computer that brings the price history. With it you get Deals, the BiS scan and more data in the tooltip.",
+		es = "Agio Sync es una app opcional para tu computador que trae el historial de precios. Con ella, Deals tiene precios sin que escanees, y hay más datos en el tooltip y en el escaneo BiS.",
+		en = "Agio Sync is an optional app for your computer that brings the price history. With it, Deals has prices without scanning, and there is more data in the tooltip and in the BiS scan.",
 	},
 	s6_reload_notice = {
 		es = "Al empezar recargamos la interfaz para aplicar los módulos.",
