@@ -500,6 +500,7 @@ assert(loadfile("../tests/buy_lists_transfer.lua"))()(Test, AssertEq, AssertTrue
 assert(loadfile("../tests/buy_lists_edit_snapshot.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_lists_edit_ops.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_lists_favorites.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/buy_lists_names.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/item_drag.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_item_drag_sources.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio_AH/UI/QuickBuyDock.lua"))()

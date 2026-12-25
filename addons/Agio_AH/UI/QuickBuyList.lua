@@ -2278,6 +2278,8 @@ function RefuseNameText(reason, name)
 	return T("add_failed")
 end
 
+--- The message of a name the list or group cannot take: empty, the fixed name, or a label a sibling shows in either language
+--- (the name and its names, issue #102). The store refuses the same names again on the save.
 local function NameError(isList, node, name)
 	local clean = Model().CleanName(name)
 	if clean == "" then
@@ -2286,23 +2288,9 @@ local function NameError(isList, node, name)
 	if Model().IsFavoritesName(clean) or Model().IsUnresolvedName(clean) then
 		return T("name_duplicate", clean)
 	end
-	local f = Fold(clean)
-	if isList then
-		local stored = Model().GetLists()
-		for i = 1, #stored do
-			local l = stored[i]
-			if l ~= node and Fold(Model().LabelOf(l)) == f then
-				return T("name_duplicate", clean)
-			end
-		end
-	else
-		local active = ActiveList()
-		for i = 1, #(active and active.groups or {}) do
-			local g = active.groups[i]
-			if g ~= node and Fold(Model().LabelOf(g)) == f then
-				return T("name_duplicate", clean)
-			end
-		end
+	local siblings = isList and Model().GetLists() or (ActiveList() and ActiveList().groups or {})
+	if Model().NameClashes(siblings, clean, nil, node) then
+		return T("name_duplicate", clean)
 	end
 	return nil
 end
@@ -2357,13 +2345,13 @@ F.RenameList = function()
 	if not list or IsFavorites(list) then
 		return
 	end
-	AskName(T("title_rename_list"), list.name or "", T("btn_save"), function(name)
+	AskName(T("title_rename_list"), Model().LabelOf(list), T("btn_save"), function(name)
 		local err = NameError(true, list, name)
 		if err then
 			Toast(err, "warn")
 			return false
 		end
-		local old = tostring(list.name or "")
+		local old = Model().LabelOf(list)
 		local snap = Snap(T("undo_rename_list", old))
 		local ok, why = Model().RenameNode(list, name)
 		if not ok then
@@ -2371,7 +2359,7 @@ F.RenameList = function()
 			return false
 		end
 		Commit(snap)
-		Toast(T("list_renamed", tostring(list.name)), "success")
+		Toast(T("list_renamed", Model().LabelOf(list)), "success")
 		F.PersistLayout()
 		EmitListsChanged()
 		F.Render()
@@ -2452,7 +2440,7 @@ F.FinishNewGroup = function(how)
 	end
 	Commit(snap)
 	collapsed[group] = nil
-	Toast(T("group_created", tostring(group.name)), "success")
+	Toast(T("group_created", Model().LabelOf(group)), "success")
 	CloseGroupField()
 	EmitListsChanged()
 	F.Render()
@@ -2462,13 +2450,13 @@ F.AskRenameGroup = function(group)
 	if not group or group.unresolved == true or not TopListOf(group) then
 		return
 	end
-	AskName(T("title_rename_group"), tostring(group.name or ""), T("btn_save"), function(name)
+	AskName(T("title_rename_group"), Model().LabelOf(group), T("btn_save"), function(name)
 		local err = NameError(false, group, name)
 		if err then
 			Toast(err, "warn")
 			return false
 		end
-		local old = tostring(group.name or "")
+		local old = Model().LabelOf(group)
 		local snap = Snap(T("undo_rename_group", old))
 		local ok, why = Model().RenameNode(group, name)
 		if not ok then
@@ -2476,7 +2464,7 @@ F.AskRenameGroup = function(group)
 			return false
 		end
 		Commit(snap)
-		Toast(T("group_renamed", tostring(group.name)), "success")
+		Toast(T("group_renamed", Model().LabelOf(group)), "success")
 		EmitListsChanged()
 		F.Render()
 		return true
@@ -2563,17 +2551,28 @@ local function ReportPlan(plan)
 	end
 end
 
+--- The names of a list or group as text for a signature (empty when it has none, issue #102).
+local function NamesSig(node)
+	if type(node.names) ~= "table" then
+		return ""
+	end
+	return "S:" .. tostring(node.names.es or "") .. "|" .. tostring(node.names.en or "")
+end
+
+--- The content of a list as the edit dialog saw it: its items, its groups and the label each one shows (in the language
+--- shown now, so a change of language makes the open edit stale) with its names.
 local function NodeSig(node, includeName)
 	local out = {}
 	if includeName then
-		out[#out + 1] = "N:" .. tostring(node.name or "")
+		out[#out + 1] = "N:" .. tostring(Model().LabelOf(node)) .. NamesSig(node)
 	end
 	for i = 1, #(node.items or {}) do
 		local r = node.items[i]
 		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or "")))
 	end
 	for i = 1, #(node.groups or {}) do
-		out[#out + 1] = "G:" .. tostring(node.groups[i].name or "") .. "{" .. NodeSig(node.groups[i], false) .. "}"
+		local g = node.groups[i]
+		out[#out + 1] = "G:" .. tostring(Model().LabelOf(g)) .. NamesSig(g) .. "{" .. NodeSig(g, false) .. "}"
 	end
 	return table.concat(out, ";")
 end
@@ -2638,7 +2637,7 @@ local function ImportDialogText(dialog)
 	F.Render()
 end
 
-local function ShowEditDialog(listId, text, baseSig)
+local function ShowEditDialog(listId, text, baseSig, labels)
 	Theme.Dialog.Show({
 		title = T("menu_edit_text"),
 		width = 560,
@@ -2659,12 +2658,12 @@ local function ShowEditDialog(listId, text, baseSig)
 			local plan, reason, detail = Transfer().Plan(content, ResolveName)
 			if not plan then
 				Toast(T("import_refused", ReasonText(reason, detail)), "error")
-				ShowEditDialog(listId, content, baseSig)
+				ShowEditDialog(listId, content, baseSig, labels)
 				return
 			end
 			if #plan.lists == 0 then
 				Toast(T("import_empty"), "error")
-				ShowEditDialog(listId, content, baseSig)
+				ShowEditDialog(listId, content, baseSig, labels)
 				return
 			end
 			local target = ListById(listId)
@@ -2672,10 +2671,10 @@ local function ShowEditDialog(listId, text, baseSig)
 				Toast(T("reason_list_gone"), "error")
 				return
 			end
-			local ok, why = Transfer().CheckEdit(plan, target)
+			local ok, why = Transfer().CheckEdit(plan, target, labels)
 			if not ok then
 				Toast(T("import_refused", ReasonText(why)), "error")
-				ShowEditDialog(listId, content, baseSig)
+				ShowEditDialog(listId, content, baseSig, labels)
 				return
 			end
 			local summary = Transfer().SummarizeEdit(plan, target)
@@ -2697,6 +2696,7 @@ local function ShowEditDialog(listId, text, baseSig)
 					local result, applyWhy = Transfer().ApplyEdit(Transfer().ConfirmEdit(plan), current, {
 						label = T("undo_edit"),
 						active = current.id,
+						labels = labels,
 					})
 					if not result then
 						Toast(T("import_refused", ReasonText(applyWhy)), "error")
@@ -2726,7 +2726,7 @@ F.OpenEditText = function()
 		return
 	end
 	local baseSig = ListSignature(list)
-	ShowEditDialog(list.id, exported, baseSig)
+	ShowEditDialog(list.id, exported, baseSig, Transfer().ShownLabels(list))
 end
 
 local function SwitchList(node)
