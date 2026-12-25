@@ -110,6 +110,10 @@
 ---@field QA AgioQA
 ---@field QA_CaptureRedesignMatrix function
 ---@field RegisterSlashCommand function
+---@field IsReloadRefusal fun(addonName: any, funcName: any): boolean
+---@field RequestReload fun(reason: string, work: function|nil): boolean
+---@field reloadState table
+---@field reloadListenersAttached boolean
 ---@field SafeCall fun(mod: string, evt: string, fn: function, ...: unknown): boolean, ...
 ---@field SniperSelection AgioSniperSelection
 ---@field Sounds AgioSounds

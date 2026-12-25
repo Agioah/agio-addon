@@ -1380,6 +1380,47 @@ do
 		end)
 	end)
 
+	-- The Reload UI button asks the core for the reload (Agio.RequestReload) and shows the core's notices: the configuration's
+	-- notice when ReloadUI is missing, and the refusal toast when the client refuses the reload.
+	Test("configuration: the Reload UI button asks the core reload, and shows the missing or refused notice", function()
+		WithClient(function()
+			for i = 1, #MODULE_LOAD do LoadFresh(MODULE_LOAD[i]) end
+			WithAddonList({ Agio_Tooltips = 2 }, function(calls)
+				local toasts = {}
+				local prevNotify = Agio.Kit.Notify
+				Agio.Kit.Notify = function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end
+				local ok, err = pcall(function()
+					Agio.UI.OpenConfig("test")
+					local cfg = FindFrame("AgioConfigFrame")
+					AssertTrue(cfg and cfg:IsShown(), "la ventana de configuracion no se mostro")
+					local reload = FindButtonByText(cfg, CT("cfg_reload_ui"))
+					AssertTrue(reload ~= nil, "the action bar has no Reload UI button")
+					reload:Click()
+					AssertEq(calls.reloads, 1, "the button asks the reload once")
+					AssertEq(#toasts, 0, "a reload that is allowed shows no notice")
+
+					_G.ReloadUI = nil
+					reload:Click()
+					AssertEq(#toasts, 1, "a missing ReloadUI shows one notice")
+					AssertEq(toasts[1].text, CT("cfg_reload_unavailable"), "the notice is the configuration's")
+					AssertEq(toasts[1].kind, "warn", "the notice is a warning")
+
+					_G.ReloadUI = function()
+						calls.reloads = calls.reloads + 1
+						Agio.Events.FireWoWEventForTests("ADDON_ACTION_BLOCKED", "Agio", "Reload()")
+					end
+					reload:Click()
+					AssertEq(#toasts, 2, "a refused reload shows the refusal toast")
+					AssertEq(toasts[2].text, Agio.Strings.T("core", "reload_refused"), "the refusal is the core's notice")
+				end)
+				Agio.Kit.Notify = prevNotify
+				if not ok then
+					error(err, 0)
+				end
+			end)
+		end)
+	end)
+
 	Test("module switch: a module whose addon is off shows the disabled banner in place of its page", function()
 		WithClient(function()
 			for i = 1, #MODULE_LOAD do LoadFresh(MODULE_LOAD[i]) end

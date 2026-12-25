@@ -361,4 +361,143 @@ Test("Welcome: a module choice needs the reload only when it differs from what r
 	end)
 end)
 
+-- ---------------------------------------------------------------------------
+-- The last step's reload (Agio.RequestReload): asked first in the click, the save and the close as its work
+-- ---------------------------------------------------------------------------
+
+-- Opens the welcome (its status done, so the draft equals what runs), optionally switches one module in the draft, and runs
+-- the last step (Finish) with the client stubs of `opts`: combat, a ReloadUI that exists, and a ReloadUI the client refuses.
+-- Every write of the last step is recorded in ctx.order in the order it happens: a module switch, a preference, the close
+-- and the reload. ctx.toasts holds the notices. Every stub is restored afterwards, also when the body fails.
+local function FinishRun(opts, body)
+	local ctx = { order = {}, toasts = {}, recording = false, changed = nil }
+	local order = ctx.order
+	local realSet = Agio.Config.Set
+	local frameHideRestore = nil
+	local reloadUI = nil
+	if opts.reloadUI then
+		reloadUI = function()
+			order[#order + 1] = "ReloadUI"
+			if opts.refuse then
+				Agio.Events.FireWoWEventForTests("ADDON_ACTION_BLOCKED", "Agio", "Reload()")
+			end
+		end
+	end
+	local enabled = { Agio_Farm = true }
+	local stubs = {
+		owners = {
+			[_G] = {
+				CreateFrame = function(frameType) return NewFrameStub(frameType) end,
+				InCombatLockdown = function() return opts.combat == true end,
+				ReloadUI = reloadUI,
+			},
+			[Agio.Kit] = { Notify = function(text) ctx.toasts[#ctx.toasts + 1] = text end },
+			[Modules] = {
+				Installed = ModulesStub(enabled).Installed,
+				Enabled = ModulesStub(enabled).Enabled,
+				SetEnabled = function(addon) if ctx.recording then order[#order + 1] = "SetEnabled:" .. addon end end,
+			},
+			[Agio.Config] = {
+				Set = function(key, value)
+					if ctx.recording then order[#order + 1] = "Set:" .. key end
+					return realSet(key, value)
+				end,
+			},
+		},
+	}
+	WithStubs(stubs, function()
+		Welcome.ForTests.reset()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Welcome.Open("command")
+		local frame = Welcome.ForTests.frame()
+		local realHide = frame.Hide
+		frame.Hide = function(self)
+			if ctx.recording then order[#order + 1] = "Hide" end
+			return realHide(self)
+		end
+		frameHideRestore = function() frame.Hide = nil end
+		local ok, err = pcall(function()
+			local d = Welcome.ForTests.freshDraft()
+			if opts.change then
+				for addon, on in pairs(d.modules) do
+					d.modules[addon] = not on
+					ctx.changed = addon
+					break
+				end
+				AssertTrue(ctx.changed ~= nil, "the draft has a module to switch")
+			end
+			d.retention = "60D"
+			d.pct = 150
+			Welcome.ForTests.setDraft(d)
+			ctx.recording = true
+			Welcome.ForTests.finish()
+			ctx.recording = false
+			body(ctx)
+		end)
+		frameHideRestore()
+		Welcome.ForTests.reset()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end
+
+local function CountOf(list, what)
+	local n = 0
+	for _, item in ipairs(list) do
+		if item == what then n = n + 1 end
+	end
+	return n
+end
+
+Test("Welcome: the last step asks the reload first, before any save, module switch or close, and still saves everything", function()
+	FinishRun({ change = true, reloadUI = true }, function(ctx)
+		AssertEq(ctx.order[1], "ReloadUI", "the reload is asked first in the click (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 1, "the reload is asked once")
+		AssertEq(CountOf(ctx.order, "SetEnabled:" .. ctx.changed), 1, "the module switch is still made")
+		AssertTrue(CountOf(ctx.order, "Hide") == 1, "the window still closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention is saved after the reload was asked")
+		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 150, "the safe maximum is saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is saved")
+	end)
+end)
+
+Test("Welcome: a reload the client refuses shows its refusal toast once and keeps the saved choices", function()
+	FinishRun({ change = true, reloadUI = true, refuse = true }, function(ctx)
+		local refusal = Agio.Strings.T("core", "reload_refused")
+		AssertEq(CountOf(ctx.toasts, refusal), 1, "the refusal is shown once")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is still shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention stays saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status stays done")
+		AssertEq(Welcome.IsShown(), false, "the window is closed")
+	end)
+end)
+
+Test("Welcome: in combat a pending reload is refused before anything is written, as before", function()
+	FinishRun({ change = true, reloadUI = true, combat = true }, function(ctx)
+		AssertEq(#ctx.order, 0, "nothing is written, switched, closed or reloaded in combat (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(Welcome.IsShown(), true, "the window stays open, so the player can finish after the combat")
+		AssertEq(Agio.Config.Get("welcomeStatus").at, 1, "the status is not saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_combat")), 1, "the combat notice is shown once")
+	end)
+end)
+
+Test("Welcome: with no module changed the last step asks no reload and only saves and closes", function()
+	FinishRun({ change = false, reloadUI = true }, function(ctx)
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 0, "no module changed: no reload (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "Hide"), 1, "the window closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is shown")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("core", "reload_refused")), 0, "no refusal notice")
+	end)
+end)
+
+Test("Welcome: a missing ReloadUI saves the choices and shows the welcome's notice", function()
+	FinishRun({ change = true, reloadUI = false }, function(ctx)
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_unavailable")), 1, "the notice is shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is done")
+	end)
+end)
+
 end

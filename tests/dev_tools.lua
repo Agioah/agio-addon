@@ -95,8 +95,15 @@ Test("dev tools: the reload key exists in a development build only, and waits fo
 		click()
 		AssertEq(reloads, 0, "a busy tool holds the reload")
 		Agio.DevTools.HoldReload = nil
+		local logs = Agio.GetLogs()
+		local seqBefore = logs[#logs] and logs[#logs].seq or 0
 		click()
 		AssertEq(reloads, 1, "the key reloads")
+		local asked = nil
+		for _, e in ipairs(Agio.GetLogs()) do
+			if e.seq > seqBefore and e.event == "reload.requested" then asked = e end
+		end
+		AssertEq(asked and asked.data and asked.data.reason, "devtool.reload", "the key asks the reload through Agio.RequestReload")
 	end)
 	Agio.DEV_MODE, _G.SetOverrideBindingClick, _G.ReloadUI, _G.CreateFrame, Agio.DevTools.HoldReload = saved[1], saved[2], saved[3], saved[4], saved[5]
 	if not ok then
