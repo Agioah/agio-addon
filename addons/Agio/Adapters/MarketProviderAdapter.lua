@@ -464,17 +464,16 @@ local function NormalizeBisIdList(raw)
 	return out
 end
 
---- Classes of the `bis_leveling` dataset with their item IDs, or nil when the dataset has no class metadata.
---- The provider may publish `class_item_ids` (token -> ids) and an optional ordered `classes` list (id, token). A malformed
---- class entry is ignored, and a dataset without classes keeps the flat `item_ids` path (see GetBisLevelingItemIds).
+--- The classes of one BiS dataset (the shipped Agio.BisShort, or the Agio Sync `bis_leveling` dataset): `class_item_ids`
+--- (token -> ids) and the optional ordered `classes` list (id, token). A malformed class entry is ignored. nil when the
+--- dataset has no class metadata; a dataset without the ordered list still works, its tokens read in alphabetical order.
+---@param ds table|nil
 ---@return table[]|nil { { token, id, itemIds, itemCount }, ... }
-function Bridge.GetBisLevelingClasses()
-	local ds = Bridge.GetExtraDataset("bis_leveling")
-	local byToken = ds and ds.class_item_ids
-	if type(byToken) ~= "table" then
+local function ReadBisClasses(ds)
+	if type(ds) ~= "table" or type(ds.class_item_ids) ~= "table" then
 		return nil
 	end
-	---@cast ds -nil -- byToken is read from ds: a table here, so ds is set
+	local byToken = ds.class_item_ids
 	local classes = {}
 	local consumed = {}
 	local meta = ds.classes
@@ -496,7 +495,6 @@ function Bridge.GetBisLevelingClasses()
 			end
 		end
 	end
-	-- A dataset without the ordered list still works: its class keys are read in a stable alphabetical order.
 	local leftovers = {}
 	for token in pairs(byToken) do
 		if type(token) == "string" and token ~= "" and not consumed[token] then
@@ -517,51 +515,124 @@ function Bridge.GetBisLevelingClasses()
 	return classes
 end
 
---- Deduplicated integer item IDs of the `bis_leveling` dataset, or nil when it is missing or empty. When the dataset
---- carries classes but no flat list, the flat list is built from the class IDs.
----@return integer[]|nil
-function Bridge.GetBisLevelingItemIds()
-	local ds = Bridge.GetExtraDataset("bis_leveling")
-	local out = NormalizeBisIdList(ds and ds.item_ids)
-	if out then
-		return out
-	end
-	local classes = Bridge.GetBisLevelingClasses()
-	if not classes then
-		return nil
-	end
-	local seen = {}
-	local union = {}
-	for i = 1, #classes do
-		local ids = classes[i].itemIds
-		for j = 1, #ids do
-			local id = ids[j]
-			if not seen[id] then
-				seen[id] = true
-				union[#union + 1] = id
+-- The joined BiS list (shipped + Agio Sync), built once and kept while the Sync dataset and the shipped table are the same
+-- tables. Dropped when a pricebook table is published (PRICEBOOK_PUBLISHED). Shape: { shipped, syncDs, hasSync, classes,
+-- classless, itemIds }.
+local bisCache = nil
+
+--- Joins the shipped list (Data/BisShort.lua) with one Agio Sync dataset. A class token in both lists is one class with the
+--- union of its ids, its id taken from the first list that has it; the shipped classes come first, then the Sync-only ones.
+--- Ids of the Sync flat list that belong to no class are `classless`: they have no class to disable, so they stay in.
+---@param syncDs table|nil
+---@return table
+local function BuildBisList(shippedDs, syncDs)
+	local byToken = {}
+	local order = {}
+	local function AddClasses(list)
+		for i = 1, #list do
+			local cls = list[i]
+			local merged = byToken[cls.token]
+			if not merged then
+				merged = { token = cls.token, id = cls.id, ids = {} }
+				byToken[cls.token] = merged
+				order[#order + 1] = merged
+			end
+			if merged.id == nil then
+				merged.id = cls.id
+			end
+			for j = 1, #cls.itemIds do
+				merged.ids[cls.itemIds[j]] = true
 			end
 		end
 	end
-	if #union == 0 then
-		return nil
+	local shipped = ReadBisClasses(shippedDs) or {}
+	local synced = ReadBisClasses(syncDs) or {}
+	AddClasses(shipped)
+	AddClasses(synced)
+
+	local classes = nil
+	local union = {}
+	local seen = {}
+	if #order > 0 then
+		classes = {}
+		for i = 1, #order do
+			local merged = order[i]
+			local ids = {}
+			for id in pairs(merged.ids) do
+				ids[#ids + 1] = id
+			end
+			table.sort(ids)
+			classes[i] = { token = merged.token, id = merged.id, itemIds = ids, itemCount = #ids }
+			for j = 1, #ids do
+				if not seen[ids[j]] then
+					seen[ids[j]] = true
+					union[#union + 1] = ids[j]
+				end
+			end
+		end
 	end
+
+	local classless = {}
+	local flat = syncDs and NormalizeBisIdList(syncDs.item_ids) or nil
+	if flat then
+		for i = 1, #flat do
+			if not seen[flat[i]] then
+				seen[flat[i]] = true
+				classless[#classless + 1] = flat[i]
+				union[#union + 1] = flat[i]
+			end
+		end
+	end
+	table.sort(classless)
 	table.sort(union)
-	return union
+	return {
+		shipped = shippedDs,
+		syncDs = syncDs,
+		hasSync = #synced > 0 or flat ~= nil,
+		classes = classes,
+		classless = classless,
+		itemIds = #union > 0 and union or nil,
+	}
 end
 
---- Deduplicated item IDs of the classes whose token is not explicitly false in `denyMap`. nil when the dataset has no
---- class metadata (the caller falls back to the flat list). An empty table means every class is disabled.
----@param denyMap table|nil token -> false for a disabled class
+--- The joined BiS list, from the cache while the shipped table and the Agio Sync dataset are the same tables.
+---@return table
+local function CurrentBisList()
+	local shippedDs = Agio.BisShort
+	local syncDs = Bridge.GetExtraDataset("bis_leveling")
+	if bisCache == nil or bisCache.shipped ~= shippedDs or bisCache.syncDs ~= syncDs then
+		bisCache = BuildBisList(shippedDs, syncDs)
+	end
+	return bisCache
+end
+
+--- Classes of the BiS list with their item IDs: the shipped classes joined with the Agio Sync ones (see BuildBisList), or nil
+--- when neither has class metadata. The tables are read-only: they are the cache's own.
+---@return table[]|nil { { token, id, itemIds, itemCount }, ... }
+function Bridge.GetBisLevelingClasses()
+	return CurrentBisList().classes
+end
+
+--- Every item ID of the BiS list, deduplicated and sorted: the shipped list and the Agio Sync one, each ID once. nil when
+--- both are empty. The table is read-only: it is the cache's own.
+---@return integer[]|nil
+function Bridge.GetBisLevelingItemIds()
+	return CurrentBisList().itemIds
+end
+
+--- Item IDs of the BiS classes not explicitly disabled in `denyMap` (token -> false), plus the classless Agio Sync IDs,
+--- deduplicated and sorted. nil when there are no classes at all (the caller then uses the flat list).
+---@param denyMap table|nil
 ---@return integer[]|nil
 function Bridge.GetBisLevelingItemIdsForClasses(denyMap)
-	local classes = Bridge.GetBisLevelingClasses()
-	if not classes then
+	local current = CurrentBisList()
+	if not current.classes then
 		return nil
 	end
 	local seen = {}
 	local out = {}
-	for i = 1, #classes do
-		local cls = classes[i]
+	for i = 1, #current.classes do
+		local cls = current.classes[i]
 		if type(denyMap) ~= "table" or denyMap[cls.token] ~= false then
 			for j = 1, #cls.itemIds do
 				local id = cls.itemIds[j]
@@ -572,8 +643,21 @@ function Bridge.GetBisLevelingItemIdsForClasses(denyMap)
 			end
 		end
 	end
+	for i = 1, #current.classless do
+		local id = current.classless[i]
+		if not seen[id] then
+			seen[id] = true
+			out[#out + 1] = id
+		end
+	end
 	table.sort(out)
 	return out
+end
+
+--- True when Agio Sync published the BiS list (a class list or a flat one), which names the category "BiS Leveling".
+---@return boolean
+function Bridge.HasBisSyncList()
+	return CurrentBisList().hasSync == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -1778,6 +1862,7 @@ function Bridge.ResetForTests()
 	extDownloadTime = 0
 	PackedRow.Clear()
 	pricebookCache = { pb = nil, cols = nil, count = nil }
+	bisCache = nil
 	housesUnavailable = false
 	dataVersion = dataVersion + 1
 end
@@ -1812,6 +1897,7 @@ end
 -- A table published to the registry (Agio.Pricebook.Set) changes the item keys and the data version of the active scopes.
 Agio.Events.On(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, function()
 	allKeysCache = nil
+	bisCache = nil
 	PackedRow.Clear()
 	dataVersion = dataVersion + 1
 end)

@@ -41,7 +41,6 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		sniper_col_item = { es = "OBJETO / SUBASTA", en = "ITEM / AUCTION" },
 		sniper_col_mkt = { es = "% MKT", en = "% MKT" },
-		sniper_sync_badge = { es = "SYNC", en = "SYNC" },
 		sniper_col_price = { es = "PRECIO", en = "PRICE" },
 		sniper_pct_label = { es = "% Mercado máx.", en = "Max % of market" },
 		sniper_crowd_label = { es = "Oferta máx.", en = "Max offers" },
@@ -112,9 +111,7 @@ local CHIP_GAP = 6 -- .sn-subs gap
 local SUBS_INDENT = 12 -- .sn-subs padding-left
 local CAT_LINE_H = 28 -- .sn-h: a chip and its 28 px chevron button
 local CAT_GAP = 8 -- .sn-cats gap
-local SYNC_PAD = 14 -- the SYNC badge's padding: 7 px on each side of its text (.badge)
-local SYNC_H = 17 -- the SYNC badge's height (.badge)
-local SYNC_GAP = 6 -- the gap between a chip, its SYNC badge and its chevron (.sn-h gap)
+local CHEV_GAP = 6 -- the gap between a category chip and its chevron (.sn-h gap)
 local PCT_COL_W = 56 -- the % MKT column: its label (39 px at the prototype's 11 px) with the cell padding at each side, at least
 local CFG_CARD_H = 182 -- the threshold card: two selects, the buttons, the status line, the progress track
 local SELECT_W = 110 -- the threshold selects (.sel, the prototype's w 110): the label column keeps the rest of the card's width
@@ -346,8 +343,6 @@ end
 --- A chip of the category list (pooled): a category, a BiS class or a subcategory.
 ---@class AHSniperChip: Button
 ---@field _label FontString
----@field _badge Frame the SYNC badge of the BiS Leveling chip, to its right (shown only on that chip)
----@field _badgeLabel FontString the text of the SYNC badge
 
 --- A result row of the Sniper's lot list (pooled): a group of lots or one of its child lots.
 ---@class AHSniperListRow: Button
@@ -561,10 +556,6 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	local measureFS = catsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	Theme.Text.Apply(measureFS, "text", 12)
 	measureFS:Hide()
-	-- Measures the SYNC badge's text (the badge role's size).
-	local syncMeasureFS = catsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	Theme.Text.Apply(syncMeasureFS, "badge", 10)
-	syncMeasureFS:Hide()
 
 	local catsScrollBar = Agio.UI and Agio.UI.CreateSlimScrollBar and Agio.UI.CreateSlimScrollBar(catsBox, {
 		width = 5,
@@ -831,16 +822,6 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			chip._label:SetPoint("CENTER", chip, "CENTER", 0, 0)
 			chip._label:SetJustifyH("CENTER")
 			chip._label:SetWordWrap(false)
-			-- The SYNC badge of BiS Leveling: its own pill beside the chip (the prototype's .badge.sync), not part of its label.
-			chip._badge = CreateFrame("Frame", nil, chip)
-			chip._badge:SetHeight(SYNC_H)
-			chip._badge:SetPoint("LEFT", chip, "RIGHT", SYNC_GAP, 0)
-			Theme.Paint(chip._badge, "badge.sync", {})
-			chip._badgeLabel = Theme.CreateText(chip._badge, "badge", 10)
-			chip._badgeLabel:SetPoint("CENTER", chip._badge, "CENTER", 0, 0)
-			chip._badgeLabel:SetJustifyH("CENTER")
-			chip._badgeLabel:SetWordWrap(false)
-			chip._badge:Hide()
 			chipPool[chipUsed] = chip
 		end
 		return chip
@@ -882,13 +863,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				hasChildren = hasChildren, open = open and true or false, isBis = isBis }
 			measureFS:SetText(label)
 			line.chipW = math.max(28, (Theme.MeasureText(measureFS) or 40) + CHIP_PAD)
-			-- A category without its list shows the SYNC badge beside its chip; its chevron comes after the badge.
-			line.badgeW = 0
-			if cat.missingList then
-				syncMeasureFS:SetText(Text("sniper_sync_badge"))
-				line.badgeW = (Theme.MeasureText(syncMeasureFS) or 24) + SYNC_PAD
-			end
-			line.chevX = line.chipW + SYNC_GAP + (line.badgeW > 0 and (line.badgeW + SYNC_GAP) or 0)
+			line.chevX = line.chipW + CHEV_GAP
 			lines[#lines + 1] = line
 			y = y + CAT_LINE_H
 			if open then
@@ -976,19 +951,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 					Theme.Paint(chip, "chip", { active = line.on })
 					Theme.Text.Apply(chip._label, line.on and "text" or "dim", 12)
 					chip._label:SetText(line.label)
-					chip._badge:SetShown(cat.missingList == true)
-					if cat.missingList then
-						-- The chip stays enabled without Agio Sync: the badge says that the category is better with it.
-						chip._badge:SetWidth(line.badgeW)
-						local info = Theme.Token("info")
-						chip._badgeLabel:SetText(Text("sniper_sync_badge"))
-						chip._badgeLabel:SetTextColor(info[1], info[2], info[3], 1)
-					end
 					chip:SetScript("OnClick", function()
-						if cat.missingList then
-							Agio.Sync.NotifyMissing("bis_leveling")
-							return
-						end
 						local catsNow, classes = GetCategoryList(), ScanClasses()
 						if line.hasChildren and type(cat.classes) == "table" and #cat.classes > 0 then
 							ChangeSelection(function(sel) return Rules.SetAllBisClasses(sel, classes, not line.on) end)
@@ -1327,7 +1290,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		if RenderResults then RenderResults() end
 		if RenderCategories then RenderCategories() end
 	end)
-	-- A text size change re-measures the category chips (the SYNC badge sits beside its chip) and the result columns.
+	-- A text size change re-measures the category chips and the result columns.
 	Theme.OnFontsChanged(function()
 		if RenderCategories then RenderCategories() end
 		if RenderResults then RenderResults() end

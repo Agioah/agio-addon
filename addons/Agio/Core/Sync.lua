@@ -148,23 +148,7 @@ if Agio.Strings and type(Agio.Strings.Register) == "function" then
 			en = "Agio Sync output format is not supported by this addon version. Please update Agio.",
 			es = "El formato de salida de Agio Sync no es compatible con esta versión del addon. Actualiza Agio.",
 		},
-		badge_sync = {
-			en = "SYNC",
-			es = "SYNC",
-		},
-		missing_notice = {
-			en = "This needs prices from Agio Sync.",
-			es = "Necesita los precios de Agio Sync.",
-		},
 	})
-end
-
---- Tells the player, in one toast, that the feature they clicked needs the data of Agio Sync.
----@param featureKey string|nil the feature, for the log
-function Sync.NotifyMissing(featureKey)
-	local feature = (type(featureKey) == "string" and featureKey ~= "") and featureKey or "unknown"
-	Agio.Log("info", "sync", "missing.notified", "Agio Sync missing notice shown", { feature = feature })
-	Agio.Kit.Notify(Agio.Strings.T("sync", "missing_notice"), "warn")
 end
 
 local function CheckFormatCompat()

@@ -1149,9 +1149,22 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
 - The list shows every category of the client, each with its subcategories (or, for BiS Leveling, its classes) under it. A parent
   row expands and collapses on a click on the row itself; its check selects or clears every child, and a child row checks its own
   subcategory or class. The list has **Todas** (All) and **Ninguna** (None) buttons for the whole list at once. The BiS Leveling
-  row is always listed, after Weapons and Armor. Without its item list (the Agio Sync data) its chip carries the **SYNC**
-  badge, stays enabled, and a click shows the toast `Necesita los precios de Agio Sync.` (`Sync.NotifyMissing`) instead of
-  selecting it; the scan skips it. The categories appear once the Auction House has loaded them.
+  row is always listed, after Weapons and Armor, and always works: it has no SYNC badge and no toast. The categories appear once the Auction House has loaded them.
+- **The BiS list (owner decision, 2026-12-25).** The BiS scan works without Agio Sync, for every class.
+  - **Without Agio Sync** it scans the short list that ships with Agio (`Agio/Data/BisShort.lua`): gear for levels 55 to 60. For each
+    specialization of a class, each slot and each level from 55 to 60, it holds the two best PvE items that a character of that level
+    can use, among the ones that can be sold in the Auction House and ask for level 55 or more. PvP rewards and items with no known
+    source are not in it. The category is named "BiS nivel 55-60" (en: "BiS level 55-60").
+  - **With the Agio Sync list** the scan covers both, each item once: the short list and the longer one, for every level. The
+    category is named "BiS Leveling" (en: "Leveling BiS"), as before. The stored list works with the app closed.
+  - Every window reads the list through `Agio.PriceEngine` (`GetBisLevelingItemIds`, `GetBisLevelingClasses`,
+    `GetBisLevelingItemIdsForClasses`), which joins the two.
+  - **The short list is our own calculation (owner decision).** `scripts/gen-bis-short.py` takes the stat weights of each
+    specialization and scores every item: each stat, the armor and the damage per second, times its weight. Levels 55 to 59 use
+    the leveling weights and level 60 the raid weights. No ranked list of another addon is read. A relic has no stats to weigh, so
+    every relic that can be sold counts for its class. Items with random stats and special effects are not scored.
+  - The weights and the item stats are data from ForeverDB.net (GPL-3.0), kept by Easy BIS. The file is never edited by hand, and
+    its first line is the credit that the license asks for.
 - The categories and the BiS classes are checked against the saved preference by the scan at each queue build: a BiS class
   left out filters the next BiS cycle without deleting captured results. A category with subcategories and none of them
   scanned is skipped; when only some are scanned it scans the union of their filters; when all are scanned it scans the

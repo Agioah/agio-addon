@@ -261,20 +261,6 @@ Test("Sync presence: while present, one timer fires at the next 4-day boundary a
 	end
 end)
 
-Test("Sync.NotifyMissing: one short toast, never a dialog", function()
-	local savedNotify, savedShow = Agio.Kit.Notify, Agio.Theme.Dialog.Show
-	local toasts, dialogs = {}, 0
-	Agio.Kit.Notify = function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end
-	Agio.Theme.Dialog.Show = function() dialogs = dialogs + 1 end
-	local ok, err = pcall(Sync.NotifyMissing, "bis_leveling")
-	Agio.Kit.Notify, Agio.Theme.Dialog.Show = savedNotify, savedShow
-	if not ok then error(err, 0) end
-	AssertEq(#toasts, 1, "one toast")
-	AssertEq(toasts[1].text, Agio.Strings.T("sync", "missing_notice"), "with the notice text")
-	AssertEq(toasts[1].kind, "warn", "as a warning")
-	AssertEq(dialogs, 0, "and no dialog")
-end)
-
 -- The notices are one or two short lines: a text that grows past the cap is written shorter, or it is not a notice.
 Test("Notices: every toast text of the auction house, the mail and the scans is short in Spanish and English", function()
 	local CAP = 64
@@ -292,7 +278,6 @@ Test("Notices: every toast text of the auction house, the mail and the scans is 
 		checked = checked + 1
 	end
 	AssertTrue(checked > 20, "the refusal texts were read")
-	Check("sync", "missing_notice", "sync")
 	for _, key in ipairs({ "ask_market_title", "ask_ceiling_title", "ask_wallet_title", "bar_market", "bar_ceiling", "toast_partial",
 		"toast_partial_stacks", "toast_partial_stacks_rem", "toast_stack_unknown", "confirm_unavailable", "confirm_busy" }) do
 		for _, lang in ipairs({ "es", "en" }) do

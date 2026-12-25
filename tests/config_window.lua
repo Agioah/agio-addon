@@ -2021,12 +2021,11 @@ Test("Config window: a reopen on the Deals page without Agio Sync shows the page
 		if not Agio.UI.DealsWindow then
 			return
 		end
-		local realPresent, realPopup = Agio.Sync.IsPresent, Agio.Sync.NotifyMissing
-		local present, popups = true, 0
+		local realPresent, realNotify = Agio.Sync.IsPresent, Agio.Kit.Notify
+		local present, toasts = true, 0
 		Agio.Sync.IsPresent = function() return present end
-		Agio.Sync.NotifyMissing = function()
-			popups = popups + 1
-			return true
+		Agio.Kit.Notify = function()
+			toasts = toasts + 1
 		end
 		local ok, err = pcall(function()
 			local cfg
@@ -2037,11 +2036,11 @@ Test("Config window: a reopen on the Deals page without Agio Sync shows the page
 			Agio.UI.ToggleConfig("test")
 			present = false
 			Agio.UI.OpenConfig("test")
-			AssertEq(popups, 0, "the reopen asks for Agio Sync")
+			AssertEq(toasts, 0, "the reopen shows no notice")
 			AssertEq(cfg.content:GetPageKey(), "deals", "the reopen stays on the Deals page")
 			Agio.UI.ToggleConfig("test")
 		end)
-		Agio.Sync.IsPresent, Agio.Sync.NotifyMissing = realPresent, realPopup
+		Agio.Sync.IsPresent, Agio.Kit.Notify = realPresent, realNotify
 		if not ok then
 			error(err, 0)
 		end
