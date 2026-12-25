@@ -944,9 +944,26 @@ Agio = nil
 
 ---@class AgioOpenTiming
 ---@field WATCH_SEC number
----@field Begin fun()
+---@field SLOW_FRAME_MS number
+---@field STEPS_WARN_MS number
+---@field FRAME_WARN_MS number
+---@field Begin fun(route: string|nil)
 ---@field Mark fun(name: string)
----@field CountFrame fun(elapsed: number, watched: number): boolean
+---@field Finish fun()
+---@field BeginSelection fun(route: string): boolean
+---@field MarkSelection fun(step: integer)
+---@field FinishSelection fun(): number|nil
+---@field SelectionStepsText fun(): string
+---@field Slowest fun(): table|nil
+---@field SELECTION_STEPS string[]
+---@field SELECT_WARN_MS number
+---@field SELECT_LOG_GAP_SEC number
+---@field SELECT_WATCH_SEC number
+---@field ANSWER_EVENTS table<string, boolean>
+---@field AnswerBegin fun(eventName: string): number|nil
+---@field AnswerEnd fun(startMs: number|nil)
+---@field CountFrame fun(elapsed: number, watched: number, dropKB: number|nil): boolean
+---@field Log fun(measure: table|nil)
 ---@field Watch fun()
 ---@field StepsText fun(measure: table|nil): string
 ---@field Last fun(): table|nil

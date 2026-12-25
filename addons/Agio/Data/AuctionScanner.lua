@@ -926,62 +926,73 @@ function Scanner.StartPassiveScan(nowDay)
 		return false, "no_bridge"
 	end
 
-	local keys = Agio.MarketProvider.GetAllItemKeys()
-	if type(keys) ~= "table" or #keys == 0 then
-		return false, "empty"
-	end
-
 	passiveRunning = true
-	local op = Agio.NewOp and Agio.NewOp("passive") or nil
-	local t0 = NowMs()
-	local total = #keys
-	local idx = 1
-	local recorded = 0
+	-- The key list (cold, a sort of the whole pricebook) and the first chunk run on the next frame, after the opening of the
+	-- window that asked for them. The same keys and chunks as when they ran at once.
+	local function Begin()
+		local keys = Agio.MarketProvider.GetAllItemKeys()
+		if type(keys) ~= "table" or #keys == 0 then
+			passiveRunning = false
+			return
+		end
+		local op = Agio.NewOp and Agio.NewOp("passive") or nil
+		local t0 = NowMs()
+		local total = #keys
+		local idx = 1
+		local recorded = 0
 
-	local function Step()
-		if ShouldPausePassive() then
-			if _G.C_Timer and _G.C_Timer.After then
-				_G.C_Timer.After(PASSIVE_PAUSE_SEC, function()
-					Agio.SafeCall("scanner", "passive.resume", Step)
+		local function Step()
+			if ShouldPausePassive() then
+				if _G.C_Timer and _G.C_Timer.After then
+					_G.C_Timer.After(PASSIVE_PAUSE_SEC, function()
+						Agio.SafeCall("scanner", "passive.resume", Step)
+					end)
+				else
+					passiveRunning = false
+				end
+				return
+			end
+
+			local limit = math.min(idx + PASSIVE_SCAN_CHUNK - 1, total)
+			for i = idx, limit do
+				local key = keys[i]
+				local p = Agio.MarketProvider.GetItemPrices(key)
+				-- A desktop-app row has the age of its file: StartExternalIngest records it on that day, never on today.
+				if p and not p.fromApp and (p.lowest or p.typical or p.longTerm) then
+					RecordPassive(series, key, p.lowest, p.typical, p.longTerm, today)
+					recorded = recorded + 1
+				end
+			end
+			idx = limit + 1
+
+			if idx <= total and _G.C_Timer and _G.C_Timer.After then
+				_G.C_Timer.After(PASSIVE_TICK_SEC, function()
+					Agio.SafeCall("scanner", "passive.tick", Step)
 				end)
-			else
-				passiveRunning = false
+				return
 			end
-			return
+
+			passiveRunning = false
+			SetPassiveDay(series, today)
+			Scanner.StartExternalIngest()
+			local durMs = math.max(0, NowMs() - t0)
+			Agio.Log("info", "scanner", "passive.done", "Daily passive provider snapshot completed", {
+				day = today,
+				series = series,
+				scanned = total,
+				recorded = recorded,
+			}, durMs, op)
 		end
 
-		local limit = math.min(idx + PASSIVE_SCAN_CHUNK - 1, total)
-		for i = idx, limit do
-			local key = keys[i]
-			local p = Agio.MarketProvider.GetItemPrices(key)
-			-- A desktop-app row has the age of its file: StartExternalIngest records it on that day, never on today.
-			if p and not p.fromApp and (p.lowest or p.typical or p.longTerm) then
-				RecordPassive(series, key, p.lowest, p.typical, p.longTerm, today)
-				recorded = recorded + 1
-			end
-		end
-		idx = limit + 1
-
-		if idx <= total and _G.C_Timer and _G.C_Timer.After then
-			_G.C_Timer.After(PASSIVE_TICK_SEC, function()
-				Agio.SafeCall("scanner", "passive.tick", Step)
-			end)
-			return
-		end
-
-		passiveRunning = false
-		SetPassiveDay(series, today)
-		Scanner.StartExternalIngest()
-		local durMs = math.max(0, NowMs() - t0)
-		Agio.Log("info", "scanner", "passive.done", "Daily passive provider snapshot completed", {
-			day = today,
-			series = series,
-			scanned = total,
-			recorded = recorded,
-		}, durMs, op)
+		Step()
 	end
-
-	Step()
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, function()
+			Agio.SafeCall("scanner", "passive.begin", Begin)
+		end)
+	else
+		Begin()
+	end
 	return true, nil
 end
 

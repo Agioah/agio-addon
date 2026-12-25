@@ -118,7 +118,7 @@ end
 -- Returns nil for "name:..." or unrecognized inputs.
 ---@param raw any
 ---@return string|nil
-function ItemKey.Normalize(raw)
+local function NormalizeUncached(raw)
 	if type(raw) == "string" then
 		if raw:match("^name:") then
 			return nil
@@ -136,6 +136,28 @@ function ItemKey.Normalize(raw)
 		return "i:" .. tostring(id)
 	end
 	return nil
+end
+
+-- The results for string keys, so a row that is read again (a repaint reads each row several times) is not parsed again.
+-- Only a pure function of the string is kept: the table is emptied when it is full, so it stays small.
+local normalizeMemo, normalizeMemoCount = {}, 0
+local NORMALIZE_MEMO_MAX = 4096
+
+function ItemKey.Normalize(raw)
+	if type(raw) ~= "string" then
+		return NormalizeUncached(raw)
+	end
+	local hit = normalizeMemo[raw]
+	if hit ~= nil then
+		return hit or nil
+	end
+	local out = NormalizeUncached(raw)
+	if normalizeMemoCount >= NORMALIZE_MEMO_MAX then
+		normalizeMemo, normalizeMemoCount = {}, 0
+	end
+	normalizeMemo[raw] = out or false
+	normalizeMemoCount = normalizeMemoCount + 1
+	return out
 end
 
 -- Accounting-safe normalizer that preserves "name:..." fallback keys.

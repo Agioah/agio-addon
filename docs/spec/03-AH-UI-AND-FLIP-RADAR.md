@@ -20,6 +20,48 @@
 - **AH-Scoped `R` Refresh:** active only while `AgioAHFrame:IsShown()`, strictly blocked when `InCombatLockdown()` or `GetCurrentKeyBoardFocus() ~= nil` or modifier keys are held, rate-limited (~0.4s).
 - **Quick search from other windows (`Agio_AH/Core/QuickSearch.lua`):** with the Auction House open at the auctioneer (never in browse mode), Shift + right click on an item of another window (bags, a tooltip's item, another addon's frame) searches that item in the Buy tab, as `AHFrame.ShowBuyItem`. The click does nothing on a bound bag item, on an item that cannot be auctioned, or on the Auction House window itself. The modifier is the preference `ahQuickSearchModifier`: `shift_right` (the default), `ctrl_right`, `alt_right` or `off`. The configuration window has no control for it, so the player keeps the default.
 
+## Auction House timing: openings and selections (`OpenTiming`, #71)
+
+The timing lives in `Agio/Core/OpenTiming.lua`; it measures Agio's own work and the frames after it. It never changes what the
+player sees.
+
+- **Openings.** Two routes open the window: the auctioneer (`AUCTION_HOUSE_SHOW`) and **Ver subasta** (browse). Each opening is
+  one measure, with steps timed in order. Auctioneer: `house`, `others` (listeners before the window), `build`, `native`,
+  `switch` (only when an open browse switches to the normal mode), `window` (with `window.layout` and `window.tab` inside it),
+  `lists`, `history`, `ranking`. Browse: `build`, `prepare`, `mode.layout`, `mode.side`, `mode.rest`, `window`, `tab` (when the
+  window was shown), `lists`, `index`, `history`. The measure also reads the client's memory (`collectgarbage("count")`) before
+  and after the opening.
+- **Watch.** For 3 s after the opening the frames are counted: frames over 50 ms, and the slowest frame with its moment and the
+  memory it gave back (a collection pause). The watch allocates nothing per frame.
+- **Log line (one per opening).** `warn` when Agio's steps total more than 50 ms or a frame goes over 100 ms, else `info`. A
+  player build saves only `warn` and `error`, so a normal opening saves nothing. The line names the route, the steps, the
+  slowest frame and the step that gave back the most memory (`collectedIn`). No names, no item, no player data.
+- **Selections.** A click on an item row (Buy tab, Ver subasta, and the Buy lists window, which loads the item in the Buy tab)
+  is one measure with the steps `offers`, `history`, `search`, `list`, `rows`, `chart`, `event`, in order. Its **click ms** is
+  Agio's synchronous work. A click that raises an error is not measured, and the next click (in a later frame) starts a new
+  measure; a click inside a click (the same frame) is part of the outer one.
+- **Answer.** The server's answer comes after the click, as the Auction House result events: the offers of a search
+  (`COMMODITY_SEARCH_RESULTS_UPDATED`, `ITEM_SEARCH_RESULTS_UPDATED` and their `_ADDED` pages) and the browse results
+  (`AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` and `_ADDED`). Agio times **answer ms**: the time its listeners take for those
+  events while the watch of the click is open. It covers everything the events trigger inside Agio in the same frame (the
+  offers, the history record, the latest prices, the browse index, the lists and the chart). Zero when no answer came in the
+  watch. The time the server takes to answer is not measured.
+- **Watch of the selection.** For 2 s after the click the frames are counted, as for an opening: the slowest frame, its moment
+  and the memory it gave back. A new click closes the watch of the one before (it is logged then). The watch allocates
+  nothing per frame.
+- **Slowest selection.** The slowest selection of the session is ranked by the worst of its click ms, its answer ms and its
+  slowest frame. A normal click allocates nothing (the steps are numbers in a fixed array).
+- **Selection log line.** `warn` when the click or the answer takes more than 50 ms, or a frame goes over 100 ms, and at most
+  once every 10 s; a normal selection writes nothing. The line names the route, the click ms, the answer ms, the slowest frame
+  and its moment, the memory freed in the worst step (`dropKB`) and the click's steps. Without the client's frames (tests) the
+  click is logged at once.
+- **Error report.** The About page report (section "About page" in `05-DASHBOARD-CONFIG-TOOLTIPS.md`) shows the last opening
+  (`cfg_rep_opening`) and the slowest selection of the session (`cfg_rep_selection`): the ranked ms, the click ms, the answer
+  ms, the slowest frame and its moment, the route, the memory freed in the worst step and the steps, in es and en.
+- **Not measured.** Drawing, fonts and the client window (they are inside the frames, not split out), the time the server takes
+  to answer, the answers that arrive after the watch of their click, and the time the client spends outside Agio's functions.
+  The numbers are the cost inside Agio's steps and the frames around them.
+
 ## Strict rule: buyout only, never a bid
 
 **Agio never places an Auction House bid.** Every non-commodity purchase is a full-stack buyout,

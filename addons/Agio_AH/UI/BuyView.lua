@@ -226,7 +226,7 @@ end
 ---@field SelectItemForTests fun(self: AHBuyView, item: table)
 ---@field QuantityBoxForTests fun(self: AHBuyView): AgioKitInlineField
 ---@field LayoutHeaderForTests fun(self: AHBuyView, width: number): table
----@field SelectItemById fun(self: AHBuyView, id: number): boolean
+---@field SelectItemById fun(self: AHBuyView, id: number, source: string|nil): boolean
 ---@field SearchText fun(self: AHBuyView, text: string): boolean
 ---@field GetBrowseItems fun(self: AHBuyView): table
 ---@field BrowseLoadStateForTests fun(self: AHBuyView): table
@@ -2363,7 +2363,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return true
 	end
 
-	SelectItem = function(item, skipSearch)
+	SelectItem = function(item, skipSearch, source)
+		-- The click is timed (OpenTiming): the steps are marked in order below; a click inside a click is part of the outer one.
+		local timing = Agio.OpenTiming and Agio.OpenTiming.BeginSelection(source == "lists" and "lists" or (browseMode and "browse" or "buy"))
 		local changed = (not selectedItem) or (not item) or (selectedItem.key ~= item.key)
 		selectedItem = item
 		if changed then
@@ -2385,21 +2387,28 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if item and not item.offers then
 			item.offers = {}
 		end
+		if timing then Agio.OpenTiming.MarkSelection(1) end
 		-- A selected item is viewed: it keeps its history for 14 days (Agio.History365.MarkViewed).
 		if item and Agio.History365 and type(Agio.History365.MarkViewed) == "function" then
 			Agio.History365.MarkViewed(item.key or item.id)
 		end
+		if timing then Agio.OpenTiming.MarkSelection(2) end
 		-- Critical path: fire SearchItem immediately before chart redraw. Over known offers the search only shows the
 		-- non-blocking "updating" mark; its answer replaces the offers.
 		if not skipSearch and not browseMode and item and item.itemKey then
 			RunSearchTimed("select", item.itemKey, known and Text("updating_offers") or nil)
 		end
+		if timing then Agio.OpenTiming.MarkSelection(3) end
 		RenderItems()
+		if timing then Agio.OpenTiming.MarkSelection(4) end
 		RenderOffers()
+		if timing then Agio.OpenTiming.MarkSelection(5) end
 		if sideChart then sideChart:SetItem(selectedItem) end
+		if timing then Agio.OpenTiming.MarkSelection(6) end
 		if changed and Agio.Events and type(Agio.Events.Emit) == "function" then
 			Agio.Events.Emit("AH_BUY_SELECTION_CHANGED", ItemID(selectedItem))
 		end
+		if timing then Agio.OpenTiming.MarkSelection(7); Agio.OpenTiming.FinishSelection() end
 	end
 
 	RenderOffers = function()
@@ -4096,7 +4105,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- id is not an item.
 	---@param id number
 	---@return boolean selected
-	function root:SelectItemById(id)
+	function root:SelectItemById(id, source)
 		local num = tonumber(id)
 		if not num or num <= 0 then
 			return false
@@ -4113,7 +4122,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			local copper, _, tag = Agio.PriceEngine.GetReference(key, { house = Agio.AH.GetOpenHouseKey() })
 			item = BuildItemById(num, nil, (tag == "lowest" and copper) or 0)
 		end
-		SelectItem(item, false)
+		SelectItem(item, false, source)
 		return true
 	end
 

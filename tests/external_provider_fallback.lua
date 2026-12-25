@@ -508,4 +508,136 @@ return function(ctx)
 			AssertEq(got and got.asOfHour, nil, "undated")
 		end)
 	end)
+
+	-- The item key list (GetAllItemKeys): a build after a data change equals a full build. Added keys are merged into the last
+	-- list, a dropped key sorts the list in full, and unchanged data keeps the same list.
+	local function ReferenceKeys(rows)
+		local out, seen = {}, {}
+		for id in pairs(rows) do
+			local key = Agio.ItemKey.Normalize(id)
+			if key and not seen[key] then
+				seen[key] = true
+				out[#out + 1] = key
+			end
+		end
+		table.sort(out)
+		return out
+	end
+	local function SameList(a, b)
+		if #a ~= #b then
+			return false
+		end
+		for i = 1, #a do
+			if a[i] ~= b[i] then
+				return false
+			end
+		end
+		return true
+	end
+	local function PublishBook(rows)
+		TestPricebook.Set(TestAddonNs, rows)
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+	end
+
+	Test("Item keys: a build after a data change equals a full build, keys added, dropped or kept", function()
+		Bridge.ResetForTests()
+		local rows = {}
+		for id = 100, 299 do
+			rows[id] = { lowest = 10 }
+		end
+		PublishBook(rows)
+		local first = Bridge.GetAllItemKeys()
+		AssertTrue(SameList(first, ReferenceKeys(rows)), "the first build is the full list")
+		AssertTrue(Bridge.GetAllItemKeys() == first, "unchanged data: the same list, not built again")
+		for id = 150, 180 do
+			rows[id + 1000] = { lowest = 10 }
+		end
+		rows[5] = { lowest = 10 }
+		rows[9000] = { lowest = 10 }
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "keys added in the middle and at both ends are merged in order")
+		for id = 100, 120 do
+			rows[id] = nil
+		end
+		rows[7777] = { lowest = 10 }
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "dropped keys leave the list, the new one is in it")
+		rows[7777] = nil
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "a drop alone")
+		TestPricebook.Clear(TestAddonNs)
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+		AssertEq(#Bridge.GetAllItemKeys(), 0, "no pricebook, no keys")
+		Bridge.ResetForTests()
+	end)
+
+	-- The known keys (PriceEngine.GetKnownItemKeys): the union of the pricebook keys and the latest-price keys, sorted once.
+	-- The same two lists give the same array; a write to either gives the union again (no stale list).
+	Test("Known keys: the union of the pricebook and the latest prices, sorted; a write to either gives the union again", function()
+		Bridge.ResetForTests()
+		local series = Bridge.GetActiveSeriesId and Agio.MarketProvider.GetActiveSeriesId()
+		local rows = {}
+		for id = 100, 199 do
+			rows[id] = { lowest = 10 }
+		end
+		PublishBook(rows)
+		local function Union(latest)
+			local all = {}
+			for _, k in ipairs(ReferenceKeys(rows)) do all[#all + 1] = k end
+			for _, k in ipairs(latest) do all[#all + 1] = k end
+			local out, seen = {}, {}
+			for _, k in ipairs(all) do
+				if not seen[k] then
+					seen[k] = true
+					out[#out + 1] = k
+				end
+			end
+			table.sort(out)
+			return out
+		end
+		local function Latest()
+			return Agio.PriceLatest.Keys()
+		end
+		Agio.PriceLatest.Put(series, "i:150", { day = 100, lowest = 10 })
+		Agio.PriceLatest.Put(series, "i:5000", { day = 100, lowest = 10 })
+		Agio.PriceLatest.Put(series, "i:99", { day = 100, lowest = 10 })
+		local first = PE.GetKnownItemKeys()
+		AssertTrue(SameList(first, Union(Latest())), "the union, sorted, with the shared key once")
+		AssertTrue(PE.GetKnownItemKeys() == first, "the same lists: the same array")
+		Agio.PriceLatest.Put(series, "i:4242", { day = 100, lowest = 10 })
+		local second = PE.GetKnownItemKeys()
+		AssertTrue(second ~= first, "a new latest price: a new union")
+		AssertTrue(SameList(second, Union(Latest())), "the new key is in the union, in order")
+		Agio.PriceLatest.Put(series, "i:99", nil)
+		AssertTrue(SameList(PE.GetKnownItemKeys(), Union(Latest())), "a removed latest price leaves the union")
+		rows = {}
+		PublishBook(rows)
+		AssertTrue(SameList(PE.GetKnownItemKeys(), Union(Latest())), "an empty pricebook: the latest prices alone")
+		Agio.PriceLatest.Reset(series)
+		AssertEq(#PE.GetKnownItemKeys(), 0, "nothing known after a reset")
+		Bridge.ResetForTests()
+	end)
+
+	-- ItemKey.Normalize keeps the results of string keys (a repaint reads each row several times): a memo hit is the same
+	-- answer as a fresh parse, nil stays nil, and the memo empties itself when it is full.
+	Test("Item key normalization: a repeated string gives the same key as a fresh parse; nil and names stay nil", function()
+		local ItemKey = Agio.ItemKey
+		local inputs = { "i:920001", "i:920001:7", "p:4411", "name:Synthetic Ore", "i:920001", "junk", 920002, "920002" }
+		for round = 1, 3 do
+			for _, raw in ipairs(inputs) do
+				local first = ItemKey.Normalize(raw)
+				AssertEq(ItemKey.Normalize(raw), first, "the same answer on every read: " .. tostring(raw) .. " round " .. round)
+			end
+		end
+		AssertEq(ItemKey.Normalize("i:920001"), "i:920001", "a plain key")
+		AssertEq(ItemKey.Normalize("i:920001:7"), "i:920001:7", "a random-enchant key keeps its suffix")
+		AssertEq(ItemKey.Normalize("p:4411"), "p:4411", "a pet key")
+		AssertEq(ItemKey.Normalize("name:Synthetic Ore"), nil, "a name is not a key")
+		AssertEq(ItemKey.Normalize("junk"), nil, "junk is nil, and stays nil on the next read")
+		AssertEq(ItemKey.Normalize("junk"), nil, "junk again")
+		for i = 1, 4200 do
+			ItemKey.Normalize("i:" .. tostring(930000 + i))
+		end
+		AssertEq(ItemKey.Normalize("i:920001"), "i:920001", "after the memo was emptied the answer is the same")
+	end)
 end

@@ -1620,33 +1620,79 @@ function Bridge.GetDataVersion()
 	return dataVersion
 end
 
+-- The last sorted list of the keys, with its set. A cache clear (a new scope, a publish) does not drop it: the next build
+-- reads the keys again and merges only the new ones into it, so a build that adds keys does not sort the whole list.
+local keyBase = nil ---@type { list: string[], set: table<string, boolean> }|nil
+-- The normalized key of each raw pricebook key, kept across builds (a raw key always normalizes to the same string).
+local normMemo = {} ---@type table<any, string|false>
+
+-- Merges the sorted array `extra` into the sorted array `list` (both without duplicates, none in common).
+local function MergeSorted(list, extra)
+	local out, i, j = {}, 1, 1
+	local n, m = #list, #extra
+	while i <= n and j <= m do
+		if list[i] < extra[j] then
+			out[#out + 1] = list[i]
+			i = i + 1
+		else
+			out[#out + 1] = extra[j]
+			j = j + 1
+		end
+	end
+	for k = i, n do out[#out + 1] = list[k] end
+	for k = j, m do out[#out + 1] = extra[k] end
+	return out
+end
+
 -- Returns a deduplicated, sorted array of all item keys ("i:<id>") of the pricebook.
+-- The array is shared: the callers read it and do not change it.
 ---@return string[]
 function Bridge.GetAllItemKeys()
 	EnsureExternal()
 	if allKeysCache then
 		return allKeysCache
 	end
-	local out = {}
-	local seen = {}
+	local base = keyBase
+	local set, count, added = {}, 0, {}
+	local function Memo(raw)
+		local norm = normMemo[raw]
+		if norm == nil then
+			norm = NormalizeKey(raw) or false
+			normMemo[raw] = norm
+		end
+		return norm or nil
+	end
+	local function Visit(norm)
+		if norm and not set[norm] then
+			set[norm] = true
+			count = count + 1
+			if not (base and base.set[norm]) then
+				added[#added + 1] = norm
+			end
+		end
+	end
 	local pb = GetPricebookData()
 	local pbData = pb and pb.items and pb.items.data
 	if type(pbData) == "table" then
 		for k in pairs(pbData) do
-			local norm = NormalizeKey(k)
-			if norm and not seen[norm] then
-				seen[norm] = true
-				out[#out + 1] = norm
-			end
+			Visit(Memo(k))
 		end
 	end
 	for norm in pairs(extRows) do
-		if not seen[norm] then
-			seen[norm] = true
-			out[#out + 1] = norm
-		end
+		Visit(norm)
 	end
-	table.sort(out)
+	local out
+	if base and count - #added == #base.list then
+		-- Every key of the last list is still here: the new ones are merged in, and the list is the same when none is new.
+		table.sort(added)
+		out = #added == 0 and base.list or MergeSorted(base.list, added)
+	else
+		-- A key was dropped (or there was no base): the list is sorted in full.
+		out = {}
+		for norm in pairs(set) do out[#out + 1] = norm end
+		table.sort(out)
+	end
+	keyBase = { list = out, set = set }
 	allKeysCache = out
 	return out
 end
@@ -1725,6 +1771,7 @@ function Bridge.ResetForTests()
 	scopesDirty = true
 	warnedUnresolved = false
 	allKeysCache = nil
+	keyBase = nil
 	extBlocks = {}
 	extRows = {}
 	extOther = nil

@@ -1352,28 +1352,82 @@ function PriceEngine.WarmTopSellers(onDone)
 	StartWarmUp(adapter, version, callbacks)
 end
 
---- The item keys ("i:<id>") the player's data knows: the Agio Sync pricebook and the latest prices of the realm series, each
---- once, sorted. It lists the items only (the browse mode's offline index); every price is still read through this engine.
----@return string[]
-function PriceEngine.GetKnownItemKeys()
-	local seen, out = {}, {}
-	local function Add(keys)
-		for i = 1, #keys do
-			local key = NormalizeKey(keys[i])
-			if key and not seen[key] then
-				seen[key] = true
-				out[#out + 1] = key
+-- The normalized keys of a list, sorted and without a repeat: the keys are normalized once, the list is sorted in full only when
+-- it is not already in order, and the repeats (next to each other once sorted) are dropped in place. No table of its own.
+local function SortedUniqueKeys(list)
+	local out, inOrder = {}, true
+	for i = 1, #list do
+		local key = NormalizeKey(list[i])
+		if key then
+			local last = out[#out]
+			if last ~= nil and key < last then
+				inOrder = false
 			end
+			out[#out + 1] = key
 		end
 	end
+	if not inOrder then
+		table.sort(out)
+	end
+	local n, prev = 0, nil
+	for i = 1, #out do
+		local key = out[i]
+		if key ~= prev then
+			n = n + 1
+			out[n] = key
+			prev = key
+		end
+	end
+	for i = #out, n + 1, -1 do
+		out[i] = nil
+	end
+	return out
+end
+
+-- The union of two sorted lists without a repeat, as one sorted list (no sort of the whole).
+local function MergeSortedUnique(a, b)
+	local out, i, j = {}, 1, 1
+	while i <= #a and j <= #b do
+		local x, y = a[i], b[j]
+		if x < y then
+			out[#out + 1] = x
+			i = i + 1
+		elseif y < x then
+			out[#out + 1] = y
+			j = j + 1
+		else
+			out[#out + 1] = x
+			i = i + 1
+			j = j + 1
+		end
+	end
+	for k = i, #a do out[#out + 1] = a[k] end
+	for k = j, #b do out[#out + 1] = b[k] end
+	return out
+end
+
+-- The last union, with the two lists it was made of: the same lists give the same array (BrowseIndex reads it on each join).
+local knownKeysCache = nil ---@type { provider: string[], latest: string[], out: string[] }|nil
+
+--- The item keys ("i:<id>") the player's data knows: the Agio Sync pricebook and the latest prices of the realm series, each
+--- once, sorted. It lists the items only (the browse mode's offline index); every price is still read through this engine.
+--- The array is shared while the two lists it is made of do not change: callers read it and do not change it.
+---@return string[]
+function PriceEngine.GetKnownItemKeys()
+	local provider = {}
 	local adapter = ProviderAdapter()
 	if adapter and type(adapter.GetAllItemKeys) == "function" then
-		Add(adapter.GetAllItemKeys() or {})
+		provider = adapter.GetAllItemKeys() or {}
 	end
+	local latest = {}
 	if Agio.PriceLatest and type(Agio.PriceLatest.Keys) == "function" then
-		Add(Agio.PriceLatest.Keys())
+		latest = Agio.PriceLatest.Keys() or {}
 	end
-	table.sort(out)
+	if knownKeysCache and knownKeysCache.provider == provider and knownKeysCache.latest == latest then
+		return knownKeysCache.out
+	end
+	local out = MergeSortedUnique(SortedUniqueKeys(provider), SortedUniqueKeys(latest))
+	knownKeysCache = { provider = provider, latest = latest, out = out }
 	return out
 end
 
