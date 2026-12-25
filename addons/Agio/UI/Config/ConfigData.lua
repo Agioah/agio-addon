@@ -440,13 +440,14 @@ function Page.Create(ctx)
 			BuildMarketStatusBlock(api, page, key, tracked)
 		end, CT("cfg_sec_market"), nil)
 
-		-- The log settings and tools of a development build (Agio.DEV_MODE): a player build has none (DevMode.lua).
+		-- The log section: the debug mode in every build (off by default); the log viewer (its rows and the box of the lines)
+		-- in a development build only (Agio.DEV_MODE, DevMode.lua).
+		b.Section(CT("cfg_sec_log"))
+		b.Toggle(CT("cfg_debug_title"), "debugLogEnabled",
+			function() return Agio.Config.Get("debugLogEnabled") == true end,
+			function(v) Agio.Config.Set("debugLogEnabled", v == true) end,
+			{ hint = CT("cfg_debug_desc") })
 		if Agio.DEV_MODE == true then
-			b.Section(CT("cfg_sec_dev"))
-			b.Toggle(CT("cfg_debug_title"), "debugLogEnabled",
-				function() return Agio.Config.Get("debugLogEnabled") == true end,
-				function(v) Agio.Config.Set("debugLogEnabled", v == true) end,
-				{ hint = CT("cfg_debug_desc") })
 			b.Custom(function(api)
 				BuildLogBlock(api, page, key)
 			end, CT("cfg_log_tools"), nil)

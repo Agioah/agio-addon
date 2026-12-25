@@ -56,9 +56,9 @@ end
 -- The core's fields: always declared. The fields of the optional modules are added to them (see below).
 local CORE_FIELDS = {
 	F("logLevel", Kind.STRING, Page.DATA, "info"),
-	-- Development builds only (Agio.DEV_MODE, see DevMode.lua): both log preferences are ignored by a player build and
-	-- have no control there. Debug mode: when on, the log keeps the logLevel preference in AgioLogDB; when off, only
-	-- warn and error are saved (Core/Log.lua).
+	-- Debug mode, in both builds, off by default: when on, the measures run (Auction House timing, search timing) and the
+	-- log keeps the logLevel preference in AgioLogDB; when off, only warn and error are saved (Core/Log.lua, Agio.LogDebugOn).
+	-- logLevel is set by the log viewer, which exists in a development build only (DevMode.lua).
 	F("debugLogEnabled", Kind.BOOLEAN, Page.DATA, false),
 
 	-- Auction House

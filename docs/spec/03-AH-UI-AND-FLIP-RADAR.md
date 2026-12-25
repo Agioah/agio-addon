@@ -25,6 +25,13 @@
 The timing lives in `Agio/Core/OpenTiming.lua`; it measures Agio's own work and the frames after it. It never changes what the
 player sees.
 
+- **Debug mode only.** The measures run only while debug mode is on: the `debugLogEnabled` preference (Agio.LogDebugOn, Core/Log.lua),
+  in every build (player and development), off by default, set in the configuration window's Data page (LOG section). With it off
+  nothing is measured: no frame is watched, no memory is read, no clock is read, no timing line is written and no timing is kept for
+  the error report. Turning it off in the middle of a measure stops the watch at its next frame; turning it on again measures the
+  next opening or click. The Buy tab's search timing (`SearchTiming`, the `search.timing` line of a drawn search) follows the same rule;
+  its `search.timing.lost` line is an error log and is always written.
+
 - **Openings.** Two routes open the window: the auctioneer (`AUCTION_HOUSE_SHOW`) and **Ver subasta** (browse). Each opening is
   one measure, with steps timed in order. Auctioneer: `house`, `others` (listeners before the window), `build`, `native`,
   `switch` (only when an open browse switches to the normal mode), `window` (with `window.layout` and `window.tab` inside it),
@@ -33,8 +40,8 @@ player sees.
   and after the opening.
 - **Watch.** For 3 s after the opening the frames are counted: frames over 50 ms, and the slowest frame with its moment and the
   memory it gave back (a collection pause). The watch allocates nothing per frame.
-- **Log line (one per opening).** `warn` when Agio's steps total more than 50 ms or a frame goes over 100 ms, else `info`. A
-  player build saves only `warn` and `error`, so a normal opening saves nothing. The line names the route, the steps, the
+- **Log line (one per opening).** With debug mode on: `warn` when Agio's steps total more than 50 ms or a frame goes over 100 ms, else
+  `info`. With debug mode off no line is written at all (the saving rules of the log are in `01-CORE-API.md`). The line names the route, the steps, the
   slowest frame and the step that gave back the most memory (`collectedIn`). No names, no item, no player data.
 - **Selections.** A click on an item row (Buy tab, Ver subasta, and the Buy lists window, which loads the item in the Buy tab)
   is one measure with the steps `offers`, `history`, `search`, `list`, `rows`, `chart`, `event`, in order. Its **click ms** is

@@ -32,7 +32,9 @@ return function(Test, AssertEq, AssertTrue)
 		Both("cfg_minimap_help", "Un clic abre el menú de Agio.", "A click opens the Agio menu.")
 		AssertEq(Strings.Entry("cfg", "cfg_sec_ah_favorites"), nil, "the old Favorites scope section is gone")
 		AssertEq(Strings.Entry("cfg", "cfg_favorites_scope_note"), nil, "the old Favorites scope note is gone")
-		Both("cfg_debug_desc", "Solo en la versión de desarrollo.", "Only in the development build.")
+		Both("cfg_debug_desc", "Mide la subasta y guarda más detalle en el registro. Déjalo apagado para jugar normal.",
+			"Measures the Auction House and saves more detail in the log. Keep it off for normal play.")
+		Both("cfg_sec_log", "REGISTRO", "LOG")
 		Both("cfg_about_reset_help", "Todas las opciones de Agio vuelven a su valor predeterminado.",
 			"Every Agio option goes back to its default value.")
 		Both("cfg_about_welcome_help", "Vuelve a ver los pasos de la configuración inicial.", "See the first-time setup steps again.")
@@ -92,6 +94,10 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(src:find("entry.frame:SetShown(open)", 1, true) ~= nil, "the box shows and hides with the toggle")
 		AssertTrue(src:find('api.Track(box, 0)', 1, true) ~= nil, "a closed box takes no height on the page")
 		AssertTrue(src:find('CT("cfg_debug_desc")', 1, true) ~= nil, "the debug mode row carries its hint")
+		AssertTrue(src:find('b.Section(CT("cfg_sec_log"))', 1, true) ~= nil, "the LOG section is built in every build")
+		AssertTrue(src:find('b.Toggle(CT("cfg_debug_title")', 1, true) ~= nil, "the debug mode toggle is built in every build")
+		AssertTrue(src:find('if Agio.DEV_MODE == true then\n\t\t\tb.Custom(function(api)', 1, true) ~= nil,
+			"the log viewer rows are built in a development build only")
 	end)
 
 	Test("Log window: the standalone log viewer file is removed and the addon no longer lists it", function()

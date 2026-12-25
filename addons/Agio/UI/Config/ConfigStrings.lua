@@ -213,7 +213,7 @@ Agio.Strings.Register("cfg", {
 	cfg_dis_clear_msg = { es = "¿Borrar %d grupos y %d desencantes registrados?", en = "Delete %d groups and %d recorded disenchants?" },
 	cfg_dis_clear_toast = { es = "Desencantar: datos borrados.", en = "Disenchant: data cleared." },
 	cfg_debug_title = { es = "Modo depuración", en = "Debug mode" },
-	cfg_debug_desc = { es = "Solo en la versión de desarrollo.", en = "Only in the development build." },
+	cfg_debug_desc = { es = "Mide la subasta y guarda más detalle en el registro. Déjalo apagado para jugar normal.", en = "Measures the Auction House and saves more detail in the log. Keep it off for normal play." },
 	cfg_reset_page = { es = "Restablecer esta página", en = "Reset this page" },
 	cfg_page_reset_toast = { es = "Página restablecida. Guarda para conservar los cambios.", en = "Page reset to its defaults. Save to keep the changes." },
 	cfg_mod_game = { es = "Comodidades", en = "Quality of life" },
@@ -321,7 +321,7 @@ Agio.Strings.Register("cfg", {
 	cfg_sec_window = { es = "VENTANA", en = "WINDOW" },
 	cfg_toast_show_label = { es = "Qué avisos mostrar", en = "Which alerts to show" },
 	cfg_toast_position = { es = "Dónde aparecen", en = "Where they appear" },
-	cfg_sec_dev = { es = "REGISTRO (DESARROLLO)", en = "LOG (DEVELOPMENT)" },
+	cfg_sec_log = { es = "REGISTRO", en = "LOG" },
 	cfg_log_tools = { es = "Registro", en = "Log" },
 	cfg_sec_mail = { es = "BUZÓN - CONFIGURACIÓN", en = "MAILBOX - SETTINGS" },
 	-- Page header: the breadcrumb ("General > Apariencia") and the one-line description of each page.

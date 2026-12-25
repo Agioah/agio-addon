@@ -473,9 +473,10 @@ local PAGES = {
 	{ module = "cfg_mod_game", name = "Juego", keys = { "cfg_sec_game_loot", "cfg_fast_loot" } },
 	{ module = "cfg_mod_accounting", name = "Contabilidad", keys = { "cfg_sec_window" } },
 	{ module = "cfg_mod_farm", name = "Farming", keys = { "farm:cfg_sec_farm_value", "cfg_sec_window" } },
-	-- The log rows exist in a development build only (Agio.DEV_MODE, DevMode.lua): devKeys are checked when it is set.
-	{ module = "cfg_mod_data", name = "Datos", keys = { "cfg_sec_inventory", "cfg_sec_retention", "cfg_sec_market" },
-		devKeys = { "cfg_open_log", "cfg_clear_log", "cfg_debug_title" } },
+	-- The debug toggle is in every build; the log viewer rows exist in a development build only (Agio.DEV_MODE, DevMode.lua):
+	-- devKeys are checked when it is set.
+	{ module = "cfg_mod_data", name = "Datos", keys = { "cfg_sec_inventory", "cfg_sec_retention", "cfg_sec_market", "cfg_sec_log", "cfg_debug_title" },
+		devKeys = { "cfg_open_log", "cfg_clear_log" } },
 	{ module = "cfg_mod_about", name = "Acerca de Agio", keys = { "cfg_about_start_sec" } },
 }
 
@@ -539,8 +540,8 @@ Test("ventana de configuracion: contiene cada pagina con sus claves", function()
 		AssertEq(cfg:IsShown(), false, "ToggleConfig no cerro la ventana")
 	end)
 
-Test("ventana de configuracion: las filas de registro solo aparecen en una compilacion de desarrollo", function()
-	local LOG_KEYS = { "cfg_open_log", "cfg_clear_log", "cfg_debug_title" }
+Test("ventana de configuracion: el modo depuracion aparece en cada compilacion; las filas del visor solo en la de desarrollo", function()
+	local VIEWER_KEYS = { "cfg_open_log", "cfg_clear_log" }
 	local function TextsWithDevMode(devMode)
 		local texts
 		WithClient(function()
@@ -569,9 +570,12 @@ Test("ventana de configuracion: las filas de registro solo aparecen en una compi
 	local ok, err = pcall(function()
 		local player = TextsWithDevMode(nil)
 		local dev = TextsWithDevMode(true)
-		for _, key in ipairs(LOG_KEYS) do
-			AssertTrue(not player[CT(key)], "a player build shows the log row " .. key)
-			AssertTrue(dev[CT(key)] ~= nil and dev[CT(key)] == true, "a development build hides the log row " .. key)
+		AssertTrue(player[CT("cfg_debug_title")] == true, "a player build shows the debug mode toggle")
+		AssertTrue(dev[CT("cfg_debug_title")] == true, "a development build shows the debug mode toggle")
+		AssertTrue(player[CT("cfg_sec_log")] == true, "a player build shows the LOG section")
+		for _, key in ipairs(VIEWER_KEYS) do
+			AssertTrue(not player[CT(key)], "a player build shows the log viewer row " .. key)
+			AssertTrue(dev[CT(key)] ~= nil and dev[CT(key)] == true, "a development build hides the log viewer row " .. key)
 		end
 	end)
 	Agio.DEV_MODE = saved
@@ -1208,7 +1212,7 @@ local function MeasureTexts(root, height)
 	end
 end
 
-Test("Datos: rows reflow after a text grows, and the last row (the market block) grows by the same amount", function()
+Test("Datos: rows reflow after a text grows, and the rows under the market block move down by the same amount", function()
 	WithDataPage(function(cfg, explain)
 		local page = explain.__parent.__parent
 		local box = explain.__parent
@@ -1218,16 +1222,21 @@ Test("Datos: rows reflow after a text grows, and the last row (the market block)
 		local before = StackedRows(page)
 		AssertNoOverlap(before, "before the text grew")
 		local boxBefore = box.__h
-		local lastBefore = before[#before]
-		AssertEq(lastBefore.frame, box, "the market block is the last row of the Datos page (the version is on About now)")
+		local boxRow
+		for i, r in ipairs(before) do
+			if r.frame == box then boxRow = i end
+		end
+		AssertTrue(boxRow ~= nil, "the market block is a row of the Datos page")
+		AssertTrue(boxRow < #before, "the debug mode toggle (LOG section) comes under the market block")
 
 		explainH = 60
 		Agio.Theme.RefreshFonts()
 		AssertEq(box.__h - boxBefore, 20, "the block did not grow with its text")
 		local after = StackedRows(page)
 		AssertNoOverlap(after, "after the text grew")
-		AssertEq(after[#after].top, lastBefore.top, "the last row keeps its top: nothing is above it that moved")
-		AssertEq(after[#after].bottom - lastBefore.bottom, 20, "the last row ends 20 px lower with its text")
+		AssertEq(after[boxRow].top, before[boxRow].top, "the block keeps its top: nothing above it moved")
+		AssertEq(after[#after].top - before[#before].top, 20, "the rows under it move down 20 px with its text")
+		AssertEq(after[#after].bottom - before[#before].bottom, 20, "the last row ends 20 px lower with its text")
 	end)
 end)
 
@@ -1462,8 +1471,9 @@ end)
 -- Coverage: every preference is edited on exactly one page, every page has its sections, and every text has es and en
 -- ---------------------------------------------------------------------------
 -- Preferences the window does not edit on purpose: the two column ratios are set by dragging the grid, the toast anchor
--- by the toast's own Mover button, and logLevel and mailThrottleSec never had a control. debugLogEnabled exists only in a
--- development build (as in 0.11.0). ahQtyUnit ("Cantidad | Max | Stack") is set by the Buy view header only (AGENTS.md exception).
+-- by the toast's own Mover button, and logLevel and mailThrottleSec never had a control. debugLogEnabled (the debug toggle)
+-- is on the Data page in every build; logLevel has a control only in the log viewer of a development build. ahQtyUnit
+-- ("Cantidad | Max | Stack") is set by the Buy view header only (AGENTS.md exception).
 -- ahQuickSearchModifier keeps its default (the prototype has no row for it) and profHubPriceMode is chosen in the advisor.
 -- The Sniper's five preferences are set by the Sniper window only (AGENTS.md exception): this page does not show them.
 local NOT_EDITED = {
@@ -1472,7 +1482,7 @@ local NOT_EDITED = {
 	sniperMaxPct = true, sniperMaxCrowdLots = true,
 	sniperCategories = true, sniperBisClasses = true, sniperSubCategories = true,
 }
-local DEV_ONLY = { logLevel = true, debugLogEnabled = true }
+local DEV_ONLY = { logLevel = true }
 
 Test("config window: every schema preference is edited on exactly one page, and every page has sections", function()
 	WithClient(function()

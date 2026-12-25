@@ -8,7 +8,11 @@
 -- one where the client ran a collection, so the slowest frame keeps the drop of its own frame.
 --
 -- The measure is kept for the error report (Last) and logged once: at warn when it was slow (the steps over 50 ms or a frame
--- over 100 ms), else at info. A player build saves only warn and error. The watch allocates nothing per frame.
+-- over 100 ms), else at info. The watch allocates nothing per frame.
+--
+-- Debug mode (Agio.LogDebugOn, Core/Log.lua; the debugLogEnabled preference, off by default, in both builds) is the only switch:
+-- with it off nothing is measured (no frame, no memory read, no clock read), nothing is logged, and Last/Slowest return nil, so
+-- the error report has no timing line. Turning it off during a watch stops the watch at its next frame.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 
@@ -30,8 +34,16 @@ local last = nil
 local markedAt = 0
 local markedMemKB = 0
 local watcher = nil
+-- Whether the watch's frame script is set on the watcher now.
+local watchOn = false
 -- Each watch has its own number: a watch whose number is no longer the current one stops and counts nothing.
 local watchNo = 0
+
+--- True when the measures run: debug mode is on (Agio.LogDebugOn, the one rule of Core/Log.lua). Off, nothing is measured.
+---@return boolean
+local function Measuring()
+	return Agio.LogDebugOn() == true
+end
 
 -- The client's profiler clock: GetTime does not move inside a frame, so it cannot measure a step.
 local function NowMs()
@@ -43,17 +55,29 @@ local function MemoryKB()
 	return type(_G.collectgarbage) == "function" and _G.collectgarbage("count") or 0
 end
 
+--- Ends the opening's watch: its frame script is removed (when one is set) and its number goes stale.
+local function StopOpeningWatch()
+	watchNo = watchNo + 1
+	if watchOn and watcher then
+		watcher:SetScript("OnUpdate", nil)
+		watchOn = false
+	end
+end
+
 --- Starts the measure of one opening. route is "auctioneer" (AUCTION_HOUSE_SHOW) or "browse" (Ver subasta). A measure still
---- being watched is logged first, so every opening is logged once and none is measured twice.
+--- being watched is logged first, so every opening is logged once and none is measured twice. With debug mode off nothing is
+--- started: an earlier measure's watch is ended and forgotten.
 ---@param route string
 function OpenTiming.Begin(route)
+	if not Measuring() then
+		StopOpeningWatch()
+		last = nil
+		return
+	end
 	if last and not last.open then
 		OpenTiming.Log(last)
 	end
-	watchNo = watchNo + 1
-	if watcher then
-		watcher:SetScript("OnUpdate", nil)
-	end
+	StopOpeningWatch()
 	last = {
 		route = route == "browse" and "browse" or "auctioneer", open = true, steps = {}, total = 0,
 		slowestMs = 0, slowestAtSec = 0, slowestDropKB = 0, frames = 0, slowFrames = 0,
@@ -67,7 +91,7 @@ end
 --- the step gave back on balance: a collection that ran inside the step shows there (an allocation that outweighs it does not).
 ---@param name string
 function OpenTiming.Mark(name)
-	if not last or not last.open then
+	if not Measuring() or not last or not last.open then
 		return
 	end
 	local now = NowMs()
@@ -82,7 +106,7 @@ end
 
 --- Ends the synchronous work of the opening and starts the watch of the frames after it. Ignored outside an opening.
 function OpenTiming.Finish()
-	if not last or not last.open then
+	if not Measuring() or not last or not last.open then
 		return
 	end
 	last.open = false
@@ -116,7 +140,7 @@ end
 --- Writes the measure of an opening to the log, once: warn when it was slow, else info.
 ---@param measure table|nil
 function OpenTiming.Log(measure)
-	if not measure or measure.open or measure.logged then
+	if not Measuring() or not measure or measure.open or measure.logged then
 		return
 	end
 	measure.logged = true
@@ -147,10 +171,10 @@ end
 --- Watches the frames after the opening and logs the whole measure once, when the watch is over.
 function OpenTiming.Watch()
 	local measure = last
-	if not measure or measure.open then
+	if not Measuring() or not measure or measure.open then
 		return
 	end
-	watchNo = watchNo + 1
+	StopOpeningWatch()
 	local number = watchNo
 	if type(_G.CreateFrame) ~= "function" then
 		OpenTiming.Log(measure)
@@ -159,10 +183,13 @@ function OpenTiming.Watch()
 	watcher = watcher or _G.CreateFrame("Frame")
 	local watched = 0
 	local memory = measure.memAfterKB or 0
-	-- The OnUpdate of the watch: no allocation here (the memory read returns a number, the frame counts are fields).
+	-- The OnUpdate of the watch: no allocation here (the memory read returns a number, the frame counts are fields). It
+	-- stops when its watch is replaced, or when debug mode is off (nothing more is read or logged).
+	watchOn = true
 	watcher:SetScript("OnUpdate", function(self, elapsed)
-		if number ~= watchNo then
+		if number ~= watchNo or not Measuring() then
 			self:SetScript("OnUpdate", nil)
+			watchOn = false
 			return
 		end
 		local now = MemoryKB()
@@ -171,6 +198,7 @@ function OpenTiming.Watch()
 		watched = watched + elapsed
 		if over then
 			self:SetScript("OnUpdate", nil)
+			watchOn = false
 			OpenTiming.Log(measure)
 		end
 	end)
@@ -190,6 +218,9 @@ end
 --- The last measured opening, or nil when the Auction House was not opened in this session.
 ---@return table|nil
 function OpenTiming.Last()
+	if not Measuring() then
+		return nil
+	end
 	return last
 end
 
@@ -223,6 +254,8 @@ local selClickMs, selClickDropKB = 0, 0
 local selNo = 0
 local selOpen = false
 local selWatcher = nil
+-- Whether the click's watch frame script is set on selWatcher now.
+local selWatchOn = false
 local selWatched, selMemLast = 0, 0
 local selFrames, selSlowFrames = 0, 0
 local selFrameMs, selFrameAtSec = 0, 0
@@ -259,6 +292,16 @@ local function Rank()
 	end
 end
 
+--- Ends the current click and its watch without ranking or logging it (debug mode is off).
+local function DropSelection()
+	selActive = false
+	selOpen = false
+	if selWatchOn and selWatcher then
+		selWatcher:SetScript("OnUpdate", nil)
+		selWatchOn = false
+	end
+end
+
 --- Ends the watch of the current click: ranks it, and logs it (warn) when it was slow and the last log is at least
 --- SELECT_LOG_GAP_SEC seconds ago. The watch's frame script is removed first, so nothing runs after it.
 local function CloseSelection()
@@ -266,14 +309,15 @@ local function CloseSelection()
 		return
 	end
 	selOpen = false
-	if selWatcher then
+	if selWatchOn and selWatcher then
 		selWatcher:SetScript("OnUpdate", nil)
+		selWatchOn = false
 	end
 	Rank()
 	local slow = selClickMs > OpenTiming.SELECT_WARN_MS or selAnswerMs > OpenTiming.SELECT_WARN_MS
 		or selFrameMs > OpenTiming.FRAME_WARN_MS
 	local nowSec = ClockSec()
-	if slow and (selLastLogSec == nil or nowSec - selLastLogSec >= OpenTiming.SELECT_LOG_GAP_SEC) then
+	if Measuring() and slow and (selLastLogSec == nil or nowSec - selLastLogSec >= OpenTiming.SELECT_LOG_GAP_SEC) then
 		selLastLogSec = nowSec
 		Agio.Log("warn", "ah", "select.slow", "Slow selection of an item in the Auction House", {
 			route = selRoute,
@@ -293,6 +337,11 @@ end
 --- The watch's frame script: counts one frame after the click, and ends the watch when SELECT_WATCH_SEC have passed. The
 --- function is the same on every click, so the script is set without an allocation.
 local function SelectionFrame(_, elapsed)
+	if not Measuring() then
+		-- Debug mode went off during the watch: the watch ends without ranking or logging the click.
+		DropSelection()
+		return
+	end
 	local memNow = MemoryKB()
 	local dropKB = math.max(0, selMemLast - memNow)
 	selMemLast = memNow
@@ -335,6 +384,10 @@ end
 ---@param route string
 ---@return boolean started
 function OpenTiming.BeginSelection(route)
+	if not Measuring() then
+		DropSelection()
+		return false
+	end
 	local nowSec = ClockSec()
 	if selActive then
 		if selFrameSec == nowSec then
@@ -359,7 +412,7 @@ end
 --- Ends the step with the index step (see OpenTiming.SELECTION_STEPS): the time since the mark before it. Ignored outside a click.
 ---@param step integer
 function OpenTiming.MarkSelection(step)
-	if not selActive then
+	if not Measuring() or not selActive then
 		return
 	end
 	local now = NowMs()
@@ -381,6 +434,10 @@ end
 --- click, nil when none was started. Without the client's frames the click is closed (and logged) at once.
 ---@return number|nil totalMs
 function OpenTiming.FinishSelection()
+	if not Measuring() then
+		DropSelection()
+		return nil
+	end
 	if not selActive then
 		return nil
 	end
@@ -397,6 +454,7 @@ function OpenTiming.FinishSelection()
 	local watcher = SelectionWatcher()
 	if watcher then
 		watcher:SetScript("OnUpdate", SelectionFrame)
+		selWatchOn = true
 	else
 		CloseSelection()
 	end
@@ -408,7 +466,7 @@ end
 ---@param eventName string
 ---@return number|nil startMs
 function OpenTiming.AnswerBegin(eventName)
-	if not selOpen or not OpenTiming.ANSWER_EVENTS[eventName] then
+	if not Measuring() or not selOpen or not OpenTiming.ANSWER_EVENTS[eventName] then
 		return nil
 	end
 	return NowMs()
@@ -429,7 +487,7 @@ end
 --- the worst of the three times. nil when none was measured.
 ---@return table|nil
 function OpenTiming.Slowest()
-	if not slowest.set then
+	if not Measuring() or not slowest.set then
 		return nil
 	end
 	local parts = {}
@@ -445,10 +503,11 @@ function OpenTiming.Slowest()
 end
 
 function OpenTiming.ResetForTests()
+	StopOpeningWatch()
 	last, watcher, markedAt = nil, nil, 0
-	watchNo = watchNo + 1
-	if selWatcher then
+	if selWatchOn and selWatcher then
 		selWatcher:SetScript("OnUpdate", nil)
+		selWatchOn = false
 	end
 	selWatcher = nil
 	selActive, selOpen, selRoute, selFrameSec, selLastLogSec = false, false, nil, nil, nil

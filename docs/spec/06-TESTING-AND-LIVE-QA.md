@@ -70,7 +70,7 @@
      cooldown and follow checkbox; `Shift+Clic` / `Buscar mats` (Shift+Click / Search mats) searches the reagents in the
      Auction House (also with the AH closed, parked until it opens).
    - Hover items in bags/chat to verify `Agio_Tooltips` renders cleanly inside `PrettyTooltip v1.4.2`.
-   - In a development build, the configuration window's development section (log tools and the debug toggle) to verify the structured log viewer.
+   - The configuration window's Data page, LOG section: the debug toggle (in every build, off by default) and, in a development build, the log viewer rows to verify the structured log. With the toggle on, the Auction House timing lines appear in the log (see `03-AH-UI-AND-FLIP-RADAR.md`).
 
 ## Dev-only QA tester (`Agio_QA`, development builds)
 
