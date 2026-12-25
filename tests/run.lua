@@ -323,7 +323,7 @@ do
 	_G.Agio.Events.RegisterWoWEvent = realRegister
 end
 assert(loadfile("Agio/Data/VendorItems.lua"))()
-assert(loadfile("Agio/Data/Bis60.lua"))()
+assert(loadfile("Agio/Data/BisShort.lua"))()
 assert(loadfile("Agio/Core/PriceEngine.lua"))()
 assert(loadfile("Agio/Core/AuctionApi.lua"))()
 assert(loadfile("Agio/Core/AuctionatorBridge.lua"))()

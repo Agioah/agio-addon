@@ -61,7 +61,7 @@ Adapters\MarketProviderAdapter.lua
 Core\Sync.lua
 Data\AuctionScanner.lua
 Data\VendorItems.lua
-Data\Bis60.lua
+Data\BisShort.lua
 Core\HistoryStore.lua
 Core\HistoryWanted.lua
 Core\PriceLatest.lua

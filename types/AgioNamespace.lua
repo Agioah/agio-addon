@@ -98,7 +98,7 @@
 ---@field Prewarm AgioPrewarm
 ---@field PriceDownload AgioPriceDownload
 ---@field PriceEngine AgioPriceEngine
----@field Bis60 AgioBis60
+---@field BisShort AgioBisShort
 ---@field PriceFeed AgioPriceFeed
 ---@field PriceLatest AgioPriceLatest
 ---@field PriciestAnim AgioPriciestAnim
@@ -498,7 +498,7 @@ Agio = nil
 ---@class AgioRecipeItems
 ---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
 
----@class AgioBis60
+---@class AgioBisShort
 ---@field classes { id: integer, token: string }[] the nine classes, in the order of the game's ids
 ---@field class_item_ids table<string, integer[]> class token -> the sorted item ids of the class
 

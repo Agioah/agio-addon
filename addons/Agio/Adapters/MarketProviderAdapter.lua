@@ -464,7 +464,7 @@ local function NormalizeBisIdList(raw)
 	return out
 end
 
---- The classes of one BiS dataset (the shipped Agio.Bis60, or the Agio Sync `bis_leveling` dataset): `class_item_ids`
+--- The classes of one BiS dataset (the shipped Agio.BisShort, or the Agio Sync `bis_leveling` dataset): `class_item_ids`
 --- (token -> ids) and the optional ordered `classes` list (id, token). A malformed class entry is ignored. nil when the
 --- dataset has no class metadata; a dataset without the ordered list still works, its tokens read in alphabetical order.
 ---@param ds table|nil
@@ -520,7 +520,7 @@ end
 -- classless, itemIds }.
 local bisCache = nil
 
---- Joins the shipped list (Data/Bis60.lua) with one Agio Sync dataset. A class token in both lists is one class with the
+--- Joins the shipped list (Data/BisShort.lua) with one Agio Sync dataset. A class token in both lists is one class with the
 --- union of its ids, its id taken from the first list that has it; the shipped classes come first, then the Sync-only ones.
 --- Ids of the Sync flat list that belong to no class are `classless`: they have no class to disable, so they stay in.
 ---@param syncDs table|nil
@@ -598,7 +598,7 @@ end
 --- The joined BiS list, from the cache while the shipped table and the Agio Sync dataset are the same tables.
 ---@return table
 local function CurrentBisList()
-	local shippedDs = Agio.Bis60
+	local shippedDs = Agio.BisShort
 	local syncDs = Bridge.GetExtraDataset("bis_leveling")
 	if bisCache == nil or bisCache.shipped ~= shippedDs or bisCache.syncDs ~= syncDs then
 		bisCache = BuildBisList(shippedDs, syncDs)
