@@ -497,6 +497,7 @@ assert(loadfile("../tests/buy_lists_edit_ops.lua"))()(Test, AssertEq, AssertTrue
 assert(loadfile("../tests/buy_lists_favorites.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/item_drag.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_item_drag_sources.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("Agio_AH/UI/QuickBuyDock.lua"))()
 assert(loadfile("Agio_AH/UI/QuickBuyList.lua"))()
 -- These three test the lists window alone: the Auction House window it opens beside it is tested in tests/ah_browse.lua.
 local realOpenBrowse = Agio.UI.AHFrame.OpenBrowse
@@ -504,6 +505,7 @@ Agio.UI.AHFrame.OpenBrowse = function() return false end
 assert(loadfile("../tests/quick_buy_list.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_layout.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_load.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
 assert(loadfile("../tests/ah_buy_modes.lua"))()(Test, AssertEq, AssertTrue)

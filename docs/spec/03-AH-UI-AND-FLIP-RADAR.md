@@ -948,8 +948,8 @@ auction house.
   Categories list named items only.
 - **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel: price by house") shows the price chart of the
   selected item and its last known price.
-- **Buy lists window.** It opens with the browse window, docked beside it as in the Auction House. It keeps its close button in
-  browse mode, and its close (the X, Escape, the Listas button) closes only the list: the browse window stays open. Its lists stay
+- **Buy lists window.** It opens with the browse window, docked beside it as in the Auction House, open or minimised as the
+  player left it. It has no close button here either: it is minimised, never closed on its own. Its lists stay
   editable as in the normal mode. Its price refresh button stays visible; a press is refused in browse mode (no query is sent) with
   the toast "Sin casa de subastas abierta no se actualizan precios." (en: "No auction house is open, so the prices are not
   refreshed."). Its rows need names the same way as the browse list.
@@ -970,12 +970,26 @@ auction house.
 - A `Theme.Window.Create` window (`AgioQuickBuyListFrame`, layout key `quickList`). It is **always docked** to
   the left or right edge of the Auction House window (4 px gap), follows its height and moves and closes with it; there is no
   undock, free move or free height. The width is 340 px by default (300 to 460 px). Its layout (`windowLayout.quickList`)
-  stores `dockSide`, `w` and the active list's stable `id` (Favorites is `"favorites"`, never its translated label).
+  stores `dockSide`, `w`, `minimized` and the active list's stable `id` (Favorites is `"favorites"`, never its translated label).
   While the Auction House is closed it sits at the top right of the screen.
-- The Buy tab's **Listas** icon opens it (`lists` icon, tooltip "Listas" / "Lists"), at the right of the Buy search row. It
-  also opens with browse mode and closes with it; the close button stays visible in browse mode.
-- **Title bar.** The active list's name at the left (with the star icon for Favorites), the dock-side arrow (switches side,
-  tooltips "Pegar a la izquierda/derecha de la subasta" and toasts "Lista pegada a la izquierda/derecha de la subasta") and one
+- **Always there (owner decision).** It opens by itself with the Auction House window and with browse mode, on every tab, and goes
+  away only when that window closes. Nothing else opens or closes it: it has no close button, Escape does not close it on its
+  own, and the Buy tab has no Listas icon.
+- **Minimise, as on the website.** The title bar has a minimise button: a chevron that points to the side the window is docked to
+  (tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
+  Auction House. The strip shows a chevron that points the other way, the word "Listas" / "Lists" written downwards, and the
+  number of items of the active list. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
+  "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
+- **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
+  end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each
+  frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
+  remembered state with no animation.
+- **Change side by dragging.** There are no side arrows. The player drags the window by its title bar, or by the strip when it is
+  minimised. While it is dragged, the place where it would dock (left or right of the Auction House, with the size the window has
+  now) is highlighted in the accent colour; the side is the one of the half of the Auction House the cursor is on. On release the
+  window docks to the highlighted side, and that side is remembered. A press with no drag does not move it. A drag that is
+  interrupted (the Auction House closes) keeps the side it had.
+- **Title bar.** The active list's name at the left (with the star icon for Favorites), the minimise button and one
   `Listas` menu. The menu is the only place for list actions: each list with its count (Favorites first, marked with its
   star), `Nueva lista`, and for the active list `Renombrar`, `Nuevo grupo`, `Editar como texto` (`exportar · importar`) and
   `Borrar la lista` (last and `Renombrar` never for Favorites), then `Deshacer: <last edit>` when the session undo stack is
@@ -1213,7 +1227,7 @@ The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`
 
 ## Buy tab: item list header line
 
-The left column of the Buy tab is: the search row (the search box, which fills the row, then the Listas icon and the refresh icon at its right; both icons are icon-only controls), the mode switch (`Categorías | Más vendidos`), then the
+The left column of the Buy tab is: the search row (the search box, which fills the row, then the refresh icon at its right, an icon-only control), the mode switch (`Categorías | Más vendidos`), then the
 category tree and the item list (Categorías), or the item list (Más vendidos). Under the mode tabs there is a status strip (22 px)
 **only in the search mode**, which shows `Materiales - N obj.` (the materials of a profession search). Categorías and top
 sellers have no strip: the content starts right under the mode tabs, and the header line of the item list sits at that top

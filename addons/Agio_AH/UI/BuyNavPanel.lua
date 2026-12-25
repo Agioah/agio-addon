@@ -1,6 +1,6 @@
 -- BuyNavPanel: the left column of the Buy tab: the search box, the mode tabs (Categorías | Más vendidos), the
--- category tree, the item list box with its header line, the splitter between them, and the Listas button that opens the
--- quick buy list window. It builds the widgets and lays them out; what to show in them (the category tree, the item rows, the
+-- category tree, the item list box with its header line and the splitter between them. It builds the widgets and lays them
+-- out; what to show in them (the category tree, the item rows, the
 -- searches) stays in BuyView, which talks to this panel through the shared table `S`:
 --   S.NavMode(), S.BrowseCount()                 read the view state
 --   S.TopHidden()                                "Más vendidos": the hidden view is on
@@ -64,20 +64,19 @@ local COLUMN = {
 	PRICE_W = 72, -- the price column (a larger text scale makes it wider)
 	PLAIN_PCT_X = -5, -- right edge of the % column in a list without the hide icon (every list has the % column last)
 }
--- The search row: the search box, then the Listas icon and the refresh icon at its right. The row runs from ROW_INSET on
--- the left to ROW_INSET on the right, the same edges as the mode bar below (the prototype's 1 px border and 10 px padding).
--- The two icons share one click area and one glyph size, and they sit vertically centred on the search box.
+-- The search row: the search box, then the refresh icon at its right. The row runs from ROW_INSET on the left to ROW_INSET
+-- on the right, the same edges as the mode bar below (the prototype's 1 px border and 10 px padding). The icon sits
+-- vertically centred on the search box.
 local ROW_INSET = 11
 local ICON_SIZE = 28 -- click area of each icon: the prototype's .ib, 28 px
-local ICON_GLYPH = 16 -- glyph side of each icon (the Listas icon's size)
-local ICON_GAP = 4 -- gap between the search box, the Listas icon and the refresh icon (prototype .row gap)
+local ICON_GLYPH = 16 -- glyph side of the refresh icon
+local ICON_GAP = 4 -- gap between the search box and the refresh icon (prototype .row gap)
 local REFRESH_BUSY_ALPHA = 0.35 -- the icon is dimmed while a refresh runs
 local PCT_SAMPLE = "9999%" -- the widest % the column makes room for (four digits)
 local MEASURE_FALLBACK = 36 -- the width used when the client cannot measure a text
 
 Agio.Strings.Register("ahnav", {
 	search_placeholder = { es = "Buscar (separa con ;)", en = "Search (separate with ;)" },
-	quick_btn = { es = "Listas", en = "Lists" },
 	mode_cats = { es = "Categorías", en = "Categories" },
 	mode_top = { es = "Más vendidos", en = "Top sellers" },
 	sub_materials = { es = "Materiales - %d obj.", en = "Materials - %d items" },
@@ -159,8 +158,8 @@ function BuyNavPanel.Create(root, S)
 	-- The left column is a .pn container, the same card as the bags column of Sell and the cards of Sniper.
 	Theme.Paint(N.left, "panel")
 
-	-- The item search is the prototype search box: its magnifier, clear button and placeholder. It is
-	-- anchored to the Listas button below, so it takes the room left of it.
+	-- The item search is the prototype search box: its magnifier, clear button and placeholder. It takes the row up to the
+	-- refresh icon (SetPoint below).
 	N.searchBox = Theme.Fields.CreateSearchBox(N.left, { width = 220, height = SEARCH_H, placeholder = T("search_placeholder") })
 	-- Browse mode (Ver subasta) has no toolbar: the search row, its icons and the star are hidden (SetToolbarShown).
 	local toolbarOn = true
@@ -175,14 +174,9 @@ function BuyNavPanel.Create(root, S)
 		N.refreshBtn:SetAlpha(busy and REFRESH_BUSY_ALPHA or 1)
 	end
 
-	-- "Listas": an icon alone, left of the refresh icon; its tooltip is the text. It opens or closes the quick buy list window.
-	N.listsBtn = Agio.Kit.CreateIgnoreButton(N.left, ICON_SIZE, T("quick_btn"), function()
-		Agio.UI.QuickBuyList.Toggle()
-	end, { iconName = "lists", iconSize = ICON_GLYPH, restAlpha = 0.7 })
-	N.listsBtn:SetPoint("TOPRIGHT", N.refreshBtn, "TOPLEFT", -ICON_GAP, 0)
-	-- The search box takes the rest of the row: from its left edge (ROW_INSET) up to the Listas icon.
+	-- The search box takes the rest of the row: from its left edge (ROW_INSET) up to the refresh icon.
 	N.searchBox:SetPoint("TOPLEFT", ROW_INSET, -SEARCH_TOP)
-	N.searchBox:SetPoint("TOPRIGHT", N.listsBtn, "TOPLEFT", -ICON_GAP, 0)
+	N.searchBox:SetPoint("TOPRIGHT", N.refreshBtn, "TOPLEFT", -ICON_GAP, 0)
 
 	-- The mode switch: "Categorías | Más vendidos" as one segmented control across the full row (the same left and right
 	-- edges as the search row), two equal buttons, the active one highlighted (the prototype's .ah-lmode .sg). A tab the
@@ -203,14 +197,13 @@ function BuyNavPanel.Create(root, S)
 	N.modeSeg.frame:SetPoint("TOPLEFT", ROW_INSET, -MODE_TOP)
 	N.modeSeg.frame:SetPoint("TOPRIGHT", -ROW_INSET, -MODE_TOP)
 
-	--- Browse mode (Ver subasta) has no toolbar: the search row, the Listas and refresh icons go, and the mode switch moves
+	--- Browse mode (Ver subasta) has no toolbar: the search row and the refresh icon go, and the mode switch moves
 	--- to the top (the prototype's browse list). The view calls it with false in browse mode and true otherwise.
 	---@param shown boolean
 	function N.SetToolbarShown(shown)
 		toolbarOn = shown and true or false
 		N.searchBox:SetShown(toolbarOn)
 		N.refreshBtn:SetShown(toolbarOn)
-		N.listsBtn:SetShown(toolbarOn)
 		N.modeSeg.frame:ClearAllPoints()
 		N.modeSeg.frame:SetPoint("TOPLEFT", ROW_INSET, -ModeTopY(toolbarOn))
 		N.modeSeg.frame:SetPoint("TOPRIGHT", -ROW_INSET, -ModeTopY(toolbarOn))
@@ -345,13 +338,6 @@ function BuyNavPanel.Create(root, S)
 		S.SetTopHidden(true)
 	end, COLUMN.ICON_OPTS)
 	N.topHiddenBtn:Hide()
-
-	-- Browse mode has no search row, so the Listas icon stands at the left of the list's header line there.
-	N.listsHeadBtn = Agio.Kit.CreateIgnoreButton(N.itemsHdr, HEADER_BUTTON_H, T("quick_btn"), function()
-		Agio.UI.QuickBuyList.Toggle()
-	end, { iconName = "lists", iconSize = 14, restAlpha = 0.7 })
-	N.listsHeadBtn:SetPoint("LEFT", N.itemsHdr, "LEFT", 4, 0)
-	N.listsHeadBtn:Hide()
 
 	-- The hidden view header: the title "Ignorados" on the left, the back control (the open eye) over the icon column.
 	N.topHiddenTitle = Theme.CreateText(N.itemsHdr, "dim", 11)
@@ -491,9 +477,6 @@ function BuyNavPanel.Create(root, S)
 
 	--- Lays out the header line for the current mode, from the columns of the rows.
 	function N.LayoutItemHeader()
-		if N.listsHeadBtn then
-			N.listsHeadBtn:SetShown(not toolbarOn and not (S.NavMode() == "topsellers" and S.TopHidden()))
-		end
 		local topMode = S.NavMode() == "topsellers"
 		local hiddenView = topMode and S.TopHidden()
 		local cols = N.Columns(topMode)

@@ -54,6 +54,7 @@ UI\OfferGrid.lua
 UI\ItemSortToggles.lua
 UI\BuyNavPanel.lua
 UI\BuyView.lua
+UI\QuickBuyDock.lua
 UI\QuickBuyList.lua
 UI\SellBagsPanel.lua
 UI\SellPriceHint.lua
