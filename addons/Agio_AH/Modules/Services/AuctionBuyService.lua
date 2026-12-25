@@ -435,7 +435,10 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 	local expected = {
 		auctionID = id,
 		itemID = tonumber(offer and offer.itemID),
-		qty = tonumber(qty) or tonumber(offer and offer.qty),
+		-- The quantity the row shows (the live check compares it with the client's row). A non-stackable row shows its own
+		-- quantity, which can be more than the one piece bought, so the purchase's `qty` is only the fallback for an offer
+		-- without one. The pieces bought are `qty` (pendingItemBuy.qty, accounting).
+		qty = tonumber(offer and offer.qty) or tonumber(qty),
 		-- `price` is the whole-stack buyout for every offer the AH builds; a captured Sniper lot keeps its own
 		-- `buyout` while `price` stays the unit price for its thresholds.
 		buyout = tonumber(offer and (offer.buyout or offer.price)) or tonumber(buyout),
@@ -466,7 +469,7 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 		return false, refusal
 	end
 	local unaffordable = RefuseUnaffordable("bid", amount or expected.buyout or 0, {
-		itemID = expected.itemID, qty = expected.qty, auctionID = expected.auctionID,
+		itemID = expected.itemID, qty = tonumber(qty) or 1, auctionID = expected.auctionID,
 	})
 	if unaffordable then
 		return false, unaffordable

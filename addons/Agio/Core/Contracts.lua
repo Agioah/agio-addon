@@ -139,6 +139,8 @@ function Contracts.MakeOffer(raw)
 		isSellTab = raw.isSellTab == true,
 		maxTotalCost = maxTotalCost,
 		maxStack = tonumber(raw.maxStack),
+		-- The item variant of an item search row ("level:suffix"), nil when not read (see AuctionQueryService).
+		variant = type(raw.variant) == "string" and raw.variant or nil,
 	}
 end
 

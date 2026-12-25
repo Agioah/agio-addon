@@ -9,6 +9,10 @@ Tell us what fails at agioah.com/report or in the issues of the project on GitHu
 - Auction house: the profit column is calculated only with the middle click, in Buy and in Sell. The left click only
   selects.
 - Auction house: buying a batch of one row shows its number of items.
+- Auction house: buying a non-stackable item works again.
+- Auction house: the quantity you typed stays after a purchase, in units and in stacks.
+- Auction house: the Stack and Max buttons stay hidden for non-stackable items and for items whose stack size is not known yet.
+- Auction house: on a non-stackable item, the middle click marks the cheapest profitable rows, and Comprar buys the cheapest one of them, one piece per click.
 - Auction house: a category without results no longer stops the window.
 - Auction house: when a price is over your limit, the quote bar turns red and says it. The confirmation is short.
 - Notices are short. The Agio Sync notice no longer covers the screen.

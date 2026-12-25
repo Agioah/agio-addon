@@ -60,13 +60,32 @@ function BuyLot.NetAfterCut(copper)
 	return Agio.CalcAHNet(price)
 end
 
+--- A row a single-auction batch may green or buy (owner rule, see docs/spec/03): not the player's own auction, with a buyout,
+--- and of the same variant as the target when both name one.
+---@param row table|nil
+---@param target table|nil
+---@return boolean
+function BuyLot.IsBatchEligible(row, target)
+	if type(row) ~= "table" or row.isMine == true or row.hasBuyout == false then
+		return false
+	end
+	if (tonumber(row.price) or 0) <= 0 then
+		return false
+	end
+	if type(target) == "table" and row.variant ~= nil and target.variant ~= nil and row.variant ~= target.variant then
+		return false
+	end
+	return true
+end
+
 --- Profit-only Max batch for the middle click. The clicked row `N` sets the resale target `P`; its net return is the core
 --- AH cut helper. A row inside 1..N is profitable only when its unit price is strictly below that net return. Only those
 --- rows are painted and summed; rows with `unitPrice >= P_net` are ignored by the batch.
 ---@param offers table[]|nil
 ---@param lastIndex any
+---@param include fun(index: integer): boolean|nil optional: keeps a row out of the batch when it returns false
 ---@return table batch { last, targetPrice, netTarget, units, stacks, cost, profit, roiPct, rows }
-function BuyLot.ProfitBatch(offers, lastIndex)
+function BuyLot.ProfitBatch(offers, lastIndex, include)
 	local list = type(offers) == "table" and offers or {}
 	local last = math.min(#list, math.max(0, math.floor(tonumber(lastIndex) or 0)))
 	local batch = { last = last, targetPrice = 0, netTarget = 0, units = 0, stacks = 0, cost = 0, profit = 0, roiPct = 0, rows = {} }
@@ -82,16 +101,46 @@ function BuyLot.ProfitBatch(offers, lastIndex)
 	batch.netTarget = netTarget
 	-- The walk of rows 1..N (BuyValidation.WalkRows) keeps only the profitable rows: unit price strictly below P_net.
 	local walk = BV.WalkRows(list, last, function(unitPrice) return unitPrice < netTarget end)
+	-- `include(index)` (optional) keeps a row out of the batch, for a single-auction batch (see IsBatchEligible).
 	for _, line in ipairs(walk.lines) do
-		local unitProfit = netTarget - line.unitPrice
-		batch.profit = batch.profit + (unitProfit * line.qty)
-		batch.rows[line.index] = unitProfit
+		if include == nil or include(line.index) then
+			local unitProfit = netTarget - line.unitPrice
+			batch.profit = batch.profit + (unitProfit * line.qty)
+			batch.rows[line.index] = unitProfit
+			batch.units = batch.units + line.qty
+			batch.stacks = batch.stacks + 1
+			batch.cost = batch.cost + (line.unitPrice * line.qty)
+		end
 	end
-	batch.units, batch.stacks, batch.cost = walk.units, walk.stacks, walk.cost
 	if batch.cost > 0 then
 		batch.roiPct = (batch.profit / batch.cost) * 100
 	end
 	return batch
+end
+
+---- The auction a click inside an active single-auction batch buys (owner rule, see docs/spec/03): the cheapest GREEN row of
+--- 1..last that still has a piece to buy. `bought` counts the pieces bought per auctionID since the last answer of the search.
+---@param offers table[]
+---@param last integer the target index of the batch
+---@param bought table<number, integer>|nil
+---@return table|nil row the auction (the list's own row), nil when no green auction is left
+---@return integer remaining the pieces of it still to buy (its quantity less the pieces bought since the answer)
+function BuyLot.PickBatchRow(offers, last, bought)
+	local list = type(offers) == "table" and offers or {}
+	local target = list[last]
+	local batch = BuyLot.ProfitBatch(list, last, function(index)
+		return BuyLot.IsBatchEligible(list[index], target)
+	end)
+	for i = 1, math.min(#list, math.max(0, math.floor(tonumber(last) or 0))) do
+		if batch.rows[i] ~= nil then
+			local row = list[i]
+			local remaining = (tonumber(row.qty) or 0) - ((bought and row.auctionID and bought[row.auctionID]) or 0)
+			if remaining > 0 then
+				return row, remaining
+			end
+		end
+	end
+	return nil, 0
 end
 
 --- A count with its unit, in the singular or the plural. Both texts carry the %d of the count.

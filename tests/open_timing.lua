@@ -18,16 +18,18 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 		if not ok then error(err, 0) end
 	end
 
-	-- Runs fn with a fake client frame for the watch of a click (its OnUpdate is kept, so a test runs the frames by hand).
+	-- Runs fn with a fake client frame for the watch of a click (its OnUpdate is kept, so a test runs the frames by hand). The
+	-- memory reading is fixed: the real one falls whenever Lua collects, which depends on the tests that ran before.
 	local function WithSelectionFrame(fn)
-		local savedCreate = _G.CreateFrame
+		local savedCreate, savedCollect = _G.CreateFrame, _G.collectgarbage
+		_G.collectgarbage = function() return 100 end
 		local frame = { scripts = {} }
 		function frame.SetScript(self, name, handler)
 			self.scripts[name] = handler
 		end
 		_G.CreateFrame = function() return frame end
 		local ok, err = pcall(fn, frame)
-		_G.CreateFrame = savedCreate
+		_G.CreateFrame, _G.collectgarbage = savedCreate, savedCollect
 		if not ok then error(err, 0) end
 	end
 

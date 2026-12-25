@@ -636,6 +636,17 @@ local function SafeBool(val)
 	return val == true
 end
 
+-- The variant of an item search row: its item level and suffix ("level:suffix"), read from the row's own item key. One search of
+-- an item can list several variants. nil when the client does not give the key.
+local function VariantOf(rowKey)
+	if type(rowKey) ~= "table" or Api.IsSecret(rowKey) then
+		return nil
+	end
+	local level = SafeNum(rowKey.itemLevel) or 0
+	local suffix = SafeNum(rowKey.itemSuffix) or 0
+	return tostring(level) .. ":" .. tostring(suffix)
+end
+
 local function MakeOffer(rawOffer)
 	return (Agio.Contracts and Agio.Contracts.MakeOffer) and Agio.Contracts.MakeOffer(rawOffer) or rawOffer
 end
@@ -741,6 +752,7 @@ function Query.GetSearchOffers(itemKey, isCommodity)
 						mineQty = isMine and qty or 0,
 						ownerCount = ownerCount,
 						qty = qty,
+						variant = VariantOf(r.itemKey),
 						-- Whole-stack buyout: the only amount a purchase may send. The unit price is display/guard
 						-- metadata and is never handed to PlaceBid.
 						price = buyout,

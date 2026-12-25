@@ -158,7 +158,8 @@ page: the game menu (ESC) has no Agio entry and the Dashboard never does.
   preference (`ahQtyUnit`: `"units"` by default, `"max"` or `"stacks"`; any other saved value reads as `"units"`) written
   from `addons/Agio_AH/UI/BuyView.lua` through `Agio.Config.Set`, and from nowhere else in that window. The three pills sit
   in the Buy view header with the quantity field, and both exist only for a stackable commodity: a non-stackable item and
-  an item auction have neither, and their Comprar buys the clicked row exactly. Max buys every unit from the cheapest
+  an item auction have neither, and their Comprar buys the clicked row exactly (inside an active middle-click batch of
+  a non-stackable item, the cheapest green auction). Max buys every unit from the cheapest
   offer up to and including the clicked row, with no typed number. The selector is the only control that writes it; the
   configuration window does not show it (it is marked as not edited there). Like the `Agio_QA` and Sniper exceptions, it is a
   write of a preference outside the configuration module that is not a legacy one. Guarded by
