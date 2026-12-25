@@ -11,8 +11,8 @@ A value comes from exactly one of these sources:
   (`Agio/Core/HouseLatest.lua`). See "Auction House prices by house" below.
 - **External provider**: the files that the Agio Sync app writes into the addon folders (see "Where the Agio Sync tables
   are" below), read only through `Agio/Adapters/MarketProviderAdapter.lua`. Agio Sync always wins for an item it has a
-  price for. When it has none, the adapter falls back to the desktop-app data of TradeSkillMaster_AppHelper and then to the
-  price API of TradeSkillMaster (see "Desktop-app data (fallback)" below). Without any of them, the engine still works from
+  price for. When it has none, the adapter falls back to the data of another desktop app and then to that
+  app's price API (see "Desktop-app data (fallback)" below). Without any of them, the engine still works from
   local scans and stored history.
 
 ## Where the Agio Sync tables are
@@ -66,8 +66,8 @@ house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and
 The fallback is read by `MarketProviderAdapter.lua` and only for an item that Agio Sync does not price. It never replaces an
 Agio Sync price (see "Which row answers an item" below).
 
-- **Where it comes from.** The AppHelper file of TradeSkillMaster_AppHelper is read through its global
-  `TSM_APPHELPER_LOAD_DATA`: Agio wraps the handler that was there before and forwards every call to it. A call is one block
+- **Where it comes from.** The app's data file is read through the global load function that it
+  calls: Agio wraps the handler that was there before and forwards every call to it. A call is one block
   (a tag, a scope and the block's text). The blocks arrive before the login and are kept unparsed until the character's house
   is known (after the login, when the scopes are resolved). Then the blocks of this character's house and region are parsed
   at the first read. The other faction's house of the same ruleset is kept and parsed the first time that house is read.
@@ -84,9 +84,9 @@ Agio Sync price (see "Which row answers an item" below).
   with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks read
   with a price, the region's sales block excluded. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows
   of one house share one date.
-- **Price API route.** When the file has no lowest, typical or longTerm for the item, the price API of TradeSkillMaster (the
-  global `TSM_API`, read with `GetCustomPriceValue` for `DBMinBuyout`, `DBMarket`, `DBHistorical`) is asked. It runs only while
-  TradeSkillMaster is loaded or when a `TSM_API` surface that is not Agio's own compatibility surface exists. Its demand
+- **Price API route.** When the file has no lowest, typical or longTerm for the item, the public price API of the app's
+  addon is asked for its lowest, market and historical values. It runs only while that addon is loaded or when a price API that
+  is not Agio's own compatibility surface exists. Its demand
   (`DBRegionSoldPerDay`) is the API's own value, never divided. Its rows carry no date.
 
 ### Which row answers an item
