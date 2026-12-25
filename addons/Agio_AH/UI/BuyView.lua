@@ -76,6 +76,12 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		refresh_progress = { es = "Actualizando precios %d/%d", en = "Updating prices %d/%d" },
 		refresh_empty = { es = "No hay objetos que actualizar.", en = "No items to refresh." },
+		-- The grid's note of a selected item with no offers (OfferCheck): the check found none, or the house did not answer.
+		offer_nobody = { es = "Nadie vende este objeto ahora.", en = "Nobody sells this item right now." },
+		offer_silent = {
+			es = "La subasta no respondió. Pulsa R para intentar de nuevo.",
+			en = "The auction house did not answer. Press R to try again.",
+		},
 		refresh_refused_fullscan = {
 			es = "Espera a que termine el Full Scan para actualizar precios.",
 			en = "Wait for the Full Scan to finish before refreshing prices.",
@@ -1207,6 +1213,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	local rowsBox = CreateFrame("Frame", nil, blocks.table)
 	rowsBox:SetClipsChildren(true)
 	rowsBox:EnableMouseWheel(true)
+	-- The grid's note for the selected item with no offers ("nobody sells", "did not answer"): SetOfferNote and SyncOfferNote.
+	blocks.note = Theme.CreateText(rowsBox, "body", "muted")
+	blocks.note:SetPoint("LEFT", rowsBox, "LEFT", 12, 0)
+	blocks.note:SetPoint("RIGHT", rowsBox, "RIGHT", -12, 0)
+	blocks.note:SetJustifyH("CENTER")
+	blocks.note:SetWordWrap(true)
+	blocks.note:Hide()
 
 	local offersScrollBar = Agio.UI and Agio.UI.CreateSlimScrollBar and Agio.UI.CreateSlimScrollBar(rowsBox, {
 		width = OFFER_SCROLL_W,
@@ -1265,6 +1278,21 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end
 			end)
 		end
+	end
+
+	-- The grid's note of the selected item while it has no offers. nil clears it. The note shows only for the item it was set for.
+	N.syncOfferNote = function(count)
+		local show = count == 0 and blocks.noteText ~= nil and selectedItem ~= nil and blocks.noteKey == selectedItem.key
+		blocks.note:SetShown(show)
+		if show then
+			blocks.note:SetText(blocks.noteText)
+		end
+	end
+
+	N.setOfferNote = function(text)
+		blocks.noteKey = text and selectedItem and selectedItem.key or nil
+		blocks.noteText = text
+		N.syncOfferNote(selectedItem and selectedItem.offers and #selectedItem.offers or 0)
 	end
 
 	-- The tag of the reference shown in the market column ("typical" or "lowest"), set by the refresh.
@@ -1587,7 +1615,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 	-- The handlers of a held query: the browsing log names, the waiting label, and the one toast of a query that fails on readiness.
 	-- `timing` is the search-timing record of a selected-item search (nil for every other query).
-	local function ParkHandlers(kind, label, timing)
+	local function ParkHandlers(kind, label, timing, sentHook)
 		return {
 			onSent = function(info)
 				Agio.Log("info", "ah.buy", "browse.retry", "Parked browsing query sent on readiness", {
@@ -1600,6 +1628,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end
 				SearchTiming.Park(timing, nil, info.attempts)
 				SetLoadingLabel(label)
+				if sentHook then sentHook() end
 			end,
 			onRefused = function(reason, info)
 				Agio.Log("info", "ah.buy", "browse.retry", "Parked browsing query refused again", {
@@ -1658,10 +1687,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		if sent ~= false then
 			ShowLoading(label)
+			if opts.onSent then opts.onSent() end
 			return "sent"
 		end
 		if reason == Refusal.THROTTLED or reason == Refusal.BUSY then
-			local handlers = ParkHandlers(kind, label, timing)
+			local handlers = ParkHandlers(kind, label, timing, opts.onSent)
 			handlers.automatic = opts.automatic == true
 			handlers.itemKey = opts.itemKey
 			Gate.ParkUser(kind, reason, fn, handlers)
@@ -1685,11 +1715,16 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- already on screen passes the non-blocking "updating" mark.
 	local function RunSearchTimed(trigger, itemKey, label)
 		local timing = SearchTiming.Begin(trigger, itemKey)
+		-- A new search clears the note of the last one. Once it is really sent, OfferCheck watches it for an answer.
+		N.setOfferNote(nil)
 		local status = RunQuery("search", label or Text("loading_offers"), SearchTiming.Wrap(timing, function()
 			return Agio.AH.Query.SearchItem(itemKey, "buy")
 		end), timing, {
 			automatic = trigger == "purchase_reload" or trigger == "fullscan_reload",
 			itemKey = itemKey,
+			onSent = function()
+				if N.offerCheck then N.offerCheck.Sent(itemKey) end
+			end,
 		})
 		if status == "parked" and trigger == "r" then
 			Agio.Log("info", "ah.buy", "search.r.parked", "R search refused by the client: parked until it is ready", {
@@ -2061,6 +2096,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		-- The view is hidden: a parked query of this view is dropped with it (it is never sent while hidden), and so
 		-- are the price refresh and the materials sequence.
 		if refresh then refresh.Stop("view_hidden") end
+		if N.offerCheck then N.offerCheck.Cancel("view_hidden") end
 		-- The category merge and its paging stop with the view (issue #231): no page is asked while it is hidden.
 		N.CancelKnownBrowse("view_hidden")
 		CancelParkedBrowse(Agio.Enums.PurchaseRefusal.AH_CLOSED)
@@ -2404,6 +2440,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			-- Another item was selected: a parked query for the previous one is dropped, never sent.
 			CancelParkedBrowse("selection_changed")
 			SearchTiming.CancelOpen("selection_changed")
+			if N.offerCheck then N.offerCheck.Begin() end
+			N.setOfferNote(nil)
 			offerScrollOffset = 0
 			ClearHighlights()
 			blocks.singleBatch.picks = {}
@@ -2561,6 +2599,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local targetPrice = targetOffer and math.floor(tonumber(targetOffer.unitPrice or targetOffer.price) or 0) or 0
 
 		local totalOffers = #offers
+		N.syncOfferNote(totalOffers)
 		OFFER_ROW_H = Theme.Num("rowh") or 30
 		visibleOfferRows = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
 		local maxOfferOff = math.max(0, totalOffers - visibleOfferRows)
@@ -3418,6 +3457,46 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		Agio.PriceFeed.Publish({ [entry.key] = copper }, "refresh")
 	end
 
+	-- The check of a search that gets no answer (OfferCheck): N.offerCheck, created here (the N table keeps the locals of this
+	-- function under the Lua 5.1 limit of 200). One price query of the selected item, once per selection.
+	N.sameSelected = function(itemKey)
+		return selectedItem ~= nil and selectedItem.itemKey ~= nil and Agio.AH.Query.SameItemKey(selectedItem.itemKey, itemKey)
+	end
+	N.offerCheck = Agio.MODULES.OfferCheck.New({
+		now = function() return _G.GetTime and _G.GetTime() or 0 end,
+		after = function(sec, fn)
+			if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				_G.C_Timer.After(sec, fn)
+			end
+		end,
+		keyOf = function(itemKey) return Agio.AH.Api.KeyString(itemKey) end,
+		send = function(itemKey) return Agio.AH.Query.SearchItemKeys({ itemKey }) end,
+		browse = function() return Agio.AH.Query.BrowseLedger() end,
+		active = function() return root:IsShown() and Agio.AH.Gate.IsAHOpen() and not browseMode end,
+		onNobody = function(itemKey)
+			local item = selectedItem
+			if not item or not N.sameSelected(itemKey) then return end
+			-- The answer without the item is recorded as an empty search answer: the item has no offers in the open house.
+			item.offers = {}
+			Agio.AH.Query.RememberOffers(itemKey, {}, item.isCommodity)
+			Agio.AH.Query.RecordSearchAnswer(itemKey, {}, item.name, item.quality, item.icon)
+			HideLoading()
+			RenderItems()
+			RenderOffers()
+			N.setOfferNote(Text("offer_nobody"))
+		end,
+		onFound = function(itemKey)
+			if not N.sameSelected(itemKey) then return end
+			-- The item has offers: it is searched once more (the check runs once per selection, so this search is not checked again).
+			RunSearchTimed("select", itemKey)
+		end,
+		onSilent = function(itemKey)
+			if not N.sameSelected(itemKey) then return end
+			HideLoading()
+			N.setOfferNote(Text("offer_silent"))
+		end,
+	})
+
 	refresh = PriceRefresh.New({
 		owner = "buy",
 		now = function() return _G.GetTime and _G.GetTime() or 0 end,
@@ -3622,6 +3701,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- Live C_AuctionHouse event handlers
 	if Agio.Events and Agio.Events.RegisterWoWEvent then
 		local function HandleBrowseResults()
+			-- The answer of a check (OfferCheck) of a silent search is its own: it never fills Categories nor the price refresh.
+			local fresh = nil
+			if N.offerCheck and N.offerCheck.IsChecking() then
+				fresh = Agio.AH.Query.GetBrowseItems()
+				if N.offerCheck.Answer(fresh, Agio.AH.Api.HasFullBrowseResults() == true) then return end
+			end
 			-- A category on screen with known rows takes its answer in place (KnownBrowse), spread over frames. A price refresh's
 			-- answer keeps its own path. A repeated event of the answer being merged, or a late one, is ignored here.
 			if N.known.job and navMode == "categories" and not N.PriceRefreshRunning() then
@@ -3632,7 +3717,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 			-- The items are read before the visibility check: a price refresh of another owner sends its searches while the
 			-- Buy tab is hidden, and GetBrowseItems keeps their readings in HouseLatest.
-			local fresh = Agio.AH.Query.GetBrowseItems()
+			fresh = fresh or Agio.AH.Query.GetBrowseItems()
 			-- The answer of a price refresh batch is its own: it prices the batch and never becomes the Categories list.
 			-- PriceRefresh.Dispatch asks every running run (the Buy list and the quick list), once per frame.
 			local now = _G.GetTime and _G.GetTime() or nil
@@ -3702,6 +3787,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				return
 			end
 			HideLoading()
+			if N.offerCheck then N.offerCheck.SearchAnswered(selectedItem.itemKey) end
 			local timing = SearchTiming.ResultsArrived(selectedItem.itemKey)
 			-- A new answer is the list as the server holds it now: the pieces bought since the last one are no longer pending.
 			blocks.singleBatch.bought = {}
@@ -3717,6 +3803,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			RenderItems()
 			-- Render immediately, then capture min price passively via C_Timer.After(0).
 			RenderOffers()
+			-- An answer with no offer says so in the grid at once; an answer with offers clears the note.
+			N.setOfferNote(#offers == 0 and Text("offer_nobody") or nil)
 			SearchTiming.Drawn(timing, { offers = #offers, commodity = isComm == true })
 			Agio.AH.Query.RecordSearchAnswer(selectedItem.itemKey, offers, selectedItem.name, selectedItem.quality, selectedItem.icon)
 			if sideChart and sideChart.Refresh then
@@ -3751,6 +3839,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_ADDED", ForSelectedItem(HandleSearchResults))
 		-- Closing the Auction House ends the session: no stale quantity or green batch is kept.
 		Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
+			if N.offerCheck then N.offerCheck.Cancel("ah_closed") end
 			lotBatch = nil
 			leftHighlight = nil
 			if flipQtyInput then
@@ -4014,6 +4103,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	function root:CancelParkedQuery(reason)
 		-- The price refresh and the materials sequence belong to the tab they started in: a tab change ends them.
 		refresh.Stop(reason)
+		if N.offerCheck then N.offerCheck.Cancel(reason) end
 		StopReagentSequence()
 		-- A category merge still on its way belongs to the tab it started in, and to the window while it is shown.
 		N.CancelKnownBrowse(reason)

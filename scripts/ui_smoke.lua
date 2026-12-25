@@ -895,6 +895,7 @@ local AH_LISTS = {
 	"Agio_AH/Modules/ItemListSort.lua",
 	"Agio_AH/Modules/ListPrices.lua",
 	"Agio_AH/Modules/PriceRefresh.lua",
+	"Agio_AH/Modules/OfferCheck.lua",
 	"Agio_AH/Modules/SearchTiming.lua",
 	"Agio_AH/Modules/TopSellers.lua",
 	"Agio_AH/Modules/Buy/BuyValidation.lua",

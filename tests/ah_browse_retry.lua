@@ -1727,7 +1727,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(select(2, view:gsub('RunQuery%("search"', "")), 1, "the one RunQuery(search) is the timed helper")
 		local count = 0
 		for _ in view:gmatch("RunSearchTimed%(\"[%w_]+\"") do count = count + 1 end
-		AssertEq(count, 4, "select, r, purchase_reload and fullscan_reload")
+		AssertEq(count, 5, "select, r, purchase_reload and fullscan_reload, and the check's search once more (select, OfferCheck)")
 	end)
 	Test("O1 Owned list: a throttled request waits and is sent with the time-remaining sort once the client is ready", function()
 		Begin(false)

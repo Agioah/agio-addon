@@ -1324,6 +1324,27 @@ local function EnsureRefreshRun()
     return S.refresh
 end
 
+-- The rows the price refresh covers: every row of the chosen route, ignored ones included, in its three sections. The section on
+-- screen comes first, in its sorted order; then the other sections in their order, each sorted the same way. No cap.
+local function RefreshRows()
+    local order = { S.kind }
+    for _, sec in ipairs(SECTIONS) do
+        if sec.id ~= S.kind then order[#order + 1] = sec.id end
+    end
+    local out = {}
+    for _, kind in ipairs(order) do
+        local part = Model.Filter(S.allRows, { kind = kind, showHidden = false, query = "" })
+        for _, row in ipairs(Model.Filter(S.allRows, { kind = kind, showHidden = true, query = "" })) do
+            part[#part + 1] = row
+        end
+        Model.Sort(part, S.sortBy, S.sortDesc, NameForSort)
+        for _, row in ipairs(part) do
+            out[#out + 1] = row
+        end
+    end
+    return out
+end
+
 local function StartDealsRefresh()
     local PR = PriceRefreshModule()
     if not PR then
@@ -1344,7 +1365,7 @@ local function StartDealsRefresh()
         SetRefreshBusy(false)
         return
     end
-    local list = PR.Entries(S.filteredRows, PR.CAP)
+    local list = PR.Entries(RefreshRows(), nil)
     if #list == 0 then
         Kit.Notify(Strings.T("refresh_no_items"), "info")
         return
@@ -1649,6 +1670,19 @@ function M.OnHousePricesUpdated(keys)
         return
     end
     Model.UpdateKeys(S.allRows, keys, S.activeDir.from, S.activeDir.to)
+    -- A selected row that left the route (its item has no offers now) takes the aside back to empty.
+    if S.selectedKey then
+        local stillListed = false
+        for _, row in ipairs(S.allRows) do
+            if row.key == S.selectedKey then
+                stillListed = true
+                break
+            end
+        end
+        if not stillListed then
+            S.selectedKey = nil
+        end
+    end
     ApplyFilterAndSort()
 end
 

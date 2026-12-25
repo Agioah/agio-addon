@@ -188,9 +188,9 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		WithQuotes({
 			neutral = { [KEY] = { lowest = 6000, lowestAgeSec = 600 } },
-			horde = { [KEY] = { lowest = 7000, lowestAgeSec = 10801 } },
+			horde = { [KEY] = { lowest = 7000, lowestAgeSec = 36001 } },
 		}, function()
-			AssertEq(Model.BuildRow(KEY, "neutral", "horde"), nil, "a sell lowest 3 h 00 min 01 s old: no row")
+			AssertEq(Model.BuildRow(KEY, "neutral", "horde"), nil, "a sell lowest 10 h 00 min 01 s old: no row")
 		end)
 		WithQuotes({
 			neutral = { [KEY] = { lowest = 6000, lowestAgeSec = 600 } },
@@ -257,12 +257,12 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Arbitrage row: HasCurrentListing is true only for a positive lowest at most 3 h old, not gone, not a 0-listing provider row", function()
+	Test("Arbitrage row: HasCurrentListing is true only for a positive lowest at most 10 h old, not gone, not a 0-listing provider row", function()
 		AssertEq(Model.HasCurrentListing(nil), false, "no quote")
 		AssertEq(Model.HasCurrentListing({ typical = 8000, typicalAgeSec = 60 }), false, "a typical alone")
 		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 0 }), true, "a fresh positive lowest")
-		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 3 * 3600 }), true, "exactly 3 h is current")
-		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 3 * 3600 + 1 }), false, "3 h 01 s is not")
+		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 10 * 3600 }), true, "exactly 10 h is current")
+		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 10 * 3600 + 1 }), false, "10 h 00 min 01 s is not")
 		AssertEq(Model.HasCurrentListing({ lowest = 0, lowestAgeSec = 0 }), false, "a lowest of 0")
 		AssertEq(Model.HasCurrentListing({ lowest = "5", lowestAgeSec = 0 }), false, "a lowest that is not a number")
 		AssertEq(Model.HasCurrentListing({ lowest = 5, lowestAgeSec = 0, noListings = true }), false, "noListings")
@@ -463,7 +463,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Arbitrage build: a row is listed only when both prices are at most 3 h old; a day-only or dated-by-day price is not current", function()
+	Test("Arbitrage build: a row is listed only when both prices are at most 10 h old; a day-only or dated-by-day price is not current", function()
 		WithKeys("neutral", { "i:1", "i:2", "i:3", "i:4", "i:5" }, function()
 			WithQuotes({
 				neutral = {
@@ -475,15 +475,15 @@ return function(Test, AssertEq, AssertTrue)
 				},
 				horde = {
 					["i:1"] = { lowest = 3000, lowestAgeSec = 2 * 3600 + 59 * 60 },
-					["i:2"] = { lowest = 3000, lowestAgeSec = 4 * 3600 },
-					["i:3"] = { lowest = 3000, lowestAgeSec = 3 * 3600 + 60 },
+					["i:2"] = { lowest = 3000, lowestAgeSec = 11 * 3600 },
+					["i:3"] = { lowest = 3000, lowestAgeSec = 10 * 3600 + 60 },
 					["i:4"] = { lowest = 3000, lowestAgeSec = nil, lowestAgeDays = 0 },
 					["i:5"] = { lowest = 3000, lowestAgeSec = 2 * 3600 + 59 * 60 },
 				},
 			}, function()
 				local got = nil
 				Model.StartBuild("neutral", "horde", function(rows) got = rows end)
-				AssertEq(#got, 2, "only items 1 and 5 have both prices within 3 h, as current listings")
+				AssertEq(#got, 2, "only items 1 and 5 have both prices within 10 h, as current listings")
 				AssertEq(got[1].id, 1, "item 1: 1 h buy, 2 h 59 min sell lowest")
 				AssertEq(got[2].id, 5, "item 5: 2 h 59 min on both sides")
 				AssertEq(got[1].ageSec, 2 * 3600 + 59 * 60, "the row's age is the older price")
@@ -492,11 +492,11 @@ return function(Test, AssertEq, AssertTrue)
 		WithKeys("neutral", { "i:1" }, function()
 			WithQuotes({
 				neutral = { ["i:1"] = { lowest = 1000, lowestAgeSec = 600 } },
-				horde = { ["i:1"] = { lowest = 3000, lowestAgeSec = 3 * 3600 + 1 } },
+				horde = { ["i:1"] = { lowest = 3000, lowestAgeSec = 10 * 3600 + 1 } },
 			}, function()
 				local got = nil
 				Model.StartBuild("neutral", "horde", function(rows) got = rows end)
-				AssertEq(#got, 0, "a sell lowest 3 h 01 s old hides the row: the list is empty")
+				AssertEq(#got, 0, "a sell lowest 10 h 00 min 01 s old hides the row: the list is empty")
 			end)
 		end)
 	end)
@@ -834,6 +834,47 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Arbitrage rule: a row whose prices are 9 h old is listed, one whose price is 11 h old is not", function()
+		AssertEq(Model.MAX_AGE_SEC, 10 * 3600, "the limit is 10 hours")
+		WithQuotes({
+			neutral = { [KEY] = { lowest = 1000, lowestAgeSec = 9 * 3600 } },
+			horde = { [KEY] = { lowest = 3000, lowestAgeSec = 9 * 3600 } },
+		}, function()
+			AssertTrue(Model.BuildRow(KEY, "neutral", "horde") ~= nil, "9 h on both sides: the row is listed")
+		end)
+		WithQuotes({
+			neutral = { [KEY] = { lowest = 1000, lowestAgeSec = 11 * 3600 } },
+			horde = { [KEY] = { lowest = 3000, lowestAgeSec = 9 * 3600 } },
+		}, function()
+			AssertEq(Model.BuildRow(KEY, "neutral", "horde"), nil, "11 h on the buy side: no row")
+		end)
+	end)
+
+	Test("Arbitrage update: an item found with no offers leaves the list on the buy and on the sell side, own and neutral house alike, and comes back with a later price", function()
+		-- Both directions: neutral -> faction house and faction house -> neutral. The house that has no offers is either side.
+		local directions = { { "neutral", "horde" }, { "horde", "neutral" } }
+		for _, dir in ipairs(directions) do
+			local from, to = dir[1], dir[2]
+			local function Quotes(absentHouse)
+				local q = {}
+				q[from] = { [KEY] = { lowest = 1000, lowestAgeSec = 600, noListings = absentHouse == from } }
+				q[to] = { [KEY] = { lowest = 3000, lowestAgeSec = 600, noListings = absentHouse == to } }
+				return q
+			end
+			for _, absentHouse in ipairs({ from, to }) do
+				local rows = { Row(990011, { profit = 1500, buy = 1000 }) }
+				WithQuotes(Quotes(absentHouse), function()
+					Model.UpdateKeys(rows, { KEY }, from, to)
+					AssertEq(#rows, 0, from .. " -> " .. to .. ": no offers in " .. absentHouse .. " removes the row")
+				end)
+				WithQuotes(Quotes(nil), function()
+					Model.UpdateKeys(rows, { KEY }, from, to)
+					AssertEq(#rows, 1, from .. " -> " .. to .. ": a later price of " .. absentHouse .. " brings it back")
+				end)
+			end
+		end
+	end)
+
 	-- Availability --------------------------------------------------------------------------------------------------
 
 	Test("Arbitrage availability: a direction is ready when both of its houses have prices, with or without Agio Sync", function()
@@ -950,13 +991,13 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	
-	Test("Arbitrage current rows: both prices need an exact age of 3 h or less; a day-only or missing time is not current", function()
-		AssertEq(Model.MAX_AGE_SEC, 3 * 3600, "the limit is 3 hours")
+	Test("Arbitrage current rows: both prices need an exact age of 10 h or less; a day-only or missing time is not current", function()
+		AssertEq(Model.MAX_AGE_SEC, 10 * 3600, "the limit is 10 hours")
 		AssertEq(Model.IsCurrent({ buyAgeSec = 2 * 3600 + 59 * 60, sellAgeSec = 2 * 3600 + 59 * 60 }), true, "2 h 59 min on both sides is current")
-		AssertEq(Model.IsCurrent({ buyAgeSec = 3 * 3600, sellAgeSec = 600 }), true, "exactly 3 h is current")
-		AssertEq(Model.IsCurrent({ buyAgeSec = 3600, sellAgeSec = 3 * 3600 + 1 }), false, "a sell price 3 h 01 s old hides the row")
-		AssertEq(Model.IsCurrent({ buyAgeSec = 3 * 3600 + 1, sellAgeSec = 600 }), false, "a buy price 3 h 01 s old hides the row")
-		AssertEq(Model.IsCurrent({ buyAgeSec = 600, sellAgeSec = 4 * 3600 }), false, "a typical price 4 h old hides the row")
+		AssertEq(Model.IsCurrent({ buyAgeSec = 10 * 3600, sellAgeSec = 600 }), true, "exactly 10 h is current")
+		AssertEq(Model.IsCurrent({ buyAgeSec = 3600, sellAgeSec = 10 * 3600 + 1 }), false, "a sell price 10 h 00 min 01 s old hides the row")
+		AssertEq(Model.IsCurrent({ buyAgeSec = 10 * 3600 + 1, sellAgeSec = 600 }), false, "a buy price 10 h 00 min 01 s old hides the row")
+		AssertEq(Model.IsCurrent({ buyAgeSec = 600, sellAgeSec = 11 * 3600 }), false, "a sell price 11 h old hides the row")
 		AssertEq(Model.IsCurrent({ buyAgeSec = nil, sellAgeSec = 600 }), false, "a buy price with only a day is not current")
 		AssertEq(Model.IsCurrent({ buyAgeSec = 600, sellAgeSec = nil }), false, "a sell price with only a day is not current")
 		AssertEq(Model.IsCurrent({ ageSec = 600 }), false, "the row age alone is not enough")

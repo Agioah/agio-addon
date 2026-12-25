@@ -39,6 +39,7 @@ Modules\RowSelection.lua
 Modules\ItemListSort.lua
 Modules\ListPrices.lua
 Modules\PriceRefresh.lua
+Modules\OfferCheck.lua
 Modules\SearchTiming.lua
 Modules\TopSellers.lua
 Modules\BrowseIndex.lua

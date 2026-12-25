@@ -418,7 +418,7 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
-    Test("DealsWindow: the refresh sends the items on screen and a second click stops it", function()
+    Test("DealsWindow: the refresh sends the rows of the route (both rows in the first batch) and a second click stops it", function()
         Scenario(nil, function()
             Patch(AH, "GetOpenHouse", function() return "faction" end)
             Patch(AH, "GetOpenHouseKey", function() return "horde" end)
@@ -442,6 +442,89 @@ return function(Test, AssertEq, AssertTrue)
             btn.__scripts.OnClick(btn)
             AssertEq(Agio.MODULES.PriceRefresh.IsRunning("deals"), false, "the second click stops it")
             AssertEq(WindowFrame().statusText:GetText():match("%d+/%d+$"), nil, "the footer status is the route again")
+        end)
+    end)
+
+    Test("DealsWindow: the refresh covers every row of the route, in batches of 50 with no cap: 120 rows make 3 batches, and no Full Scan", function()
+        local keys, quotes = {}, { neutral = {}, horde = {} }
+        for i = 1, 120 do
+            local key = "i:" .. (991000 + i)
+            keys[i] = key
+            quotes.neutral[key] = { lowest = 10000, lowestStale = false, lowestAgeSec = 600, lowestAgeDays = 0 }
+            quotes.horde[key] = { lowest = 30000, lowestAgeSec = 600, activeListings = false, salesPerDay = 2, lowestStale = false }
+        end
+        Scenario({ keys = keys, quotes = quotes }, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            local sent = {}
+            Patch(Agio.AH.Query, "SearchItemKeys", function(list)
+                sent[#sent + 1] = list
+                return true
+            end)
+            -- The run's timers are queued: the next batch goes after the answer's NEXT_STEP_SEC timer, the timeouts never run.
+            local timers = {}
+            local PR = Agio.MODULES.PriceRefresh
+            local fullScanStarted = false
+            Patch(Agio.AuctionScanner or {}, "StartFullScan", function() fullScanStarted = true end)
+            -- The rows are built at once (no client timer); only then the refresh's timers are queued.
+            W.Show()
+            Patch(_G, "C_Timer", { After = function(sec, fn) timers[#timers + 1] = { sec = sec, fn = fn } end })
+            local btn = RefreshButton()
+            btn.__scripts.OnClick(btn)
+            AssertEq(#sent, 1, "the first batch goes out at once")
+            AssertEq(#sent[1], 50, "a batch carries 50 items")
+            for round = 1, 3 do
+                local items = {}
+                for _, k in ipairs(sent[#sent]) do
+                    items[#items + 1] = { key = Agio.AH.Api.KeyString(k), minPrice = 100 }
+                end
+                AssertEq(PR.Dispatch(items, nil), true, "batch " .. round .. " is answered by the refresh")
+                local pending = timers
+                timers = {}
+                for _, t in ipairs(pending) do
+                    if t.sec == PR.NEXT_STEP_SEC then t.fn() end
+                end
+            end
+            AssertEq(#sent, 3, "120 rows: three batches")
+            AssertEq(#sent[1] .. "/" .. #sent[2] .. "/" .. #sent[3], "50/50/20", "50, 50 and 20 items")
+            local seen, count = {}, 0
+            for _, list in ipairs(sent) do
+                for _, k in ipairs(list) do
+                    local key = Agio.AH.Api.KeyString(k)
+                    if not seen[key] then
+                        seen[key] = true
+                        count = count + 1
+                    end
+                end
+            end
+            AssertEq(count, 120, "every row of the route is asked once")
+            AssertEq(PR.IsRunning("deals"), false, "the run is over when its last batch is answered")
+            AssertEq(fullScanStarted, false, "the refresh never starts a Full Scan")
+        end)
+    end)
+
+    Test("DealsWindow: the refresh asks the section on screen first, then the other sections", function()
+        Scenario({ kinds = { [ITEM_A] = "components", [ITEM_B] = "others" }, kindsStrict = true }, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            local sent = {}
+            Patch(Agio.AH.Query, "SearchItemKeys", function(list)
+                sent[#sent + 1] = list
+                return true
+            end)
+            Patch(_G, "C_Timer", nil)
+            W.Show()
+            local shown = ShownRows()
+            AssertEq(#shown, 1, "the section on screen lists one row")
+            local onScreen = Agio.ItemCatalog.Kind(shown[1]._rowData.id)
+            local btn = RefreshButton()
+            btn.__scripts.OnClick(btn)
+            AssertEq(#sent, 1, "the first batch goes out")
+            local first = Agio.AH.Api.KeyString(sent[1][1])
+            local expectedFirst = onScreen == "others" and KEY_B or KEY_A
+            AssertEq(first, expectedFirst, "the row of the section on screen comes first in the batch")
+            AssertEq(#sent[1], 2, "both rows of the route are in the batch")
+            btn.__scripts.OnClick(btn)
         end)
     end)
 
@@ -661,13 +744,13 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
-    Test("Arbitrage window: a row with a price older than 3 h, or with a day-only price, is hidden; nothing left shows the empty state", function()
+    Test("Arbitrage window: a row with a price older than 10 h, or with a day-only price, is hidden; nothing left shows the empty state", function()
         local fresh = { lowest = 10000, lowestStale = false, lowestAgeSec = 3600, lowestAgeDays = 0 }
         local cases = {
-            { name = "buy 1 h, sell lowest 3 h 01 min", buy = fresh,
-                sell = { lowest = 30000, activeListings = true, lowestStale = false, lowestAgeSec = 3 * 3600 + 60, lowestAgeDays = 0 } },
-            { name = "buy 1 h, sell lowest 4 h", buy = fresh,
-                sell = { lowest = 30000, activeListings = false, lowestAgeSec = 4 * 3600 } },
+            { name = "buy 1 h, sell lowest 10 h 01 min", buy = fresh,
+                sell = { lowest = 30000, activeListings = true, lowestStale = false, lowestAgeSec = 10 * 3600 + 60, lowestAgeDays = 0 } },
+            { name = "buy 1 h, sell lowest 11 h", buy = fresh,
+                sell = { lowest = 30000, activeListings = false, lowestAgeSec = 11 * 3600 } },
             { name = "buy 1 h, sell lowest with only its day", buy = fresh,
                 sell = { lowest = 30000, activeListings = false, lowestAgeDays = 0 } },
             { name = "buy with only its day, sell lowest 10 min", buy = { lowest = 10000, lowestStale = false, lowestAgeDays = 0 },
@@ -1471,4 +1554,24 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
+
+    Test("DealsWindow: a selected row that leaves the route (no offers now) takes the aside back to empty", function()
+        Scenario(nil, function(world)
+            W.Show()
+            local row = RowOf(ITEM_B)
+            row.__scripts.OnClick(row)
+            AssertEq(ShownTextFrame(Strings.T("aside_empty")), nil, "the selected row shows its detail")
+            -- The house of the item has no offers now: its quote says so, and HOUSE_PRICES_UPDATED names the item.
+            world.quotes.horde[KEY_B] = { lowest = 50000, lowestAgeSec = 600, noListings = true, lowestAt = 0 }
+            W.OnHousePricesUpdated({ KEY_B })
+            AssertEq(#ShownRows(), 1, "the row left the list")
+            AssertTrue(ShownTextFrame(Strings.T("aside_empty")) ~= nil, "the aside is empty again")
+            -- The price comes back: the row is listed again, and it is not selected by itself.
+            world.quotes.horde[KEY_B] = { lowest = 50000, lowestAgeSec = 600, activeListings = false, salesPerDay = 1, lowestStale = false }
+            W.OnHousePricesUpdated({ KEY_B })
+            AssertEq(#ShownRows(), 2, "the row is listed again")
+            AssertTrue(ShownTextFrame(Strings.T("aside_empty")) ~= nil, "and the aside stays empty: the selection was dropped")
+            W.Hide()
+        end)
+    end)
 end
