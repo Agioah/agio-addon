@@ -106,6 +106,7 @@ UI\Motion.lua
 UI\SaleMotion.lua
 UI\SaleNotice.lua
 UI\Kit.lua
+UI\NativeReturn.lua
 UI\ItemDrag.lua
 UI\GridHScroll.lua
 UI\ChartWidget.lua

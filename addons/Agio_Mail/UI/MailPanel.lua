@@ -269,6 +269,28 @@ local function RestoreBlizzardMail()
 	end
 end
 
+-- Back to Agio: the icon on the game's own mailbox window (Agio.NativeReturn, docs/spec/04). A click shows Agio's window
+-- through the same path as MAIL_SHOW (MailPanel.OnMailShow), which parks the mailbox again; the session stays open.
+local function AttachReturnIcon()
+	if not Agio.NativeReturn then
+		return
+	end
+	Agio.SafeCall("mail", "blizzard.return", function()
+		Agio.NativeReturn.Attach({
+			key = "mail",
+			window = _G.MailFrame,
+			tooltip = function() return T("mail_return_tip") end,
+			isOn = function() return Agio.Modules.Enabled("Agio_Mail") end,
+			isParked = function() return Agio.NativePanels.IsParked(_G.MailFrame) end,
+			onClick = function()
+				if MailPanel.OnMailShow then
+					MailPanel.OnMailShow()
+				end
+			end,
+		})
+	end)
+end
+
 local function BuildFrame()
 	if mainFrame or not _G.CreateFrame then
 		return mainFrame
@@ -3097,6 +3119,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			syncMoneyCap()
 		end
 		Agio.SafeCall("mail", "blizzard.hide", HideBlizzardMail)
+		AttachReturnIcon()
 		if refreshUI then
 			refreshUI()
 		end

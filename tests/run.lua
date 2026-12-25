@@ -308,6 +308,7 @@ _G.Agio.MarketProvider.GetActiveSeriesId = function() return _G.Agio.TestSeriesI
 -- Auction House opens (the core's Ensure finds it loaded). Its files in the TOC order.
 assert(loadfile("Agio_History/HistoryCodec.lua"))()
 assert(loadfile("Agio_History/History365.lua"))()
+assert(loadfile("Agio_History/UsualPrice.lua"))()
 -- Relevance: the offline tests treat every item as relevant unless they say otherwise (tests/history_relevance.lua removes it).
 _G.Agio.HistoryStore.RegisterRelevanceRule("tests", function() return true end)
 -- The scanner registers its client event at load: the wrapper keeps the listeners it registers, so the Full Scan
@@ -376,6 +377,7 @@ assert(loadfile("Agio_Farm/UI/FarmWidget.lua"))()
 assert(loadfile("../tests/farm_widget_unbuilt.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio/UI/Motion.lua"))(); assert(loadfile("Agio/UI/SaleMotion.lua"))(); assert(loadfile("Agio/UI/SaleNotice.lua"))()
 assert(loadfile("Agio/UI/Kit.lua"))()
+assert(loadfile("Agio/UI/NativeReturn.lua"))()
 -- The core drag service, loaded with the UI as in Agio.toc: the Auction House views bind their rows to it.
 assert(loadfile("Agio/UI/ItemDrag.lua"))()
 assert(loadfile("Agio/UI/GridHScroll.lua"))()
@@ -628,6 +630,7 @@ assert(loadfile("../tests/accounting_retention.lua"))()(Test, AssertEq, AssertTr
 assert(loadfile("../tests/accounting_lazy_ledger.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_toggle.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_shell.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/native_return.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_unknown.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_features.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_ganancia.lua"))()(Test, AssertEq, AssertTrue)
@@ -650,6 +653,7 @@ assert(loadfile("../tests/house_prices.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_quote.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/packed_rows.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_latest_prune.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/usual_price.lua"))()(Test, AssertEq, AssertTrue)
 -- Agio Sync presence: the one decision (Core/Sync.lua), the 4-day limit, the change event and the status details.
 assert(loadfile("../tests/sync_presence.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_live.lua"))()(Test, AssertEq, AssertTrue)
@@ -4170,6 +4174,11 @@ Test("Sniper engine scans through the AH bridge, lists only offers under the thr
 		{ Agio.AH.Query, origQuery, { "GetCategories", "Browse", "GetBrowseItems", "SearchItem", "SearchOwner", "GetSearchOffers" } },
 	}
 	local origPrice, origEvents, origCreate = Agio.PriceEngine, Agio.Events, _G.CreateFrame
+	local origOpenHouse = Agio.AH.GetOpenHouseKey
+	OnCleanup(function()
+		Agio.PriceEngine, Agio.AH.GetOpenHouseKey = origPrice, origOpenHouse
+	end)
+	Agio.AH.GetOpenHouseKey = function() return "neutral" end
 	local handlers, tick = {}, nil
 	Agio.Events = {
 		RegisterWoWEvent = function(name, fn) handlers[name] = fn end,
@@ -4210,7 +4219,12 @@ Test("Sniper engine scans through the AH bridge, lists only offers under the thr
 	for _, p in ipairs(patched) do
 		for _, name in ipairs(p[3]) do p[1][name] = fake[name] end
 	end
-	Agio.PriceEngine = { GetPrice = function() return { typical = 100 } end, GetReference = function() return 100, 0, "typical" end }
+	Agio.PriceEngine = {
+		GetPrice = function() return { typical = 100 } end,
+		GetReference = function() return 100, 0, "typical" end,
+		GetMarketValue = function() return 100, 0 end,
+		GetUsualPrice = function() return nil, 0 end,
+	}
 	_G.AgioDB = nil
 	Agio.db = nil
 	Agio.Config.Init()

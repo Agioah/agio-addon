@@ -7,8 +7,8 @@ Agio.UI = Agio.UI or {}
 -- Theme.Window.Create (frame AgioQuickBuyListFrame, layout key quickList). It is always docked to the left or right edge
 -- of the Auction House window (4 px gap), follows its height and closes with it; the width is 340 px by default and
 -- resizes between 300 and 460 px. The title bar holds the active list's name (with a star for the fixed Favorites list),
--- the minimise chevron and the one Listas menu. Minimised, it rolls into a 44 px strip (the chevron, the word Listas
--- written downwards and the item count); a click on the strip opens it again. A drag by the title bar or the strip moves
+-- the minimise chevron and the one Listas menu. Minimised, it rolls into a 44 px strip (the chevron at its top and the item
+-- count at its bottom, no word); a click on the strip opens it again. A drag by the title bar or the strip moves
 -- it to the other side of the Auction House (QuickBuyDock.lua does the roll and the drag).
 -- Under the title bar: one search box ("Buscar o añadir…") with the shared ItemMatch matcher and the refresh icon, the suggestions
 -- box ("Añadir a <lista>", up to 5 items not in the list), the count and order bar (Manual, Nombre, Precio, % del
@@ -97,7 +97,6 @@ K.SEARCH_GAP = 6
 K.ICON_BTN = 28
 K.CLOSE_INSET, K.CLOSE_SIZE, K.CLOSE_GAP = 9, 28, 8 -- the minimise button sits where the close button was
 K.STRIP_PAD = 12 -- the minimised strip: the chevron and the count sit this far from its top and bottom
-K.STRIP_TEXT_GAP = 10 -- and the word Listas starts this far below the chevron
 K.NAME_DY = 2
 K.EMPTY_ICON, K.EMPTY_GAP, K.EMPTY_PAD = 28, 8, 20
 K.PRICE_DX = 3
@@ -930,13 +929,12 @@ local function UpdateMinimiseButton()
 	Theme.Icons.Bind(ui.stripChev, side == "left" and "chevron_right" or "chevron_left", "muted")
 end
 
---- The minimised strip: the word Listas written downwards (one letter a line: the client has no rotated text) and the
---- number of items of the active list. The strip's tooltip is its text.
+--- The minimised strip: the number of items of the active list (the chevron is set by UpdateMinimiseButton). The strip
+--- has no word; its tooltip is "Show lists".
 F.UpdateStrip = function()
 	if not ui.strip then
 		return
 	end
-	ui.stripText:SetText(Dock.Stacked(T("list_dropdown")))
 	local active = ActiveList()
 	ui.stripCount:SetText(tostring(active and CountOf(active) or 0))
 	ui.strip._tooltip = T("tip_show")
@@ -3299,17 +3297,13 @@ local function Build()
 	ui.status:SetText(T("status_last_scan"))
 
 	-- The minimised strip: the window's whole area while it is minimised. It shows the chevron pointing back to the Auction
-	-- House, the word Listas written downwards and the active list's item count; a click opens the window.
+	-- House at its top and the active list's item count at its bottom, and no word; a click opens the window.
 	ui.strip = _G.CreateFrame("Button", nil, frame) --[[@as AgioQuickStrip]]
 	ui.strip:SetAllPoints(frame)
 	ui.strip:SetFrameLevel((frame:GetFrameLevel() or 0) + 10)
 	ui.stripChev = ui.strip:CreateTexture(nil, "ARTWORK")
 	ui.stripChev:SetSize(K.LIST_CHEV, K.LIST_CHEV)
 	ui.stripChev:SetPoint("TOP", ui.strip, "TOP", 0, -K.STRIP_PAD)
-	ui.stripText = Text.Create(ui.strip, "text", K.SIZE_CELL)
-	ui.stripText:SetPoint("TOP", ui.stripChev, "BOTTOM", 0, -K.STRIP_TEXT_GAP)
-	ui.stripText:SetJustifyH("CENTER")
-	ui.stripText:SetWordWrap(false)
 	ui.stripCount = Text.Create(ui.strip, "muted", K.SIZE_DIM)
 	ui.stripCount:SetPoint("BOTTOM", ui.strip, "BOTTOM", 0, K.STRIP_PAD)
 	ui.stripCount:SetJustifyH("CENTER")
@@ -3646,7 +3640,6 @@ function QuickBuyList.WindowForTests()
 		titleStar = ui.titleStar,
 		minimiseBtn = ui.minBtn,
 		strip = ui.strip,
-		stripText = ui.stripText,
 		stripCount = ui.stripCount,
 		minimised = minimized,
 		rolling = roller ~= nil and roller.IsRunning(),

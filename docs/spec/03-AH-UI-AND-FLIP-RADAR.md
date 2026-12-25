@@ -4,6 +4,8 @@
 
 - Resizable `AgioAHFrame`, built with `Theme.Window.Create` and painted from the generated tokens through `Agio.Theme.Paint` (see `docs/spec/07-THEME-AND-PRESENTATION.md`). No window calls a layer directly; its sections follow `uiNavigation` through `Theme.Nav`.
 - The title bar has a **native icon** just left of the close button (the shared `Theme.CreateNativeButton`, tooltip "Mostrar la casa de subastas de WoW" / "Show the WoW Auction House"). It hides Agio, shows an info toast "Mostrar la casa de subastas de WoW: Agio se oculta" / "Show the WoW Auction House: hiding Agio" (`ah_native_toast`) and shows Blizzard's native `AuctionHouseFrame` (zero taint, zero mutation of `AuctionHouseFrame.Tabs`). It is hidden in browse mode. There is no "WoW UI" text button.
+- **Back to Agio (return icon on the game's window).** While Blizzard's `AuctionHouseFrame` is on screen and not parked (after the native icon was clicked), the game's window shows an icon just left of its own close button, tooltip "Volver a Agio" / "Back to Agio". It is Agio's mark (`minimap_mark`, tinted with the accent, no new art). A click parks the game's window as Agio does (`NativePanels.Park`), shows Agio's window again and keeps the house session open: no close and no new query beyond what a normal show does. The show is the one function the opening of the house also uses (`AHFrame`'s `ShowHouseWindow`): Agio's window and the buy lists window come back in the state they had (minimised or open), and the tabs are laid out again. The tooltip is read on every hover, so a change of language applies at once. The icon shows only while the module `Agio_AH` is on, the game's window is on screen and it is not parked. Like the native icon, it has no combat or purchase gating, and the click always works, any number of times.
+  - Shared piece: `Agio.NativeReturn` (`addons/Agio/UI/NativeReturn.lua`), the same one `Agio_Mail` (`docs/spec/04-FASTMAIL-SQL-AND-FSM.md`) and the profession window (`docs/spec/08-PROFESSIONS-HUB.md`, section 3b) use. It is an icon-only frame of Agio's own, a child of the game's window and anchored to its close button, so it moves, scales and hides with that window. It never writes a field on a Blizzard frame, never hooks or replaces its scripts, and it is not protected. The close button is the window's `CloseButton` field, else the global `<FrameName>CloseButton`. If another addon removed or replaced it, the icon is not drawn and one warning is logged (module `native`, event `return.degraded`); a close button that another addon only moved keeps the icon beside it. A window's own maximise/minimise button (`MaximizeMinimize`, when this client has it) is read only: while it is shown the icon sits left of it, and it follows that button when it shows or hides.
 - Four window tabs: `Comprar` (Buy), `Vender` (Sell), `Sniper`, `Mis Subastas` (My Auctions). Opens on `AUCTION_HOUSE_SHOW`; no slash command opens it.
 - **Window layout** (see `docs/spec/01-CORE-API.md`, "Window tabs"):
   - Footer band (38 px, 1 px inside the bottom edge, as the prototype's `.ft`): the four tabs at its left (98 x 24 px each, 4 px apart), then fixed slots
@@ -977,8 +979,9 @@ auction house.
   own, and the Buy tab has no Listas icon.
 - **Minimise, as on the website.** The title bar has a minimise button: a chevron that points to the side the window is docked to
   (tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
-  Auction House. The strip shows a chevron that points the other way, the word "Listas" / "Lists" written downwards, and the
-  number of items of the active list. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
+  Auction House. The strip shows a chevron that points the other way, at its top, and the number of items of the active list,
+  at its bottom. It shows no word (no "Listas" / "Lists", in either language): the strip is only the chevron and the count, and
+  it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
 - **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
   end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each
@@ -1097,13 +1100,30 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
 
 - **Result headers.** Hovering a header of the result table (`OBJETO / SUBASTA`, `% MKT`, `PRECIO`, `GANANCIA`) shows its full name
   (`Objeto`, `% del mercado`, `Precio`, `Ganancia`) and what it means, as `<name>: <meaning>`. The profit is what is left when reselling at the market price after the auction house cut.
-- **Aside: Resumen and Mejor ganga.** The aside of the Sniper window (`SniperView.lua`, `CreateAside`) has two blocks. **Resumen**
-  (`Summary`) lists four rows: `Gangas` (`Deals`, the number of lots captured), `Objetos` (`Items`, the number of item groups),
+- **Aside: Resumen and Mejor deal.** The aside of the Sniper window (`SniperView.lua`, `CreateAside`) has two blocks. **Resumen**
+  (`Summary`) lists four rows: `Deals` (`Deals`, the number of lots captured), `Objetos` (`Items`, the number of item groups),
   `Lotes revisados` (`Lots checked`, `%d de %d`: the lots checked of the queued ones) and `Ganancia potencial` (`Potential profit`,
-  the sum of the positive estimated profit of every lot). **Mejor ganga** (`Best deal`) shows the first lot of the first group, the
+  the sum of the positive estimated profit of every lot). **Mejor deal** (`Best deal`) shows the first lot of the first group, the
   groups being sorted by their % of the market: its item, `Precio` (`Price`), `% del mercado` (`% of market`) and `Ganancia`
-  (`Profit`). With no lot it shows the empty text `Aquí verás la mejor ganga: el lote más barato frente a su precio de mercado`,
+  (`Profit`). With no lot it shows the empty text `Aquí verás el mejor deal: el lote más barato frente a su precio de mercado`,
   its icon and text centred in the block below the caption. The results table empty message is centred in the results area below its headers.
+- **Sniper reference price (owner decision, 2026-12-25).** The Sniper and BiS compare every lot with one reference of the open
+  house, read through `Agio.PriceEngine` only: the market value (`GetMarketValue`, `typical`) when there is one, else the usual
+  price (`GetUsualPrice`, see `02-HISTORY365-MARKET-PROVIDER.md`). The latest lowest is never the reference: the Sniper's own
+  browses write it, so every price would compare with itself and no lot would pass. The reference is captured with each lot and
+  is the one used by the lots test, `SniperEngine.CheckBuy` (before buying), `% del mercado` and the profit. Other windows keep
+  their own reference.
+- **Sniper texts (owner decision, 2026-12-25).** They show only when the open house has no market data (`PriceEngine.HasMarketData`:
+  no Agio Sync prices and no desktop-app prices for that house); with Agio Sync or desktop-app prices active neither text shows and nothing changes.
+  By the number of complete Full Scan days of the open house (`PriceEngine.GetScanDays`):
+  - 0 days: the empty text of the lots list says `Haz un Full Scan para empezar.` (en: `Run a Full Scan to get started.`) instead of
+    the start text. The Sniper still starts; with no reference it finds no lot.
+  - 1 or 2 days: a muted line `Los datos son imprecisos sin varios días de historial.` (en: `The data is imprecise without several days
+    of history.`) sits between the results header and the lots. It stays visible also when there are lots, the lots list moves below
+    it, and it is measured so it never overlaps at the maximum text size. The Sniper works normally.
+  - 3 or more days: no text.
+  After a Full Scan ends the window updates by itself (`FULL_SCAN_FINISHED`). The usual prices are in the load-on-demand
+  addon `Agio_History`: the Sniper loads it when it starts and before it reads the notice (`HistoryStore.Ensure`).
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.
 - Each group line carries a **Ver** button, the same size as Comprar (`OfferGrid.BuyLabels`, at least 64 x 18). It loads that item in the Buy tab through `Agio.UI.AHFrame.ShowBuyItem`, where every auction and quantity is readable; it never buys.

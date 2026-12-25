@@ -317,6 +317,8 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		local origPrice, origEvents, origCreate, origGetTime = Agio.PriceEngine, Agio.Events, _G.CreateFrame, _G.GetTime
+		local origOpenHouse = Agio.AH.GetOpenHouseKey
+		Agio.AH.GetOpenHouseKey = function() return "neutral" end
 		local handlers, tick = {}, nil
 		Agio.Events = {
 			RegisterWoWEvent = function(name, fn) handlers[name] = fn end,
@@ -395,6 +397,8 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.PriceEngine = {
 				GetPrice = function() return { typical = 10000 } end,
 				GetReference = function() return 10000, 0, "typical" end,
+				GetMarketValue = function() return 10000, 0 end,
+				GetUsualPrice = function() return nil, 0 end,
 				GetBisLevelingItemIds = function() return connectedIds end,
 			}
 
@@ -464,6 +468,7 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		Agio.PriceEngine, Agio.Events, _G.CreateFrame, _G.GetTime = origPrice, origEvents, origCreate, origGetTime
+		Agio.AH.GetOpenHouseKey = origOpenHouse
 		if not ok then
 			error(err, 0)
 		end
@@ -529,6 +534,8 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		Agio.PriceEngine = {
 			GetReference = function() return 100 end,
+			GetMarketValue = function() return 100, 0 end,
+			GetUsualPrice = function() return nil, 0 end,
 			GetBisLevelingItemIds = function() return { 101, 102, 103, 104 } end,
 			GetBisLevelingClasses = function() return classes end,
 			GetBisLevelingItemIdsForClasses = function(denyMap)

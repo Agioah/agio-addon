@@ -348,7 +348,8 @@ Agio.Strings.Register("prof", {
 	cooldown_ready_toast = { es = "%s está listo en %s", en = "%s is ready on %s" },
 
 	-- Settings tab ------------------------------------------------------------
-	settings_auto_open = { es = "Abrir el panel al abrir una profesión", en = "Open the hub when a profession opens" },
+	prof_native_tip = { es = "Abrir Agio", en = "Open Agio" },
+	prof_native_no_data = { es = "Agio no tiene datos de esta profesión.", en = "Agio has no data for this profession." },
 	settings_cut = { es = "Comisión de la casa de subastas", en = "Auction house fee" },
 	settings_cut_auto = { es = "Automático", en = "Auto" },
 	adv_tip_net_neutral = { es = "Neto en Blackwater (%d%%): %s", en = "Net at Blackwater (%d%%): %s" },
