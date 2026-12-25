@@ -321,6 +321,24 @@ function PriceEngine.ProviderAgeDays()
 	return AgeDaysSince(stats and stats.downloadTime)
 end
 
+-- Age in whole days of the provider row of an item (nil when unknown). A desktop-app row (fromApp) with a date is aged by
+-- that date: asOfHour, else asOfDay. Any other row, and a desktop-app row with no date (the price API), is aged by the Agio
+-- Sync sync (ProviderAgeDays).
+---@param provider table|nil
+---@param today number
+---@return number|nil
+local function ProviderRowAgeDays(provider, today)
+	if provider and provider.fromApp then
+		if provider.asOfHour then
+			return AgeDaysSince(provider.asOfHour * 3600)
+		end
+		if provider.asOfDay then
+			return math.max(0, today - provider.asOfDay)
+		end
+	end
+	return PriceEngine.ProviderAgeDays()
+end
+
 --- Whether each real data source can be used right now. `typical` is true when the provider or the pricebook history
 --- is present; `demand` and `longTerm` come from the provider only (the history holds neither).
 --- `pricebookHistory` is true when the history on request holds at least one item of the active series.
@@ -443,7 +461,7 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		end
 	end
 	local provider = ReadProvider(key)
-	local providerAge = PriceEngine.ProviderAgeDays()
+	local providerAge = ProviderRowAgeDays(provider, today)
 	local recentAge = nil
 	if recentEntry then
 		recentAge = math.max(0, today - recentEntry.day)

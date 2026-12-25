@@ -393,7 +393,7 @@ The account characters list and the friends cache are not on this page any more.
 
 ### Deals page (`deals`, `Agio_Deals/UI/ConfigDealsPage.lua`)
 
-- Sidebar item **Deals**, listed only while `Agio_Deals` is loaded and Agio Sync is present. Its header switch is the addon
+- Sidebar item **Deals**, listed while `Agio_Deals` is loaded, with or without Agio Sync. Its header switch is the addon
   switch. One column of sections:
   - **AGIO SYNC**: the status line of Agio Sync (the same reader as the provider line of the Data page).
   - **DIRECTIONS** (`dealsDirections`): one switch per direction, both on by default; at least one stays on. Without a known faction
