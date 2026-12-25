@@ -16,6 +16,7 @@ Tell us what fails at agioah.com/report or in the issues of the project on GitHu
 - Auction house: a category without results no longer stops the window.
 - Auction house: when a price is over your limit, the quote bar turns red and says it. The confirmation is short.
 - Notices are short. The Agio Sync notice no longer covers the screen.
+- Disenchanting: Agio recognises the new items of the current game version that cannot be disenchanted.
 - The windows show their opening animation, also the first time and when the game takes a moment to draw them.
 - Agio is open source: the code is public under the GPL-3.0 license, and the addon carries its license and the credits
   of the projects it uses.
