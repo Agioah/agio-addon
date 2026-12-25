@@ -4,8 +4,8 @@ Agio.MODULES = Agio.MODULES or {}
 
 -- BuyLists: the shopping lists of the quick buy list ("Listas de compra"), as data (no frames). A list is
 -- { id, name, items, groups } and a group is a subgroup of a list with ONE level only: a subgroup holds items, never another
--- group. An item is { id, want?, maxPrice? } (want in units, maxPrice in copper per unit). A text that matches no item
--- yet is a record { term, want?, maxPrice? } with no id: it is kept, never dropped, in the group flagged `unresolved`
+-- group. An item is { id }. A text that matches no item
+-- yet is a record { term } with no id: it is kept, never dropped, in the group flagged `unresolved`
 -- ("Sin resolver" / "Unresolved") of its list, and RetryUnresolved turns it into an item when the catalogue knows the name.
 -- ★ Favoritos / Favorites is a normal list of the store (owner decision D17): fixed id, always first, its label from
 -- i18n, never renamed or deleted. Every list has a stable id for the saved active list. The store is
@@ -15,10 +15,10 @@ Agio.MODULES = Agio.MODULES or {}
 --   BuyLists.IsTopLevel(node)                true for a list of the store (Favorites included): the nodes that may hold groups
 --   BuyLists.CreateList(name, opts) / CreateGroup(parent, name, opts)   a group goes under a list only ("too_deep" otherwise);
 --                                            opts.strict refuses a duplicate name ("duplicate") instead of suffixing it
---   BuyLists.AddItem(container, id) / RemoveItem(container, id) / RemoveRecord(container, record) / SetItemField(...)
+--   BuyLists.AddItem(container, id) / RemoveItem(container, id) / RemoveRecord(container, record)
 --   BuyLists.RemoveItemEverywhere(list, id)  removes the item from the list root and its groups
 --   BuyLists.HasItem(container, id) / ListHasItem(list, id)   an item record in a place / anywhere in a list
---   BuyLists.MoveItem(from, to, id)          an item record from one place to another, kept whole (its values too)
+--   BuyLists.MoveItem(from, to, id)          an item record from one place to another
 --   BuyLists.DeleteNode(node)                a list (not Favorites), or a group (its items stay in the list root)
 --   BuyLists.RenameNode(node, name)          a list (not Favorites) or a subgroup; refuses a duplicate, never suffixes
 --   BuyLists.MoveGroup(list, group, index)   reorders the groups of a list; the unresolved group stays last
@@ -100,15 +100,6 @@ local function IdOf(value)
 	local id = tonumber(value)
 	if id and id > 0 and id % 1 == 0 then
 		return id
-	end
-	return nil
-end
-
---- Copper per unit of a maximum price, or nil when the value is not a valid amount.
-local function PriceOf(value)
-	local n = tonumber(value)
-	if n and n >= 0 and n % 1 == 0 then
-		return n
 	end
 	return nil
 end
@@ -385,13 +376,11 @@ function BuyLists.LabelOf(node)
 	return tostring(node.name or "")
 end
 
---- A text that matches no item yet, as a record: { term, want?, maxPrice? }. It has no id; the player sees the text and fixes it.
+--- A text that matches no item yet, as a record: { term }. It has no id; the player sees the text and fixes it.
 ---@param term string
----@param want number|nil
----@param maxPrice number|nil
 ---@return table
-function BuyLists.TermRecord(term, want, maxPrice)
-	return { term = Trim(term), want = want, maxPrice = maxPrice }
+function BuyLists.TermRecord(term)
+	return { term = Trim(term) }
 end
 
 --- True when the unresolved group already holds the record: the same text, or the same item id.
@@ -432,9 +421,8 @@ function BuyLists.KeepUnresolved(parent, record)
 	return true
 end
 
---- Turns the unresolved texts that the catalogue knows now into items. Each one moves to its list root and keeps its
---- wanted units and maximum price. A text whose item is already there gives its values to that item when the item has none.
---- Does nothing while the name index is not ready.
+--- Turns the unresolved texts that the catalogue knows now into items. Each one moves to its list root. A text whose item is
+--- already there is simply dropped from the unresolved group. Does nothing while the name index is not ready.
 ---@return integer resolved
 function BuyLists.RetryUnresolved()
 	local Catalog = Agio.ItemCatalog
@@ -442,28 +430,11 @@ function BuyLists.RetryUnresolved()
 		return 0
 	end
 	local resolved = 0
-	local function AddResolved(parent, id, rec)
-		local existing = FindRecord(parent, id)
-		if existing then
-			if rec.want ~= nil and existing.want == nil then
-				existing.want = rec.want
-			end
-			if rec.maxPrice ~= nil and existing.maxPrice == nil then
-				existing.maxPrice = rec.maxPrice
-			end
+	local function AddResolved(parent, id)
+		if FindRecord(parent, id) then
 			return true
 		end
-		local ok = BuyLists.AddItem(parent, id)
-		if not ok then
-			return false
-		end
-		if rec.want ~= nil then
-			BuyLists.SetItemField(parent, id, "want", rec.want)
-		end
-		if rec.maxPrice ~= nil then
-			BuyLists.SetItemField(parent, id, "maxPrice", rec.maxPrice)
-		end
-		return true
+		return BuyLists.AddItem(parent, id)
 	end
 	local function Retry(parent)
 		local group = BuyLists.UnresolvedGroup(parent, false)
@@ -473,7 +444,7 @@ function BuyLists.RetryUnresolved()
 		for i = #group.items, 1, -1 do
 			local rec = group.items[i]
 			local id = rec.term and Catalog.FindByName(rec.term) or nil
-			if id and AddResolved(parent, id, rec) then
+			if id and AddResolved(parent, id) then
 				table.remove(group.items, i)
 				resolved = resolved + 1
 			end
@@ -973,9 +944,8 @@ local function IsListStoreNode(node)
 	return false
 end
 
---- Moves an item record from one place to another, the same record: its wanted units, maximum price and any other field
---- come along. Both places must be a list or a group of a list. Refusals: "invalid" for bad arguments, "same" when `from` and
---- `to` are the same place, "not_found" when a place is not in the store or the item is not in `from`, and "duplicate" when
+--- Moves an item record from one place to another, the same record. Both places must be a list or a group of a list.
+--- Refusals: "invalid" for bad arguments, "same" when `from` and `to` are the same place, "not_found" when a place is not in the store or the item is not in `from`, and "duplicate" when
 --- `to` already holds the item (nothing changes then).
 ---@param from table
 ---@param to table
@@ -1004,42 +974,6 @@ function BuyLists.MoveItem(from, to, id)
 	table.remove(from.items, index)
 	to.items[#to.items + 1] = rec
 	return Done("item.moved", { id = itemId })
-end
-
---- Sets the wanted units (`want`) or the maximum price in copper per unit (`maxPrice`) of an item in a place. A value of
---- nil clears it. When the place does not hold the item yet, a non-nil value adds it.
----@param container table
----@param id number
----@param field string "want" or "maxPrice"
----@param value number|nil
----@return boolean ok
----@return string|nil reason "invalid_value"
-function BuyLists.SetItemField(container, id, field, value)
-	local itemId = IdOf(id)
-	if not itemId or (field ~= "want" and field ~= "maxPrice") then
-		return false, "invalid_value"
-	end
-	local clean
-	if value ~= nil then
-		if field == "want" then
-			clean = IdOf(value)
-		else
-			clean = PriceOf(value)
-		end
-		if clean == nil then
-			return false, "invalid_value"
-		end
-	end
-	local rec = FindRecord(container, itemId)
-	if not rec then
-		if clean == nil then
-			return true, nil
-		end
-		rec = { id = itemId }
-		container.items[#container.items + 1] = rec
-	end
-	rec[field] = clean
-	return true, nil
 end
 
 -- ---------------------------------------------------------------------------

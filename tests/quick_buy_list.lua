@@ -1,5 +1,5 @@
 -- Offline tests of the buy lists window ("Listas de compra"): the one-level rule and the import that flattens deeper
--- groups, the wanted quantity, the item add/remove, the Precio and %MKT rules, the source wiring to the Auction House and
+-- groups, the item add/remove, the Precio and %MKT rules, the source wiring to the Auction House and
 -- the Buy tab, the new UI strings and the shared search tooltip. The window does not buy.
 -- Loaded by tests/run.lua with the harness helpers: (Test, AssertEq, AssertTrue).
 return function(Test, AssertEq, AssertTrue)
@@ -39,37 +39,23 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(telas.name, "Telas", "the imported list is new")
 		AssertEq(#telas.groups[1].groups, 0, "stored: one level only")
 		AssertEq(#telas.groups[1].items, 2, "stored: both items are in the subgroup")
-		AssertEq(telas.groups[1].items[1].want, 3, "the wanted units of an item are kept")
+		AssertEq(telas.groups[1].items[1].want, nil, "an old wanted units field is ignored")
 	end)
 
-	Test("Buy list import: repeated imports add new lists with (2), keeping each one's values", function()
+	Test("Buy list import: repeated imports add new lists with (2), leaving the original list alone", function()
 		Reset()
 		local telas = Model.CreateList("Telas")
 		local lino = Model.CreateGroup(telas, "Lino")
 		Model.AddItem(lino, 14047)
-		Model.SetItemField(lino, 14047, "want", 9)
 		local text = '{"format":"agio-lists","version":1,"lists":[{"name":"Telas","items":[],' ..
 			'"groups":[{"name":"Lino","items":[{"id":14047,"want":2}],"groups":[]}]}]}'
 		local first = Transfer.Apply(Transfer.Plan(text, nil))
 		AssertEq(first.created[1].name, "Telas (2)", "the import is a new list with (2)")
-		AssertEq(first.created[1].groups[1].items[1].want, 2, "its item keeps the imported wanted units")
-		AssertEq(lino.items[1].want, 9, "the original list keeps its own values")
+		AssertEq(first.created[1].groups[1].items[1].id, 14047, "with its item")
+		AssertEq(#lino.items, 1, "the original list keeps its own item")
 		local second = Transfer.Apply(Transfer.Plan(text, nil))
 		AssertEq(second.created[1].name, "Telas (3)", "the next import takes (3)")
 		AssertEq(#Model.GetLists(), 4, "Favorites and the three lists")
-	end)
-
-	Test("Buy list quantity: the wanted units are saved on the item, a refused value changes nothing, nil clears it", function()
-		Reset()
-		local telas = Model.CreateList("Telas")
-		Model.AddItem(telas, 14047)
-		AssertEq(Model.SetItemField(telas, 14047, "want", 80), true, "a quantity is saved")
-		AssertEq(telas.items[1].want, 80, "it is on the item")
-		local ok = Model.SetItemField(telas, 14047, "want", 0)
-		AssertEq(ok, false, "zero is not a quantity")
-		AssertEq(telas.items[1].want, 80, "a refused value changes nothing")
-		AssertEq(Model.SetItemField(telas, 14047, "want", nil), true, "nil clears the quantity")
-		AssertEq(telas.items[1].want, nil, "the item has no quantity")
 	end)
 
 	Test("Buy list items: an item is added once to a place, and removed from that place only", function()
