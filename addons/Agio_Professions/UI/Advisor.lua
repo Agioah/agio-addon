@@ -315,17 +315,7 @@ local RenderAside
 ---@field _row table|nil
 ---@field _itemID number|nil
 
---- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
 --- A value cell: its text in the text colour, or a dash (no value) in the muted colour (the prototype's .m).
 ---@param fs FontString

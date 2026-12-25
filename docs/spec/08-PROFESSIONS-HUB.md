@@ -218,7 +218,7 @@ Design rules:
 - It stays open when Blizzard's profession window closes (`TRADE_SKILL_CLOSE` closes only the Advisor). It follows the
   queue live through `PROFESSIONS_QUEUE_CHANGED` and exposes `Agio.UI.MaterialList.Open`, `Close`, `Refresh`, `IsShown`,
   `GetRows`.
-- Rows are the same material rows as Materials, with no source filter: a checkbox (`Kit.CreateRoundCheck`), item icon and
+- Rows are the same material rows as Materials, with no source filter: a square check box (`Theme.Choice.CreateCheck`, 16 px), item icon and
   name, `xN`, source tag and a search icon for AH rows. A checked row (bought) is saved per character in
   `Agio.db.profMatChecked[<character key>]` (saved state key `profMatChecked`, declared in `Core/ConfigSchema.lua`), keyed by
   `"<itemID>|<source>"`; only checked rows are stored. The checkbox writes the new state with
@@ -257,7 +257,7 @@ Design rules:
   entries. Changes emit `Characters.PROFESSIONS_EVENT` (`CHARACTER_PROFESSIONS_UPDATED`).
 - Alts section: characters with at least one profession, columns **CHARACTER** (class colour), **PROFESSION** (names),
   **SKILL** (bar and skill / maxSkill, 375 by default), **COOLDOWN** (`Ready` when ready, otherwise the remaining time in
-  minutes or hours) and **FOLLOW** (round checkbox that writes the core `follow` flag). A row click selects the character.
+  minutes or hours) and **FOLLOW** (square check box that writes the core `follow` flag). A row click selects the character.
   The aside shows the **READY** count (characters ready) and `N followed of M`, and the selected character's detail:
   class-coloured name, class and professions, skill bar, skill and cooldown. Empty states: no character with a profession,
   and the hint to click a character.

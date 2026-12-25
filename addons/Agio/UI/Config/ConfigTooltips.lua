@@ -26,7 +26,7 @@ function Page.Create(ctx)
 	local CT, InstallHoverCell, InstallHoverSweep, RecomputeHover, Theme, tooltipSyncers = ctx.CT, ctx.InstallHoverCell, ctx.InstallHoverSweep, ctx.RecomputeHover, ctx.Theme, ctx.tooltipSyncers
 	local FitButton, LayoutPage, MeasureText = ctx.FitButton, ctx.LayoutPage, ctx.MeasureText
 	-- =========================================================================
-	-- Tooltips Builder (5 canonical lines, round checks, daily demand preview)
+	-- Tooltips Builder (5 canonical lines, check boxes, daily demand preview)
 	-- =========================================================================
 	local function SyncTooltipUI()
 		for i = 1, #tooltipSyncers do
@@ -338,7 +338,7 @@ function Page.Create(ctx)
 			---@field _cfgKey string|nil the preference the row's check writes
 			---@field _bg Texture
 			---@field _handle Texture the drag icon (grip)
-			---@field _chk AgioKitCheck|nil the line's round check
+			---@field _chk AgioThemeCheck|nil the line's check box
 			---@field _lbl FontString the line's name
 			---@field _desc FontString the line's meaning, under its name
 			---@field _hasMeaning boolean the line has a meaning to show

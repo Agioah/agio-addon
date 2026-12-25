@@ -1202,6 +1202,8 @@ Agio = nil
 ---@field Fields table
 ---@field FitButton function
 ---@field FitText function
+---@field FitCell fun(fs: FontString, text: string)
+---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
 ---@field Gradient fun(token: string): table|nil
 ---@field Generation fun(): number

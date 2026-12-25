@@ -713,6 +713,17 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 
 ## Sell tab: the Publicar button while a posting is in flight
 
+- **Disabled with a reason, before posting.** With an item selected, `Publicar` is disabled when the price per unit is 0 (the
+  header of its tooltip reads `Indica un precio por unidad.`), or when the typed quantity is not a whole number from 1 to the
+  most one posting of that item carries (`Indica una cantidad entre 1 y N.`, N that maximum). The price is checked first. The
+  reason is the first line of the advice tooltip of `Publicar`. The button repaints at once on every change of the price, the
+  quantity or the selection: the typed boxes, `Máx`, `Usar`, a clicked offer, another item and a market price that arrives. The
+  posting quote line (`N uds | cotización X`) is hidden while the quantity is not valid. Without an item selected `Publicar`
+  behaves as before.
+- **A held or armed posting is never disabled by these rules.** A typed quantity that stops being valid drops the posting the
+  client holds, or disarms the NPC-pays-more warning, so `Confirmar` never sends a quantity the box does not show. A press that
+  still reaches the handler with a price of 0 or an invalid quantity posts nothing and logs `warn ah.sell post.click_no_price` or
+  `warn ah.sell post.click_qty_invalid`.
 - **Disabled in flight.** From the moment the bridge accepts a posting until it settles, `Publicar` is disabled (greyed out),
   and its label is `Publicar`. A press that still reaches the handler posts nothing (`warn ah.sell post.click_refused`) and
   shows the busy refusal toast. A second posting cannot start while one is in flight.
@@ -974,12 +985,15 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
 
 ## Sniper rules
 
+- **Result headers.** Hovering a header of the result table (`OBJETO / SUBASTA`, `% MKT`, `PRECIO`, `GANANCIA`) shows its full name
+  (`Objeto`, `% del mercado`, `Precio`, `Ganancia`) and what it means, as `<name>: <meaning>`. The profit is what is left when reselling at the market price after the auction house cut.
 - **Aside: Resumen and Mejor ganga.** The aside of the Sniper window (`SniperView.lua`, `CreateAside`) has two blocks. **Resumen**
   (`Summary`) lists four rows: `Gangas` (`Deals`, the number of lots captured), `Objetos` (`Items`, the number of item groups),
   `Lotes revisados` (`Lots checked`, `%d de %d`: the lots checked of the queued ones) and `Ganancia potencial` (`Potential profit`,
   the sum of the positive estimated profit of every lot). **Mejor ganga** (`Best deal`) shows the first lot of the first group, the
   groups being sorted by their % of the market: its item, `Precio` (`Price`), `% del mercado` (`% of market`) and `Ganancia`
-  (`Profit`). With no lot it shows the empty text `Aquí verás la mejor ganga: el lote más barato frente a su precio de mercado`.
+  (`Profit`). With no lot it shows the empty text `Aquí verás la mejor ganga: el lote más barato frente a su precio de mercado`,
+  its icon and text centred in the block below the caption. The results table empty message is centred in the results area below its headers.
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.
 - Each group line carries a **Ver** button, the same size as Comprar (`OfferGrid.BuyLabels`, at least 64 x 18). It loads that item in the Buy tab through `Agio.UI.AHFrame.ShowBuyItem`, where every auction and quantity is readable; it never buys.

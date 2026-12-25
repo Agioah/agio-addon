@@ -222,7 +222,7 @@ money, itemsValue, total, averageGoldPerHour }`.
   - Navigation: `Theme.Nav.Create(parent, sections, mode, activeId, onSelect)` draws the bottom tabs, side bar or icon rail
     chosen by `uiNavigation`; a live change re-lays out the open window through `Theme.Windows`.
   - Text: `Theme.Text` (`Create`, `Register`, `Apply`, `Measure`, `Fit`, `FitButton`, `OnFontsChanged`, `Refresh`, `SetOffset`,
-    `Upper`, `SetComposed`), also exposed as `Theme.CreateText`,
+    `Upper`, `SetComposed`, `FitCell`, `MutedCell`), also exposed as `Theme.CreateText`,
     `Theme.OnFontsChanged`, `Theme.MeasureText`, `Theme.FitText`, `Theme.FitButton`, `Theme.RefreshFonts`,
     `Theme.SetFontOffset`. `Text.Fit(fs, text, maxW)` cuts the text with `…` at whole UTF-8 characters and keeps client escape
     sequences whole. Always assign a font before `FontString:SetText` (VERIFIED-ON-FOREVER requirement).
@@ -242,6 +242,11 @@ money, itemsValue, total, averageGoldPerHour }`.
   - `Theme.Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)` (called by `Theme.Window.Create`):
     `SetResizable(true)`, `SetResizeBounds`, bottom-right drag handle (`StartSizing("BOTTOMRIGHT")`), persisted in
     `AgioDB.windowLayout[layoutKey]`.
+  - **Size badge while resizing.** While the handle drags, a small badge (the paint role `sizebadge`) sits 18 px from the
+    bottom-right corner of the window, inside it, and shows its size as `W × H` at 100 % scale. At a limit it adds
+    ` · mínimo` (en: ` · minimum`) when the width or the height is at its minimum, or ` · máximo` (en: ` · maximum`) at its
+    maximum (the minimum wins). The text changes only when the size or the limit changes. The badge is hidden when the drag
+    ends (mouse up or drag stop) and when the window is hidden mid-drag, which also ends the drag.
 
 ## Preferences (`Agio.ConfigSchema`, `Agio.Config`)
 
@@ -330,6 +335,12 @@ Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these
 
 - A small control that only shows a glyph (hide, remove, block, ignore, favorite star) is **the icon alone**: no button frame, no background, no border, no text. The icon is dimmed at rest, full brightness on hover, and carries a translated tooltip that names the action.
 - Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
+- **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
+  no width yet takes the text whole), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
+  each render. Every grid of the windows uses these two: no window keeps its own copy.
+- **Check boxes.** Every check box is the prototype's `.ck`: `Agio.Theme.Choice.CreateCheck(parent, { size, checked, enabled, onChange })`,
+  a square (16 px by default; a place that is tight asks for its own size, such as 14 px in Professions > Alts), with a line border,
+  the field background when off, the accent fill and the check mark on the accent colour when on, painted with the role `check`.
 - `Agio.Json` (`Agio/Core/Json.lua`): `Encode(value, { pretty })` (sorted keys; an empty table is `[]`) and
   `Decode(text)` (returns `nil, "reason at byte N"` on error, `Agio.Json.Null` for null, depth limit 64). No `loadstring`.
 - `Agio.Kit.Icons.blocked` (the prototype's `eyeoff` glyph, `Media/Icons/eyeoff.png`) is the single icon of every hide, remove, block and ignore action. `Agio.Kit.Icons.person_blocked` resolves to the same glyph; it names the blocking or hiding of people, such as the mailbox contacts. `Agio.Kit.CreateIgnoreButton(parent, size, tooltip, onClick, opts)` builds that control and is the only way to make one; `opts` tunes it per place (`iconSize`: glyph side inside the click area, `restAlpha`, `hoverAlpha`, `glow`). On hover the icon goes whiter than its plain white: an additive copy of the glyph is laid over it (`glow` 0.6 by default). Item lists use a discreet glyph (`iconSize` 10, `restAlpha` 0.3) so it never outshouts the row text. The favorite star is the same kind of control: just the star, filled when the item is a favorite.

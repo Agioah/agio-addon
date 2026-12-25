@@ -387,6 +387,26 @@ function Text.Caps(text)
 	return Text.Upper(text)
 end
 
+--- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule). A cell with no width
+--- yet (before its first layout) takes the text whole.
+---@param fs FontString
+---@param text string
+function Text.FitCell(fs, text)
+	local w = fs:GetWidth() or 0
+	if w > 0 then
+		Text.Fit(fs, text, w)
+	else
+		fs:SetText(text)
+	end
+end
+
+--- The muted colour of a secondary grid cell (the prototype's .m), painted at each render from the muted token.
+---@param fs FontString
+function Text.MutedCell(fs)
+	local m = Agio.Theme.Token("muted")
+	Agio.Theme.SetTextColor(fs, m[1], m[2], m[3], m[4])
+end
+
 --- Sizes a button to its label (measured, plus a margin), never narrower than `minW`.
 ---@param btn table
 ---@param minW number|nil
@@ -509,6 +529,8 @@ Theme.CreateText = Text.Create
 Theme.OnFontsChanged = Text.OnFontsChanged
 Theme.MeasureText = Text.Measure
 Theme.FitText = Text.Fit
+Theme.FitCell = Text.FitCell
+Theme.MutedCell = Text.MutedCell
 Theme.FitButton = Text.FitButton
 Theme.RefreshFonts = Text.Refresh
 Theme.SetFontOffset = Text.SetOffset
