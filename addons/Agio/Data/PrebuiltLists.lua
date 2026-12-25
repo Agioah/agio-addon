@@ -17,6 +17,20 @@ local function T(key)
 	return key
 end
 
+--- The names of a prebuilt list in both languages (issue #102): { es, en } from its string key, or nil when one is missing.
+---@param key string
+---@return { es: string, en: string }|nil
+local function NamesOf(key)
+	if not (Agio.Strings and type(Agio.Strings.Entry) == "function") then
+		return nil
+	end
+	local entry = Agio.Strings.Entry("welcome", key)
+	if not entry or type(entry.es) ~= "string" or entry.es == "" or type(entry.en) ~= "string" or entry.en == "" then
+		return nil
+	end
+	return { es = entry.es, en = entry.en }
+end
+
 local function CopyArray(src)
 	local out = {}
 	for i = 1, #src do
@@ -242,6 +256,7 @@ function PrebuiltLists.Sync(store)
 				list = {
 					id = listId,
 					name = T(preset.nameKey),
+					names = NamesOf(preset.nameKey),
 					items = {},
 					groups = {},
 				}

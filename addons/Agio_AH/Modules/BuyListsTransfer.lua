@@ -13,10 +13,14 @@ Agio.MODULES = Agio.MODULES or {}
 --   Transfer.Export(nameOf, node) -> text | nil, reason
 --   Transfer.Plan(text, resolveName) -> plan | nil, reason   (reason is a key: "invalid_json", "not_agio_lists", ...)
 --   Transfer.Apply(plan, label, opts) -> { lists, groups, items, unresolved, failed, created }   import as new lists
+--   Transfer.ShownLabels(node) -> { [node] = label }   the labels a list and its groups show now (the export writes them)
 --   Transfer.SummarizeEdit(plan, target) -> { added, removed, unresolved }   what an edit changes
---   Transfer.CheckEdit(plan, target) -> ok, reason
+--   Transfer.CheckEdit(plan, target, labels) -> ok, reason
 --   Transfer.ConfirmEdit(plan) -> plan   the player confirmed the summary: ApplyEdit runs only on a confirmed plan
 --   Transfer.ApplyEdit(plan, target, opts) -> result | nil, reason   replaces thelist, keeping a snapshot for undo
+-- Names (issue #102): a list or group may carry "names":{"es","en"} beside "name" (NamesFrom: valid pairs only, anything else is
+-- ignored). Export never writes them. An edit keeps the stored names of a list or group whose text name equals the label shown
+-- when the dialog opened (`labels`), and clears them when the name changed.
 --   Transfer.Capture(label, active) / Commit(snapshot)   the undo snapshot is taken before an edit and kept only when it succeeded
 --   Transfer.Record(label, active) / ClearUndo() / CanUndo() / UndoLabel() / Undo()   session undo stack (30 steps)
 local Transfer = {}
@@ -336,6 +340,9 @@ local function ReadNode(raw, name, plan, resolveName, depth)
 			else
 				local child = ReadNode(group, gname, plan, resolveName, depth + 1)
 				child.unresolved = Model().IsUnresolvedName(gname)
+				if not child.unresolved then
+					child.names = Model().NamesFrom(group.names)
+				end
 				node.groups[#node.groups + 1] = child
 				plan.counts.groups = plan.counts.groups + 1
 			end
@@ -392,6 +399,7 @@ function Transfer.Plan(text, resolveName)
 			plan.skipped[#plan.skipped + 1] = "#" .. tostring(i)
 		else
 			local node = ReadNode(raw, name, plan, resolve, 0)
+			node.names = Model().NamesFrom(raw.names)
 			plan.lists[#plan.lists + 1] = node
 			plan.counts.lists = plan.counts.lists + 1
 		end
@@ -486,12 +494,12 @@ local function MergeNode(target, src, result)
 		else
 			dest = FindGroup(target.groups, g.name)
 			if not dest then
-				dest = model.CreateGroup(target, g.name)
+				dest = model.CreateGroup(target, g.name, { names = g.names })
 				if not dest and IsFavoritesName(g.name) then
 					-- A group may not take the fixed Favorites name: keep its items under a free name.
 					local n = 2
 					while not dest do
-						dest = model.CreateGroup(target, g.name .. " (" .. n .. ")")
+						dest = model.CreateGroup(target, g.name .. " (" .. n .. ")", { names = g.names })
 						n = n + 1
 					end
 				end
@@ -506,45 +514,11 @@ local function MergeNode(target, src, result)
 	end
 end
 
---- A name free among the stored lists for an imported list: the name itself, or `" (2)"`, `" (3)"`... repeated names
---- never merge, every imported list is new. The fixed Favorites labels (either language) are reserved.
----@param base string
+--- The suffix of an imported list that repeats a name: " (2)", " (3)"... (issue #102: the same number in every form of the name).
+---@param n number
 ---@return string
-local function UniqueImportName(base)
-	local model = Model()
-	local clean = model.CleanName(base)
-	if clean == "" then
-		clean = "List"
-	end
-	local function Taken(name)
-		if IsFavoritesName(name) then
-			return true
-		end
-		local f = Fold(name)
-		local stored = model.GetLists()
-		for i = 1, #stored do
-			local list = stored[i]
-			if not model.IsFavorites(list) and type(list.name) == "string" and Fold(list.name) == f then
-				return true
-			end
-			if Fold(model.LabelOf(list)) == f then
-				return true
-			end
-		end
-		return false
-	end
-	if not Taken(clean) then
-		return clean
-	end
-	local n = 1
-	local name
-	repeat
-		-- The suffix fits in the limit too: the name before it gives up the room.
-		n = n + 1
-		local suffix = " (" .. n .. ")"
-		name = model.CleanName(clean, model.NAME_MAX - #suffix) .. suffix
-	until not Taken(name)
-	return name
+local function ImportSuffix(n)
+	return " (" .. n .. ")"
 end
 
 --- Adds a plan as new lists: every planned list becomes a new stored list with a free name (a repeated name takes
@@ -562,8 +536,8 @@ function Transfer.Apply(plan, label, opts)
 	local snapshot = Transfer.Capture(label or "import", type(opts) == "table" and opts.active or nil)
 	for i = 1, #plan.lists do
 		local src = plan.lists[i]
-		local name = UniqueImportName(src.name)
-		local target = model.CreateList(name, { strict = true })
+		local name, names = model.FreeNames(model.GetLists(), src.name, src.names, { suffix = ImportSuffix })
+		local target = model.CreateList(name, { strict = true, names = names })
 		if target then
 			result.lists = result.lists + 1
 			result.created[#result.created + 1] = target
@@ -583,30 +557,81 @@ end
 -- Reviewed edit
 -- ---------------------------------------------------------------------------
 
+--- The labels a list and its groups show now, by node: the list itself and each of its groups (the unresolved one included).
+--- The export writes these labels, and a reviewed edit compares its names with them (issue #102).
+---@param node table a top-level list
+---@return table<table, string> labels
+function Transfer.ShownLabels(node)
+	local labels = {}
+	local function Walk(n)
+		labels[n] = Model().LabelOf(n)
+		for i = 1, #n.groups do
+			Walk(n.groups[i])
+		end
+	end
+	Walk(node)
+	return labels
+end
+
+--- The node of a reviewed edit with its names decided (issue #102). A text name equal to the label that `labels` gives the stored
+--- node `old` keeps that node's name and names; any other name is a new name with no names. A group is matched to the stored
+--- group that showed the same label. Returns a copy: the plan is not changed, so a check and the apply decide alike.
+---@param src table a planned node
+---@param old table|nil the stored list or group the node replaces
+---@param labels table<table, string>|nil ShownLabels of the list when the dialog opened
+---@return table node
+local function DecideNames(src, old, labels)
+	local out = {}
+	for k, v in pairs(src) do
+		out[k] = v
+	end
+	local shown = (old and labels) and labels[old] or nil
+	if old and shown ~= nil and shown == src.name then
+		out.name = old.name
+		out.names = Lists().CopyTree(old.names)
+	else
+		out.names = nil
+	end
+	out.groups = {}
+	for i = 1, #src.groups do
+		local g = src.groups[i]
+		local match = nil
+		if old and labels and not g.unresolved then
+			for j = 1, #old.groups do
+				local og = old.groups[j]
+				if og.unresolved ~= true and labels[og] ~= nil and labels[og] == g.name then
+					match = og
+					break
+				end
+			end
+		end
+		out.groups[i] = DecideNames(g, match, labels)
+	end
+	return out
+end
+
 --- Checks a reviewed edit of one list: the text must hold exactly one list. Favorites keeps its identity whatever name
---- the text carries (the name is ignored); another list cannot take a name another list holds or the fixed Favorites name.
+--- the text carries (the name is ignored); another list cannot take a name another list holds in either language, nor the
+--- fixed Favorites name.
 ---@param plan table the plan of Transfer.Plan
 ---@param target table the top-level list being edited
+---@param labels table<table, string>|nil ShownLabels of the list when the dialog opened (its names are kept when the text keeps the label)
 ---@return boolean ok
 ---@return string|nil reason "one_list" or "duplicate_name"
-function Transfer.CheckEdit(plan, target)
+function Transfer.CheckEdit(plan, target, labels)
 	if type(plan) ~= "table" or type(plan.lists) ~= "table" or #plan.lists ~= 1 then
 		return false, "one_list"
 	end
-	local src = plan.lists[1]
 	local model = Model()
 	if model.IsFavorites(target) then
 		return true, nil
 	end
+	local src = DecideNames(plan.lists[1], target, labels)
 	if IsFavoritesName(src.name) then
 		return false, "duplicate_name"
 	end
-	local f = Fold(src.name)
-	local stored = model.GetLists()
-	for i = 1, #stored do
-		if stored[i] ~= target and Fold(stored[i].name) == f then
-			return false, "duplicate_name"
-		end
+	if model.NameClashes(model.GetLists(), src.name, src.names, target) then
+		return false, "duplicate_name"
 	end
 	return true, nil
 end
@@ -686,7 +711,7 @@ end
 --- so Undo can restore it exactly.
 ---@param plan table the reviewed plan, checked by CheckEdit
 ---@param target table the top-level list being edited
----@param opts table|string|nil { label = undo label, active = active list id } or the label string
+---@param opts table|string|nil { label = undo label, active = active list id, labels = ShownLabels when the dialog opened } or the label string
 ---@return table|nil result { lists, groups, items, unresolved, failed }
 ---@return string|nil reason "not_confirmed", "one_list", "duplicate_name" or "not_found"
 function Transfer.ApplyEdit(plan, target, opts)
@@ -694,7 +719,8 @@ function Transfer.ApplyEdit(plan, target, opts)
 		Agio.Log("warn", LOG, "edit.refused", "List edit refused: the summary was not confirmed", {})
 		return nil, "not_confirmed"
 	end
-	local ok, why = Transfer.CheckEdit(plan, target)
+	local labels = type(opts) == "table" and opts.labels or nil
+	local ok, why = Transfer.CheckEdit(plan, target, labels)
 	if not ok then
 		return nil, why
 	end
@@ -717,14 +743,17 @@ function Transfer.ApplyEdit(plan, target, opts)
 	local active = type(opts) == "table" and opts.active or nil
 	local started = _G.GetTime and _G.GetTime() or 0
 	Transfer.Record(label, active)
-	local src = plan.lists[1]
+	-- The names are decided before the target is emptied: the groups are matched to the stored ones.
+	local src = DecideNames(plan.lists[1], found, labels)
 	plan.confirmed = nil
 	local isFav = model.IsFavorites(target)
 	local result = { lists = 0, groups = 0, items = 0, unresolved = 0, failed = 0 }
 	if isFav then
 		target.name = nil
+		target.names = nil
 	else
 		target.name = src.name
+		target.names = src.names
 	end
 	target.items = {}
 	target.groups = {}

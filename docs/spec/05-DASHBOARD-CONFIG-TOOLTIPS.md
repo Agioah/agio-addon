@@ -720,6 +720,9 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      they arrive. A line under the card points to agioah.com for the other lists (the switch
      `SHOW_MORE_LISTS_LINK` in `Agio/UI/Welcome.lua` turns it off). The other five
      prebuilt lists are on the website only; a list a player loaded from one of them stays as an ordinary list.
+     The prebuilt list is created with its name in both languages (`names`), so its name in the shopping lists window follows
+     the language of Agio at once ("Consumibles de raid" / "Raid consumables"). A list created before keeps the name it was
+     given (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Names that follow the language).
   8. **Tooltip prices** (`tooltips`): six selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
      `tooltipShowStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
      tooltip of a sample item with the checked lines, or "No lines: just the name." when none is checked.

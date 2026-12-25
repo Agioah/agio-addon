@@ -1005,6 +1005,18 @@ auction house.
   name, never renamed or deleted, and the name is refused in both languages by `CreateList`, `CreateGroup`, `RenameNode` and the
   transfer edit. Groups hold one level (`too_deep` otherwise). `DeleteNode` of a group moves its items to the list root for
   every list; `MoveItem` moves records between root and groups of any list, Favorites included.
+- **Names that follow the language (issue #102).** Only the lists Agio delivers carry a name in both languages: the prebuilt
+  list of the addon (`preset:raid_consumes`) and a ready-made list copied from agioah.com, with its groups. Such a list or
+  group holds `names = { es, en }` beside its plain `name`. The text it shows is `BuyLists.LabelOf(node)`: the `names` entry of
+  the language Agio shows (`Agio.Strings.Lang()`, Agio's own setting, the client's language when it is on automatic) when it
+  holds one, else `name`. A language change shows the new name at once, with the lists window open too. The prebuilt list
+  takes both names when Agio creates it; a list stored before keeps its plain name (no migration). A list or group the player
+  creates or renames has no `names`, so its name is never translated: a player's "Pociones" or "Consumibles de raid" stays as
+  written. Favorites and the unresolved group keep their own translated labels.
+- **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either
+  language. A name a sibling holds, in its plain name or in either `names` entry, is taken, for a create, a rename, an import
+  and a text edit alike; the fixed Favorites name and the unresolved name are reserved in both languages. A repeated name takes
+  one suffix (` 2`, or ` (2)` for an imported list) that is the same in every form of the name.
 - **Search and suggestions.** One search box ("Buscar o añadir (separa con ;)", shared tooltip from Theme) uses the shared
   `Agio.ItemMatch` matcher (`;` separates terms, case and accents folded). It filters the active list and shows, above the
   list, up to 5 catalogue items not already in the active list root or groups under "Añadir a <lista>", each with +, icon, name
@@ -1036,7 +1048,13 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
   text is a multi-line area that fills the dialog between that line and the buttons (owner, 2026-12-24). Its buttons:
   `Copiar` (selects the text, focuses it and toasts "Pulsa Ctrl+C para copiar.", D12), `Importar como nueva` and
   `Cancelar` / `Guardar`. Import as new adds every list with a free name: a repeated name takes `" (2)"`, `" (3)"`… and
-  existing lists are untouched; Favorites exports with its translated label and an edit ignores the text's name. Save parses
+  existing lists are untouched; Favorites exports with its translated label and an edit ignores the text's name. An imported
+  list or group may carry `"names":{"es":"...","en":"..."}` beside its `name`: a pair is kept only when both texts are
+  non-empty after the 30-character cleaning and neither is a reserved name, and anything else is ignored without an error. An
+  imported list whose name, or a names entry, is taken takes the same suffix in every form. Export never writes `names`: it
+  writes the label shown now. A save keeps the stored `names` of a list or group when the text's name equals the label that
+  was shown when the dialog opened, and clears them when the name changed (the plain name becomes the text's name). The stale
+  guard covers the label too, so a change of language while the dialog is open refuses the save as stale. Save parses
   the text, checks it (exactly one list, no duplicate or reserved name for a normal list), shows a summary confirmation
   (+added, -removed, unresolved) and applies it only if the list content is still the one the dialog opened with (stale-content
   guard). JSON format `agio-lists` v1: `{"format":"agio-lists","version":1,"lists":[{"name","items":[{"id"|"name"}],

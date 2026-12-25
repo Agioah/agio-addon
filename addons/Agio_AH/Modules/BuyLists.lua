@@ -20,12 +20,17 @@ Agio.MODULES = Agio.MODULES or {}
 --   BuyLists.HasItem(container, id) / ListHasItem(list, id)   an item record in a place / anywhere in a list
 --   BuyLists.MoveItem(from, to, id)          an item record from one place to another
 --   BuyLists.DeleteNode(node)                a list (not Favorites), or a group (its items stay in the list root)
---   BuyLists.RenameNode(node, name)          a list (not Favorites) or a subgroup; refuses a duplicate, never suffixes
+--   BuyLists.RenameNode(node, name)          a list (not Favorites) or a subgroup; refuses a duplicate, never suffixes; clears `names`
 --   BuyLists.MoveGroup(list, group, index)   reorders the groups of a list; the unresolved group stays last
 --   BuyLists.BuildRows(opts)                 the flat rows of the lists: each list, its subgroups and items, open nodes only
 --   BuyLists.ItemIdsOf(rows)                 the item ids of the rows, each once
 --   BuyLists.UnresolvedGroup(parent, create) / KeepUnresolved(parent, record) / RetryUnresolved() / LabelOf(node)
 --   BuyLists.CountOf(list)                   the items of a list (root and groups), each once
+--   BuyLists.NamesFrom(raw)                  { es, en } of a text or a store when both are valid, else nil (issue #102)
+--   BuyLists.NameClashes(siblings, name, names, except)   a sibling shows the name in any language
+--   BuyLists.FreeNames(siblings, name, names, opts)       the name and its names, suffixed in every form when taken
+-- A list or group the Agio delivers holds `names = { es, en }` beside `name` (issue #102): LabelOf shows the entry of the
+-- language Agio shows, and `name` when it holds none. A player's own list or group has no `names`.
 local BuyLists = {}
 Agio.MODULES.BuyLists = BuyLists
 
@@ -113,32 +118,6 @@ local function FindRecord(container, id)
 	return nil, nil
 end
 
-local function NameTaken(siblings, name)
-	local f = Fold(name)
-	for i = 1, #siblings do
-		if Fold(siblings[i].name) == f then
-			return true
-		end
-	end
-	return false
-end
-
---- A name no sibling holds yet: `base`, then `base 2`, `base 3`... The suffix fits in NAME_MAX too (#252): the name before
---- it gives up the room, so a suffixed name is never longer than a typed one.
-local function UniqueName(siblings, base)
-	if not NameTaken(siblings, base) then
-		return base
-	end
-	local n = 1
-	local name
-	repeat
-		n = n + 1
-		local suffix = " " .. n
-		name = BuyLists.CleanName(base, BuyLists.NAME_MAX - #suffix) .. suffix
-	until not NameTaken(siblings, name)
-	return name
-end
-
 --- True for the fixed Favorites name in either language. A list or group may not take it.
 ---@param name any
 ---@return boolean
@@ -152,6 +131,47 @@ local function IsFavoritesName(name)
 		f = Trim(f:sub(#"★ " + 1))
 	end
 	return f == "favoritos" or f == "favorites"
+end
+
+--- True for a name the fixed lists hold: Favorites or the unresolved group, in either language.
+---@param name any
+---@return boolean
+local function IsReservedName(name)
+	return IsFavoritesName(name) or BuyLists.IsUnresolvedName(name)
+end
+
+--- Adds the folded name to a set, when it is not empty.
+---@param into table<string, boolean>
+---@param name any
+local function PutFolded(into, name)
+	local f = Fold(name)
+	if f ~= "" then
+		into[f] = true
+	end
+end
+
+--- The folded labels a list or group answers to: its plain name and both of its names (issue #102).
+---@param node table
+---@param into table<string, boolean>
+---@return table<string, boolean>
+local function LabelsInto(node, into)
+	PutFolded(into, node.name)
+	if type(node.names) == "table" then
+		PutFolded(into, node.names.es)
+		PutFolded(into, node.names.en)
+	end
+	return into
+end
+
+--- The text of a name with a suffix, cut so the whole stays within NAME_MAX (#252): the name before the suffix gives up the room.
+---@param text string
+---@param suffix string "" for none
+---@return string
+local function WithSuffix(text, suffix)
+	if suffix == "" then
+		return text
+	end
+	return BuyLists.CleanName(text, BuyLists.NAME_MAX - #suffix) .. suffix
 end
 
 --- True when the node is the fixed Favorites list.
@@ -336,7 +356,8 @@ function BuyLists.UnresolvedGroup(parent, create)
 		return nil
 	end
 	local label = Agio.Strings.T("ahlists", "unresolved_group")
-	local group = { name = UniqueName(parent.groups, label), items = {}, groups = {}, unresolved = true }
+	local name = BuyLists.FreeNames(parent.groups, label, nil, { allowFixed = true })
+	local group = { name = name, items = {}, groups = {}, unresolved = true }
 	AppendGroup(parent, group)
 	return group
 end
@@ -357,7 +378,8 @@ function BuyLists.IsFavoritesName(name)
 end
 
 --- The text a list or a group shows: Favorites shows its translated label, an unresolved group its label in the client
---- language, every other list the name the player gave it.
+--- language, a list or group with `names` the entry of the language Agio shows (Agio.Strings.Lang: its own setting, the
+--- client's when it is on automatic), and every other one the name the player gave it.
 ---@param node table
 ---@return string
 function BuyLists.LabelOf(node)
@@ -373,7 +395,87 @@ function BuyLists.LabelOf(node)
 		end
 		return "Favorites"
 	end
+	if type(node.names) == "table" and Agio.Strings and Agio.Strings.Lang then
+		local text = node.names[Agio.Strings.Lang()]
+		if type(text) == "string" and text ~= "" then
+			return text
+		end
+	end
 	return tostring(node.name or "")
+end
+
+--- The `names` of a list or a group from a text or a store (issue #102): { es, en } when both are non-empty texts, cleaned
+--- as a name is (NAME_MAX), and neither is a reserved name. Anything else is nil: a names pair is never an error.
+---@param raw any
+---@return table|nil names
+function BuyLists.NamesFrom(raw)
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local es = type(raw.es) == "string" and BuyLists.CleanName(raw.es) or ""
+	local en = type(raw.en) == "string" and BuyLists.CleanName(raw.en) or ""
+	if es == "" or en == "" or IsReservedName(es) or IsReservedName(en) then
+		return nil
+	end
+	return { es = es, en = en }
+end
+
+--- True when a sibling (other than `except`) shows the name, or one of the names, in either language: a list or group with
+--- that label would not be told apart from it.
+---@param siblings table[]
+---@param name string
+---@param names table|nil { es, en }
+---@param except table|nil the node itself, which may keep its own label
+---@return boolean
+function BuyLists.NameClashes(siblings, name, names, except)
+	local held = {}
+	for i = 1, #siblings do
+		if siblings[i] ~= except then
+			LabelsInto(siblings[i], held)
+		end
+	end
+	local forms = { Fold(name) }
+	if names then
+		forms[#forms + 1] = Fold(names.es)
+		forms[#forms + 1] = Fold(names.en)
+	end
+	for i = 1, #forms do
+		if forms[i] ~= "" and held[forms[i]] then
+			return true
+		end
+	end
+	return false
+end
+
+--- The name a new list or group takes among `siblings` (issue #102): `name` with its names when no form of it clashes, else
+--- the first try of `name` + suffix that is free, with the same suffix in every form. A fixed name (Favorites, the unresolved
+--- group) counts as taken unless `opts.allowFixed`. The default suffix is " 2", " 3"...
+---@param siblings table[]
+---@param name string a clean name
+---@param names table|nil a clean { es, en }
+---@param opts table|nil { suffix = fun(n: number): string, except = node, allowFixed = boolean }
+---@return string name
+---@return table|nil names
+function BuyLists.FreeNames(siblings, name, names, opts)
+	opts = type(opts) == "table" and opts or {}
+	local suffixOf = opts.suffix or function(n)
+		return " " .. n
+	end
+	local n = 1
+	while true do
+		local suffix = n == 1 and "" or suffixOf(n)
+		local candidate = WithSuffix(name, suffix)
+		local candidateNames = nil
+		if names then
+			candidateNames = { es = WithSuffix(names.es, suffix), en = WithSuffix(names.en, suffix) }
+		end
+		local fixed = not opts.allowFixed and (IsReservedName(candidate)
+			or (candidateNames ~= nil and (IsReservedName(candidateNames.es) or IsReservedName(candidateNames.en))))
+		if not fixed and not BuyLists.NameClashes(siblings, candidate, candidateNames, opts.except) then
+			return candidate, candidateNames
+		end
+		n = n + 1
+	end
 end
 
 --- A text that matches no item yet, as a record: { term }. It has no id; the player sees the text and fixes it.
@@ -534,9 +636,10 @@ end
 
 --- Creates a top-level list. By default the name is made unique among the lists ("Telas" becomes "Telas 2"). With
 --- `opts.strict` a name that a list already holds is refused ("duplicate") instead: the player decides. The fixed
---- Favorites name is refused in both languages, strict or not.
+--- Favorites name is refused in both languages, strict or not. `opts.names` (issue #102) gives the list its names in both
+--- languages, when they are valid (NamesFrom); a player's list is created without them.
 ---@param name string
----@param opts table|nil { strict = true }
+---@param opts table|nil { strict = true, names = { es, en } }
 ---@return table|nil list
 ---@return string|nil reason "empty_name" or "duplicate"
 function BuyLists.CreateList(name, opts)
@@ -547,11 +650,20 @@ function BuyLists.CreateList(name, opts)
 	end
 	local lists = BuyLists.GetLists()
 	local strict = type(opts) == "table" and opts.strict == true
-	if IsFavoritesName(clean) or (strict and NameTaken(lists, clean)) then
+	local names = type(opts) == "table" and BuyLists.NamesFrom(opts.names) or nil
+	if IsReservedName(clean) then
 		Refuse("list.refused", "duplicate")
 		return nil, "duplicate"
 	end
-	local list = { id = NewListId(lists), name = strict and clean or UniqueName(lists, clean), items = {}, groups = {} }
+	if strict then
+		if BuyLists.NameClashes(lists, clean, names) then
+			Refuse("list.refused", "duplicate")
+			return nil, "duplicate"
+		end
+	else
+		clean, names = BuyLists.FreeNames(lists, clean, names)
+	end
+	local list = { id = NewListId(lists), name = clean, names = names, items = {}, groups = {} }
 	lists[#lists + 1] = list
 	Agio.Log("info", LOG, "list.created", "Shopping list created", { items = 0 })
 	return list, nil
@@ -562,7 +674,7 @@ end
 --- ("too_deep"). The fixed Favorites name and the unresolved group's name are refused in both languages ("duplicate").
 ---@param parent table list
 ---@param name string
----@param opts table|nil { strict = true }
+---@param opts table|nil { strict = true, names = { es, en } }
 ---@return table|nil group
 ---@return string|nil reason "empty_name", "too_deep" or "duplicate"
 function BuyLists.CreateGroup(parent, name, opts)
@@ -576,11 +688,20 @@ function BuyLists.CreateGroup(parent, name, opts)
 		return nil, "too_deep"
 	end
 	local strict = type(opts) == "table" and opts.strict == true
-	if IsFavoritesName(clean) or BuyLists.IsUnresolvedName(clean) or (strict and NameTaken(parent.groups, clean)) then
+	local names = type(opts) == "table" and BuyLists.NamesFrom(opts.names) or nil
+	if IsReservedName(clean) then
 		Refuse("group.refused", "duplicate")
 		return nil, "duplicate"
 	end
-	local group = { name = strict and clean or UniqueName(parent.groups, clean), items = {}, groups = {} }
+	if strict then
+		if BuyLists.NameClashes(parent.groups, clean, names) then
+			Refuse("group.refused", "duplicate")
+			return nil, "duplicate"
+		end
+	else
+		clean, names = BuyLists.FreeNames(parent.groups, clean, names)
+	end
+	local group = { name = clean, names = names, items = {}, groups = {} }
 	AppendGroup(parent, group)
 	Agio.Log("info", LOG, "group.created", "Shopping group created", {})
 	return group, nil
@@ -714,18 +835,16 @@ function BuyLists.RenameNode(node, name)
 	if clean == "" then
 		return Refuse(evt, "empty_name")
 	end
-	if IsFavoritesName(clean) or BuyLists.IsUnresolvedName(clean) then
+	if IsReservedName(clean) then
 		return Refuse(evt, "duplicate")
 	end
 	local isList = BuyLists.IsTopLevel(node)
-	local f = Fold(clean)
-	for i = 1, #siblings do
-		local other = siblings[i]
-		if other ~= node and not IsFavorites(other) and Fold(other.name) == f then
-			return Refuse(evt, "duplicate")
-		end
+	if BuyLists.NameClashes(siblings, clean, nil, node) then
+		return Refuse(evt, "duplicate")
 	end
+	-- The new name is the player's own: the names the Agio delivered (issue #102) go with the old one.
 	node.name = clean
+	node.names = nil
 	return Done("node.renamed", { kind = isList and "list" or "group" })
 end
 
