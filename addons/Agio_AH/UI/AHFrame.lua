@@ -16,6 +16,7 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Mostrar la casa de subastas de WoW: Agio se oculta",
 			en = "Show the WoW Auction House: hiding Agio",
 		},
+		ah_return_tip = { es = "Volver a Agio", en = "Back to Agio" },
 		menu_browse = { es = "Ver subasta", en = "Browse Auction House" },
 		menu_tag_sync = { es = "SYNC", en = "SYNC" },
 		ah_loading = { es = "Cargando...", en = "Loading..." },
@@ -1439,6 +1440,59 @@ end
 -- Test hook: builds the window now (the game builds it on the first AUCTION_HOUSE_SHOW).
 AHFrame.BuildForTests = BuildFrame
 
+-- Back to Agio: the icon on the game's own Auction House window (Agio.NativeReturn, docs/spec/03). A click parks that
+-- window again and shows Agio's window; the house session stays open (no close, no query).
+-- Shows Agio's house window. It is the one function that the opening of the Auction House (AUCTION_HOUSE_SHOW) and the
+-- return icon (the click of "Volver a Agio") both use: Blizzard's window is parked (the house session stays open: no close,
+-- no query), Agio's window is shown (its OnShow lays out the tabs again) and the buy lists window opens beside it in the
+-- state it had (minimised or open, the saved layout). The lists open after Agio's window: with no house window on screen
+-- they would ask for browse mode. `timing` (optional) marks the steps of the opening.
+local function ShowHouseWindow(timing)
+	local f = mainFrame
+	if not f then
+		return false
+	end
+	Agio.AH.Api.HideBlizzardFrame()
+	if timing then
+		timing.Mark("native")
+	end
+	f:Show()
+	if timing then
+		timing.Mark("window")
+	end
+	if Agio.UI.QuickBuyList then
+		Agio.UI.QuickBuyList.Show()
+	end
+	if timing then
+		timing.Mark("lists")
+	end
+	return true
+end
+
+-- The click of "Volver a Agio" on the game's Auction House window: Agio's window comes back, the house stays open.
+local function ReturnToAgio()
+	userSwitchedToBlizz = false
+	ShowHouseWindow(nil)
+	Agio.Log("info", "ah", "frame.native.return", "Back to Agio: Agio's window and its buy lists shown again, the house stays open")
+end
+AHFrame.ReturnToAgio = ReturnToAgio
+
+local function AttachReturnIcon()
+	if not Agio.NativeReturn then
+		return
+	end
+	Agio.SafeCall("ah", "blizzard.return", function()
+		Agio.NativeReturn.Attach({
+			key = "ah",
+			window = _G.AuctionHouseFrame,
+			tooltip = function() return Agio.Strings.T("ah", "ah_return_tip") end,
+			isOn = function() return Agio.Modules.Enabled("Agio_AH") end,
+			isParked = function() return Agio.NativePanels.IsParked(_G.AuctionHouseFrame) end,
+			onClick = ReturnToAgio,
+		})
+	end)
+end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	-- Same behaviour as the game: when the player walks away from the auctioneer the client
 	-- closes AuctionHouseFrame. It is only alpha-hidden by us, so hooking its OnHide mirrors
@@ -1492,15 +1546,10 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			Timing.Mark("switch")
 		end
 		Agio.SafeCall("ah", "blizzard.hook", HookBlizzardAHClose)
-		Agio.AH.Api.HideBlizzardFrame()
-		Timing.Mark("native")
-		f:Show()
-		Timing.Mark("window")
-		-- The buy lists window opens with the Auction House, docked beside it, on every opening.
-		if Agio.UI.QuickBuyList then
-			Agio.UI.QuickBuyList.Show()
-		end
-		Timing.Mark("lists")
+		AttachReturnIcon()
+		-- The window and its buy lists open through the one function the return icon also uses (ShowHouseWindow); the
+		-- buy lists window opens with the Auction House, docked beside it, on every opening.
+		ShowHouseWindow(Timing)
 		-- The price history (the past series and the scans) loads with the first opening of the Auction House.
 		Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
 		Timing.Mark("history")

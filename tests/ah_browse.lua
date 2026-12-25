@@ -492,6 +492,30 @@ return function(Test, AssertEq, AssertTrue)
 		EndSession()
 	end)
 
+	Test("Back to Agio: the game's window gives Agio back with its buy lists in the state they had, and the house stays open", function()
+		local QB = Agio.UI.QuickBuyList
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
+		f:Show()
+		QB.Show()
+		AssertEq(QB.IsShown(), true, "the buy lists window is open beside the house")
+		local minimised = QB.IsMinimised()
+		restoreCalls, closeCalls = 0, 0
+		local realNotify = Agio.Kit.Notify
+		Agio.Kit.Notify = function() end
+		hooks.native._scripts.OnClick(hooks.native)
+		Agio.Kit.Notify = realNotify
+		AssertEq(f:IsShown(), false, "the native click hides Agio")
+		AssertEq(QB.IsShown(), false, "and its buy lists window with it")
+		AHFrame.ReturnToAgio()
+		AssertEq(f:IsShown(), true, "the return shows Agio's window again")
+		AssertEq(QB.IsShown(), true, "and its buy lists window comes back with it")
+		AssertEq(QB.IsMinimised(), minimised, "in the state it had")
+		AssertEq(restoreCalls, 1, "the return does not give the game's window back again")
+		AssertEq(closeCalls, 0, "and does not close the auction house")
+		EndSession()
+	end)
+
 	Test("Browse window: the price panel shows the chart and the stat cards together", function()
 		local panel = hooks.sideChart
 		-- The mode change clears the buy view's selection, so the item is selected after each change: with no item the panel

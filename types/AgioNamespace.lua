@@ -92,6 +92,7 @@
 ---@field Money AgioMoney
 ---@field Motion AgioMotion
 ---@field NativePanels AgioNativePanels
+---@field NativeReturn AgioNativeReturn
 ---@field NewOp function
 ---@field OnReady function
 ---@field PlayerSkills AgioPlayerSkills
@@ -941,6 +942,12 @@ Agio = nil
 ---@class AgioNativePanels
 ---@field Park function
 ---@field Unpark function
+---@field IsParked fun(frameOrName: table|string): boolean
+---@field OnChanged fun(fn: fun())
+
+---@class AgioNativeReturn
+---@field Attach fun(def: table): table|nil
+---@field Refresh fun()
 
 ---@class AgioPlayerSkills
 ---@field Professions function
