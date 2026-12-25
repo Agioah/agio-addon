@@ -64,6 +64,7 @@ Agio.Strings.Register("mail", {
 	mail_section_group_send = { es = "Enviar", en = "Send" },
 	mail_section_alts_tab = { es = "Alts", en = "Alts" },
 	mail_native_tip = { es = "Mostrar el buzón de WoW", en = "Show the WoW mailbox" },
+	mail_return_tip = { es = "Volver a Agio", en = "Back to Agio" },
 	mail_native_toast = {
 		es = "Mostrar el buzón de WoW: Agio se oculta",
 		en = "Show the WoW mailbox: hiding Agio",

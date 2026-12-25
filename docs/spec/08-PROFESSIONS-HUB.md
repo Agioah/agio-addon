@@ -6,7 +6,8 @@
 **Cooldowns** sections), the floating **Material list** widget, the craft queue and its **Craft Next** action, the live profit
 overlay and reagent search inside Blizzard's profession window, and the Professions page of the configuration window.
 
-The window is docked to the right of Blizzard's profession window and opens and closes with it. Escape does not close
+The window is docked to the right of Blizzard's profession window. It never opens by itself: the player opens it from the
+minimap menu or from the profession icon on the game's window, and it closes with that window. Escape does not close
 the Professions window (`escape = false`, no `UISpecialFrames` entry); the floating material list is its own window and
 stays open when the profession window closes. Crafting still happens in Blizzard's window, and also one item at a time
 with **Craft Next** (D9), which the player starts with a click.
@@ -68,9 +69,28 @@ Design rules:
 - It docks with `TOPLEFT` to `ProfessionsFrame`'s `TOPRIGHT` plus `DOCK_OFFSET_X = 66`, clearing the native profession
   icon strip, at its default size. A saved position wins. "Reset size and position" in the configuration page clears
   it, restores the default size and docks again.
-- It opens on `TRADE_SKILL_SHOW` and closes on `TRADE_SKILL_CLOSE` and with its own close button. Escape does not close
-  it: it is not in `UISpecialFrames` and has no Escape registration. When Escape closes Blizzard's profession window,
-  the Advisor closes with it. Opening it shows the Profit section.
+- It never opens by itself: no profession event opens it (`TRADE_SKILL_SHOW` only captures data, see section 8). It opens
+  only when the player asks: the "Profesiones" entry of the minimap menu, or the profession icon on the game's profession
+  window (section 3b). Opening it shows the Profit section. Once open it follows a change of profession made by the player,
+  and its own profession picker keeps it open. It closes on `TRADE_SKILL_CLOSE` (the game's window closed), with its own
+  close button, and never comes back by itself. Escape does not close it: it is not in `UISpecialFrames` and has no Escape
+  registration. When Escape closes Blizzard's profession window, the Advisor closes with it.
+
+## 3b. Profession icon on the game's window (`UI/Advisor.lua`, shared piece `Agio.NativeReturn`)
+
+- The game's profession window (`ProfessionsFrame`, a Blizzard frame loaded on demand) shows an icon just left of its close
+  button, tooltip "Abrir Agio" / "Open Agio" (`prof_native_tip`). It is Agio's mark (`minimap_mark`, tinted with the accent). It sits left of the window's maximise/minimise button (`MaximizeMinimize`) while that button is shown, else left of the X, and follows the button when it shows or hides (read only). It
+  is built on the shared piece `Agio.NativeReturn` (`addons/Agio/UI/NativeReturn.lua`, specified in
+  `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, "Back to Agio").
+- The icon shows only while `ProfessionsFrame` is on screen and the module `Agio_Professions` is on. The game's window is
+  never parked or moved, and the icon never hides or replaces it.
+- A click opens the Advisor for the profession that is open, when it is closed. When the Advisor is already open, a click
+  brings it to the front and does nothing else (it keeps its section, rows and place).
+- When the window cannot open (no advisor model, or the client names no open profession: a character or a view with no
+  profession data), a toast says so (`prof_native_no_data`, es "Agio no tiene datos de esta profesión.", en "Agio has no data
+  for this profession."). Nothing happens in silence.
+- The icon is created when the profession window exists: at `TRADE_SKILL_SHOW` and after `ADDON_LOADED` of
+  `Blizzard_Professions`.
 - Title: the profession name from `C_TradeSkillUI.GetBaseProfessionInfo().professionName` (`adv_title_prof`). Each section
   has its own header title and subtitle:
   - Profit: "Profit" and the price mode (`profHubPriceMode`: Minimum by default, `adv_prices_min`; Market, `adv_prices_market`) with the active AH cut.
@@ -326,8 +346,8 @@ The Professions page of the configuration window is built from `Core/HubSettings
   `windowLayout.matlist` (window position and size). Both `profQueue` and `profMatChecked` are declared as state keys in
   `Core/ConfigSchema.lua`. The character professions data listed in section 8 lives in the core `accountCharacters` records
   (`professions`, `professionsUpdatedAt`, `cooldowns`, `follow`).
-- No slash command opens the Advisor: it opens with the profession window (`TRADE_SKILL_SHOW`); the minimap menu entry
-  for the professions also opens it.
+- No slash command opens the Advisor and no profession event opens it. Only the minimap menu entry for the professions and
+  the profession icon on the game's window (section 3b) open it.
 
 ## 12. Verification
 
@@ -341,8 +361,8 @@ The Professions page of the configuration window is built from `Core/HubSettings
     profession).
   - `tests/advisor_shell.lua`, `advisor_title_bar.lua`, `advisor_features.lua`, `advisor_ganancia.lua`,
     `prof_cut_auto.lua`, `prof_tabs.lua`: the Professions window and its sections.
-- `luajit scripts/ui_smoke.lua`: opens the Professions window with the profession event, checks its title bar and Escape
-  behaviour, the four sections, the Professions configuration page and every `prof` text in es and en.
+- `luajit scripts/ui_smoke.lua`: checks that the profession event does not open the Professions window, opens it from its
+  minimap entry, checks its title bar and Escape behaviour, the four sections, the Professions configuration page and every `prof` text in es and en.
 - In-game checklist: open a profession (the Advisor docks right), switch the four sections, use the known / all recipes
   scope, expand a recipe or sub-recipe, add recipes to the Craft queue, click Craft Next with and without tools (the toast
   says the craft was sent; the count goes down when the craft finishes), check the Materials rows and sources and Detach,

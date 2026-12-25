@@ -1,7 +1,8 @@
--- Offline tests of the two gestures of the buy lists window (QuickBuyDock.lua) on small frame stubs: the ease and the stacked
--- label; the roll (0.2 s, ease-out end, a reversal from the width it has, the end and the cancel leave no OnUpdate, the
--- clipping during the roll); the drag (the half of the Auction House under the cursor, the highlight in the accent colour,
--- a release docks, a press that does not move is a click, a drag never clicks, a cancelled drag docks nothing).
+-- Offline tests of the two gestures of the buy lists window (QuickBuyDock.lua) on small frame stubs: the ease and the strip
+-- width (no word is written on the strip); the roll (0.2 s, ease-out end, a reversal from the width it has, the end and
+-- the cancel leave no OnUpdate, the clipping during the roll); the drag (the half of the Auction House under the cursor,
+-- the highlight in the accent colour, a release docks, a press that does not move is a click, a drag never clicks, a
+-- cancelled drag docks nothing).
 -- Loaded by tests/run.lua with the harness helpers: (Test, AssertEq, AssertTrue).
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -127,12 +128,9 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(Dock.Ease(0.9) - Dock.Ease(0.8) < Dock.Ease(0.2) - Dock.Ease(0.1), "the steps slow down towards the end")
 	end)
 
-	Test("Quick list dock label: the word is stacked one character a line, whole UTF-8 characters kept", function()
-		AssertEq(Dock.Stacked("Listas"), "L\ni\ns\nt\na\ns", "one letter a line, read downwards")
-		AssertEq(Dock.Stacked("Lists"), "L\ni\ns\nt\ns", "the English word too")
-		AssertEq(Dock.Stacked("Éa"), "É\na", "an accented capital is one character")
-		AssertEq(Dock.Stacked(nil), "", "nothing gives an empty label")
+	Test("Quick list dock strip: 44 px wide, and no helper writes a word down it", function()
 		AssertEq(Dock.STRIP_W, 44, "the strip is 44 px wide")
+		AssertEq(Dock.Stacked, nil, "the vertical label helper is gone: the strip has no word")
 	end)
 
 	-- ---------------------------------------------------------------------------

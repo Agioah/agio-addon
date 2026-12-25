@@ -2257,6 +2257,54 @@ function Advisor.Close()
 	end
 end
 
+--- Brings the open advisor to the front. Its section, rows and place stay as they are.
+function Advisor.Raise()
+	if frame and frame:IsShown() and type(frame.Raise) == "function" then
+		frame:Raise()
+	end
+end
+
+--- The profession icon on the game's profession window (Agio.NativeReturn, docs/spec/08 section 3b). A closed advisor opens
+--- for the profession that is open; an open one comes to the front and nothing else. When the advisor cannot open (no
+--- advisor model, or the client names no open profession), a toast says so. Nothing happens in silence.
+---@return boolean shown true when the advisor is shown after the call
+function Advisor.OpenFromIcon()
+	if Advisor.IsShown() then
+		Advisor.Raise()
+		Agio.Log("info", "prof.advisor", "icon.raise", "Profession icon: the open advisor comes to the front")
+		return true
+	end
+	if Model() and ProfessionName() ~= "" then
+		Advisor.Open()
+		if Advisor.IsShown() then
+			Agio.Log("info", "prof.advisor", "icon.open", "Profession icon: the advisor opened for the open profession")
+			return true
+		end
+	end
+	Agio.Log("warn", "prof.advisor", "icon.nodata", "Profession icon: the advisor cannot open, no profession data")
+	Agio.Kit.Notify(T("prof_native_no_data"), "warn")
+	return false
+end
+
+-- The icon on the game's profession window. The window loads on demand (Blizzard_Professions), so the icon is attached
+-- when the window exists: at TRADE_SKILL_SHOW and after that addon loads.
+local function AttachProfessionIcon()
+	if not Agio.NativeReturn or not _G.ProfessionsFrame then
+		return
+	end
+	Agio.SafeCall("prof.advisor", "icon.attach", function()
+		Agio.NativeReturn.Attach({
+			key = "prof",
+			window = _G.ProfessionsFrame,
+			tooltip = function() return T("prof_native_tip") end,
+			isOn = function() return Agio.Modules.Enabled("Agio_Professions") end,
+			-- The profession window's own maximise/minimise button (left of its X) when it is shown: the icon sits left of it.
+			beside = { "MaximizeMinimize" },
+			onClick = Advisor.OpenFromIcon,
+		})
+	end)
+end
+
 --- Forgets the session-only state: the built rows, the search, the filter presets, the recipe scope, the selection and the
 --- expansion. The next build reads the client again. The section and the saved preferences (the price mode, read again from
 --- the configuration) are not changed here. The QA tester calls it at Teardown, after the window is hidden.
@@ -2436,8 +2484,9 @@ end
 
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_SHOW", function()
-		-- The window opens only from its entry in the Agio menu (the A button), never by itself with WoW's native
-		-- profession window. An open window refreshes its rows for the profession that opened.
+		-- The advisor never opens by itself with WoW's profession window: only its minimap entry and the icon on that window
+		-- open it (docs/spec/08). An open window refreshes its rows for the profession that opened.
+		AttachProfessionIcon()
 		if frame and frame:IsShown() then
 			Agio.SafeCall("prof.advisor", "event.show", function()
 				lastSignature = nil
@@ -2447,6 +2496,11 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 	end)
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_CLOSE", function()
 		Agio.SafeCall("prof.advisor", "event.close", Advisor.Close)
+	end)
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
+		if addonName == "Blizzard_Professions" then
+			AttachProfessionIcon()
+		end
 	end)
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_LIST_UPDATE", function()
 		if frame and frame:IsShown() then

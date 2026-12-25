@@ -668,6 +668,70 @@ function PriceEngine.GetReference(itemKey, opts)
 	return copper, age, tag
 end
 
+--- The market value of an item in a house: the typical (market) price only, never the lowest. opts.house is read as GetReference
+--- does (another house from its houses file, else the faction's GetPrice). nil when there is no market value.
+---@param itemKey string|number|table
+---@param opts table|nil  house, nowDay
+---@return number|nil copper
+---@return number|nil ageDays  age of the typical value
+function PriceEngine.GetMarketValue(itemKey, opts)
+	local o = opts or {}
+	local pe = nil
+	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
+		pe = HousePriceEntry(itemKey, o.house)
+	else
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
+	end
+	if type(pe) == "table" and Positive(pe.typical) then
+		return pe.typical, pe.typicalAgeDays
+	end
+	return nil, nil
+end
+
+--- The usual price of an item in a house (Agio_History/UsualPrice.lua): the median of its lowest unit buyout over the days of the last
+--- 14 with a complete Full Scan of that house. opts.house is required. Returns copper and the number of days it is the median of;
+--- nil and 0 without a day.
+---@param itemKey string|number|table
+---@param opts table|nil  { house = "horde" | "alliance" | "neutral" }
+---@return number|nil copper
+---@return integer days
+function PriceEngine.GetUsualPrice(itemKey, opts)
+	local house = opts and opts.house
+	if not house or not Agio.UsualPrice then
+		return nil, 0
+	end
+	return Agio.UsualPrice.Get(house, itemKey)
+end
+
+--- How many of the last 14 days had a complete Full Scan of a house (0 to 14). Reads one short string.
+---@param house string
+---@return integer days
+function PriceEngine.GetScanDays(house)
+	if not Agio.UsualPrice then
+		return 0
+	end
+	return Agio.UsualPrice.ScanDays(house)
+end
+
+--- Whether a real market source covers a house now: the desktop-app data of the house, the Agio Sync houses file (another house),
+--- or the Agio Sync pricebook (the player's own house). The player's own scans never count.
+---@param house string|nil
+---@return boolean
+function PriceEngine.HasMarketData(house)
+	local adapter = ProviderAdapter()
+	if not house or not adapter then
+		return false
+	end
+	if type(adapter.HasExternalHouse) == "function" and adapter.HasExternalHouse(house) then
+		return true
+	end
+	if house == Agio.AH.PlayerHouseKey() then
+		return PriceEngine.GetAvailability().provider == true
+	end
+	local ids = type(adapter.GetHouseItemIds) == "function" and adapter.GetHouseItemIds(house) or nil
+	return type(ids) == "table" and #ids > 0
+end
+
 -- The player's own house: its reference price (GetPrice: the latest lowest, else the market), with the source the value
 -- came from: "scan" (the player's reading), "provider" (the Agio Sync pricebook or houses file) or "history" (the own daily
 -- record or the pricebook history). nil without a reference.
