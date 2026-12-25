@@ -116,7 +116,31 @@ comment, another document or a refactor is never a reason to change it, and a te
   offer) sets that price as the **FLIP target** and starts the **profit-only batch** of that row, in either mode
   (`BuyView` `ToggleLotRange`, `BuyLot.ProfitBatch`). The batch is what fills `Cantidad`; the purchase of the batch is
   confirmed as any other purchase of its mode. Middle click never executes a purchase.
-- **Non-stackable items and item auctions** (`BuyValidation.ShowQuantity` is false): `MiddleButton` does nothing.
+- **Non-stackable items and single-auction rows** (`BuyValidation.IsSingleAuctionRow`, owner decision): the middle click sets
+  the same batch as for a stackable item: the target row `N`, the green rows `1..N` whose resale at the target's price leaves a
+  profit after the house cut, and the profit column. It writes nothing in `Cantidad` (the field stays hidden) and buys nothing.
+  A second middle click on the target clears it. Inside that batch `Comprar` buys one piece of an auction, as described in
+  "Single-auction batch" below. An item auction of a known stack size above 1 (a stackable item's own listing) is out of this rule:
+  it keeps the stackable batch of the first bullet.
+- **Single-auction batch (non-stackable items, owner decision).** While the batch of a single-auction row is active:
+  1. `Comprar` on **any row of the range `1..N`**, the target included, buys the **cheapest green auction** of the range, not the
+     clicked one: one piece, one `PlaceBid` for its exact live buyout, through the same door (`Purchase.Execute`), with the same
+     confirmation and guards. Rows outside the range, and every row without a batch, still buy exactly their own auction.
+  2. The clicked row's button shows the state: the purchase sends a copy of the green auction whose state key is the clicked
+     row's, so in Quick the player clicks the same button twice and the second click confirms the auction already quoted. It
+     never switches to another auction because the list changed in between; the live check still aborts when that auction changed.
+  3. After a completed purchase the batch **stays** and is evaluated again on the reload with the rule of the stackable batch
+     (the target is found by its unit price; a target that is gone clears the batch). The next click buys the next cheapest green
+     auction.
+  4. Between a completed purchase and the answer of its reload the list is old. The pieces bought since that answer are counted
+     per auction and a row with no piece left is skipped; the copy carries the pieces still to buy, so the live check compares
+     like with like. The count is reset when an answer arrives.
+  5. The player's own auctions (`isMine`) and the rows without a buyout are never picked and never green.
+  6. When no green auction is left, `Comprar` inside the range buys **nothing** and shows one short toast (es/en,
+     `toast_batch_no_green`). It never falls back to the target: a player who clicks again would buy it at the resale price.
+  7. Variant: the search rows carry their own item key (item level and suffix, `ItemSearchResultInfo.itemKey`), so one search can
+     list several variants of an item. Only rows of the same variant as the target are green or bought; a row whose variant is not
+     read is treated as the target's.
 - **Target and net.** The clicked row `N` (unit price `P`) is the resale target. Its net return is the cut of the house
   that is open now: `P_net = P - floor(P * pct / 100)`, with `pct` 15 at the neutral house and 5 at the player's own
   house or while the Auction House is closed. It is read live from the core (`Agio.CalcAHNet`, through
@@ -210,8 +234,10 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   an empty or `0` field buys nothing and that the quantity is taken from the cheapest offers (`qty_placeholder`,
   `qty_tip_buy`, `qty_tip_zero`, es/en). In Max the box is hidden.
 - **Non-stackable item (`maxStack == 1`) and item auctions (`isCommodity == false`):** the unit pills and the `Cantidad`
-  box are completely hidden, in every saved unit (`BuyValidation.ShowQuantity` is false). An item whose stack size is
-  still unknown and whose offers are all item auctions hides them too.
+  box are completely hidden, in every saved unit (`BuyValidation.ShowQuantity` is false). A non-stackable item never shows
+  them, whether the saved catalog or the client knows its stack size. While the stack size is still unknown they stay hidden
+  too, until the item or one of its offers proves a commodity (`isCommodity == true`); they appear once the stack size or
+  a commodity offer is known, in every saved unit.
 - **Unit selector `Cantidad | Max | Stack`.** Left of the `Cantidad` field, a segmented control with three pills
   (`qty_unit_units` "Cantidad", `qty_unit_max` "Max", `qty_unit_stacks` "Stack") sets the unit of the purchase. Left to
   right the header reads: title, pills, the `Cantidad` field, `× N` (Stack only), favourite star. The pills exist only for
@@ -286,13 +312,15 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   Max walks rows 1..N by its own rule. The safe-buy ceiling is validated against the highest unit price actually used by
   the plan.
 - **Non-stackable item (`maxStack == 1`):** `Comprar` buys exactly the item of that row (`1` unit). It has no pills
-  and no field in any saved unit; it is never replaced by the cheapest offer and never expanded (`PlanSinglePiece`).
+  and no field in any saved unit; it is never replaced by the cheapest offer and never expanded (`PlanSinglePiece`). The one
+  exception is a click inside an active single-auction batch (see "Middle click"), which buys the cheapest green auction of the range.
   The same holds for a single-auction row of an item whose stack size is unknown (see "Stackable vs non-stackable").
 - **The route follows the offer, not only `maxStack`.** A row whose offer is an item auction
   (`isCommodity == false`) is bought **directly** (`BuyItem` → `PlaceBid` with that lot's whole-stack
   buyout), even while the item's `maxStack` is still uncached: an item auction is never sent through the
-  commodity purchase. The pills and `Cantidad` are hidden for such an item, the middle click does not act on it, and a
-  cheapest-first plan that would reach an item auction falls back to buying the clicked row outright.
+  commodity purchase. The pills and `Cantidad` are hidden for such an item, the middle click sets the single-auction batch
+  (see "Middle click"; it never writes `Cantidad`), and a cheapest-first plan that would reach an item auction falls back to
+  buying the clicked row outright, except inside an active single-auction batch.
 - **Unit price of a non-stackable item.** For an item auction of a non-stackable item (`maxStack == 1`) the grid
   shows the lot buyout itself as the unit price: it is never divided by the quantity the client reports. The
   reported quantity stays as is (the live buyout validation compares it). Stackable item auctions keep
@@ -302,7 +330,8 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   `ah/buy.no_auction_id` plus `ah.buy/buy.item.no_auction_id` and shows a toast instead of doing
   nothing, and a client without `PlaceBid` logs `ah.buy/buy.item.unavailable`.
 - **An active batch (middle click), in both modes:** pressing `Comprar` (on any row) buys **only the profitable
-  units of the batch**, ignoring a typed quantity and never buying the target row itself. Without a batch the
+  units of the batch**, ignoring a typed quantity and never buying the target row itself (a non-stackable item: one piece per
+  purchase and only from the rows of its range, see "Single-auction batch"). Without a batch the
   quantity rule above applies. How the purchase is confirmed depends on the mode (see "Mode hierarchy").
 - **Left click (`LeftButton`) on a row:** only paints a simple visual highlight on that row. It never
   changes `Cantidad`, never builds a cumulative range and never buys.
@@ -325,8 +354,12 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   rows that are no longer profitable are dropped, and the target price is refreshed from the live row.
 - If the target offer disappeared, the batch is cleared and the value the batch itself wrote is removed
   from `Cantidad` (a value typed by hand is kept).
-- `Cantidad` resets on a real item change (a different item key), when a purchase completes, and when the
-  Auction House closes (`AUCTION_HOUSE_CLOSED` clears the per-item map and the batch). A failed,
+- A single-auction batch (non-stackable items, see "Middle click") is not reset by a completed purchase either: it is evaluated
+  again on the reload. A failed purchase and a refused one leave it as it is.
+- `Cantidad` resets on a real item change (a different item key) and when the Auction House closes
+  (`AUCTION_HOUSE_CLOSED` clears the per-item map and the batch). A completed purchase does not reset it (owner decision):
+  the number stays, in units and in stacks, whether it was typed or written by a middle-click batch, and the batch
+  itself ends with the purchase. The number is never above the units on sale (the clamp of the field). A failed,
   rejected or timed-out purchase never wipes it.
 
 ### Mode hierarchy (`ahGoblinMode` vs `ahAskMode`)

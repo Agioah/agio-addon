@@ -975,7 +975,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	local ROW_COLOR_SELECT = { 0.20, 0.48, 0.95 }
 	local ROW_COLOR_LOT = { 0.047, 0.824, 0.616 }
 	local leftHighlight = nil
-	local lotBatch = nil -- { last = index, targetPrice = P, itemKey = key } built by the wheel only
+	local lotBatch = nil -- { last = index, targetPrice = P, itemKey = key, single = true for a single-auction row } built by the wheel only
+	-- Single-auction batch (owner rule, docs/spec/03): the copy of the auction a row's Comprar quoted (by the row's key), and the
+	-- pieces bought per auctionID since the last answer of the search.
+	-- (Kept in `blocks`: this function is at the limit of 200 locals.)
+	blocks.singleBatch = { picks = {}, bought = {} }
 
 	-- Forward declarations. These are used by handlers created above their definitions;
 	-- without them Lua resolves the name as a global (nil) and the click errors out.
@@ -1023,7 +1027,16 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if lotBatch.itemKey ~= selectedItem.key then
 			return nil
 		end
-		return Agio.MODULES.BuyLot.ProfitBatch(selectedItem.offers or {}, lotBatch.last)
+		local offers = selectedItem.offers or {}
+		local include = nil
+		if lotBatch.single then
+			-- A single-auction batch greens only the rows a purchase may pick (owner rule, docs/spec/03).
+			local target = offers[lotBatch.last]
+			include = function(index)
+				return Agio.MODULES.BuyLot.IsBatchEligible(offers[index], target)
+			end
+		end
+		return Agio.MODULES.BuyLot.ProfitBatch(offers, lotBatch.last, include)
 	end
 
 	-- The number a lot batch puts in the quantity field, in the field's unit: its units, or in stacks mode its whole stacks
@@ -1042,7 +1055,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- Middle click only, in every mode: fills Cantidad with the rows that are truly profitable after
 	-- the AH cut, from row 1 down to row N. A second wheel click on the same target clears it.
 	local function ToggleLotRange(offer)
-		if not selectedItem or not BV.ShowQuantity(selectedItem) then
+		if not selectedItem then
+			return
+		end
+		-- A single-auction row (a non-stackable item, or an item auction of an unknown stack size) has no quantity field: its batch
+		-- greens the rows and writes nothing (owner rule, docs/spec/03 "Single-auction batch").
+		local single = BV.IsSingleAuctionRow(selectedItem, offer)
+		if not single and not BV.ShowQuantity(selectedItem) then
 			return
 		end
 		local offers = selectedItem.offers or {}
@@ -1052,11 +1071,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		local price = math.floor(tonumber(offer.unitPrice or offer.price) or 0)
 		if lotBatch and lotBatch.last == idx and lotBatch.targetPrice == price then
-			local value = FieldValueOf(Agio.MODULES.BuyLot.ProfitBatch(offers, idx))
-			if value and value > 0 and flipQtyInput:GetValue() == value then
-				flipQtyInput:SetValue(0)
+			if not single then
+				local value = FieldValueOf(Agio.MODULES.BuyLot.ProfitBatch(offers, idx))
+				if value and value > 0 and flipQtyInput:GetValue() == value then
+					flipQtyInput:SetValue(0)
+				end
 			end
 			lotBatch = nil
+			return
+		end
+		if single then
+			lotBatch = { last = idx, targetPrice = price, itemKey = selectedItem.key, single = true }
 			return
 		end
 		local batch = Agio.MODULES.BuyLot.ProfitBatch(offers, idx)
@@ -1068,7 +1093,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return
 		end
 		lotBatch = { last = idx, targetPrice = price, itemKey = selectedItem.key }
-		lotBatch.lastUnits = batch.units
+		-- lastValue: the number the batch wrote in the field, in the field's unit (units, or stacks in stacks mode).
+		lotBatch.lastValue = value
 		flipQtyInput:SetValue(value)
 	end
 
@@ -1680,10 +1706,16 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	-- Runs only when a purchase completed (onDone is never called for a failed or cancelled buy). The list is reloaded by
-	-- the AH_PURCHASE_SUCCEEDED event (purchaseReload below), not here.
+	-- the AH_PURCHASE_SUCCEEDED event (purchaseReload below), not here. The quantity field keeps its number (owner rule): the
+	-- purchase only drops the highlights and the middle-click batch. The field is reset by selecting another item and by the
+	-- Auction House closing (see SelectItem and AUCTION_HOUSE_CLOSED), and clamped to the units on sale (SyncQtyMax).
 	local function AfterPurchaseDone()
+		-- A single-auction batch stays after a purchase (owner rule): its list is evaluated again on the reload.
+		if lotBatch and lotBatch.single then
+			leftHighlight = nil
+			return
+		end
 		ClearHighlights()
-		ResetAmountToDefault()
 	end
 
 	-- A confirmed purchase reloads the item on screen once (AH_PURCHASE_SUCCEEDED). The list shows the item selected
@@ -2374,6 +2406,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			SearchTiming.CancelOpen("selection_changed")
 			offerScrollOffset = 0
 			ClearHighlights()
+			blocks.singleBatch.picks = {}
+			blocks.singleBatch.bought = {}
 			-- Quantity starts empty on every item (or 1 in stacks mode). A refresh of the same item never clears it (below), and
 			-- a typed value is never restored for another item.
 			blocks.SyncQtyMax()
@@ -2445,7 +2479,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		-- target is found again by its UNIT price anywhere in the list. If it is gone (or no row is
 		-- profitable any more) the batch and the stale Cantidad it wrote are cleared together.
 		if lotBatch then
-			local oldUnits = lotBatch.lastUnits
+			local oldValue = lotBatch.lastValue
 			if lotBatch.itemKey ~= selectedItem.key then
 				lotBatch = nil
 			else
@@ -2463,24 +2497,26 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					lotBatch = nil
 				end
 			end
-			if not lotBatch and oldUnits and oldUnits > 0
-				and flipQtyInput:GetValue() == oldUnits then
+			if not lotBatch and oldValue and oldValue > 0
+				and flipQtyInput:GetValue() == oldValue then
 				flipQtyInput:SetValue(0)
 			end
 		end
 		local activeBatch = CurrentBatch()
-		if activeBatch and not flipQtyInput:HasFocus() then
+		if activeBatch and not (lotBatch and lotBatch.single) and not flipQtyInput:HasFocus() then
 			local current = flipQtyInput:GetValue()
+			-- The batch's number in the field's unit: its units, or in stacks mode its whole stacks (FieldValueOf).
+			local value = activeBatch.units > 0 and FieldValueOf(activeBatch) or nil
 			if activeBatch.units > 0 then
-				if current ~= activeBatch.units then
-					flipQtyInput:SetValue(activeBatch.units)
+				if value and current ~= value then
+					flipQtyInput:SetValue(value)
 				end
-			elseif lotBatch and lotBatch.lastUnits and current == lotBatch.lastUnits then
+			elseif lotBatch and lotBatch.lastValue and current == lotBatch.lastValue then
 				-- The batch stopped being profitable after a refresh: drop the value it wrote.
 				flipQtyInput:SetValue(0)
 			end
 			if lotBatch then
-				lotBatch.lastUnits = activeBatch.units
+				lotBatch.lastValue = value
 			end
 		end
 		-- The advisor is informational only: no buttons live in it.
@@ -2650,9 +2686,6 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					return
 				end
 				if btn == "MiddleButton" or btn == "MiddleButtonUp" then
-					if not BV.ShowQuantity(selectedItem) then
-						return
-					end
 					ToggleLotRange(offer)
 					RenderOffers()
 					return
@@ -2675,6 +2708,40 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					return
 				end
 				if offer.hasBuyout == false then
+					return
+				end
+				-- Inside an active single-auction batch (owner rule, docs/spec/03 "Single-auction batch") a click on a row of the range
+				-- 1..N buys the cheapest green auction of the range, never the clicked row by itself. A second click on a quoted row
+				-- (Quick) confirms the auction it quoted, even when the list changed in between: the live check decides.
+				local rowIndex = OfferIndex(offers, offer)
+				if lotBatch and lotBatch.single and lotBatch.itemKey == selectedItem.key and rowIndex > 0 and rowIndex <= lotBatch.last then
+					local key = BV.OfferKey(offer)
+					local quoted = blocks.singleBatch.picks[key]
+					local pending = Agio.MODULES.BuyCoordinator.GetButtonState(key) == Agio.Enums.BuyButtonState.PENDING_CONFIRM
+					local copy = quoted
+					if not (quoted and pending) then
+						local pick, left = Agio.MODULES.BuyLot.PickBatchRow(offers, lotBatch.last, blocks.singleBatch.bought)
+						if not pick then
+							AhToast(BV.Text("toast_batch_no_green"), "warn")
+							return
+						end
+						copy = {}
+						for k, v in pairs(pick) do
+							copy[k] = v
+						end
+						copy.qty = left
+						copy.stateKey = key
+						blocks.singleBatch.picks[key] = copy
+					end
+					local auctionID = copy.auctionID
+					N.CancelKnownBrowse("purchase")
+					executePurchase({ source = "buy", item = selectedItem, offer = copy, qty = 1, onDone = function()
+						-- A commodity row of a non-stackable item may carry no auctionID: there is no auction to count.
+						if auctionID then
+							blocks.singleBatch.bought[auctionID] = (blocks.singleBatch.bought[auctionID] or 0) + 1
+						end
+						AfterPurchaseDone()
+					end })
 					return
 				end
 				-- The purchase route follows the OFFER, not only maxStack. An item auction
@@ -3636,6 +3703,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 			HideLoading()
 			local timing = SearchTiming.ResultsArrived(selectedItem.itemKey)
+			-- A new answer is the list as the server holds it now: the pieces bought since the last one are no longer pending.
+			blocks.singleBatch.bought = {}
 			local offers, isComm = Agio.AH.Query.GetSearchOffers(selectedItem.itemKey, selectedItem.isCommodity)
 			selectedItem.offers = offers
 			selectedItem.isCommodity = isComm
@@ -3793,13 +3862,19 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 		end)
 	end
-	-- The stack size of an item arrives with its client data: the header shows "× N" as soon as it is known.
+	-- The stack size of an item arrives with its client data: the pills (ShowQuantity) and the "× N" of the header follow it as
+	-- soon as it is known, in every unit (a stackable item shows its pills once its size is known, a non-stackable one never does).
+	-- The client answers for every item it loads: only the selected one moves the header.
+	function blocks.OnItemInfo(itemID)
+		if selectedItem and tonumber(itemID) == tonumber(selectedItem.id) then
+			LayoutCenterTop()
+		end
+	end
 	if Agio.Events and Agio.Events.RegisterWoWEvent then
-		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
-			if StacksMode() then
-				LayoutCenterTop()
-			end
-		end)
+		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function(_, itemID) blocks.OnItemInfo(itemID) end)
+	end
+	if Agio.Events and Agio.Events.On then
+		Agio.Events.On("ITEM_INFO_LOADED", function(itemID) blocks.OnItemInfo(itemID) end)
 	end
 
 	-- The column layout. Normal mode: the left list, the offers column (center) and the side panel. Browse mode (Ver subasta)

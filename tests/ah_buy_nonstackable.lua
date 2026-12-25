@@ -3,6 +3,9 @@
 -- with a max or stack quantity, and a row's Comprar buys exactly the auction of that row. They also protect that the pre-quote
 -- of a selected row is what its Comprar buys, and that Comprar selects its row without changing the purchase it makes.
 -- Never delete or weaken them: a change of this rule is a new decision for the owner.
+-- Owner decision (docs/spec/03 "Single-auction batch"): a middle click on such a row sets a batch like a stackable one, and while
+-- that batch is active Comprar on its range buys the cheapest green auction instead of its own row. Those rules are tested in
+-- tests/ah_buy_end_to_end.lua; the rules above still hold outside an active batch.
 -- Loaded by tests/run.lua:
 --   assert(loadfile("../tests/ah_buy_nonstackable.lua"))()(Test, AssertEq, AssertTrue)
 return function(Test, AssertEq, AssertTrue)
