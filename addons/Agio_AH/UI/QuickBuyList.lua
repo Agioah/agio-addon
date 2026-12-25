@@ -3669,4 +3669,55 @@ function QuickBuyList.WindowForTests()
 	}
 end
 
+-- Guided tour (UI/Tours/Lists.lua): the zones of the window as drawn now, read only. Nil while the window is not built or not
+-- shown, and while it is rolled into its strip (no step runs on the strip). It creates nothing.
+do
+	local function TourFirstGroup()
+		for i = 1, #entries do
+			if entries[i].kind == "section" and entries[i].secKind == "group" then
+				return entries[i]
+			end
+		end
+		return nil
+	end
+
+	---@return table|nil
+	function QuickBuyList.TourParts()
+		if not built or not frame or not frame:IsShown() or minimized then
+			return nil
+		end
+		local parts = {
+			titleBar = ui.bar, listName = ui.listName, listsBtn = ui.listsBtn, search = ui.search, suggestions = ui.sug,
+			refresh = ui.refreshBtn, status = ui.status, orderBar = ui.orderBar, empty = ui.empty,
+			hasGroups = TourFirstGroup() ~= nil,
+		}
+		for i = 1, #drawnRows do
+			if drawnRows[i].entry.kind == "item" then
+				parts.row = drawnRows[i].row
+				break
+			end
+		end
+		for i = 1, #drawnSections do
+			if drawnSections[i]._kind == "group" then
+				parts.group = drawnSections[i]
+				break
+			end
+		end
+		return parts
+	end
+
+	--- Scrolls the body so the first group of the active list is at its top, with the window's own scroll (a wheel turn
+	--- does the same). Nothing else changes.
+	function QuickBuyList.TourReveal()
+		if not built or minimized then
+			return
+		end
+		local group = TourFirstGroup()
+		if group then
+			scrollPx = group.y
+			F.Draw()
+		end
+	end
+end
+
 return QuickBuyList

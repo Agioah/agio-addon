@@ -23,6 +23,8 @@ registry (`Agio.RegisterSlashCommand`) and the local calendar (`Agio.LocalTime`)
 Farm tab of the accounting Dashboard is in `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, and so are the Farm page of the
 configuration window (`Agio_Farm/UI/ConfigFarmPage.lua`) and the Quality of life page (in the core). Farmed loot is not recorded in the core accounting (see "Accounting").
 
+- **Guided tour:** the Farm widget and the Farm tab of the Dashboard share one tour state (`Tour.ShareState`). Each starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
+
 ## Preferences
 
 | Key                      | Default                  | Page                       | Effect                                                                                                                                                                                                                                                                                                                             |

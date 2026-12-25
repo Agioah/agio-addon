@@ -386,6 +386,103 @@ faction house and the neutral house).
 - Not sections: the Buy list modes (Categorías | Más vendidos; Categories | Top sellers), the Mis Subastas filter (Todas | Activas | Vendidas; All | Active | Sold), the Dashboard period filter and the side list of configuration modules.
 - A bottom tab or footer button with `_twPinnedWidth` keeps that width: Blizzard's own select or resize never changes it (the tab refit runs after the select).
 
+## Guided tour (`Agio.Tour`, `UI/Tour.lua`)
+
+A guided tour explains the main zones of one window section, top to bottom as the eye reads it: what the zone is for and
+what the player gets from it. There is **one** tour per section: the first time the section is shown and the "?" button run
+the same steps. It is built on the theme (`Agio.Theme`, section 10 of `07-THEME-AND-PRESENTATION.md`, "Guided tour look").
+The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong to the module that owns the window, in
+`UI/Tours/<Name>.lua` (texts in the `Agio.Strings` namespace `tour_<name>`, es and en, in the same change).
+
+### Public API
+
+- `Agio.Tour.Register(def)`: declares the tour of one section. `def.window` is the window's theme key (`Theme.Window.Create`
+  `key`), `def.section` the section id the window uses or `"_"` for a window without sections, `def.strings` the namespace
+  of the texts, `def.steps` the ordered steps.
+- `Agio.Tour.Get(window, section)`: the tour of a section, or the window's `"_"` tour, or nil.
+- `Agio.Tour.AddHold(fn)`: a module adds a check that keeps a tour from starting by itself while `fn()` returns true (see
+  "Automatic start"). Modules register their own holds (for example a Full Scan or a purchase confirmation).
+- `Agio.Tour.Start(window, cause)`: starts the tour of the window's current section. `cause` is `"auto"` (the first time,
+  the blocks below apply) or `"button"` (the "?" button). Returns `true` when it started. It refuses in combat, when the
+  window is not shown or has no tour, and while a modal dialog or menu is open.
+- `Agio.Tour.HasTour(window)`: true when the window has a tour for its current section (the "?" is shown only then).
+- `Agio.Tour.Attach(frame, key)`: called by `Theme.Window.Create` for every window frame. It is the only hook a window needs.
+
+### Steps
+
+- A step is `{ at = fn(window), title = key, text = key, reveal = fn(window)|nil, mouse = string|nil }`. `mouse`
+  (`"left"`, `"middle"`, `"right"`, `"drag"`) is given only for a real mouse action of the zone; the card then draws a small
+  mouse with that button lit.
+- A tour has 4 to 6 steps per section (3 to 4 in small windows and in the configuration pages): the main things only. Small
+  neighbours share one step; what any player guesses and the rare options are left out. Texts are one sentence, at most
+  110 characters in each language, and start with what the player gets.
+- `at` runs when the step is shown, never at load. It reads the live frames, creates nothing and returns the frame to light,
+  a list of frames (their joined box), or nil when the zone is not there (hidden, module off, Agio Sync missing, one tab only).
+- A step whose zone is nil or not visible is **skipped and not counted**: the counter ("2 de 7") counts the visible steps.
+- `reveal` scrolls the zone into view with the window's own scroll function, before `at` is read again. It changes nothing else.
+- `at` and `reveal` run through `Agio.SafeCall`: an error skips the step and writes a log entry.
+- A step never clicks, selects, searches, buys, writes a preference or changes a list.
+
+### Automatic start (the first time)
+
+- A tour starts by itself the first time its section is shown: about 0.3 s after the window's opening fade. The same happens
+  the first time the player enters each other section of the window.
+- **One automatic tour per opening.** A second new section entered in the same opening starts its tour only when the player
+  did not leave the previous one and at least 1.5 s have passed since the last mouse press, so it never interrupts an
+  action. After the player leaves a tour in an opening, no more automatic tours start in that opening.
+- Saved per account as state, not as a preference, in the current shape only (no migration):
+  - `tourSeen[window][section] = true`: the section's tour reached its last step (**Listo** / Done). Only that section is marked.
+  - `tourSilenced[window] = true`: **Salir** / Leave, **Escape**, or closing the window while its tour runs silences the whole
+    window. Its later sections do not start by themselves; the "?" button still runs them.
+- A tour never starts by itself while any of these holds. In that case it does not start and tries again the next time the
+  window or the section opens:
+  - combat;
+  - the welcome is open, or the account has no finished welcome (`welcomeStatus` missing);
+  - another tour runs, or a modal dialog or menu is open;
+  - a Full Scan or a purchase confirmation runs (through `AddHold`);
+  - Agio_QA is open, or the animations are suppressed (`Agio.Motion.SetSuppressed`, the offline viewer and QA);
+  - the window was opened by another one (a window docked with `Theme.Window.KeepTogether`, such as the lists window): it waits
+    until the player clicks inside it, then starts.
+- Nothing is marked when a tour does not start.
+
+### Running a tour
+
+- **Siguiente** / Next moves on; **Atrás** / Back returns; **Listo** / Done on the last step ends and marks the section.
+- A **left click on the dimmed area** moves on. On the last step it does not pass the end: the main button pulses instead.
+  The lit zone itself takes no clicks.
+- **Left** and **Right** move, **Enter** moves on, **Escape** leaves the tour and silences the window; the window stays open.
+  Other keys propagate to the game.
+- Combat starts end the tour at once without silencing it.
+- A section change ends the tour of the old section without marking anything. The first-time rule of the new section then applies.
+- The tour follows its window: moved, resized, relayout, text size, language, skin and navigation change repaint and re-measure
+  it. A change of the window's shown section, or the window closing, ends the tour (closing silences it, see above).
+- The tour is drawn by frames that the client has (see the look in `07-THEME-AND-PRESENTATION.md`); the frames are built on the
+  first tour and reused. Nothing runs per frame when idle: no `OnUpdate` outside an animation, and opening a window costs one
+  table lookup when it has no tour.
+
+### Title bar "?" button
+
+- Shown in the title bar directly left of the native button (left of the close button when there is none), only when the window has a
+  tour for its current section, never in the welcome. Its tooltip is "Guía de esta ventana" / "Guide to this window". Clicking
+  it runs `Agio.Tour.Start(window, "button")`, the same steps as the first time. When it is shown, the `titleExtra` controls move left by its width so they
+  never overlap; the native and close buttons keep their places.
+
+### Logs
+
+- `tour.start` (info, `cause` `auto` or `button`, window, section); `tour.step` (debug, step, of); `tour.end` (info, `reason`:
+  `done`, `leave`, `escape`, `close`, `combat`, `section`, `empty`, `restart`, and the duration); `tour.deferred` (debug, the
+  reason an automatic start did not run); `tour.skipped_step` (debug, the step and the reason: `at` error, `reveal` error or
+  no zone).
+- No log line carries a secret or personal data.
+
+### Tests
+
+- `tests/tour_engine.lua` covers every rule above (run by `tests/run.lua`); every `tests/tour_<name>.lua` of a module's tour
+  is loaded by `tests/run.lua` too.
+- `scripts/ui_smoke.lua`: for each window, every registered tour is run from its first to its last step with the "?" button,
+  in es and en, with the maximum text size; each card is on screen, no text is cut and at least one step resolves. The
+  present smoke scenes never start a tour by themselves.
+
 ## Auction posting (Agio.AH.Api, Agio.AH.Post)
 
 The posting code lives in the core (`Agio/Adapters/AH/`: `AuctionApi.lua`, `AuctionPostService.lua`,

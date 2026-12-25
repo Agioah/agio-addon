@@ -261,6 +261,11 @@ function Moves.Create(host, ctx)
 	-- The aside: the item of the selected movement.
 	local detail = Agio.UI.AccountingItemDetail.Create(ctx.aside)
 	view._detail = detail
+	-- The zones the guided tour lights (Agio.Tour): the filter, the search, the table and the aside.
+	view.tourParts = {
+		filter = filter, search = box, filters = { filter, box }, table = tbl.frame,
+		asideBody = detail.body, asideEmpty = detail.empty, actions = { detail.findBtn, detail.movesBtn },
+	}
 
 	-- The rows the category and the search keep, in the order of the period (newest first).
 	local function Filtered()

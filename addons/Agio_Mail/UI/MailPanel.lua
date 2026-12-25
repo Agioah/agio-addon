@@ -3051,6 +3051,25 @@ local function BuildFrame()
 	MailPanel.Controller = controller
 	MailPanel._renderPreview = RenderPreview
 
+	-- The guided tour (UI/Tours/Mail.lua) lights these frames, one zone at a time, from the top of each section. It only reads
+	-- them: a zone is skipped while none of its frames is on screen.
+	f.tourParts = {
+		collect = { NMailInboxPanel.openAllBtn, NMailInboxPanel.openGoldBtn, NMailInboxPanel.stopBtn },
+		filters = { NMailInboxPanel.viewInBtn, NMailInboxPanel.viewHistBtn, NMailInboxPanel.histBox, NMailInboxPanel.searchBox },
+		list = { NMailReaderPanel.readerBox, NMailInboxPanel.inboxBox },
+		expiring = { NMailAside.title, NMailAside.note },
+		sendItems = { NMailSendPanel.searchBox, NMailSendPanel.previewBox },
+		sendMode = { NMailSendPanel.sendModePicker },
+		sendGo = { NMailSendPanel.goldInput, NMailSendPanel.sendBtn },
+		recipient = { NMailSendPanel.toInput, NMailSendPanel.contactosBtn, NMailContactPopover.panel },
+		altsList = { NMailAltsPanel.listBox },
+		-- The alt's detail shows its own frames once an alt is chosen, and the empty text ("Choose an alt") until then.
+		altsRules = { NMailAltsPanel.rulesBox, NMailAltsPanel.addBox, NMailAltsPanel.emptyTxt },
+		altsValue = { NMailAltsPanel.marketBtn, NMailAltsPanel.marketScopePicker, NMailAltsPanel.emptyTxt },
+		altsSuggest = { NMailAltsPanel.sugLbl, NMailAltsPanel.sugBox, NMailAltsPanel.emptyTxt },
+		altsSendNow = { NMailAltsPanel.footerTxt, NMailAltsPanel.sendNowBtn, NMailAltsPanel.emptyTxt },
+	}
+
 	-- Selects an alt of the Alts section by name: the same callback as a click on the alt list (the QA capture uses it
 	-- to show the prototype's selected alt).
 	f.SelectAlt = function(name)

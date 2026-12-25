@@ -108,6 +108,7 @@ UI\SaleMotion.lua
 UI\SaleNotice.lua
 UI\Kit.lua
 UI\NativeReturn.lua
+UI\Tour.lua
 UI\ItemDrag.lua
 UI\GridHScroll.lua
 UI\ChartWidget.lua
@@ -130,3 +131,5 @@ UI\Welcome.lua
 UI\ItemFinder.lua
 UI\MinimapMenu.lua
 UI\MinimapButton.lua
+UI\Tours\Finder.lua
+UI\Tours\Config.lua

@@ -1611,6 +1611,25 @@ function M.IsShown()
     return IsShown()
 end
 
+--- The zones the guided tour lights (UI/Tours/Deals.lua), as they are now. A zone the window has not built is nil; a built one
+--- is returned even when hidden, and the tour checks that it is shown.
+---@return table<string, any>
+function M.TourParts()
+    local frame = S.frame
+    if not frame then return {} end
+    return {
+        route = S.routePicker,
+        sections = frame.nav,
+        search = S.searchBox,
+        columns = S.headerBar,
+        refresh = S.refreshBtn,
+        detail = frame.aside,
+        ignore = S.ignoredIcon,
+        rows = S.rows,
+        empty = S.emptyText,
+    }
+end
+
 --- Opens the window.
 ---@return boolean shown
 function M.Show()

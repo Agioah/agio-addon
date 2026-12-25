@@ -272,6 +272,7 @@ local state = {
 	charPool = {}, -- the lines of the characters of the open item
 	notePool = {}, -- the notes under them (stale or incomplete sources)
 	rowY = {},
+	tops = {}, -- frame or text -> { top, height } as the last layout placed it (the tour scrolls to them)
 	refreshQueued = false,
 	typingToken = 0, -- the debounce of the typing: only the last keystroke of a burst refreshes
 	pool = nil, -- the searchable items (BuildPool), kept for the session
@@ -752,14 +753,12 @@ local function Pooled(pool, index, make, parent)
 	return item
 end
 
---- Scrolls the list so the row at `index` is in view.
-local function EnsureVisible(index)
+--- Scrolls the list so the band from `top` to `bottom` (in the list's own units) is in view.
+local function ScrollInView(top, bottom)
 	local bar = state.scrollBar
-	if not bar or not state.rowY[index] then
+	if not bar then
 		return
 	end
-	local top = state.rowY[index]
-	local bottom = top + ROW_H
 	local cur = bar:GetOffset() or 0
 	local view = state.scroll:GetHeight() or 0
 	if top < cur then
@@ -767,6 +766,15 @@ local function EnsureVisible(index)
 	elseif bottom > cur + view then
 		bar:SetOffset(bottom - view)
 	end
+end
+
+--- Scrolls the list so the row at `index` is in view.
+local function EnsureVisible(index)
+	if not state.rowY[index] then
+		return
+	end
+	local top = state.rowY[index]
+	ScrollInView(top, top + ROW_H)
 end
 
 --- Lays out one line of an open row for `places` columns: the name at the left, one cell per place (the columns share the room
@@ -811,12 +819,14 @@ Layout = function()
 	content:SetWidth(width)
 	local y = 0
 	state.rowY = {}
+	state.tops = {}
 	for i = 1, #state.items do
 		local it = state.items[i]
 		if it.kind == "head" or it.kind == "empty" then
 			it.fs:ClearAllPoints()
 			it.fs:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y - 6)
 			it.fs:SetWidth(width - 8)
+			state.tops[it.fs] = { top = y, height = HEADER_H }
 			y = y + HEADER_H
 		elseif it.kind == "row" then
 			local row = it.frame
@@ -828,6 +838,7 @@ Layout = function()
 			Text.Fit(row.name, row.fullName or "", textW)
 			Text.Fit(row.where, row.fullWhere or "", textW)
 			state.rowY[it.index] = y
+			state.tops[row] = { top = y, height = ROW_H }
 			y = y + ROW_H
 		elseif it.kind == "char" then
 			local line = it.frame
@@ -835,6 +846,7 @@ Layout = function()
 			line:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
 			line:SetWidth(width)
 			LayoutCharLine(line, width, line.places)
+			state.tops[line] = { top = y, height = CHAR_H }
 			y = y + CHAR_H
 		elseif it.kind == "note" then
 			local note = it.frame
@@ -844,6 +856,7 @@ Layout = function()
 			note.text:ClearAllPoints()
 			note.text:SetPoint("LEFT", note, "LEFT", ROW_TEXT_LEFT, 0)
 			Text.Fit(note.text, note.fullText, width - ROW_TEXT_LEFT - DETAIL_RIGHT)
+			state.tops[note] = { top = y, height = CHAR_H }
 			y = y + CHAR_H
 		end
 		-- The lines of an open row end with the prototype's bottom padding (.fnd-ex).
@@ -1248,6 +1261,36 @@ end
 ---@return boolean
 function Finder.IsShown()
 	return state.frame ~= nil and state.frame:IsShown() == true
+end
+
+--- The frames of the tour's zones (UI/Tours/Finder.lua), read when a step is shown: the search box, the header
+--- "LO TIENES", the first row and the first line of an open row (nil when no row or no line is shown), and the title bar.
+--- Nil until the panel is built. Creates nothing.
+---@return { search: table, header: table, row: table|nil, line: table|nil, titleBar: table }|nil
+function Finder.TourParts()
+	if not (state.frame and state.box and state.scroll and state.headPool[1]) then
+		return nil
+	end
+	local frame = state.frame
+	---@cast frame AgioThemeWindowFrame
+	local row = state.rowPool[1]
+	local line = state.charPool[1]
+	return {
+		search = state.box,
+		header = state.headPool[1],
+		row = row and row:IsShown() and row or nil,
+		line = line and line:IsShown() and line or nil,
+		titleBar = frame.titleBar,
+	}
+end
+
+--- Scrolls the list so a row, a line of an open row or the header is in view (the tour's reveal). Changes nothing else.
+---@param frame table|nil one of the frames of TourParts
+function Finder.TourReveal(frame)
+	local place = frame and state.tops[frame] or nil
+	if place then
+		ScrollInView(place.top, place.top + place.height)
+	end
 end
 
 --- Searches an owned item in the Auction House at the auctioneer (AHFrame.ShowBuyItem, the same call the buy lists and

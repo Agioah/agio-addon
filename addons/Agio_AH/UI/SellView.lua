@@ -122,6 +122,7 @@ end
 
 --- The Sell view (SellView.Create): its root frame and the methods the Auction House window and the tests call on it.
 ---@class AHSellView: Frame
+---@field tourParts table<string, Frame|FontString|nil> the zones the guided tour lights (UI/Tours/Sell.lua)
 ---@field OnCountChanged fun()|nil called when the number of items ready to sell changes
 ---@field SellableCount fun(self: AHSellView): number|nil
 ---@field SetColumnWidths fun(self: AHSellView, leftW: number, sideW: number)
@@ -2733,6 +2734,23 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 		end)
 	end
+
+	-- The zones the guided tour lights (UI/Tours/Sell.lua reads them at each step; it never creates or changes them).
+	root.tourParts = {
+		bags = N.bagsBox,
+		bagOrder = N.orderBtn,
+		hiddenToggle = N.hiddenToggleBtn,
+		quantity = qtyBox,
+		max = maxBtn,
+		price = priceInput,
+		useRecommended = hint.useBtn,
+		duration = durSeg,
+		net = netLine,
+		competition = compCard,
+		compRows = compBox,
+		radar = flipBar,
+		publish = postBtn,
+	}
 
 	-- The same three-column geometry as Buy and Sniper: the shared left width, gap and aside width from the window.
 	function root:SetColumnWidths(leftW, sideW)

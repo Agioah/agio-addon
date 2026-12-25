@@ -64,7 +64,7 @@ function Page.Create(ctx)
 
 	-- The General content, first on the page: the window's position and size.
 	local function GeneralSection(b)
-		b.Section(CT("cfg_sec_window"))
+		b.Section(CT("cfg_sec_window"), nil, "cfg_sec_window")
 		b.Action(CT("cfg_acc_reset_win"), {
 			{ label = CT("cfg_reset"), fn = function()
 				if Agio.db and type(Agio.db.windowLayout) == "table" then
@@ -90,7 +90,7 @@ function Page.Create(ctx)
 
 	-- The block's height is the track's height of its row; a font change re-stacks the page ("accounting").
 	local function ColumnsSection(b, page)
-		b.Section(CT("cfg_sec_columns"), true)
+		b.Section(CT("cfg_sec_columns"), true, "cfg_sec_columns")
 		b.Custom(function(api)
 			local entry
 			local spec = AccountingGridSpec()

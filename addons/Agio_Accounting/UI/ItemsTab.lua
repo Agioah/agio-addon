@@ -191,6 +191,11 @@ function Items.Create(host, ctx)
 	end
 
 	local detail = Agio.UI.AccountingItemDetail.Create(ctx.aside)
+	-- The zones the guided tour lights (Agio.Tour): the search, the table and the aside.
+	view.tourParts = {
+		search = box, table = tbl.frame,
+		asideBody = detail.body, asideEmpty = detail.empty, actions = { detail.findBtn, detail.movesBtn },
+	}
 
 	-- The rows the search keeps, in the table's order (the gain, highest first).
 	local function Filtered()

@@ -382,6 +382,25 @@ assert(loadfile("Agio_Farm/UI/FarmWidget.lua"))()
 -- Before any test shows the widget: StateForTests on an unbuilt widget (tests/farm_widget_unbuilt.lua).
 assert(loadfile("../tests/farm_widget_unbuilt.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio/UI/Motion.lua"))(); assert(loadfile("Agio/UI/SaleMotion.lua"))(); assert(loadfile("Agio/UI/SaleNotice.lua"))()
+-- The guided tour engine (UI/Tour.lua) and the tours of every module: each registers its steps when it loads, before any window
+-- is built (Theme.Window.Create attaches the tour to every window it makes).
+assert(loadfile("Agio/UI/Tour.lua"))()
+for _, path in ipairs({
+	"Agio/UI/Tours/Config.lua",
+	"Agio/UI/Tours/Finder.lua",
+	"Agio_AH/UI/Tours/Auctions.lua",
+	"Agio_AH/UI/Tours/Buy.lua",
+	"Agio_AH/UI/Tours/Lists.lua",
+	"Agio_AH/UI/Tours/Sell.lua",
+	"Agio_AH/UI/Tours/Sniper.lua",
+	"Agio_Accounting/UI/Tours/Accounting.lua",
+	"Agio_Deals/UI/Tours/Deals.lua",
+	"Agio_Farm/UI/Tours/Farm.lua",
+	"Agio_Mail/UI/Tours/Mail.lua",
+	"Agio_Professions/UI/Tours/Professions.lua",
+}) do
+	assert(loadfile(path))()
+end
 assert(loadfile("Agio/UI/Kit.lua"))()
 assert(loadfile("Agio/UI/NativeReturn.lua"))()
 -- The core drag service, loaded with the UI as in Agio.toc: the Auction House views bind their rows to it.
@@ -576,7 +595,7 @@ assert(loadfile("../tests/addon_surface_guard.lua"))()(Test, AssertEq, AssertTru
 assert(loadfile("../tests/history_relevance.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_size.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_store.lua"))()(Test, AssertEq, AssertTrue)
-assert(loadfile("../tests/config_window.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/config_window.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadfile("../tests/config_window_writes.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/dialog_text_area.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_search.lua"))()(Test, AssertEq, AssertTrue)
@@ -4864,6 +4883,12 @@ Test("Disenchant materials: every material ships its es and en name, and the nam
 	AssertEq(Agio.ItemInfo.Name(10940), data.materialNames[10940].en, "English client: the shipped English name")
 	_G.C_Item, _G.GetLocale = savedItem, savedLocale
 end)
+
+-- The guided tour tests: the engine, then each module's tour, after the tests that build their windows.
+assert(loadFile("../tests/tour_engine.lua"))()(Test, AssertEq, AssertTrue)
+for _, name in ipairs({ "accounting", "auctions", "buy", "config", "deals", "farm", "finder", "lists", "mail", "professions", "sell", "sniper" }) do
+	assert(loadFile("../tests/tour_" .. name .. ".lua"))()(Test, AssertEq, AssertTrue, loadFile)
+end
 
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
 assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)

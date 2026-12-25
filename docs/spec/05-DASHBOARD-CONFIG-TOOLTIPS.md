@@ -767,6 +767,9 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
   defaults of a fresh draft (Light), the reload only for a changed module, and the high-price check of the sample offer.
   `tests/look_picker.lua` covers the picker's choices, its clicks and the preview.
 
+- **Guided tours.** The welcome never shows a "?" button and never starts a window tour by itself. A tour waits until the
+  welcome is finished (or skipped) and closed; see "Guided tour" in `01-CORE-API.md`.
+
 ## Tooltips (`Agio_Tooltips`)
 
 - Uses `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, fn)` (standard on WoW Forever `16001`; `OnTooltipSetItem` is not used).

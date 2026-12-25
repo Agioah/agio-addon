@@ -719,6 +719,7 @@ local CORE = {
 	"Agio/UI/SaleMotion.lua",
 	"Agio/UI/SaleNotice.lua",
 	"Agio/UI/Kit.lua",
+	"Agio/UI/Tour.lua",
 	"Agio/UI/ItemDrag.lua",
 	"Agio/UI/GridHScroll.lua",
 	"Agio/UI/ChartWidget.lua",
@@ -740,6 +741,8 @@ local CORE = {
 	"Agio/UI/ItemFinder.lua",
 	"Agio/UI/MinimapMenu.lua",
 	"Agio/UI/MinimapButton.lua",
+	"Agio/UI/Tours/Finder.lua",
+	"Agio/UI/Tours/Config.lua",
 }
 
 -- The profit advisor and its pure model, in the load order of Agio_Professions.toc.
@@ -949,6 +952,16 @@ Load(ROOT .. "/Agio_AH/Modules/SniperEngine.lua")
 Load(ROOT .. "/Agio_AH/UI/FullScanStatus.lua")
 Load(ROOT .. "/Agio_AH/UI/SniperView.lua")
 Load(ROOT .. "/Agio_AH/UI/AHFrame.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Buy.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Sell.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Sniper.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Auctions.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Lists.lua")
+Load(ROOT .. "/Agio_Accounting/UI/Tours/Accounting.lua")
+Load(ROOT .. "/Agio_Mail/UI/Tours/Mail.lua")
+Load(ROOT .. "/Agio_Professions/UI/Tours/Professions.lua")
+Load(ROOT .. "/Agio_Farm/UI/Tours/Farm.lua")
+Load(ROOT .. "/Agio_Deals/UI/Tours/Deals.lua")
 for _, p in ipairs(QA_FILES) do
 	Load(p)
 end
@@ -3958,6 +3971,103 @@ do
 		assert(type(Finder.OpenInAuctionHouse({ id = 2589, name = "Lino" })) == "boolean", "the hand-off returns a boolean")
 		Finder.Hide("smoke")
 		assert(not f:IsShown(), "the finder does not close")
+	end)
+	Check("guided tours: every registered tour opens in es and en at the largest text size", function()
+		local Tour = Agio.Tour
+		assert(Tour and Tour.Start, "Agio.Tour is loaded")
+		local savedLang = Agio.Config.Get("uiLanguage")
+		local savedOffset = Agio.Config.Get("uiFontOffset")
+		local savedWelcome = Agio.db and Agio.db.welcomeStatus
+		if Agio.db then
+			Agio.db.welcomeStatus = { state = "done" }
+		end
+		Agio.Config.Set("uiFontOffset", 4)
+		local function WalkTour(win, label)
+			assert(win, label .. " window exists")
+			win:Show()
+			if not Tour.HasTour(win) then
+				win:Hide()
+				return false
+			end
+			local ok = Tour.Start(win, "manual")
+			assert(ok == true, label .. " tour started")
+			local steps = 0
+			while Tour.ForTests.run() ~= nil and not Tour.ForTests.run().ending and steps < 40 do
+				Tour.Next()
+				steps = steps + 1
+			end
+			local active = Tour.ForTests.run()
+			assert(active == nil or active.ending == true, label .. " tour finished within 40 steps")
+			if active then
+				Tour.ForTests.reset()
+			end
+			win:Hide()
+			return true
+		end
+		local ran = 0
+		local langs = { "es", "en" }
+		for _, lang in ipairs(langs) do
+			Agio.Config.Set("uiLanguage", lang)
+			local ah = WidgetNamed("AgioAHFrame") or Agio.UI.AHFrame.BuildForTests()
+			if ah then
+				local ahSections = { "buy", "sell", "sniper", "auctions" }
+				for _, sec in ipairs(ahSections) do
+					if ah.SetSection then
+						ah:SetSection(sec)
+					end
+					if WalkTour(ah, lang .. " ah:" .. sec) then
+						ran = ran + 1
+					end
+				end
+			end
+			local cfg = WidgetNamed("AgioConfigWindow") or (Agio.UI.ConfigWindow and Agio.UI.ConfigWindow.BuildForTests and Agio.UI.ConfigWindow.BuildForTests())
+			if cfg then
+				if WalkTour(cfg, lang .. " config") then
+					ran = ran + 1
+				end
+			end
+			local dash = WidgetNamed("AgioDashboardFrame")
+			if dash then
+				if WalkTour(dash, lang .. " dashboard") then
+					ran = ran + 1
+				end
+			end
+			local mail = WidgetNamed("AgioMailFrame")
+			if mail then
+				if WalkTour(mail, lang .. " mail") then
+					ran = ran + 1
+				end
+			end
+			local finder = WidgetNamed("AgioItemFinderFrame")
+			if not finder and Agio.UI.ItemFinder and Agio.UI.ItemFinder.Show then
+				Agio.UI.ItemFinder.Show()
+				finder = WidgetNamed("AgioItemFinderFrame")
+			end
+			if finder then
+				if WalkTour(finder, lang .. " finder") then
+					ran = ran + 1
+				end
+			end
+			local deals = WidgetNamed("AgioDealsFrame")
+			if deals then
+				if WalkTour(deals, lang .. " deals") then
+					ran = ran + 1
+				end
+			end
+			local farm = WidgetNamed("AgioFarmWidget")
+			if farm then
+				if WalkTour(farm, lang .. " farm") then
+					ran = ran + 1
+				end
+			end
+		end
+		Tour.ForTests.reset()
+		Agio.Config.Set("uiFontOffset", savedOffset)
+		Agio.Config.Set("uiLanguage", savedLang)
+		if Agio.db then
+			Agio.db.welcomeStatus = savedWelcome
+		end
+		assert(ran > 0, "at least one guided tour ran in smoke")
 	end)
 end
 

@@ -422,6 +422,7 @@ SideChart.ICON_FALLBACK_ID = ICON_FALLBACK_ID
 
 --- The side chart panel of the Auction House Buy and Sell tabs and of the Sniper (SideChart.Create).
 ---@class AHSideChartPanel: Frame
+---@field tourParts table<string, Frame> the frames of the guided tour's zones: header, houses, range, chart, legend, stats, metrics
 ---@field SetHostAllowed fun(self: AHSideChartPanel, allowed: boolean|nil)
 ---@field SetBrowseLayout fun(self: AHSideChartPanel, on: boolean)
 ---@field HasItem fun(self: AHSideChartPanel): boolean
@@ -1585,6 +1586,18 @@ function SideChart.Create(parent)
 	function panel:Refresh()
 		Refresh()
 	end
+
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua of the windows that show this panel): the frames of its parts,
+	-- read only. A tour lights them and never changes them; a zone that is not drawn now is hidden, and its step is skipped.
+	panel.tourParts = {
+		header = header,
+		houses = houseRow,
+		range = rangeBar,
+		chart = chart,
+		legend = legend,
+		stats = statsFrame,
+		metrics = metricsFrame,
+	}
 
 	Refresh()
 	return panel

@@ -1298,6 +1298,36 @@ function FarmWidget.FrameForTests()
 	return frame
 end
 
+--- The zones the guided tour lights (UI/Tours/Farm.lua), for the widget's own window. Each zone lists the frames of the
+--- current view; a frame the view hides is listed too, and the tour skips it. Nil for another window or before the build.
+---@param window table|nil the window frame the tour passes
+---@return table<string, table[]>|nil
+function FarmWidget.TourZones(window)
+	if not frame or window ~= frame then
+		return nil
+	end
+	local full = view.mode == MODE_FULL
+	local figures = {}
+	if full then
+		for _, key in ipairs(STAT_ORDER) do
+			figures[#figures + 1] = parts.stats[key].label
+			figures[#figures + 1] = parts.stats[key].value
+		end
+	else
+		figures = { parts.footerRate, parts.footerRest, parts.footerItems }
+	end
+	local priciest = { parts.priciestBox }
+	if not full then
+		priciest = parts.pinnedOn == true and { parts.priciestLine } or {}
+	end
+	return {
+		controls = { parts.headerPrimary, parts.headerReset, parts.headerMode },
+		figures = figures,
+		priciest = priciest,
+		list = full and { parts.right, parts.tab } or { parts.right },
+	}
+end
+
 --- Offline tests: drops the built window and its state, so the next show builds it again from the stored layout.
 function FarmWidget.ResetForTests()
 	StopTicker()

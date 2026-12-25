@@ -22,6 +22,7 @@ addon itself, like every module (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`).
 
 - `/agio deals` opens or closes the window. No chat output: a failure shows an error toast.
 - The Deals page of the configuration window (`/agio config`).
+- **Guided tour:** the Deals window has a tour covering its main zones. It starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
 
 ## Prices and houses
 

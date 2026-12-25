@@ -15,6 +15,8 @@ with **Craft Next** (D9), which the player starts with a click.
 Target client: WoW Forever (`wowf`, `## Interface: 16001`, Lua 5.1). Every client call is guarded with
 `Agio.SafeCall`; an empty or uncached client value is shown as an empty value (`—`, empty list), never invented.
 
+- **Guided tour:** the Professions window (`advisor`) and the floating Material list (`matlist`) have tours covering their main sections. Each starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
+
 ## 2. Runtime files and load order
 
 `Agio_Professions/Agio_Professions.toc`:
