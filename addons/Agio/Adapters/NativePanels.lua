@@ -32,6 +32,23 @@ local restoreClamp = {}  -- frame -> boolean: IsClampedToScreen() before parking
 local moving = {}        -- frame -> true while Agio itself moves it
 local hookedPoint = {}
 
+-- Functions run after every Park and Unpark (the back-to-Agio icons of UI/NativeReturn.lua refresh through it).
+local changeListeners = {}
+
+--- Calls `fn` after every Park and Unpark. Listeners run in the order they were added; an error is logged and skipped.
+---@param fn fun()
+function NativePanels.OnChanged(fn)
+	if type(fn) == "function" then
+		changeListeners[#changeListeners + 1] = fn
+	end
+end
+
+local function NotifyChanged(f)
+	for i = 1, #changeListeners do
+		Agio.SafeCall("native", "panels.changed", changeListeners[i], f)
+	end
+end
+
 local function FrameOf(frameOrName)
 	if type(frameOrName) == "string" then
 		return _G[frameOrName]
@@ -116,6 +133,7 @@ function NativePanels.Park(frameOrName)
 	end
 	ClearLegacyHide(f)
 	MoveOff(f)
+	NotifyChanged(f)
 	return true
 end
 
@@ -146,6 +164,7 @@ function NativePanels.Unpark(frameOrName)
 	Agio.Log("info", "native", "panels.unpark", "Blizzard window back on screen", {
 		frame = type(f.GetName) == "function" and f:GetName() or nil, saved = s ~= nil,
 	})
+	NotifyChanged(f)
 	return true
 end
 
