@@ -98,6 +98,7 @@
 ---@field Prewarm AgioPrewarm
 ---@field PriceDownload AgioPriceDownload
 ---@field PriceEngine AgioPriceEngine
+---@field Bis60 AgioBis60
 ---@field PriceFeed AgioPriceFeed
 ---@field PriceLatest AgioPriceLatest
 ---@field PriciestAnim AgioPriciestAnim
@@ -496,6 +497,10 @@ Agio = nil
 
 ---@class AgioRecipeItems
 ---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
+
+---@class AgioBis60
+---@field classes { id: integer, token: string }[] the nine classes, in the order of the game's ids
+---@field class_item_ids table<string, integer[]> class token -> the sorted item ids of the class
 
 ---@class AgioDisenchantYields
 ---@field bands unknown
@@ -994,6 +999,7 @@ Agio = nil
 ---@field GetBisLevelingClasses function
 ---@field GetBisLevelingItemIds function
 ---@field GetBisLevelingItemIdsForClasses function
+---@field HasBisSyncList fun(): boolean
 ---@field GetCostValue function
 ---@field GetDemand function
 ---@field GetHouseItemKeys function
@@ -1197,7 +1203,6 @@ Agio = nil
 ---@class AgioSync
 ---@field IsPresent function
 ---@field OnFeatureChange function
----@field NotifyMissing fun(featureKey: string|nil)
 ---@field State function
 
 ---@class AgioTheme

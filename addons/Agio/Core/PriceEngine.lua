@@ -369,7 +369,8 @@ function PriceEngine.GetExtraDataset(key)
 	return adapter.GetExtraDataset(key)
 end
 
---- Deduplicated item IDs of the `bis_leveling` dataset, or nil when Agio Sync never wrote the dataset or it is empty.
+--- Every item ID of the BiS list: the shipped level 60 list (Data/Bis60.lua) joined with the Agio Sync `bis_leveling`
+--- dataset when Agio Sync wrote one, each ID once, sorted. nil when both are empty. Read-only.
 ---@return integer[]|nil
 function PriceEngine.GetBisLevelingItemIds()
 	local adapter = ProviderAdapter()
@@ -379,7 +380,8 @@ function PriceEngine.GetBisLevelingItemIds()
 	return adapter.GetBisLevelingItemIds()
 end
 
---- Classes of the `bis_leveling` dataset with their item IDs, or nil when the provider publishes no class metadata.
+--- Classes of the BiS list with their item IDs (the shipped classes joined with the Agio Sync ones), or nil when neither
+--- has class metadata. Read-only.
 ---@return table[]|nil
 function PriceEngine.GetBisLevelingClasses()
 	local adapter = ProviderAdapter()
@@ -389,7 +391,7 @@ function PriceEngine.GetBisLevelingClasses()
 	return adapter.GetBisLevelingClasses()
 end
 
---- Item IDs of the classes not explicitly disabled in `denyMap` (nil falls back to the flat dataset).
+--- Item IDs of the BiS classes not explicitly disabled in `denyMap` (token -> false), sorted; nil when there are no classes.
 ---@param denyMap table|nil
 ---@return integer[]|nil
 function PriceEngine.GetBisLevelingItemIdsForClasses(denyMap)
@@ -398,6 +400,16 @@ function PriceEngine.GetBisLevelingItemIdsForClasses(denyMap)
 		return nil
 	end
 	return adapter.GetBisLevelingItemIdsForClasses(denyMap)
+end
+
+--- True when Agio Sync published the BiS list. The BiS category is named "BiS Leveling" then, and "BiS nivel 60" otherwise.
+---@return boolean
+function PriceEngine.HasBisSyncList()
+	local adapter = ProviderAdapter()
+	if not adapter or type(adapter.HasBisSyncList) ~= "function" then
+		return false
+	end
+	return adapter.HasBisSyncList() == true
 end
 
 --- Whether selling `qty` units to an NPC pays more than listing them on the auction house at `unitPrice`, once the

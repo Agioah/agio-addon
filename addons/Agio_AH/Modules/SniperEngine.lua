@@ -21,6 +21,7 @@ if Agio.Strings and Agio.Strings.Register then
 		status_resuming = { es = "Reanudando Sniper...", en = "Resuming Sniper..." },
 		status_new_scan = { es = "Nuevo escaneo...", en = "New scan..." },
 		cat_bis_leveling = { es = "BiS Leveling", en = "Leveling BiS" },
+		cat_bis_level60 = { es = "BiS nivel 60", en = "BiS level 60" },
 		status_browse_done = { es = "%s: %d objetos, %d bajo el umbral", en = "%s: %d items, %d under the threshold" },
 		status_reviewed = { es = "Revisado %d/%d · %d gangas", en = "Checked %d/%d · %d deals" },
 		status_no_answer_category = { es = "Sin respuesta · siguiente categoría", en = "No answer · next category" },
@@ -185,16 +186,16 @@ local function ResetKeyBatchState()
 	batchBrowseSeen = nil
 end
 
--- The BiS Leveling category needs its item list, which only Agio Sync writes. The stored list works with the app closed.
+-- The BiS category has its item list: the shipped level 60 list (Agio.Bis60) always has one, and Agio Sync adds to it.
 ---@return boolean
 local function BisAvailable()
 	local pe = Agio.PriceEngine
 	return pe ~= nil and type(pe.GetBisLevelingItemIds) == "function" and pe.GetBisLevelingItemIds() ~= nil
 end
 
---- Category list for the Sniper UI and scan queue: always inserts the virtual "BiS Leveling" category
---- at position 3 (right after Weapons and Armor). Without its item list it stays visible with missingList = true
---- so the UI can show a SYNC label and open the explanatory popup on click, while scans skip it.
+--- Category list for the Sniper UI and scan queue: always inserts the virtual BiS category at position 3 (right after
+--- Weapons and Armor). It is always usable: its name tells which list it scans, "BiS Leveling" when Agio Sync published
+--- the list, "BiS nivel 60" (the shipped short list) otherwise.
 ---@return table[]
 function SniperEngine.GetCategories()
 	local raw = (Agio.AH and Agio.AH.Query and Agio.AH.Query.GetCategories and Agio.AH.Query.GetCategories()) or {}
@@ -210,13 +211,14 @@ function SniperEngine.GetCategories()
 		bisClasses = Agio.PriceEngine and type(Agio.PriceEngine.GetBisLevelingClasses) == "function"
 			and Agio.PriceEngine.GetBisLevelingClasses() or nil
 	end
-	local bisName = Agio.Strings.T("ah_sniper", "cat_bis_leveling")
+	local withSync = Agio.PriceEngine and type(Agio.PriceEngine.HasBisSyncList) == "function"
+		and Agio.PriceEngine.HasBisSyncList() == true
+	local bisName = Agio.Strings.T("ah_sniper", withSync and "cat_bis_leveling" or "cat_bis_level60")
 	local classesForUi = hasList and ((SniperEngine.GetBisClasses and SniperEngine.GetBisClasses()) or bisClasses) or {}
 	local bisCat = {
 		id = "bis_leveling",
 		name = bisName,
 		kind = "item_keys",
-		missingList = not hasList,
 		itemIds = hasList and bisIds or nil,
 		classes = classesForUi,
 	}
@@ -311,7 +313,7 @@ local function BuildCategoryQueue()
 	end
 end
 
--- The classes the provider publishes for BiS Leveling, or an empty list when the dataset is still flat.
+-- The classes of the BiS list (the shipped ones joined with Agio Sync's), or an empty list when neither has classes.
 local function BisClassList()
 	if not BisAvailable() then
 		return {}
@@ -326,7 +328,7 @@ local function IsBisClassEnabled(cfg, token)
 	return SelectionRules.IsBisClassEnabled(cfg, token)
 end
 
--- The BiS item IDs of the selected classes, or nil when the dataset has no class metadata (the flat list is used).
+-- The BiS item IDs of the selected classes, or nil when the list has no class metadata (the flat list is used).
 local function ResolveBisItemIds(cfg)
 	if #BisClassList() == 0 then
 		return nil
