@@ -59,9 +59,10 @@ Design rules:
 - Built on the shared window shell `Theme.Window.Create` (key `advisor`, layout key `profAdvisor`, frame
   `AgioProfitAdvisor`). Its size comes from `Theme.Window.SIZES.advisor`: default 860x580, minimum 700x420, maximum
   1200x900. The shell makes it movable and resizable and saves it under `windowLayout.profAdvisor`.
-- Four navigation sections: **Profit** (`profit`, icon `coin`), **Crafting** (`recipes`, short label `Craft`, icon
-  `hammer`), **Materials** (`materials`, rail label `Mats.`, icon `bag`, no aside), and **Cooldowns** (`alts`, icon `users`;
-  the visible tab label is `Cooldowns` in es and en).
+- Five navigation sections: **Profit** (`profit`, icon `coin`), **Crafting** (`recipes`, short label `Craft`, icon
+  `hammer`), **Materials** (`materials`, rail label `Mats.`, icon `bag`, no aside), **Cooldowns** (`alts`, icon `users`;
+  the visible tab label is `Cooldowns` in es and en), and **Unknown** (`unknown`, es "Sin conocer", en "Unknown", icon
+  `search`; see section 4b).
   The sections follow the active navigation mode (`Theme.Nav`: bottom tabs, side bar or icon rail) and relayout live on
   a look or navigation change.
 - It docks with `TOPLEFT` to `ProfessionsFrame`'s `TOPRIGHT` plus `DOCK_OFFSET_X = 66`, clearing the native profession
@@ -126,6 +127,28 @@ Design rules:
 - Row tooltip `TooltipNetLine(row)`: for an auction sale it adds the net at Blackwater (15 %) using
   `Agio.Money.CutPctFor("neutral")`.
 
+## 4b. Unknown recipes (`UI/UnknownTab.lua`, "Sin conocer")
+
+- The section lists the recipes of the open profession that the character has not learned (`AdvisorModel`, unknown recipes).
+  One row per recipe: its recipe icon, name, skill, source, the price of its teaching item and the search of the recipe. The
+  icon shows the tooltip of the crafted item, or the recipe's own spell tooltip when nothing is crafted (enchants).
+- Columns (es / en): `RECETA` / `RECIPE`, `SKILL`, `ORIGEN` / `SOURCE`, `PRECIO` / `PRICE`. Every column fits the list's width,
+  with no horizontal scroll: the name takes the rest and is cut with an ellipsis, the source is cut before the price, and the
+  row action goes first when the name would be too narrow.
+- Search box (`Buscar receta sin conocer...` / `Search unknown recipe...`) and a **Filtros** button for the source: `Todas` /
+  `All`, `En subasta` / `On AH`, `Vendedor / Rep` / `Vendor / Rep`. The subtitle counts the recipes and the tradeable ones
+  (`%d recetas · %d comerciables en subasta`).
+- A recipe's price is that of its teaching item: the cheapest tradeable item with a known price, else the lowest id. A recipe
+  whose teaching item is not tradeable shows `No comerciable` / `Not tradeable`, and a bound item shows `Ligada` / `Bound`.
+- **Search all on AH** (`Buscar todas en subasta` / `Search all on AH`) sends the teaching items of the listed tradeable recipes,
+  without duplicates, to the Auction House reagent search (`PROFESSION_REAGENTS_SEARCH`). With the Auction House closed the section says
+  `Abre la casa de subastas para buscar en ella.` (en: "Open the Auction House to search it."); with no tradeable recipe in the
+  list it says `Ninguna receta de la lista se vende en la subasta.` (en: "No recipe in the list is sold on the Auction House.").
+- The list is built in slices of a time budget (`AdvisorModel.StartUnknownBuild`, then `StepUnknownBuild` once per frame), so a
+  profession with many recipes never freezes the game. Selecting another section cancels the build. The result is kept while
+  the profession, the character and its unlearned recipes are unchanged; a live price reprices only the rows whose teaching item
+  moved. There is no craft tree here: the gain and the payback are not shown.
+
 ## 5. Craft queue (`UI/QueueTab.lua` and `Core/CraftQueue.lua`)
 
 - Queue storage (D23): per character in `Agio.db.profQueue[<character key>]` (saved state key `profQueue`, declared in
@@ -133,6 +156,9 @@ Design rules:
   `CraftQueue` API: `GetQueue`, `GetNext`, `RecipeCount`, `TotalCount`, `Add(recipeID, count)`, `Remove(recipeID, count)`,
   `SetCount(recipeID, count)`, `Clear`, `CraftNext(queue)` and `ConfirmCraft()`. Every mutation emits
   `PROFESSIONS_QUEUE_CHANGED` (with `{ reason, recipeID }`) so the Craft queue, Materials and the Material list follow live.
+- Count limit: one recipe holds at most `CraftQueue.MAX_COUNT` = 999 crafts, whatever the materials in the bags are. `Add` and
+  `SetCount` stop at 999, and a saved count above it is brought down to 999 when the queue is read. The queue cell's Max is the
+  bags' count, which is never above 999.
 - Without a current character key nothing is written: `Add`, `Remove`, `SetCount`, `Clear`, `SetMaterialChecked` and
   `CraftNext` refuse, log a warning and store nothing under a guessed key. Reads see an empty queue.
 - First row of the section: the profession picker and the "known / all recipes" scope. The table below has columns
@@ -147,8 +173,10 @@ Design rules:
 - Aside: the queue entries `name xq` with their signed profit, the total cost and the total profit, and:
   - Primary **Craft Next** (`adv_craft_next`). Its click calls `CraftQueue.CraftNext(queue)` directly, from the hardware
     click, one craft per click, with the profession window open. `CraftNext` checks `C_TradeSkillUI.GetRecipeRequirements`
-    and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft and shows the client's own warning toast; with no
-    client template the missing tool is logged and no invented text is shown. When the tools are met it calls
+    and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft. When the client has the `PROFESSIONS_REQUIRED_TOOLS` text, the
+    warning toast is that text with the missing names (`CraftQueue.lua`). When it has none, the missing tool is logged
+    (`no_tools_template`, warn) and the warning toast is Agio's own text, `queue_missing_tools` ("Faltan herramientas o
+    requisitos para fabricar esta receta." / "Missing tools or requirements to craft this recipe."). When the tools are met it calls
     `C_TradeSkillUI.CraftRecipe(recipeID, 1)` and toasts that the craft was **sent** (`queue_craft_sent`, or
     `queue_craft_sent_done` for the last one). The queue entry is not changed yet.
   - The queue entry leaves only when the client confirms the craft: the `TRADE_SKILL_ITEM_CRAFTED_RESULT` event calls

@@ -22,7 +22,7 @@ each folder hands its tables to the core through a registry:
 | Folder                            | Files                                                                  | When it is loaded                      |
 | --------------------------------- | ---------------------------------------------------------------------- | -------------------------------------- |
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
-| `Agio_History`                    | `pricebook_history.lua`                                                | on demand (`Agio.HistoryStore.Ensure`) |
+| `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
@@ -243,8 +243,11 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
 
 ### History (`AgioHistoryStore`, addon `Agio_History`)
 
-- The history is a load-on-demand addon. `Agio.HistoryStore.Ensure(reason)` loads it the first time it is needed: when the
-  Auction House window opens, on the first AH browse, on the first price chart, and in the Accounting window.
+- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is loaded at login: the Auction House
+  post-login prewarm calls it with the reason `prewarm` (`AHFrame.lua`, `history` step), so the history is in memory before the
+  player opens a window. Later calls return at once once it is loaded. The load is logged as `load.start` (info, with its
+  reason). The other reasons are `ah.open` (the Auction House window opens), `ah.browse`, `dashboard.open` (the Dashboard
+  opens) and `chart.series` (a price chart asks for a series).
 - **Relevance (`Agio.HistoryStore.IsRelevant`).** Only the items that matter to the player keep a history: owned stock, a
   ledger movement in the last 90 days, a favourite, a shopping list item, a sniper item, or an item viewed in the Auction
   House in the last 14 days (`History.MarkViewed`). Every other item has only its latest price.
@@ -318,15 +321,17 @@ file. Its names are a contract with Agio Sync:
 { version = 1, historyRange = "30D", historyItems = "own", houses = { neutral = true, other = false } }
 ```
 
-- `historyRange`: `none`, `1D`, `7D`, `14D`, `30D`, `60D` or `90D`. Default `30D`.
+- `historyRange`: `none`, `1D`, `7D`, `14D`, `30D`, `60D` or `90D`. Default `7D` (the Light preset).
 - `historyItems`: `own` (the items the relevance of `HistoryWanted` names: owned stock, sold, bought, favorites, lists, viewed)
   or `all`. Default `own`.
-- `houses.neutral` (Blackwater) and `houses.other` (the other faction's house): booleans. Default `true` and `false`. The
+- `houses.neutral` (Blackwater) and `houses.other` (the other faction's house): booleans. Default `false` and `false` (the Light
+  preset). The
   player's own faction house is always downloaded and is not in the table.
 - Validation (`PriceDownload.Sanitize`): an unknown value falls back to its default and is logged as `priceDownload.invalid`
   (warn); a missing field takes its default without a log.
 - Presets (the Welcome's choices): `light` (7D, own, Blackwater off, other faction off), `recommended` (30D, own, Blackwater on)
-  and `full` (90D, all, Blackwater on, other faction on). `light` is the default.
+  and `full` (90D, all, Blackwater on, other faction on). `light` is the default (`PriceDownload.Defaults`, the value of a fresh
+  profile and of an invalid field).
 - Memory estimate (approximate, from the in-game memory report). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
   `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 20 MB, Blackwater about 10 MB, the
   other faction about 18 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each

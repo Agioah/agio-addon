@@ -27,7 +27,7 @@ The panel reads no client bag or bank API of its own.
   520 × 380 and 960 × 800 (`Theme.Window.SIZES.finder`, the bounds of `design/DECISIONS.md`). Its position and size are kept in
   `windowLayout.finder`, like the other windows. It opens centred horizontally 15% of the screen height below the top until it is
   moved. The text follows the text size and the language.
-- **Window content.** The list fills the window between the search box and the footer, and follows the window's size. The window keeps
+- **Window content.** The list fills the window below the search box down to its bottom edge, and follows the window's size. The window keeps
   its size whatever the box holds.
 
 ## The shortcut
@@ -78,8 +78,7 @@ The shortcut is applied to the client's binding by the finder itself (`Finder.Ap
 | Enter     | Searches the selected row's item in the open Auction House and closes the finder.            |
 | Escape    | Closes the finder.                                                                           |
 
-Only one row is expanded at a time. The footer, shown under the list, is centred and names the keys in words, separated by " · " (es:
-"Arriba/Abajo moverse · Tab autocompletar · Derecha expandir · Esc cerrar"), because the game fonts do not draw arrows.
+Only one row is expanded at a time. The window has no footer: the list fills the window down to its bottom edge.
 
 ## Auction House
 
