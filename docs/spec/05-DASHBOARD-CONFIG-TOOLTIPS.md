@@ -452,6 +452,10 @@ Sidebar item **Data** (`cfg_mod_data`), pinned at the foot of the sidebar. Its s
   History ~1 MB" (es: Precios actuales ~30 MB · Historial ~1 MB), and "History <1 MB" when the history is below 1 MB. The last line says that the choice
   applies after `/reload` and the next Agio Sync update. Each control writes the whole table with `Agio.Config.Set`.
 - **MARKET DATA** (es: DATOS DE MERCADO): the read-only status block below.
+- **Not shown (owner decision):** Agio does not tell the player how the data it needs is loaded. Item data (name, icon, quality,
+  stack size) is requested from the game when an item needs it, with no full download, so no page and no toast shows a progress,
+  a count of stored or missing items, or controls to fill, stop or clear them. The counts of prices the player has read are not
+  shown either.
 
 ### Data page: market data status (read only)
 
