@@ -27,6 +27,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - Non-stackable items can be bought again, one per click. The middle click marks the profitable ones, and the buy button
   takes the cheapest first.
 - The quantity you typed stays after a purchase. Stack and Max appear only on stackable items.
+- With the auction house open, Shift + right click an item in your bags or another window to search it.
 - Only the middle click calculates the profit. A batch of one row shows its quantity.
 - The buy bar turns red when a price is over your limit. The post button says what is missing.
 - A category without results no longer stops the window.

@@ -16,7 +16,7 @@ return function(Test, AssertEq, AssertTrue)
 	assert(Def and BrowseDef and AHFrame, "tour buy: the tour engine, the Buy tours and the Auction House window must be loaded first")
 
 	local LIMIT_TEXT = 110 -- characters (UTF-8 sequences count once)
-	local LIMIT_TEXT_LONG = 150 -- the middle click and the purchase texts: two short sentences
+	local LIMIT_TEXT_LONG = 150 -- the quick search, the middle click and the purchase texts: two short sentences
 	local LIMIT_TITLE_WORDS = 3
 	local MOUSE_BUTTONS = { left = true, middle = true, right = true, drag = true }
 	-- Openings a step must not use: they say where the player is, not what they get.
@@ -91,6 +91,22 @@ return function(Test, AssertEq, AssertTrue)
 		return keys
 	end
 
+	Test("tour buy: the first step tells the Shift + right click only while it is on", function()
+		local realGet, click = Agio.Config.Get, "shift_right"
+		Agio.Config.Get = function(key, ...)
+			if key == "ahQuickSearchModifier" then
+				return click
+			end
+			return realGet(key, ...)
+		end
+		local on = Def.steps[1].text({})
+		click = "off"
+		local off = Def.steps[1].text({})
+		Agio.Config.Get = realGet
+		AssertEq(on, "buy_search_quick_text", "the shortcut is told")
+		AssertEq(off, "buy_search_text", "a shortcut that is off is not told")
+	end)
+
 	-- Checks every step of one tour: its strings in both languages, the limits, the openings and the mouse hints.
 	local function CheckTour(def, label, expectedSteps)
 		AssertEq(#def.steps, expectedSteps, label .. " has " .. expectedSteps .. " steps")
@@ -107,7 +123,7 @@ return function(Test, AssertEq, AssertTrue)
 			for _, key in ipairs(keys) do
 				local text = Agio.Strings.Entry("tour_buy", key)
 				AssertTrue(type(text) == "table", label .. " step " .. i .. " text " .. key .. " is registered")
-				local longText = key:match("^buy_mid_") ~= nil or key:match("^buy_buy_") ~= nil
+				local longText = key:match("^buy_mid_") ~= nil or key == "buy_search_quick_text" or key:match("^buy_buy_") ~= nil
 				local limit = longText and LIMIT_TEXT_LONG or LIMIT_TEXT
 				for _, lang in ipairs({ "es", "en" }) do
 					local t, x = title[lang], text[lang]

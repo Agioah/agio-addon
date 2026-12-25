@@ -9,6 +9,9 @@ local Agio = _G.Agio
 local kit = _G.__configWindowKit
 assert(kit and Agio and Agio.UI, "tour_config: tests/config_window.lua must run first")
 local WithClient, LoadConfigWindow = kit.WithClient, kit.LoadConfigWindow
+-- These tests load the page files again. The pages of before come back at the end, for the tests that run after this file.
+local pagesBefore = {}
+for name, page in pairs(Agio.UI.ConfigPages) do pagesBefore[name] = page end
 
 local PAGES = { "ui", "toasts", "game", "ah", "mail", "prof", "deals", "accounting", "farm", "data", "about", "tooltips" }
 -- The pages with a Save and Cancel bar as their last step (the About page holds no preference).
@@ -181,4 +184,6 @@ Test("tour config: with no configuration window built, every step resolves to ni
 		end
 	end)
 end)
+
+for name, page in pairs(pagesBefore) do Agio.UI.ConfigPages[name] = page end
 end

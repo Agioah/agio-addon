@@ -5,7 +5,7 @@ _G.Agio = Agio
 -- browse mode, section "buy_browse"). It walks the window from top to bottom as the eye reads it and explains only the
 -- main thing in each zone. Every zone is read from the window's tourParts (published by AHFrame, BuyView and
 -- SideChartPanel); a zone that is not drawn now is skipped by the engine. A step never clicks, searches, buys or writes.
--- Two steps have a text that depends on the state: `text` is then a function(window) that returns the key to show.
+-- Three steps have a text that depends on the state: `text` is then a function(window) that returns the key to show.
 
 if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("tour_buy", {
@@ -13,6 +13,10 @@ if Agio.Strings and Agio.Strings.Register then
 		buy_search_text = {
 			es = "Encuentra objetos por nombre o en Categorías; al elegir uno, sus ofertas aparecen en el centro.",
 			en = "Find items by name or in Categories; choose one and its offers appear in the center.",
+		},
+		buy_search_quick_text = {
+			es = "Busca por nombre o en Categorías. Más rápido: Shift + clic derecho en un objeto de tus bolsas o de otra ventana, y se busca aquí.",
+			en = "Search by name or in Categories. Faster: Shift + right click an item in your bags or in another window, and it is searched here.",
 		},
 		buy_qty_title = { es = "Cantidad y barra", en = "Quantity and bar" },
 		buy_qty_text = {
@@ -133,7 +137,11 @@ if Agio.Tour and Agio.Tour.Register then
 					return Zone(window, { "buy.search", "buy.refresh", "buy.modes", "buy.tree", "buy.items" })
 				end,
 				title = "buy_search_title",
-				text = "buy_search_text",
+				-- The quick search of another window (Core/QuickSearch.lua), told only while its default click is on.
+				text = function()
+					local click = Agio.Config and Agio.Config.Get and Agio.Config.Get("ahQuickSearchModifier") or "shift_right"
+					return click == "shift_right" and "buy_search_quick_text" or "buy_search_text"
+				end,
 			},
 			{
 				-- Top of the centre: the quantity and the profit bar.
