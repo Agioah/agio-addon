@@ -944,9 +944,14 @@ Agio = nil
 
 ---@class AgioOpenTiming
 ---@field WATCH_SEC number
----@field Begin fun()
+---@field SLOW_FRAME_MS number
+---@field STEPS_WARN_MS number
+---@field FRAME_WARN_MS number
+---@field Begin fun(route: string|nil)
 ---@field Mark fun(name: string)
----@field CountFrame fun(elapsed: number, watched: number): boolean
+---@field Finish fun()
+---@field CountFrame fun(elapsed: number, watched: number, dropKB: number|nil): boolean
+---@field Log fun(measure: table|nil)
 ---@field Watch fun()
 ---@field StepsText fun(measure: table|nil): string
 ---@field Last fun(): table|nil

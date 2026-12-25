@@ -193,17 +193,46 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Player house: the faction of the character, then the client's player faction, nil when unknown", function()
+		AH.ResetForTests()
 		WithFaction("Horde", function()
 			AssertEq(AH.PlayerHouseKey(), "horde", "the character registry's faction")
 		end)
+		AH.ResetForTests()
 		WithFaction(nil, function()
 			WithClient({ player = "Alliance" }, function()
 				AssertEq(AH.PlayerHouseKey(), "alliance", "falls back to UnitFactionGroup('player')")
 			end)
+			AH.ResetForTests()
 			WithClient({ player = nil }, function()
 				AssertEq(AH.PlayerHouseKey(), nil, "a faction that nobody reports is unknown")
 			end)
 		end)
+	end)
+
+	Test("Player house: a known faction is read once per session; a faction nobody reports is asked again", function()
+		AH.ResetForTests()
+		WithFaction("Horde", function()
+			local stub = Agio.Characters.GetCurrent
+			local reads = 0
+			Agio.Characters.GetCurrent = function()
+				reads = reads + 1
+				return stub()
+			end
+			for _ = 1, 50 do
+				AssertEq(AH.PlayerHouseKey(), "horde", "the faction of the price reads")
+			end
+			AssertEq(reads, 1, "the character is read once, not on every price read")
+		end)
+		AH.ResetForTests()
+		WithFaction(nil, function()
+			WithClient({ player = nil }, function()
+				AssertEq(AH.PlayerHouseKey(), nil, "unknown at first")
+			end)
+			WithClient({ player = "Horde" }, function()
+				AssertEq(AH.PlayerHouseKey(), "horde", "a faction nobody reported before is asked again and kept")
+			end)
+		end)
+		AH.ResetForTests()
 	end)
 
 	Test("Other house: only an open neutral house is another house for the player of a faction", function()

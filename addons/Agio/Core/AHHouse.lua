@@ -78,7 +78,7 @@ end
 -- Handler of AUCTION_HOUSE_SHOW: detects the house once and keeps it until the window closes.
 function AH.HandleShow()
 	if Agio.OpenTiming then
-		Agio.OpenTiming.Begin()
+		Agio.OpenTiming.Begin("auctioneer")
 	end
 	local house, step = AH.DetectOpenHouse()
 	state.open = true
@@ -115,9 +115,16 @@ function AH.GetOpenHouse()
 	return state.house
 end
 
+-- The house key of the player's faction once it is known. The faction of the logged-in character does not change during a
+-- session, and the price reads ask for it on every row (a missing answer is asked again, it is not kept).
+local playerHouse = nil
+
 -- The faction of the player: "horde" | "alliance", nil when the client does not tell it.
 ---@return string|nil
 function AH.PlayerHouseKey()
+	if playerHouse then
+		return playerHouse
+	end
 	local faction = nil
 	local characters = Agio.Characters
 	if characters and type(characters.GetCurrent) == "function" then
@@ -132,6 +139,7 @@ function AH.PlayerHouseKey()
 	end
 	local folded = faction:lower()
 	if folded == "horde" or folded == "alliance" then
+		playerHouse = folded
 		return folded
 	end
 	return nil
@@ -170,6 +178,7 @@ function AH.ResetForTests()
 	state.house = nil
 	state.step = nil
 	state.browse = false
+	playerHouse = nil
 end
 
 -- The window's events, registered once at load like every core listener (the event hub guards each call).
