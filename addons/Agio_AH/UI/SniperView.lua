@@ -15,6 +15,14 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Press «Start Sniper» to look for offers below the market",
 		},
 		sniper_profit_header = { es = "GANANCIA", en = "PROFIT" },
+		sniper_tip_item_name = { es = "Objeto", en = "Item" },
+		sniper_tip_item_help = { es = "El objeto de la oferta, o la subasta si es un objeto único.", en = "The item of the offer, or the auction when it is a single item." },
+		sniper_tip_mkt_name = { es = "% del mercado", en = "% of the market" },
+		sniper_tip_mkt_help = { es = "El precio de la oferta frente al precio de mercado: cuanto menor, más barata.", en = "The offer price against the market price: the lower, the cheaper." },
+		sniper_tip_price_name = { es = "Precio", en = "Price" },
+		sniper_tip_price_help = { es = "El precio por unidad de la oferta.", en = "The price per unit of the offer." },
+		sniper_tip_profit_name = { es = "Ganancia", en = "Profit" },
+		sniper_tip_profit_help = { es = "Lo que queda al revender a precio de mercado, descontada la comisión de la casa de subastas.", en = "What is left when reselling at the market price, after the auction house cut." },
 		sniper_title = { es = "Sniper", en = "Sniper" },
 		sniper_sub = { es = "%d gangas en %d objetos", en = "%d deals in %d items" },
 		sniper_sum_title = { es = "Resumen", en = "Summary" },
@@ -124,7 +132,6 @@ local ASIDE = {
 	ITEM_TOP = 193.8,
 	ITEM_ICON = 40,
 	BEST_ROWS_TOP = 249,
-	EMPTY_TOP = 186.4,
 	EMPTY_ICON = 28,
 	EMPTY_TEXT_GAP = 11, -- .empty gap (8 px) and the half leading of its first line
 	EMPTY_TEXT_SPACING = 5, -- 13 px text on 18.2 px lines
@@ -259,18 +266,29 @@ local function CreateAside(aside)
 		bestRows[i] = Row(key, ASIDE.BEST_ROWS_TOP + (i - 1) * ASIDE.ROW_STEP)
 	end
 
-	local emptyIcon = aside:CreateTexture(nil, "ARTWORK")
+	-- The empty block fills the best deal block below its caption; its icon and text are centred in that box by anchors.
+	local emptyBox = CreateFrame("Frame", nil, aside)
+	emptyBox:SetPoint("TOPLEFT", aside, "TOPLEFT", 0, -(ASIDE.BEST_TOP + ASIDE.CAPTION_H))
+	emptyBox:SetPoint("BOTTOMRIGHT", aside, "BOTTOMRIGHT", 0, 0)
+	local emptyGroup = CreateFrame("Frame", nil, emptyBox)
+	emptyGroup:SetPoint("CENTER", emptyBox, "CENTER", 0, 0)
+	local emptyIcon = emptyGroup:CreateTexture(nil, "ARTWORK")
 	emptyIcon:SetSize(ASIDE.EMPTY_ICON, ASIDE.EMPTY_ICON)
-	emptyIcon:SetPoint("TOP", aside, "TOP", 0, -ASIDE.EMPTY_TOP)
+	emptyIcon:SetPoint("TOP", emptyGroup, "TOP", 0, 0)
 	Theme.Icon(emptyIcon, "search", "muted")
-	local emptyText = Theme.CreateText(aside, "body", "muted")
-	local textTop = ASIDE.EMPTY_TOP + ASIDE.EMPTY_ICON + ASIDE.EMPTY_TEXT_GAP
-	emptyText:SetPoint("TOPLEFT", aside, "TOPLEFT", ASIDE.EMPTY_PAD_X, -textTop)
-	emptyText:SetPoint("TOPRIGHT", aside, "TOPRIGHT", -ASIDE.EMPTY_PAD_X, -textTop)
+	local emptyText = Theme.CreateText(emptyGroup, "body", "muted")
+	emptyText:SetPoint("TOP", emptyIcon, "BOTTOM", 0, -ASIDE.EMPTY_TEXT_GAP)
 	emptyText:SetJustifyH("CENTER")
 	emptyText:SetWordWrap(true)
 	emptyText:SetSpacing(ASIDE.EMPTY_TEXT_SPACING)
 	emptyText:SetText(Text("sniper_best_empty"))
+	-- The text wraps in the box width less its side padding; the group is as tall as the icon and the wrapped text.
+	local function LayoutEmpty()
+		local w = math.max(0, (emptyBox:GetWidth() or 0) - 2 * ASIDE.EMPTY_PAD_X)
+		emptyText:SetWidth(w)
+		emptyGroup:SetSize(w, ASIDE.EMPTY_ICON + ASIDE.EMPTY_TEXT_GAP + math.ceil(emptyText:GetStringHeight() or 0))
+	end
+	emptyBox:SetScript("OnSizeChanged", LayoutEmpty)
 
 	return function(groups, checked, queued)
 		local lots, profit = 0, 0
@@ -604,6 +622,22 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	local hProfit = Theme.CreateText(resultHdrView, "colhead", 10)
 	hProfit:SetText(Text("sniper_profit_header"))
 
+	-- Each header label has a hover zone with its column tooltip (the full name and what it means, Kit.InstallColumnTip). The
+	-- zones are placed with their labels in the layout, so they scroll with the columns they name.
+	local function HeaderZone(parent, tipKey)
+		local zone = CreateFrame("Frame", nil, parent)
+		Agio.Kit.InstallColumnTip(zone, function()
+			return Agio.Kit.ColumnTipText(Text(tipKey .. "_name"), Text(tipKey .. "_help"))
+		end)
+		return zone
+	end
+	local zObj = HeaderZone(colHdr, "sniper_tip_item")
+	local zHdrs = {
+		HeaderZone(resultHdrView, "sniper_tip_mkt"),
+		HeaderZone(resultHdrView, "sniper_tip_price"),
+		HeaderZone(resultHdrView, "sniper_tip_profit"),
+	}
+
 	-- The header slot of the Buy column has no text; it scrolls with the other header labels.
 	local hBuy = Theme.CreateText(resultHdrView, "colhead", 10)
 
@@ -700,6 +734,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		hObj:SetWidth(nameW)
 		hObj:SetWordWrap(false)
 		hObj:SetJustifyH("LEFT")
+		zObj:ClearAllPoints()
+		zObj:SetPoint("LEFT", colHdr, "LEFT", CELL_PAD, 0)
+		zObj:SetSize(nameW, HEAD_H)
 		local hdrs = { hPct, hPrice, hProfit }
 		for i = 1, #hdrs do
 			hdrs[i]:ClearAllPoints()
@@ -707,6 +744,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			hdrs[i]:SetWidth(widths[i] - CELL_PAD)
 			hdrs[i]:SetWordWrap(false)
 			hdrs[i]:SetJustifyH(numAlign)
+			zHdrs[i]:ClearAllPoints()
+			zHdrs[i]:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, resultHScroll), 0)
+			zHdrs[i]:SetSize(widths[i] - CELL_PAD, HEAD_H)
 		end
 		hBuy:ClearAllPoints()
 		hBuy:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(buyX, viewLeft, resultHScroll), 0)

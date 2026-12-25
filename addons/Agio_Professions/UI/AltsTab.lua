@@ -47,7 +47,7 @@ local SCROLL_HEAD_KEYS = { "alts_col_profession", "alts_col_skill", "alts_col_co
 ---@field _name FontString
 ---@field _view Frame clipped view of the scrolling columns
 ---@field _followCell Frame
----@field _check AgioKitCheck|nil
+---@field _check AgioThemeCheck|nil
 ---@field _followLabel FontString
 ---@field _cdCell Frame
 ---@field _cdText FontString
@@ -164,17 +164,7 @@ local function MainProfession(rec)
 	return best
 end
 
---- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
 --- Splits the list width between the pinned character column and the scrolling columns (GridHScroll).
 ---@param availW number width of the list
@@ -385,13 +375,12 @@ function AltsTab.Create(host, asideHost, ctx)
 		b._cdText:SetPoint("LEFT", b._cdCell, "LEFT", 0, 0)
 		b._cdText:SetWidth(CD_W)
 		b._followCell = CreateFrame("Frame", nil, b._view)
-		local check = Agio.Kit.CreateRoundCheck(b._followCell, { size = 14, onChange = function(checked)
+		local check = Agio.Theme.Choice.CreateCheck(b._followCell, { size = 14, onChange = function(checked)
 			if b._altKey and Agio.Characters and type(Agio.Characters.SetFollow) == "function" then
 				Agio.Characters.SetFollow(b._altKey, checked)
 				self.Refresh()
 			end
 		end })
-		---@cast check AgioKitCheck|nil
 		b._check = check
 		if b._check then
 			b._check:SetPoint("LEFT", b._followCell, "LEFT", 0, 0)

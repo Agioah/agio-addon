@@ -481,6 +481,7 @@ assert(loadfile("../tests/minimap_icon.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_neutral.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_tokens.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_components.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/window_size_badge.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/look_picker.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/item_match.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/skin_text_fallback.lua"))()(Test, AssertEq, AssertTrue)
@@ -570,6 +571,7 @@ assert(loadfile("../tests/welcome.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prebuilt_lists.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_market_status.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_column_list.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/shared_grid_cells.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_grid_hover.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_reorder.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_qa2.lua"))()(Test, AssertEq, AssertTrue)
@@ -723,6 +725,7 @@ assert(loadfile("../tests/ah_browse.lua"))()(Test, AssertEq, AssertTrue)
 -- The language change on the shell windows (Auction House, Accounting): their texts follow es, en and back to es (issue #135).
 -- After the browse mode: it builds a second Auction House window, and the browse tests go on with the first one.
 assert(loadfile("../tests/window_language.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/column_header_tips.lua"))()(Test, AssertEq, AssertTrue)
 
 -- Guard: the deployable modules never load or reference Phase 1 mock data.
 Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", function()

@@ -263,7 +263,7 @@ return function(Test, AssertEq, AssertTrue)
 		return cfg
 	end
 
-	-- The round check of the row whose label is `text` (the check and the label share the row frame).
+	-- The check box of the row whose label is `text` (the check and the label share the row frame).
 	local function RowCheck(root, text)
 		local all = Stub.Subtree(root)
 		for _, label in ipairs(all) do

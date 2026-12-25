@@ -279,19 +279,6 @@ function Parts.ClearBackdrop(frame)
 	Theme.SetBackdrop(frame, nil)
 end
 
---- Hides the parts of a round check (Kit's ring, fill and dot).
----@param round table|nil
-function Parts.HideRound(round)
-	if type(round) ~= "table" then
-		return
-	end
-	for _, part in pairs(round) do
-		if type(part) == "table" and part.Hide then
-			part:Hide()
-		end
-	end
-end
-
 ---@param frame table
 ---@param names string[]
 function Parts.MuteParts(frame, names)

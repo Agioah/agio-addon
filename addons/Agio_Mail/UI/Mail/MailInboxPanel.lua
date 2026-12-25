@@ -260,7 +260,7 @@ function Panel.Create(S)
 		N.inboxScrollBar:SetPoint("BOTTOMRIGHT", N.inboxBox, "BOTTOMRIGHT", -1, 1)
 	end
 
-	-- Historial: note, fixed header (REMITENTE / ASUNTO / TRAÍA / VACIADO), rows and its own scroll bar.
+	-- Historial: note, fixed header (REMITENTE / ASUNTO / VACIADO), rows and its own scroll bar.
 	N.histNote = Theme.CreateText(N.left, "text")
 	N.histNote:SetHeight(30)
 	N.histNote:SetJustifyH("LEFT")
@@ -279,15 +279,21 @@ function Panel.Create(S)
 	histHdr:SetPoint("TOPRIGHT", -1, -1)
 	Theme.Paint(histHdr, "table.header")
 
-	local function HistHeader(text, point, relPoint, x)
+	-- A header is its label and a hover zone over it, with the column tooltip (the full name and what it means).
+	local function HistHeader(text, point, relPoint, x, tipKey)
 		local fs = Theme.CreateText(histHdr, "colhead")
 		fs:SetPoint(point, histHdr, relPoint, x, 0)
 		fs:SetText(text)
+		local zone = CreateFrame("Frame", nil, histHdr)
+		zone:SetAllPoints(fs)
+		Agio.Kit.InstallColumnTip(zone, function()
+			return Agio.Kit.ColumnTipText(T(tipKey .. "_name"), T(tipKey .. "_help"))
+		end)
 		return fs
 	end
-	N.histHdrSender = HistHeader(T("mail_history_col_sender"), "LEFT", "LEFT", CELL_PAD)
-	N.histHdrSubject = HistHeader(T("mail_history_col_subject"), "LEFT", "LEFT", 150)
-	N.histHdrEmptied = HistHeader(T("mail_history_col_emptied"), "RIGHT", "RIGHT", -CELL_PAD)
+	N.histHdrSender = HistHeader(T("mail_history_col_sender"), "LEFT", "LEFT", CELL_PAD, "mail_history_tip_sender")
+	N.histHdrSubject = HistHeader(T("mail_history_col_subject"), "LEFT", "LEFT", 150, "mail_history_tip_subject")
+	N.histHdrEmptied = HistHeader(T("mail_history_col_emptied"), "RIGHT", "RIGHT", -CELL_PAD, "mail_history_tip_emptied")
 
 	N.histViewport = CreateFrame("Frame", nil, N.histBox)
 	N.histViewport:SetPoint("TOPLEFT", 1, -(TABLE_HEADER_H + 1))

@@ -44,7 +44,7 @@ local SPLIT_HEADER_GAP = 8 -- between the rule under the tree and the header lin
 local BOTTOM_GAP = 11
 local SCROLL_W = 6 -- the scroll bar of the tree and of the list, at the right edge of their box
 local HEADER_BUTTON_H = 18
--- The share of the left column's height the category tree takes when no split is saved: the prototype's tree (Todos to
+-- The share of the left column's height the category tree takes when no split is saved: the prototype's tree (All to
 -- Elemental, then its scroll) sits above the item list with the "Manual" order row under it.
 local NAV_SPLIT_DEFAULT = 0.48
 

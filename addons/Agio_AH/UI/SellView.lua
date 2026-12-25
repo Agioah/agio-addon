@@ -88,6 +88,8 @@ if Agio.Strings and Agio.Strings.Register then
 		sell_max = { es = "Máx", en = "Max" },
 		sell_post = { es = "Publicar", en = "Post" },
 		sell_post_confirm = { es = "Confirmar", en = "Confirm" },
+		sell_post_no_price = { es = "Indica un precio por unidad.", en = "Enter a price per unit." },
+		sell_post_bad_qty = { es = "Indica una cantidad entre 1 y %d.", en = "Enter a quantity from 1 to %d." },
 		sell_competition = { es = "COMPETENCIA", en = "COMPETITION" },
 		sell_restore = { es = "Restaurar", en = "Restore" },
 		sell_bag_locked = { es = "Bloqueado en bolsa — quita el candado desde la bolsa", en = "Locked in bag — unlock it from your bag" },
@@ -130,6 +132,7 @@ end
 ---@field GetSelectedItem fun(self: AHSellView): table|nil
 ---@field SelectItemForTests fun(self: AHSellView, item: table)
 ---@field QuantityBoxForTests fun(self: AHSellView): AgioKitInlineField
+---@field PriceBoxForTests fun(self: AHSellView): table
 ---@field GetBagItems fun(self: AHSellView): table
 ---@field GetBagRowPrices fun(self: AHSellView): table
 
@@ -366,6 +369,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 	qtyBox.editBox:SetPoint("TOPLEFT", qtyBox, "TOPLEFT", 0, -1)
 	qtyBox.editBox:SetPoint("BOTTOMRIGHT", qtyBox, "BOTTOMRIGHT", 0, -1)
 	qtyBox.editBox:SetJustifyV("MIDDLE")
+	-- Each keystroke of the quantity repaints Publicar and its quote: a blank or zero box disables it (PostBlockReason). The
+	-- field itself commits only on Enter or on leaving it, so this hook is the one that sees the typing.
+	qtyBox.editBox:HookScript("OnTextChanged", function(_, userInput)
+		if userInput then
+			UpdateNetLine()
+		end
+	end)
 	do
 		local qtyLbl = Theme.CreateText(postBar, "caps", "muted")
 		Theme.Text.SetComposed(qtyLbl, function() return Theme.Text.Caps(Text("sell_qty_label")) end)
@@ -1034,6 +1044,19 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return Agio.MODULES.SellPlanner.ClampPostQty(selectedItem, qtyBox:GetValue())
 	end
 
+	-- The most one posting of the selected item carries (the same bound PostQty clamps to): the N of the quantity reason.
+	local function PostQtyLimit()
+		return selectedItem and Agio.MODULES.SellPlanner.PostDefaultQty(selectedItem) or 1
+	end
+
+	-- Whether the quantity box reads a quantity: a whole number from 1 to PostQtyLimit, as the player sees it in the box. A blank
+	-- or zero box is not one: PostQty would post 1 while the box shows nothing (the posting is then refused, see PostBlockReason).
+	local function TypedQtyReads()
+		local digits = (qtyBox.editBox:GetText() or ""):gsub("[%s%.]", "")
+		local n = digits:match("^%d+$") and tonumber(digits) or nil
+		return n ~= nil and n >= 1 and n <= PostQtyLimit()
+	end
+
 	-- The quantity field holds at most what one posting of the selected item carries (the bag, the posting cap and an item
 	-- auction's slot: the Max button's value). It follows every change of item, bags and posting: each selection, each
 	-- bag refresh and each UpdateNetLine call it, before the value is set. Without a selected item the field holds 1.
@@ -1078,8 +1101,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return Agio.AH.Gate.IsReadyToSend() and not Agio.AH.Gate.IsBusy()
 	end
 
-	-- The reason Publicar is disabled now, or nil when it is enabled: the posting in flight, or the client not ready yet. A
-	-- held or armed posting (Confirmar) is always enabled. Its tooltip shows this reason first (#245).
+	-- The reason Publicar is disabled now, or nil when it is enabled: the posting in flight, the price or the quantity not
+	-- set (with an item selected), or the client not ready yet. A held or armed posting (Confirmar) is always enabled. Its
+	-- tooltip shows this reason first (#245). The price is read first, as the prototype does.
 	local function PostBlockReason()
 		local held = pendingPost ~= nil and pendingPost.awaitingConfirm == true
 		local inFlight = pendingPost ~= nil and not held
@@ -1087,7 +1111,18 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if inFlight then
 			return Text("sell_post_busy")
 		end
-		if not (held or armed) and postReadyWaiting then
+		if held or armed then
+			return nil
+		end
+		if selectedItem then
+			if CurrentUnitPrice() <= 0 then
+				return Text("sell_post_no_price")
+			end
+			if not TypedQtyReads() then
+				return string.format(Text("sell_post_bad_qty"), PostQtyLimit())
+			end
+		end
+		if postReadyWaiting then
 			return Text("sell_post_client_wait")
 		end
 		return nil
@@ -1325,6 +1360,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 			DropHeldPost("selection")
 			netLine:SetText(Text("sell_pick_item"))
 			hint.refresh()
+			if postBtn then
+				PaintPostButton()
+			end
 			return
 		end
 		SnapPostQtyBox()
@@ -1334,12 +1372,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local net = Agio.Money.NetAfterCut(gross)
 		local cut = gross - net
 		local dur = DURATIONS[durIndex]
+		local typedOk = TypedQtyReads()
 		-- A changed selection, quantity, price or duration disarms an armed NPC-pays-more warning: the next Publicar
-		-- is a first click again.
+		-- is a first click again. A quantity the box does not read (blank or zero) disarms it too.
 		if npcWarn then
 			local reason = nil
 			if npcWarn.key ~= selectedItem.key then
 				reason = "selection"
+			elseif not typedOk then
+				reason = "quantity_unset"
 			elseif npcWarn.qty ~= qty then
 				reason = "quantity"
 			elseif npcWarn.unit ~= unit then
@@ -1358,6 +1399,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 			local reason = nil
 			if held.key ~= selectedItem.key then
 				reason = "selection"
+			elseif not typedOk then
+				reason = "quantity_unset"
 			elseif held.qty ~= qty then
 				reason = "quantity"
 			elseif held.unitPrice ~= unit then
@@ -1402,7 +1445,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if RefreshPostingStrip then
 			RefreshPostingStrip()
 		end
-		-- An open advice tooltip follows the price too: it shows the new text, or closes.
+		-- Publicar follows the price, the quantity and the selection at once: its disabled reason (PostBlockReason) and its
+		-- tooltip. PaintPostButton also refreshes an open advice tooltip.
+		if postBtn then
+			PaintPostButton()
+		end
 		Agio.UI.SellPriceHint.RefreshAdvice()
 	end
 
@@ -1445,7 +1492,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
-		if qty < 1 or unit <= 0 then
+		-- The quote is the posting's: no quote while the price is 0 or the quantity box does not read a quantity (the prototype's
+		-- `.sl-adv` shows only for a valid posting).
+		if qty < 1 or unit <= 0 or not TypedQtyReads() then
 			LayoutCompArea(false)
 			return
 		end
@@ -2238,6 +2287,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if sideChart and sideChart.Refresh and selectedItem then
 			sideChart:Refresh()
 		end
+		-- A market price that arrives changes the advice of Publicar (its tooltip), so the button is painted again.
+		if postBtn then
+			PaintPostButton()
+		end
 	end
 
 	-- The store's commit of a search answer runs in the next frame (C_Timer.After(0) in RecordLiveMin): the repaint is queued
@@ -2396,13 +2449,30 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if PostInFlight() then
 			return
 		end
-		if not selectedItem or (selectedItem.bagQty or 0) <= 0 then
+		-- A disabled Publicar is not clicked in the client; a press that still reaches here posts nothing and says why in the log.
+		if not selectedItem then
+			Agio.Log("debug", "ah.sell", "post.click_no_item", "Publicar pressed with no item selected: nothing posted", {})
+			return
+		end
+		if (selectedItem.bagQty or 0) <= 0 then
+			Agio.Log("warn", "ah.sell", "post.click_no_stock", "Publicar pressed for an item the bags no longer hold: nothing posted", {
+				key = selectedItem.key,
+			})
 			return
 		end
 		SnapPostQtyBox()
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
 		if unit <= 0 then
+			Agio.Log("warn", "ah.sell", "post.click_no_price", "Publicar pressed with no price per unit: nothing posted", {
+				key = selectedItem.key, qty = qty,
+			})
+			return
+		end
+		if not TypedQtyReads() then
+			Agio.Log("warn", "ah.sell", "post.click_qty_invalid", "Publicar pressed with a quantity the box does not read: nothing posted", {
+				key = selectedItem.key, limit = PostQtyLimit(),
+			})
 			return
 		end
 
@@ -2732,6 +2802,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 	-- Offline tests: the post quantity field (its maximum follows the selected item, see SyncPostQtyMax).
 	function root:QuantityBoxForTests()
 		return qtyBox
+	end
+
+	-- Offline tests: the unit price boxes (gold, silver, copper), as the player types them.
+	function root:PriceBoxForTests()
+		return priceInput
 	end
 
 	-- The sellable bags in the displayed order: the rows, and the order NextSellIndex advances through (read only).

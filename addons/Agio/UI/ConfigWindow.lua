@@ -1487,7 +1487,7 @@ local function BuildConfigContent(parent)
 			if reg then reg.sections[#reg.sections + 1] = title end
 		end
 
-		--- A preference that is on or off (the round check). `keys` are the schema keys it edits (registry).
+		--- A preference that is on or off (the check box). `keys` are the schema keys it edits (registry).
 		---@param label string
 		---@param keys string|string[]|nil
 		---@param getFn fun(): boolean

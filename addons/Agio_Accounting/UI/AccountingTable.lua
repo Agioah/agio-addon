@@ -13,7 +13,8 @@ Agio.UI = Agio.UI or {}
 --            tone = fun(row): "good" | "bad" | "warn" | "neutral" | nil, badge = fun(row): tone (the text sits in a pill of that
 --            tone, the prototype's badge), rgb = fun(row): r, g, b | nil (an explicit text colour, e.g. an item quality),
 --            strong = true for a value cell (the prototype's semibold figure: the "tab" font at the cell size),
---            maxWidth = px | nil (the widest the column takes, padding included: the prototype's max-width) }
+--            maxWidth = px | nil (the widest the column takes, padding included: the prototype's max-width),
+--            tip = fun(): string | nil (the header tooltip, "<name>: <meaning>" (Kit.ColumnTipText), read on each hover; nil: none) }
 -- With `grid` (a core grid id, Core/GridColumns.lua) the alignment of a column comes from that grid's configuration: the
 -- column's `gridKey` (or its `key`) names the column in the grid's catalog. Without it, `align` is the alignment.
 
@@ -193,6 +194,12 @@ function Table.Create(parent, opts)
 		btn:SetScript("OnLeave", function(self)
 			self._hover = false
 			t:Refresh()
+		end)
+		-- The header tooltip (the column's full name and what it means), installed after the scripts above: a plain SetScript
+		-- would replace the hooked OnEnter. Read on each hover, so a language change needs no rewire.
+		Agio.Kit.InstallColumnTip(btn, function()
+			local col = t._columns[i]
+			return col and col.tip and col.tip() or nil
 		end)
 		t._headBtns[i] = btn
 		return btn

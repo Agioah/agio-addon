@@ -104,8 +104,8 @@ local function NavText(key, ...)
 	return Agio.Strings and Agio.Strings.T("ahnav", key, ...) or tostring(key)
 end
 
--- The category tree (module level, so the locals of BuyView.Create stay within the Lua 5.1 limit). The first row "Todos los
--- objetos" has no filter and counts the whole catalogue; a category counts its named items (BrowseIndex.CountNodes).
+-- The category tree (module level, so the locals of BuyView.Create stay within the Lua 5.1 limit). The first row has no
+-- filter and counts the whole catalogue; a category counts its named items (BrowseIndex.CountNodes).
 local TRADE_GOODS_CLASS = 7
 --- The browse catalogue, when it is built. nil while the index is built in slices: the lists wait for it (BROWSE_INDEX_CHANGED).
 local function CatalogIndex()

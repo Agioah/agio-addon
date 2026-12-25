@@ -105,6 +105,9 @@ skin, accent or class colour at once, and it is right at login.
 - **Aside**: the selected movement's item with its period figures (`Vendidos`, `Precio prom. venta`, `Comprados`,
   `Precio prom. compra`, `Ganancia`, `Vencidas`), a sparkline of its sale prices, and the two actions below. A movement
   that is not of an item (gold only) shows `Este movimiento no es de un objeto`.
+- **Header tooltips.** Hovering a column header shows its full name and what it means, as `<name>: <meaning>`. The texts are
+  the table's own: `Hora`/`Time`, `Tipo`/`Type`, `Objeto`/`Item`, `Cantidad`/`Quantity`, `Precio unitario`/`Unit price`, `Total`
+  and `Personaje`/`Character`, each with its meaning in es and en.
 
 ### Objetos (items)
 
@@ -128,6 +131,8 @@ skin, accent or class colour at once, and it is right at login.
   - `Buscar en la Subasta` (`Search in the Auction House`): opens the Auction House buy list for the item when the house
     is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast says to open it first.
   - `Ver sus movimientos` (`See its movements`): opens Movimientos with the item name in the search.
+- **Header tooltips.** Hovering a column header shows its full name and what it means, as `<name>: <meaning>`: the same texts
+  the Configuración > Contabilidad > Columnas list shows for that column.
 - The `Columnas` section of the Accounting configuration page edits the same grid `acc` (visibility, order and alignment);
   a change updates the open Objetos table live through `CONFIG_CHANGED`.
 
@@ -532,7 +537,7 @@ want to see, drag them or use the arrows to order them. Choose the alignment of 
 ver, arrástralas o usa las flechas para ordenarlas. Elige la alineación de cada una.).
 
 - **Lines:** the fixed first column is locked at the top, with "Always first" (es: Siempre va primero). Each movable column has
-  one line: a grip, a round checkbox, its full name over its meaning, its short header as a tag, the alignment control
+  one line: a grip, a square check box, its full name over its meaning, its short header as a tag, the alignment control
   **Izq. | Centro | Der.** (es: Izq. | Centro | Der.; English: Left | Center | Right) and the up and down arrows. A hidden
   column's line is dimmed. At least one movable column stays visible (`cfg_cols_keep_one`).
 - **Order:** drag a line (press on it and move the cursor to another line); an insert line marks the place under the cursor, and a

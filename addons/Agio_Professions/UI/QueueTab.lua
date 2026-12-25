@@ -30,17 +30,7 @@ local NAME_MIN_W, NAME_PAD, NAME_MAX_SHARE = 160, 4, 0.6
 local VIEW_LEFT, VIEW_RIGHT = 1, 8
 local BAR_GAP = 4
 
---- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
 --- Plans the columns for the width the table has. The name is pinned on the left; the scrolling columns start at `viewLeft`
 --- and `colX` gives each one's left edge measured from the table's left edge (GridHScroll.CellX takes it from there).

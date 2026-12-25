@@ -304,19 +304,109 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
     line2:SetColorTexture(r, g, b, 0.9)
   end)
   grip:SetScript("OnLeave", Rest)
+
+  -- The size badge of a live resize (the prototype's .rzsz). It is built on the first drag, shown while the grip drags and
+  -- hidden when the drag ends. Its text is set only when the size or the limit changes: the OnUpdate of the drag formats
+  -- nothing else.
+  ---@type Frame|nil
+  local sizeBadge = nil
+  ---@type FontString|nil
+  local sizeText = nil
+  local sizingNow = false
+  local lastW, lastH, lastLimit = nil, nil, nil
+  -- 0: inside the bounds, 1: at the minimum (it wins over the maximum, as the prototype's badge), 2: at the maximum.
+  local function LimitOf(w, h, b)
+    if w <= b[1] or h <= b[2] then
+      return 1
+    end
+    if w >= b[3] or h >= b[4] then
+      return 2
+    end
+    return 0
+  end
+  local function FitSizeBadge()
+    if not sizeBadge or not sizeText then
+      return
+    end
+    sizeBadge:SetSize((Theme.MeasureText(sizeText, 60) or 60) + 16, math.ceil(sizeText:GetStringHeight() or 12) + 6)
+  end
+  local function UpdateSizeBadge()
+    local b = frame._agioResizeBounds
+    if not b or not sizeText then
+      return
+    end
+    local w = math.floor(frame:GetWidth() + 0.5)
+    local h = math.floor(frame:GetHeight() + 0.5)
+    local limit = LimitOf(w, h, b)
+    if w == lastW and h == lastH and limit == lastLimit then
+      return
+    end
+    lastW, lastH, lastLimit = w, h, limit
+    local suffix = ""
+    if limit == 1 then
+      suffix = Agio.Strings.T("theme", "resize_limit_min")
+    elseif limit == 2 then
+      suffix = Agio.Strings.T("theme", "resize_limit_max")
+    end
+    sizeText:SetText(string.format(Agio.Strings.T("theme", "resize_size"), w, h) .. suffix)
+    FitSizeBadge()
+  end
+  --- Builds the badge once; returns it with its text.
+  local function EnsureSizeBadge()
+    if sizeBadge and sizeText then
+      return sizeBadge, sizeText
+    end
+    local badge = CreateFrame("Frame", nil, frame)
+    sizeBadge = badge
+    badge:SetFrameLevel((frame:GetFrameLevel() or 0) + 40)
+    badge:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -18, 18)
+    Theme.Paint(badge, "sizebadge")
+    local text = Theme.CreateText(badge, "text", 11)
+    sizeText = text
+    text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    text:SetJustifyH("CENTER")
+    badge:Hide()
+    return badge, text
+  end
+  local function StartSizeBadge()
+    local badge = EnsureSizeBadge()
+    sizingNow = true
+    lastW, lastH, lastLimit = nil, nil, nil
+    UpdateSizeBadge()
+    badge:Show()
+    grip:SetScript("OnUpdate", UpdateSizeBadge)
+  end
+  local function StopSizeBadge()
+    grip:SetScript("OnUpdate", nil)
+    sizingNow = false
+    if sizeBadge then
+      sizeBadge:Hide()
+    end
+  end
+
   grip:SetScript("OnMouseDown", function(_, btn)
     if btn == "LeftButton" then
       frame:StartSizing("BOTTOMRIGHT")
+      StartSizeBadge()
     end
   end)
   grip:SetScript("OnMouseUp", function()
     frame:StopMovingOrSizing()
+    StopSizeBadge()
     ;(frame._persistLayout or Persist)()
   end)
 
   frame:HookScript("OnDragStop", function()
+    StopSizeBadge()
     local persist = frame._persistLayout or Persist
     persist()
+  end)
+  -- A window hidden in the middle of a resize ends the drag and its badge (the client does not end it by itself).
+  frame:HookScript("OnHide", function()
+    if sizingNow then
+      frame:StopMovingOrSizing()
+      StopSizeBadge()
+    end
   end)
   frame._persistLayout = Persist
   frame._grip = grip
@@ -488,6 +578,9 @@ if Agio.Strings and Agio.Strings.Register then
       es = "Las ventanas de Agio no se abren en combate.",
       en = "Agio windows do not open in combat.",
     },
+    resize_size = { es = "%d × %d", en = "%d × %d" },
+    resize_limit_min = { es = " · mínimo", en = " · minimum" },
+    resize_limit_max = { es = " · máximo", en = " · maximum" },
   })
 end
 

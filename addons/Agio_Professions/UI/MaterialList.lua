@@ -15,24 +15,9 @@ local ROW_H = 30
 local SOURCE_W = 46
 local QTY_W = 42
 
---- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
---- The muted colour of a secondary grid cell (the prototype's .m), painted at each render.
----@param fs FontString
-local function MutedCell(fs)
-	local m = Agio.Theme.Token("muted")
-	Agio.Theme.SetTextColor(fs, m[1], m[2], m[3], m[4])
-end
+local MutedCell = Agio.Theme.MutedCell
 local ICON_BTN = 18
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 
@@ -44,7 +29,7 @@ local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 ---@field _qty FontString
 ---@field _source FontString
 ---@field _find Button
----@field _check AgioKitCheck|nil
+---@field _check AgioThemeCheck|nil
 ---@field _idx number
 ---@field _rowKey string|nil
 ---@field _itemID number|nil
@@ -227,13 +212,12 @@ local function EnsureRow(slot)
 	b._qty:SetPoint("RIGHT", b._source, "LEFT", -4, 0)
 	b._name:SetPoint("LEFT", b._icon, "RIGHT", 6, 0)
 	b._name:SetPoint("RIGHT", b._qty, "LEFT", -6, 0)
-	if Agio.Kit and type(Agio.Kit.CreateRoundCheck) == "function" then
-		local check = Agio.Kit.CreateRoundCheck(b, { size = 16, onChange = function(checked)
+	if Agio.Theme and Agio.Theme.Choice and type(Agio.Theme.Choice.CreateCheck) == "function" then
+		local check = Agio.Theme.Choice.CreateCheck(b, { size = 16, onChange = function(checked)
 			if b._rowKey then
 				Agio.CraftQueue.SetMaterialChecked(b._rowKey, checked)
 			end
 		end })
-		---@cast check AgioKitCheck|nil
 		b._check = check
 		if b._check then
 			b._check:SetPoint("LEFT", 6, 0)
