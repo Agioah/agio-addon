@@ -330,6 +330,16 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
     end
     sizeBadge:SetSize((Theme.MeasureText(sizeText, 60) or 60) + 16, math.ceil(sizeText:GetStringHeight() or 12) + 6)
   end
+  -- The text of the badge for the last size and limit read (run again when the language changes).
+  local function SizeBadgeText()
+    local suffix = ""
+    if lastLimit == 1 then
+      suffix = Agio.Strings.T("theme", "resize_limit_min")
+    elseif lastLimit == 2 then
+      suffix = Agio.Strings.T("theme", "resize_limit_max")
+    end
+    return string.format(Agio.Strings.T("theme", "resize_size"), lastW or 0, lastH or 0) .. suffix
+  end
   local function UpdateSizeBadge()
     local b = frame._agioResizeBounds
     if not b or not sizeText then
@@ -342,13 +352,7 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
       return
     end
     lastW, lastH, lastLimit = w, h, limit
-    local suffix = ""
-    if limit == 1 then
-      suffix = Agio.Strings.T("theme", "resize_limit_min")
-    elseif limit == 2 then
-      suffix = Agio.Strings.T("theme", "resize_limit_max")
-    end
-    sizeText:SetText(string.format(Agio.Strings.T("theme", "resize_size"), w, h) .. suffix)
+    Theme.Text.SetComposed(sizeText, SizeBadgeText)
     FitSizeBadge()
   end
   --- Builds the badge once; returns it with its text.
