@@ -59,12 +59,15 @@ Each row is one item and one direction.
   `typical`).
 - **Nobody sells it, no row (locked by the owner, 2026-12-24).** An item that nobody sells now in the destination house is not
   listed and no search shows it. The typical price alone never makes a row.
+- **No offers, no row, in every house.** An item found without offers in the open house, whichever it is (a click on its row, a
+  price refresh, a browse or a Full Scan), leaves the open list at once, both when the house is the one to buy in and when it is the one to
+  sell in. It comes back when a later price of that house is read. If it was the selected row, the aside goes back to empty.
 - **Net:** the sell price after the cut of the destination house (`Money.CutPctFor` / `Money.NetAfterCut`).
 - **Profit:** net minus buy price. **Margin:** profit divided by buy price.
 - **Sales:** the units sold per day in the destination house (`salesPerDay`, unknown when the house has no sales data).
 - **Age:** the older of the two prices' exact ages.
 - The deposit is not deducted from the profit. The window footer says so.
-- **Only current prices.** A row is listed only when both its buy price and its sell price have an exact age of **3 hours or less**
+- **Only current prices.** A row is listed only when both its buy price and its sell price have an exact age of **10 hours or less**
   (`Model.MAX_AGE_SEC`). A price with no exact time (only a day, or no date) is not current, so its row is not listed.
 - A row is marked stale when the price engine marks its buy lowest, or its sell lowest when the row sells at the lowest,
   as stale. A stale age cell is drawn in the warning tone, and the tooltip says the data is older than 12 hours.
@@ -146,7 +149,8 @@ Each row is one item and one direction.
   price or the typical price (no active listings).
 - **Refresh of the open house:** a refresh icon in the title bar, left of the close button, and is shown only while
   a faction or the neutral Auction House is open and `Agio_AH` is loaded. A click starts a `PriceRefresh` run (owner `deals`) over
-  the items on screen (the first `PriceRefresh.CAP`, 50, as the Buy tab), in batches, through the auction gate: the Auction
+  every item of the chosen route, in its three sections, with no cap: first those of the section on screen in their order, then
+  the others. It asks in batches of 50 through the auction gate, for the open house only: the Auction
   House window's browse answer writes each price into
   `HouseLatest` for the open house, and `HOUSE_PRICES_UPDATED` recomputes the rows. A second click stops it; a Full Scan, the
   Sniper or another price refresh makes it wait or refuses it. It never scans automatically and never blocks a purchase.
@@ -170,12 +174,12 @@ Logs carry item ids and counts, never names.
 
 ## Tests
 
-- `tests/deals_model.lua`: the rules (rows, the sell source, the cut, the 3-hour rule, the directions, the filters, the sort).
+- `tests/deals_model.lua`: the rules (rows, the sell source, the cut, the 10-hour rule, the directions, the filters, the sort).
 - `tests/deals_window.lua`: the window: the three sections as the shell navigation, the size (940 × 560, the bounds of
   `Theme.Window.SIZES`), the route picker in the subtitle (its tooltip, its menu with the header "Ruta", only the routes on, a
   route chosen in the menu rebuilds the rows and the count), the count text (always plural), the on-open preferences, the live
-  updates, the sales filter, the age text, the arrow texture, the rows with prices at most 3 hours old, and the refresh button
-  (shown only with an Auction House open, the batch of the items on screen, the second click that stops it, and the footer status
+  updates, the sales filter, the age text, the arrow texture, the rows with prices at most 10 hours old, and the refresh button
+  (shown only with an Auction House open, the batches of every item of the route, the second click that stops it, and the footer status
   with the progress while it runs), the footer status as the route alone, the first click that selects a row and the second
   that opens it, the aside (its empty state, its detail, its search and ignore buttons), and the ESC registration in combat.
 - `tests/deals_config_page.lua`: the Deals page of the configuration window (the direction switches, the last-direction rule,
