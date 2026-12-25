@@ -260,18 +260,20 @@ game, and it is above the window's content but below nothing else of the window.
 - **Outline.** An accent outline (the `acc` token, 2 px) drawn 6 px outside the zone, so that 6 px of air separate it from the
   zone. It pulses once when a step arrives: its alpha goes from full to 0.45 and back in about 0.6 s. Its corners follow the
   skin (square or rounded) through the theme.
-- **Card.** A `dialog` role card, 220 to 320 px wide following its text (one line when the sentence fits), with: the section's
-  icon at the left of the title (`acc`), the title (`h2`, text colour), one line of text with air (`body`, dim), a thin
-  segmented progress line (one segment per step; passed segments are full, the current one fills as the light arrives), the
-  counter "2 de 7" / "2 of 7" (`small`, dim) at its right, and the buttons: **Salir** / Leave quiet at the left (ghost),
-  **Atrás** / Back (ghost with the left icon, disabled on the first step), and **Siguiente** / Next (primary) or **Listo** /
-  Done (primary) on the last step. A step with a mouse action draws a small mouse at the card's top right with that button
-  lit (`primary`) and breathing twice. Every text uses the theme text roles, so it scales with `uiFontOffset` (the card grows
-  in height and its text wraps); no window paints its own look.
-- **Placement.** The card sits right, then left, then below, then above the zone, with a gap of about 18 px from the
-  outline: the first place that does not cover the zone and stays on the screen wins; it may go outside the window. If none
-  fits, it takes the place that covers the least, clamped to the screen. The card keeps its place while its zone does not
-  change: text and progress never jump; a resize re-places it at once.
+- **Card.** A `dialog` role card, 220 to 320 px wide following its text (wider only when the bottom controls need room at a
+  large text size), with 16 px padding: the section's icon at the left of the title (`acc`), the left-aligned wrapped title
+  (`item_title`, text colour) with an optional small mouse at the top right when the step has a mouse action (the active
+  button lit `primary` and breathing twice), the left-aligned wrapped text (`body`, dim), a full-width thin segmented
+  progress line (2 px, one segment per step; passed segments are full, the current one fills as the light arrives), and a
+  bottom row with the counter "2 de 7" / "2 of 7" (`small`, dim) at the left and **Salir** / Leave quiet (ghost),
+  **Atrás** / Back (ghost with the left icon, disabled on the first step), and **Siguiente** / Next (primary) or
+  **Listo** / Done (primary) on the last step at the right. Every text uses the theme text roles, so it scales with
+  `uiFontOffset` (the card grows in height and its text wraps); no window paints its own look.
+- **Placement.** The card sits right, then left, then below, then above the zone (with alignment fallbacks on each side),
+  with a gap of about 18 px from the zone: the first place on the screen that does not cover the outlined zone and avoids
+  covering window content wins; it may go outside the window. If no free side exists outside the window, it takes a side
+  that does not cover the outlined zone (or covers the least), clamped to the screen. The card keeps its place while its
+  zone does not change: text and progress never jump; a resize re-places it at once.
 - **Animation** (through `Agio.Motion`, with the animations setting; off means everything at once):
   - the veil fades in over 0.25 s;
   - the lit area and the outline glide from zone to zone in 0.25 s, ease out; a fast click starts the glide from where the

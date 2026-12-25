@@ -49,10 +49,10 @@ local EDGE_W = 2 -- the outline's thickness
 local SLIDE = 8 -- the card slides this far from the zone's side
 local GAP = 18 -- from the outline to the card
 local CARD_MIN, CARD_MAX = 220, 320
-local PAD = 14
-local SEG_H = 4
+local PAD = 16
+local SEG_H = 2
 local SEG_MAX = 12
-local SEG_GAP = 3
+local SEG_GAP = 4
 local ICON = 16
 local ICON_GAP = 8
 local MOUSE_W, MOUSE_H = 20, 28 -- the prototype's mouse hint
@@ -231,10 +231,9 @@ end
 local function SectionOf(window)
 	if type(window.tourSection) == "function" then
 		local ok, id = Agio.SafeCall("tour", "section.read", window.tourSection, window)
-		if ok and type(id) == "string" then
+		if ok and type(id) == "string" and id ~= "" then
 			return id
 		end
-		return "_"
 	end
 	return window._activeSection or "_"
 end
@@ -360,9 +359,15 @@ local function EnsureUi()
 	Theme.Paint(card, "dialog")
 
 	local icon = card:CreateTexture(nil, "ARTWORK")
-	local title = Theme.CreateText(card, "h2", "text")
+	local title = Theme.CreateText(card, "item_title", "text")
+	title:SetJustifyH("LEFT")
+	title:SetWordWrap(true)
 	local body = Theme.CreateText(card, "body", "dim")
+	body:SetWordWrap(true)
+	body:SetJustifyH("LEFT")
+	body:SetJustifyV("TOP")
 	local counter = Theme.CreateText(card, "small", "dim")
+	counter:SetJustifyH("LEFT")
 	local segments = {}
 	for i = 1, SEG_MAX do
 		local track = CreateFrame("Frame", nil, card)
@@ -468,22 +473,24 @@ local function PaintBox(window, box)
 	local top = (window.titlebar and window.titlebar.GetHeight and window.titlebar:GetHeight()) or 0
 	local l = Clamp(box.L - wl, 0, ww)
 	local r = Clamp(box.R - wl, l, ww)
-	local t = Clamp(wt - box.T, top, wh)
+	local t = Clamp(wt - box.T, 0, wh)
 	local b = Clamp(wt - box.B, t, wh)
+	local vt = Clamp(t, top, wh)
+	local vb = Clamp(b, vt, wh)
 	local root, v = ui.root, ui.veils
 
 	v[1]:ClearAllPoints()
 	v[1]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -top)
-	v[1]:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", 0, -t)
+	v[1]:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", 0, -vt)
 	v[2]:ClearAllPoints()
-	v[2]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -b)
+	v[2]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -vb)
 	v[2]:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 0, 0)
 	v[3]:ClearAllPoints()
-	v[3]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -t)
-	v[3]:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", l, -b)
+	v[3]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -vt)
+	v[3]:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", l, -vb)
 	v[4]:ClearAllPoints()
-	v[4]:SetPoint("TOPLEFT", root, "TOPLEFT", r, -t)
-	v[4]:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", 0, -b)
+	v[4]:SetPoint("TOPLEFT", root, "TOPLEFT", r, -vt)
+	v[4]:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", 0, -vb)
 
 	ui.shield:ClearAllPoints()
 	ui.shield:SetPoint("TOPLEFT", root, "TOPLEFT", l, -t)
@@ -491,7 +498,7 @@ local function PaintBox(window, box)
 
 	local out = ui.outline
 	out:ClearAllPoints()
-	out:SetPoint("TOPLEFT", root, "TOPLEFT", math.max(0, l - AIR), -math.max(top, t - AIR))
+	out:SetPoint("TOPLEFT", root, "TOPLEFT", math.max(0, l - AIR), -math.max(0, t - AIR))
 	out:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", math.min(ww, r + AIR), -math.min(wh, b + AIR))
 	local e = ui.edges
 	e[1]:ClearAllPoints()
@@ -529,29 +536,46 @@ local function PaintSegments(total, current, frac)
 	end
 end
 
---- Places the card beside the zone: right, left, below, above. The first place that does not cover the zone and stays on
---- the screen wins; otherwise the one that covers the least. Returns the card's left, its top and its side.
-local function CardPlace(box, cw, ch)
+local function BoxOverlap(ax1, ay1, ax2, ay2, b)
+	if not b then
+		return 0
+	end
+	local w = math.max(0, math.min(ax2, b.R) - math.max(ax1, b.L))
+	local h = math.max(0, math.min(ay2, b.T) - math.max(ay1, b.B))
+	return w * h
+end
+
+--- Places the card beside the zone: right, left, below, above (with alignment fallbacks on each side). Stays strictly on
+--- screen, never covers the outlined zone, and avoids covering window content when a free side exists.
+local function CardPlace(box, cw, ch, winBox)
 	local W, H = _G.UIParent:GetWidth() or 0, _G.UIParent:GetHeight() or 0
+	local oz = { L = box.L - AIR - EDGE_W, B = box.B - AIR - EDGE_W, R = box.R + AIR + EDGE_W, T = box.T + AIR + EDGE_W }
 	local cands = {
 		{ x = box.R + GAP, top = box.T, side = "right" },
+		{ x = box.R + GAP, top = box.B + ch, side = "right" },
 		{ x = box.L - GAP - cw, top = box.T, side = "left" },
+		{ x = box.L - GAP - cw, top = box.B + ch, side = "left" },
 		{ x = box.L, top = box.B - GAP, side = "below" },
+		{ x = box.R - cw, top = box.B - GAP, side = "below" },
 		{ x = box.L, top = box.T + GAP + ch, side = "above" },
+		{ x = box.R - cw, top = box.T + GAP + ch, side = "above" },
 	}
-	local bestX, bestTop, bestSide, bestHit = 0, 0, "right", math.huge
+	local bestX, bestTop, bestSide = 0, ch, "right"
+	local bestZone, bestWin = math.huge, math.huge
+	local maxX = math.max(0, W - cw)
+	local maxTop = math.max(ch, H)
 	for i = 1, #cands do
 		local c = cands[i]
-		local x = Clamp(c.x, 0, math.max(0, W - cw))
-		local top = Clamp(c.top, ch, math.max(ch, H))
-		local hitW = math.max(0, math.min(x + cw, box.R) - math.max(x, box.L))
-		local hitH = math.max(0, math.min(top, box.T) - math.max(top - ch, box.B))
-		local hit = hitW * hitH
-		if hit == 0 then
+		local x = Clamp(c.x, 0, maxX)
+		local top = Clamp(c.top, ch, maxTop)
+		local zoneHit = BoxOverlap(x, top - ch, x + cw, top, oz)
+		local winHit = BoxOverlap(x, top - ch, x + cw, top, winBox)
+		if zoneHit == 0 and winHit == 0 then
 			return x, top, c.side
 		end
-		if hit < bestHit then
-			bestX, bestTop, bestSide, bestHit = x, top, c.side, hit
+		if zoneHit < bestZone or (zoneHit == bestZone and winHit < bestWin) then
+			bestX, bestTop, bestSide = x, top, c.side
+			bestZone, bestWin = zoneHit, winHit
 		end
 	end
 	return bestX, bestTop, bestSide
@@ -603,30 +627,35 @@ local function LayoutCard(r, step, pos, total)
 	local backText = Agio.Strings.T("tour", "back")
 	local leaveText = Agio.Strings.T("tour", "leave")
 	local nextText = (pos == total) and Agio.Strings.T("tour", "done") or Agio.Strings.T("tour", "next")
+	ui.title:SetWidth(0)
 	ui.title:SetText(titleText)
+	ui.body:SetWidth(0)
 	ui.body:SetText(bodyText)
 	ui.counter:SetText(counterText)
 	ui.back:SetText(backText)
 	ui.leave:SetText(leaveText)
 	ui.next:SetText(nextText)
 
-	-- The width follows the text: one line when it fits, wrapped at the widest allowed (220 to 320 px).
-	ui.body:SetWidth(CARD_MAX - 2 * PAD)
+	-- The width follows the text: one line when it fits, wrapped at the widest allowed (220 to 320 px, wider only when the
+	-- bottom controls need room at a large text size).
 	local natural = ui.body:GetStringWidth() or 0
-	local titleNat = (ui.title:GetStringWidth() or 0) + iconW + mouseW
-	local buttonsW = (ui.leave:GetWidth() or 0) + (ui.back:GetWidth() or 0) + (ui.next:GetWidth() or 0) + 24
-	local w = Clamp(math.max(natural, titleNat, buttonsW) + 2 * PAD, CARD_MIN, CARD_MAX)
+	local titleNat = (ui.title:GetStringWidth() or 0) + iconW + (iconW > 0 and ICON_GAP or 0) + mouseW
+	local counterW = ui.counter:GetStringWidth() or 0
+	local buttonsW = (ui.leave:GetWidth() or 0) + (ui.back:GetWidth() or 0) + (ui.next:GetWidth() or 0) + 12
+	local actW = counterW + buttonsW + 12
+	local minW = math.max(CARD_MIN, actW + 2 * PAD)
+	local w = Clamp(math.max(natural, titleNat, actW) + 2 * PAD, minW, math.max(CARD_MAX, minW))
 	local inner = w - 2 * PAD
 
 	local y = PAD
-	local titleH = ui.title:GetStringHeight() or 14
+	local textX = PAD + iconW + (iconW > 0 and ICON_GAP or 0)
+	ui.title:SetWidth(math.max(40, inner - (textX - PAD) - mouseW))
+	local titleH = ui.title:GetStringHeight() or 15
 	local rowH = math.max(titleH, iconW, hasMouse and MOUSE_H or 0)
 	ui.icon:ClearAllPoints()
 	ui.icon:SetPoint("TOPLEFT", ui.card, "TOPLEFT", PAD, -(y + (rowH - iconW) / 2))
-	local textX = PAD + iconW + (iconW > 0 and ICON_GAP or 0)
 	ui.title:ClearAllPoints()
 	ui.title:SetPoint("TOPLEFT", ui.card, "TOPLEFT", textX, -(y + (rowH - titleH) / 2))
-	ui.title:SetWidth(math.max(40, inner - (textX - PAD) - mouseW))
 	if hasMouse then
 		local mb = ui.mouseButtons
 		ui.mouse:Show()
@@ -651,14 +680,13 @@ local function LayoutCard(r, step, pos, total)
 	end
 	y = y + rowH + 8
 
+	ui.body:SetWidth(inner)
 	ui.body:ClearAllPoints()
 	ui.body:SetPoint("TOPLEFT", ui.card, "TOPLEFT", PAD, -y)
 	y = y + (ui.body:GetStringHeight() or 14) + 12
 
-	-- The progress line (left) and the counter (right) share one row.
-	local counterW = ui.counter:GetStringWidth() or 0
-	local segArea = math.max(20, inner - counterW - 12)
-	local segW = math.max(4, (segArea - (total - 1) * SEG_GAP) / math.max(1, total))
+	-- Full-width segmented progress line.
+	local segW = math.max(4, (inner - (total - 1) * SEG_GAP) / math.max(1, total))
 	ui.segW = segW
 	for i = 1, #ui.segments do
 		local s = ui.segments[i]
@@ -666,7 +694,7 @@ local function LayoutCard(r, step, pos, total)
 			s.track:Show()
 			s.track:ClearAllPoints()
 			s.track:SetSize(segW, SEG_H)
-			s.track:SetPoint("TOPLEFT", ui.card, "TOPLEFT", PAD + (i - 1) * (segW + SEG_GAP), -(y + 6))
+			s.track:SetPoint("TOPLEFT", ui.card, "TOPLEFT", PAD + (i - 1) * (segW + SEG_GAP), -y)
 			s.fill:ClearAllPoints()
 			s.fill:SetPoint("TOPLEFT", s.track, "TOPLEFT", 0, 0)
 			s.fill:SetPoint("BOTTOMLEFT", s.track, "BOTTOMLEFT", 0, 0)
@@ -674,23 +702,24 @@ local function LayoutCard(r, step, pos, total)
 			s.track:Hide()
 		end
 	end
-	ui.counter:ClearAllPoints()
-	ui.counter:SetPoint("TOPRIGHT", ui.card, "TOPRIGHT", -PAD, -y)
-	y = y + math.max(14, ui.counter:GetStringHeight() or 14) + 14
+	y = y + SEG_H + 12
 
-	-- The buttons: Salir quiet at the left; Atrás and the main button at the right.
-	ui.leave:ClearAllPoints()
-	ui.leave:SetPoint("TOPLEFT", ui.card, "TOPLEFT", PAD, -y)
+	-- Bottom row: counter on the left; Salir, Atrás and the main button on the right.
+	local actH = math.max(ui.next:GetHeight() or 30, 26)
+	ui.counter:ClearAllPoints()
+	ui.counter:SetPoint("LEFT", ui.card, "TOPLEFT", PAD, -(y + actH / 2))
 	ui.next:ClearAllPoints()
 	ui.next:SetPoint("TOPRIGHT", ui.card, "TOPRIGHT", -PAD, -y)
 	ui.back:ClearAllPoints()
 	ui.back:SetPoint("TOPRIGHT", ui.next, "TOPLEFT", -6, 0)
+	ui.leave:ClearAllPoints()
+	ui.leave:SetPoint("TOPRIGHT", ui.back, "TOPLEFT", -6, 0)
 	if pos <= 1 then
 		ui.back:Disable()
 	else
 		ui.back:Enable()
 	end
-	local h = y + math.max(ui.next:GetHeight() or 30, 26) + PAD
+	local h = y + actH + PAD
 	ui.card:SetSize(w, h)
 	return w, h
 end
@@ -774,7 +803,7 @@ local function ShowStep(r, index, quiet)
 		PaintBox(r.window, box)
 		PaintSegments(total, pos, 1)
 		local w, h = LayoutCard(r, step, pos, total)
-		local x, top, side = CardPlace(box, w, h)
+		local x, top, side = CardPlace(box, w, h, WholeBox(r.window))
 		ui.placed = { x = x, top = top, side = side }
 		MoveCard(x, top, 0, 0)
 		SetCardAlpha(1)
@@ -817,7 +846,7 @@ local function ShowStep(r, index, quiet)
 		if not swapped and t >= (outFrom > 0 and CARD_OUT or 0) then
 			swapped = true
 			local w, h = LayoutCard(r, step, pos, total)
-			local x, top, side = CardPlace(box, w, h)
+			local x, top, side = CardPlace(box, w, h, WholeBox(r.window))
 			ui.placed = { x = x, top = top, side = side }
 		end
 		local pl = ui.placed
@@ -1120,6 +1149,17 @@ function Tour.StartRun(r)
 		ui.edges[i]:SetFrameLevel(base + 5)
 	end
 	ui.card:SetFrameLevel(base + 6)
+	for i = 1, #ui.segments do
+		ui.segments[i].track:SetFrameLevel(base + 8)
+		ui.segments[i].fill:SetFrameLevel(base + 9)
+	end
+	ui.mouse:SetFrameLevel(base + 8)
+	ui.mouseButtons.left:SetFrameLevel(base + 9)
+	ui.mouseButtons.middle:SetFrameLevel(base + 9)
+	ui.mouseButtons.right:SetFrameLevel(base + 9)
+	ui.leave:SetFrameLevel(base + 8)
+	ui.back:SetFrameLevel(base + 8)
+	ui.next:SetFrameLevel(base + 8)
 	ui.cur = nil
 	ui.placed = nil
 	ui.cardAlpha = 0
@@ -1355,6 +1395,9 @@ Tour.ForTests = {
 	ui = function()
 		return ui
 	end,
+	tours = function()
+		return tours
+	end,
 	setClick = function(t)
 		lastClick = t
 	end,
@@ -1367,6 +1410,17 @@ Tour.ForTests = {
 		waitWindow = nil
 		lastClick = -1000
 		holds = {}
+	end,
+	resetUi = function()
+		if run then
+			Teardown(run, "restart")
+		end
+		if ui.root and ui.root.Hide then
+			ui.root:Hide()
+		end
+		for k in pairs(ui) do
+			ui[k] = nil
+		end
 	end,
 }
 

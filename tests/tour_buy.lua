@@ -411,4 +411,109 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end)
 	end)
+
+	Test("Tour AHFrame: HasTour is true, '?' button is shown, and automatic start follows buy, sell, sniper, auctions, and buy_browse", function()
+		WithWindow(function(f)
+			local savedBrowse = Agio.AH.IsBrowse
+			local savedTimer = _G.C_Timer
+			local savedDb = Agio.db
+			local savedCombat = _G.InCombatLockdown
+			local pending = {}
+			local function FlushAuto()
+				local list = pending
+				pending = {}
+				for i = 1, #list do
+					list[i]()
+				end
+			end
+			local restores = {}
+			local function GiveBox(frame)
+				if type(frame) ~= "table" then return end
+				if frame.GetLeft == nil and frame[1] ~= nil then
+					for i = 1, #frame do
+						GiveBox(frame[i])
+					end
+					return
+				end
+				local prev = { frame.GetLeft, frame.GetRight, frame.GetTop, frame.GetBottom }
+				frame.GetLeft = function() return 100 end
+				frame.GetRight = function() return 300 end
+				frame.GetTop = function() return 300 end
+				frame.GetBottom = function() return 200 end
+				restores[#restores + 1] = function()
+					frame.GetLeft, frame.GetRight, frame.GetTop, frame.GetBottom = prev[1], prev[2], prev[3], prev[4]
+				end
+			end
+
+			Agio.Tour.ForTests.reset()
+			Agio.Motion.SetSuppressed(false)
+			Agio.db = { welcomeStatus = { state = "done", at = 1 } }
+			_G.InCombatLockdown = function() return false end
+			_G.C_Timer = { After = function(_, cb) pending[#pending + 1] = cb end }
+			Agio.AH.IsBrowse = function() return false end
+
+			local savedTourZone = Agio.UI.SniperView and Agio.UI.SniperView.TourZone
+			local sniperBox = NewWidget("Frame")
+			GiveBox(sniperBox)
+			if Agio.UI.SniperView then
+				Agio.UI.SniperView.TourZone = function(name)
+					if name == "start" then return sniperBox end
+					return nil
+				end
+			end
+
+			GiveBox(f.tourParts.fullScan)
+			GiveBox(f.tourParts.buy and f.tourParts.buy.items)
+			local ok, err = pcall(function()
+				f:Show()
+				for _, tab in ipairs({ "buy", "sell", "sniper", "auctions" }) do
+					local btn = f._browseHooks.tabs[tab]
+					local onClick = btn and btn:GetScript("OnClick")
+					AssertTrue(type(onClick) == "function", "tab " .. tab .. " has OnClick")
+					onClick(btn)
+					if tab == "sell" then
+						local sv = f._viewOf and f._viewOf("sell")
+						GiveBox(sv and sv.tourParts and sv.tourParts.bags)
+					elseif tab == "auctions" then
+						local ap = Agio.UI.AuctionsView and Agio.UI.AuctionsView.GetTourParts and Agio.UI.AuctionsView.GetTourParts()
+						GiveBox(ap and ap.totals)
+					end
+					AssertEq(f._activeSection, tab, "tab " .. tab .. " updates _activeSection")
+					AssertEq(Agio.Tour.HasTour(f), true, "HasTour is true for tab " .. tab)
+					AssertEq(f.helpButton:IsShown(), true, "'?' button is shown for tab " .. tab)
+					FlushAuto()
+					local r = Agio.Tour.ForTests.run()
+					AssertTrue(r ~= nil, "automatic tour started for tab " .. tab)
+					AssertEq(r and r.section, tab, "automatic tour section matches " .. tab)
+					Agio.Tour.Finish(r, "section", false)
+				end
+
+				-- Browse mode ("buy_browse")
+				Agio.AH.IsBrowse = function() return true end
+				AHFrame.ApplyMode()
+				AssertEq(Agio.Tour.HasTour(f), true, "HasTour is true for buy_browse")
+				AssertEq(f.helpButton:IsShown(), true, "'?' button is shown for buy_browse")
+				FlushAuto()
+				local r = Agio.Tour.ForTests.run()
+				AssertTrue(r ~= nil, "automatic tour started for buy_browse")
+				AssertEq(r and r.section, "buy_browse", "automatic tour section matches buy_browse")
+				Agio.Tour.Finish(r, "section", false)
+			end)
+
+			if Agio.UI.SniperView then
+				Agio.UI.SniperView.TourZone = savedTourZone
+			end
+			for i = #restores, 1, -1 do
+				restores[i]()
+			end
+			Agio.Tour.ForTests.reset()
+			Agio.AH.IsBrowse = savedBrowse
+			_G.C_Timer = savedTimer
+			Agio.db = savedDb
+			_G.InCombatLockdown = savedCombat
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
 end

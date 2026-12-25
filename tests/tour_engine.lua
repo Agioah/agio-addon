@@ -173,8 +173,10 @@ local function WithStub(fn)
 	Agio.db = { welcomeStatus = { state = "done", at = 1 } }
 	local env = { setCombat = function(v) combat = v end }
 	Tour.ForTests.reset()
+	Tour.ForTests.resetUi()
 	local ok, err = pcall(fn, uiparent, env)
 	Tour.ForTests.reset()
+	Tour.ForTests.resetUi()
 	Motion.TickForTests(100)
 	Motion.SetSuppressed(false)
 	_G.CreateFrame = saved.createFrame
@@ -593,6 +595,70 @@ Test("tour state sharing: two windows that share their state count as one tour (
 		AssertEq(Agio.db.tourSeen[KEYS.main]["_"], true, "Listo marks the shared state")
 		AssertEq(Agio.db.tourSeen[KEYS.compact], nil, "the window's own key is not written")
 	end)
+end)
+
+Test("tour card layout and levels: child frames sit above card, body wraps to card inner width, and titlebar zone outline is not clamped", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", {
+			{ at = function(w) return w.titleZone end, title = "a_title", text = "a_text", mouse = "left" },
+			{ at = function(w) return w.zoneB end, title = "a_title", text = "a_text" },
+		})
+		local w = MakeWindow(KEYS.main)
+		w.titlebar = Zone(100, 700, 600, 32, w)
+		w.titleZone = Zone(500, 696, 80, 24, w)
+		w:Show()
+		Settle()
+		Tour.TryAuto(w)
+		Settle()
+		local u = Tour.ForTests.ui()
+		local cardLv = u.card:GetFrameLevel()
+		AssertTrue(u.leave:GetFrameLevel() > cardLv, "leave button sits above card")
+		AssertTrue(u.back:GetFrameLevel() > cardLv, "back button sits above card")
+		AssertTrue(u.next:GetFrameLevel() > cardLv, "next button sits above card")
+		AssertTrue(u.mouse:GetFrameLevel() > cardLv, "mouse hint sits above card")
+		AssertTrue(u.segments[1].track:GetFrameLevel() > cardLv, "progress track sits above card")
+		AssertTrue(u.segments[1].fill:GetFrameLevel() > u.segments[1].track:GetFrameLevel(), "progress fill sits above track")
+		AssertEq(u.body:GetWidth(), u.card:GetWidth() - 32, "body width is set to inner width for wrapping")
+		-- Titlebar zone outline must not be clamped down to titlebar bottom (-32)
+		local outTopPt = u.outline._points[1]
+		AssertTrue(outTopPt and outTopPt[5] > -32, "outline top is above titlebar bottom: " .. tostring(outTopPt and outTopPt[5]))
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour placement: avoids outlined zone box and picks a free side outside window content when available", function()
+	WithStub(function()
+		local win = { L = 300, B = 200, R = 800, T = 600 }
+		local zone = { L = 320, B = 220, R = 480, T = 560 }
+		local x, top, side = Tour.ForTests.place(zone, 240, 140, win)
+		-- Placing to the left is outside win (free side) whereas right covers window content
+		AssertEq(side, "left", "free side outside window wins over overlapping window content")
+		AssertTrue(x >= 0 and x + 240 <= 1000 and top <= 800 and top - 140 >= 0, "card stays on screen")
+		AssertTrue(x + 240 <= zone.L - 8, "card never overlaps outlined zone")
+	end)
+end)
+
+Test("tour exhaustive: HasTour returns true for every registered window and section", function()
+	local count = 0
+	for windowKey, bySection in pairs(Tour.ForTests.tours()) do
+		for sectionId in pairs(bySection) do
+			count = count + 1
+			local w = { _agioWindowKey = windowKey, _activeSection = sectionId }
+			if windowKey == "ah" and sectionId == "buy_browse" then
+				w.tourSection = function() return "buy_browse" end
+			end
+			AssertEq(Tour.HasTour(w), true, "HasTour is true for " .. windowKey .. "/" .. sectionId)
+		end
+	end
+	AssertTrue(count >= 20, "all module tours are registered (" .. count .. ")")
+	for _, entry in ipairs(Theme.Windows.Frames()) do
+		local f = entry.frame
+		if f._agioWindowKey and Tour.Get(f._agioWindowKey, f._activeSection or "_") then
+			AssertEq(Tour.HasTour(f), true, "real built window has tour: " .. tostring(f._agioWindowKey))
+		end
+	end
 end)
 
 end
