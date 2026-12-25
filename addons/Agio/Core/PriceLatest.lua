@@ -148,19 +148,28 @@ end
 --- The item keys ("i:<id>") the map holds for the active series, sorted. Empty while the map belongs to another series or is
 --- not loaded. Only the keys are read here: the records are read one by one with PriceLatest.Get.
 ---@return string[]
+-- The sorted keys of the map, kept until the map is written (Put, Publish, Reset): the browse index reads them on every join.
+local keysCache = nil ---@type { items: table, series: string, list: string[] }|nil
+
+--- The keys of the latest prices of the active series, sorted. The array is shared until the next write: callers read it.
+---@return string[]
 function PriceLatest.Keys()
-	local out = {}
 	local series = ActiveSeries()
 	local map = Map()
 	if not series or not map or map.series ~= series then
-		return out
+		return {}
 	end
+	if keysCache and keysCache.items == map.items and keysCache.series == series then
+		return keysCache.list
+	end
+	local out = {}
 	for key in pairs(map.items) do
 		if type(key) == "string" then
 			out[#out + 1] = key
 		end
 	end
 	table.sort(out)
+	keysCache = { items = map.items, series = series, list = out }
 	return out
 end
 
@@ -171,6 +180,7 @@ end
 ---@param rec table|nil  { day, lowest, typical, longTerm, totalQty, listings }
 ---@return boolean written
 function PriceLatest.Put(series, key, rec)
+	keysCache = nil
 	local map = Map()
 	if not map or type(series) ~= "string" or type(key) ~= "string" then
 		return false
@@ -199,6 +209,7 @@ end
 ---@param fields table|nil  { lowest, typical, longTerm, totalQty, listings }
 ---@return boolean published
 function PriceLatest.Publish(series, key, day, fields)
+	keysCache = nil
 	local map = Map()
 	if not map or type(series) ~= "string" or type(key) ~= "string" then
 		return false

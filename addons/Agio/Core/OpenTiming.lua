@@ -193,9 +193,126 @@ function OpenTiming.Last()
 	return last
 end
 
+-- ---------------------------------------------------------------------------
+-- Selections: a click on an item row (Buy tab, Ver subasta, Buy lists window). Its steps are numbers in a fixed array, so a
+-- normal click allocates nothing; the slowest selection of the session is copied into one record made once. A slow one is
+-- logged (warn) at most once every SELECT_LOG_GAP_SEC seconds.
+OpenTiming.SELECTION_STEPS = { "offers", "history", "search", "list", "rows", "chart", "event" }
+OpenTiming.SELECT_WARN_MS = 50
+OpenTiming.SELECT_LOG_GAP_SEC = 10
+local SELECT_STEP_COUNT = #OpenTiming.SELECTION_STEPS
+
+local selActive = false
+local selRoute = nil
+local selStartMs, selMarkAt, selMemKB = 0, 0, 0
+local selMarks = {}
+for i = 1, SELECT_STEP_COUNT do selMarks[i] = 0 end
+local selLastLogSec = nil
+-- The slowest selection of the session: ms, route, dropKB, atSec, set, and the milliseconds of each step.
+local slowest = { ms = 0, route = nil, dropKB = 0, atSec = 0, set = false, steps = {} }
+for i = 1, SELECT_STEP_COUNT do slowest.steps[i] = 0 end
+
+local function ClockSec()
+	return type(_G.GetTime) == "function" and _G.GetTime() or 0
+end
+
+--- Starts the measure of one click on an item row. route is "buy", "browse" or "lists". Returns false when a selection is being
+--- measured already (a click inside a click is part of it): the caller then does not finish it.
+---@param route string
+---@return boolean started
+function OpenTiming.BeginSelection(route)
+	if selActive then
+		return false
+	end
+	selActive = true
+	selRoute = route
+	for i = 1, SELECT_STEP_COUNT do
+		selMarks[i] = 0
+	end
+	selStartMs = NowMs()
+	selMarkAt = selStartMs
+	selMemKB = MemoryKB()
+	return true
+end
+
+--- Ends the step with the index step (see OpenTiming.SELECTION_STEPS): the time since the mark before it. Ignored outside a click.
+---@param step integer
+function OpenTiming.MarkSelection(step)
+	if not selActive then
+		return
+	end
+	local now = NowMs()
+	selMarks[step] = selMarks[step] + math.max(0, now - selMarkAt)
+	selMarkAt = now
+end
+
+--- The steps of a click as text: "offers 1, history 0, ...", in whole milliseconds.
+---@return string
+function OpenTiming.SelectionStepsText()
+	local out = {}
+	for i = 1, SELECT_STEP_COUNT do
+		out[i] = string.format("%s %d", OpenTiming.SELECTION_STEPS[i], math.floor(selMarks[i] + 0.5))
+	end
+	return table.concat(out, ", ")
+end
+
+--- Ends the measure of a click: records it as the slowest of the session when it is, and logs it (warn) when it is slow and
+--- the last log is at least SELECT_LOG_GAP_SEC seconds ago. Returns the milliseconds of the click, nil when none was started.
+---@return number|nil totalMs
+function OpenTiming.FinishSelection()
+	if not selActive then
+		return nil
+	end
+	selActive = false
+	local totalMs = math.max(0, NowMs() - selStartMs)
+	local dropKB = math.max(0, selMemKB - MemoryKB())
+	local nowSec = ClockSec()
+	if not slowest.set or totalMs > slowest.ms then
+		slowest.set = true
+		slowest.ms = totalMs
+		slowest.route = selRoute
+		slowest.dropKB = dropKB
+		slowest.atSec = nowSec
+		for i = 1, SELECT_STEP_COUNT do
+			slowest.steps[i] = selMarks[i]
+		end
+	end
+	if totalMs > OpenTiming.SELECT_WARN_MS and (selLastLogSec == nil or nowSec - selLastLogSec >= OpenTiming.SELECT_LOG_GAP_SEC) then
+		selLastLogSec = nowSec
+		Agio.Log("warn", "ah", "select.slow", "Slow selection of an item in the Auction House", {
+			route = selRoute,
+			steps = OpenTiming.SelectionStepsText(),
+			stepsMs = math.floor(totalMs + 0.5),
+			dropKB = math.floor(dropKB + 0.5),
+		}, math.floor(totalMs + 0.5))
+	end
+	return totalMs
+end
+
+--- The slowest click of the session as { ms, route, dropKB, atSec, steps = text }, nil when none was measured.
+---@return table|nil
+function OpenTiming.Slowest()
+	if not slowest.set then
+		return nil
+	end
+	local parts = {}
+	for i = 1, SELECT_STEP_COUNT do
+		parts[i] = string.format("%s %d", OpenTiming.SELECTION_STEPS[i], math.floor(slowest.steps[i] + 0.5))
+	end
+	return {
+		ms = math.floor(slowest.ms + 0.5), route = slowest.route, dropKB = math.floor(slowest.dropKB + 0.5),
+		atSec = slowest.atSec, steps = table.concat(parts, ", "),
+	}
+end
+
 function OpenTiming.ResetForTests()
 	last, watcher, markedAt = nil, nil, 0
 	watchNo = watchNo + 1
+	selActive, selRoute, selLastLogSec = false, nil, nil
+	slowest.set, slowest.ms, slowest.route = false, 0, nil
+	for i = 1, SELECT_STEP_COUNT do
+		selMarks[i], slowest.steps[i] = 0, 0
+	end
 end
 
 return OpenTiming

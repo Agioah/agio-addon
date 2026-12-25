@@ -888,14 +888,14 @@ local function BuildFrame()
 	-- False when this window is not on screen.
 	---@param itemID number
 	---@return boolean loaded
-	AHFrame.ShowBuyItem = function(itemID)
+	AHFrame.ShowBuyItem = function(itemID, source)
 		if not f:IsShown() then
 			return false
 		end
 		if activeTab ~= "buy" then
 			SelectTab("buy")
 		end
-		return buyView:SelectItemById(itemID)
+		return buyView:SelectItemById(itemID, source)
 	end
 
 	-- Runs a text search in the Buy tab (the generic auction API). False when the window is not on screen.

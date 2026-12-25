@@ -18,6 +18,8 @@ local function ReportLabels(CT)
 		skin = CT("cfg_rep_skin"), modules = CT("cfg_rep_modules"), others = CT("cfg_rep_others"), none = CT("cfg_rep_none"),
 		errorsHeader = CT("cfg_rep_errors"), noErrors = CT("cfg_rep_no_errors"), errorLine = CT("cfg_rep_error_line"),
 		hidden = CT("cfg_rep_hidden"), path = CT("cfg_rep_path"), imported = CT("cfg_rep_imported"), opening = CT("cfg_rep_opening"),
+		selection = CT("cfg_rep_selection"),
+		routes = { buy = CT("cfg_rep_route_buy"), browse = CT("cfg_rep_route_browse"), lists = CT("cfg_rep_route_lists") },
 	}
 end
 

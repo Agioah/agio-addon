@@ -272,4 +272,98 @@ return function(Test, AssertEq, AssertTrue, ioOpen)
 		AssertEq(calls[1].data.collectedIn, "b", "the step named in the line")
 		AssertEq(calls[1].data.collectedKB, 40, "and the memory it gave back")
 	end)
+
+	-- Selections (a click on an item row): the steps in order, the slowest of the session, a warn for a slow click (rate-limited),
+	-- nothing for a normal one, the nested click, and the report line in es and en.
+	local function WithGetTime(now, fn)
+		local saved = _G.GetTime
+		_G.GetTime = function() return now.sec end
+		local ok, err = pcall(fn)
+		_G.GetTime = saved
+		if not ok then error(err, 0) end
+	end
+
+	Test("Selection measure: the steps are timed in order and the click is the slowest of the session", function()
+		WithClock(function(advance)
+			local now = { sec = 0 }
+			WithGetTime(now, function()
+				AssertEq(Timing.BeginSelection("buy"), true, "a click starts a measure")
+				advance(3)
+				Timing.MarkSelection(1)
+				advance(5)
+				Timing.MarkSelection(2)
+				AssertEq(Timing.FinishSelection(), 8, "the click's milliseconds")
+				local slow = Timing.Slowest()
+				AssertEq(slow.ms, 8, "the slowest click of the session")
+				AssertEq(slow.route, "buy", "its route")
+				AssertEq(slow.steps, "offers 3, history 5, search 0, list 0, rows 0, chart 0, event 0", "its steps in order")
+			end)
+		end)
+	end)
+
+	Test("Selection measure: a click inside a click is part of the outer one; a finish without a start does nothing", function()
+		WithClock(function(advance)
+			AssertEq(Timing.FinishSelection(), nil, "no click, nothing to finish")
+			AssertEq(Timing.BeginSelection("browse"), true, "the outer click")
+			advance(2)
+			AssertEq(Timing.BeginSelection("lists"), false, "the inner click is not measured on its own")
+			Timing.MarkSelection(1)
+			AssertEq(Timing.FinishSelection(), 2, "one measure, the outer one")
+			AssertEq(Timing.Slowest().route, "browse", "the outer route is kept")
+		end)
+	end)
+
+	Test("Selection measure: a slow click is logged at warn once in 10 s; a normal click logs nothing", function()
+		local now = { sec = 100 }
+		local calls = Capture(function()
+			WithClock(function(advance)
+				WithGetTime(now, function()
+					Timing.BeginSelection("buy")
+					advance(60)
+					Timing.MarkSelection(4)
+					Timing.FinishSelection()
+					now.sec = 105
+					Timing.BeginSelection("buy")
+					advance(70)
+					Timing.FinishSelection()
+					now.sec = 111
+					Timing.BeginSelection("browse")
+					advance(20)
+					Timing.FinishSelection()
+					now.sec = 112
+					Timing.BeginSelection("browse")
+					advance(90)
+					Timing.FinishSelection()
+				end)
+			end)
+		end)
+		AssertEq(#calls, 2, "the first slow click, and the first one after the 10 s gap (not the 5 s one, not the normal one)")
+		AssertEq(calls[1].level, "warn", "a slow click is a warning")
+		AssertEq(calls[1].evt, "select.slow", "the event")
+		AssertEq(calls[1].data.route, "buy", "the route in the line")
+		AssertEq(calls[1].data.stepsMs, 60, "the milliseconds in the line")
+		AssertEq(calls[2].data.route, "browse", "the second line is the 112 s click")
+	end)
+
+	Test("Selection measure: the report has the slowest selection of the session, in the labels given", function()
+		WithWatchFrame({ 100 }, function()
+		WithClock(function(advance)
+			local now = { sec = 0 }
+			WithGetTime(now, function()
+				Timing.BeginSelection("lists")
+				advance(12)
+				Timing.MarkSelection(5)
+				Timing.FinishSelection()
+			end)
+			local es = { selection = "Selección más lenta de la sesión: %d ms en %s (%s); memoria liberada: %d KB",
+				routes = { lists = "Listas de compra" } }
+			local en = { selection = "Slowest selection of the session: %d ms in %s (%s); memory freed: %d KB",
+				routes = { lists = "Buy lists" } }
+			local textEs = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), es)
+			local textEn = Agio.ErrorReport.Build(Agio.ErrorReport.Collect({}), en)
+			AssertTrue(textEs:find("Selección más lenta de la sesión: 12 ms en Listas de compra (offers 0, history 0, search 0, list 0, rows 12, chart 0, event 0); memoria liberada: 0 KB", 1, true) ~= nil, textEs)
+			AssertTrue(textEn:find("Slowest selection of the session: 12 ms in Buy lists", 1, true) ~= nil, textEn)
+		end)
+		end)
+	end)
 end

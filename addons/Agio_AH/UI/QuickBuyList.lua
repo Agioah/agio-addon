@@ -1896,7 +1896,7 @@ F.LoadItem = function(id)
 		})
 		return
 	end
-	local loaded = AH.ShowBuyItem(id) == true
+	local loaded = AH.ShowBuyItem(id, "lists") == true
 	Agio.Log("info", K.LOG, "row.load", "Quick buy list loads an item in the Buy tab", { itemID = id, loaded = loaded })
 	if loaded then
 		currentId = id

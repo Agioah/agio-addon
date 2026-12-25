@@ -950,6 +950,14 @@ Agio = nil
 ---@field Begin fun(route: string|nil)
 ---@field Mark fun(name: string)
 ---@field Finish fun()
+---@field BeginSelection fun(route: string): boolean
+---@field MarkSelection fun(step: integer)
+---@field FinishSelection fun(): number|nil
+---@field SelectionStepsText fun(): string
+---@field Slowest fun(): table|nil
+---@field SELECTION_STEPS string[]
+---@field SELECT_WARN_MS number
+---@field SELECT_LOG_GAP_SEC number
 ---@field CountFrame fun(elapsed: number, watched: number, dropKB: number|nil): boolean
 ---@field Log fun(measure: table|nil)
 ---@field Watch fun()

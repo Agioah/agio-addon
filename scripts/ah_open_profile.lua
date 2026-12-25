@@ -106,8 +106,8 @@ end
 local ITEM_COUNT = 12000 * SCALE   -- pricebook rows
 local LATEST_COUNT = 7000 * SCALE  -- latest prices of the realm series
 local CATALOG_COUNT = 30000 * SCALE -- item catalogue records
-local LIST_COUNT = 3               -- shopping lists, each with two groups
-local LIST_ITEMS = 60 * SCALE      -- items per group
+local LIST_COUNT = 30                 -- buy lists (fixed at 30 at every scale: the lists the player keeps)
+local LIST_ITEMS = 50                 -- items per buy list (one group of 50, at every scale)
 local SALE_COUNT = 3000 * SCALE    -- accounting sales
 local BUY_COUNT = 2000 * SCALE     -- accounting purchases
 local LOG_COUNT = 3000 * SCALE     -- log rows
@@ -161,11 +161,9 @@ end
 local BuyLists = Agio.MODULES.BuyLists
 for _ = 1, LIST_COUNT do
 	local list = assert(BuyLists.CreateList("Shopping list " .. _))
-	for g = 1, 2 do
-		local group = assert(BuyLists.CreateGroup(list, "Group " .. g))
-		for _ = 1, LIST_ITEMS do
-			BuyLists.AddItem(group, ids[1 + Rand(ITEM_COUNT)])
-		end
+	local group = assert(BuyLists.CreateGroup(list, "Group 1"))
+	for _ = 1, LIST_ITEMS do
+		BuyLists.AddItem(group, ids[1 + Rand(ITEM_COUNT)])
 	end
 end
 
@@ -663,6 +661,65 @@ for _, route in ipairs(ROUTES) do
 	route.result = r
 end
 
+-- Selections: a click on an item row, in the Buy tab, in browse (Ver subasta), and in the buy lists window (which loads the item
+-- into the Buy tab with the same call). Cold: an item not selected before (a new id each round). Warm: the same item again.
+-- Each click is timed with the collector running; the frames inside it are sampled; the memory it leaves is read in a
+-- separate pass with the collector stopped.
+local function BuyViewOf()
+	return browseFrame._viewOf and browseFrame._viewOf("buy") or nil
+end
+local SEL_ROUTES = {
+	{ key = "buy", open = OpenAuctioneer, close = CloseAuctioneer, select = function(id) return BuyViewOf():SelectItemById(id) end },
+	{ key = "browse", open = OpenBrowse, close = CloseBrowse, select = function(id) return BuyViewOf():SelectItemById(id) end },
+	{ key = "lists", open = OpenAuctioneer, close = CloseAuctioneer, select = function(id) return Agio.UI.AHFrame.ShowBuyItem(id) end },
+}
+local SELECTION = {}
+local function SelectionSample(fn)
+	samplesSelf, samplesIncl, sampleTotal = {}, {}, 0
+	debug.sethook(Hook, "", 1000)
+	fn()
+	debug.sethook()
+	return { self = samplesSelf, incl = samplesIncl, total = sampleTotal }
+end
+for routeIndex, sel in ipairs(SEL_ROUTES) do
+	sel.open()
+	smoke.RunTimers()
+	Simulate(SETTLE_SEC, NewWatch())
+	local warmId = 100000 + 3 * (1000 + routeIndex)
+	sel.select(warmId)
+	smoke.RunTimers()
+	local out = { cold = { ms = {} }, warm = { ms = {} } }
+	for round = 1, ROUNDS do
+		local coldId = 100000 + 3 * (3000 + 100 * routeIndex + round)
+		local t0 = clockMs()
+		out.cold.sampling = SelectionSample(function() sel.select(coldId) end)
+		table.insert(out.cold.ms, clockMs() - t0)
+		Simulate(1, NewWatch())
+		t0 = clockMs()
+		out.warm.sampling = SelectionSample(function() sel.select(warmId) end)
+		table.insert(out.warm.ms, clockMs() - t0)
+		Simulate(1, NewWatch())
+	end
+	-- Memory of the clicks: the collector stopped, one click at a time (cold, then warm).
+	out.cold.kb, out.warm.kb = {}, {}
+	for round = 1, ROUNDS do
+		collectgarbage("collect")
+		collectgarbage("stop")
+		local coldId = 100000 + 3 * (6000 + 100 * routeIndex + round)
+		local k0 = collectgarbage("count")
+		sel.select(coldId)
+		table.insert(out.cold.kb, collectgarbage("count") - k0)
+		k0 = collectgarbage("count")
+		sel.select(warmId)
+		table.insert(out.warm.kb, collectgarbage("count") - k0)
+		collectgarbage("restart")
+		Simulate(1, NewWatch())
+	end
+	sel.close()
+	Simulate(1, NewWatch())
+	SELECTION[sel.key] = out
+end
+
 -- Garbage and created objects: collector stopped, no hook, no timing. One opening per round, then the watch.
 local garbage = {}
 for _, route in ipairs(ROUTES) do
@@ -872,6 +929,30 @@ Out("")
 Out(string.format("Errors logged during the run: %d", #errors))
 for i = 1, math.min(#errors, 10) do
 	Out("  " .. errors[i])
+end
+
+Out("")
+Out("## Selections of an item (a click on its row; cold = not selected before, warm = the same item again)")
+Out("| Route | Kind | median ms | max ms | garbage KB median | top self (sampled) | top inclusive (sampled) |")
+Out("|---|---|---:|---:|---:|---|---|")
+for _, sel in ipairs(SEL_ROUTES) do
+	for _, kind in ipairs({ "cold", "warm" }) do
+		local k = SELECTION[sel.key][kind]
+		local function Top(map, n)
+			local list = {}
+			for name, count in pairs(map or {}) do
+				list[#list + 1] = { name = name, count = count }
+			end
+			table.sort(list, function(a, b) return a.count > b.count end)
+			local parts = {}
+			for i = 1, math.min(n, #list) do
+				parts[#parts + 1] = string.format("%s %d%%", list[i].name, math.floor(100 * list[i].count / math.max(1, k.sampling.total) + 0.5))
+			end
+			return table.concat(parts, "; ")
+		end
+		Out(string.format("| %s | %s | %s | %s | %s | %s | %s |", sel.key, kind, Fmt(Median(k.ms)), Fmt(Max(k.ms)), Fmt(Median(k.kb)),
+			Top(k.sampling.self, 4), Top(k.sampling.incl, 6)))
+	end
 end
 
 for _, line in ipairs(report) do

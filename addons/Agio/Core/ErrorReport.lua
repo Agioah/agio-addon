@@ -118,8 +118,9 @@ end
 ---   errors: { { time = text, message = text, stack = text }, ... } (oldest first, at most ERROR_COUNT)
 ---   secrets: the player's own names
 ---   opening: { total, steps = text, slowestMs, slowestAtSec }, the last opening of the Auction House (OpenTiming)
+---   selection: { ms, route, steps = text, dropKB }, the slowest item selection of the session (OpenTiming.Slowest)
 --- `labels` holds the texts (already in the player's language): version, client, language, skin, modules, others,
---- none, errorsHeader (one %d), noErrors, errorLine (%d, time, message), hidden, path.
+--- none, errorsHeader (one %d), noErrors, errorLine (%d, time, message), hidden, path, opening, selection, routes (buy, browse, lists).
 ---@param facts table
 ---@param labels table
 ---@return string
@@ -152,6 +153,12 @@ function Report.Build(facts, labels)
 	if type(opening) == "table" then
 		add(string.format(labels.opening or "Auction House opening: %d ms (%s); slowest frame %d ms at %.1f s", opening.total,
 			opening.steps, opening.slowestMs, opening.slowestAtSec))
+	end
+	local selection = facts.selection
+	if type(selection) == "table" then
+		local routes = labels.routes or {}
+		add(string.format(labels.selection or "Slowest selection of the session: %d ms in %s (%s); memory freed: %d KB",
+			selection.ms, routes[selection.route] or "?", selection.steps, selection.dropKB))
 	end
 	add("")
 	local errors = type(facts.errors) == "table" and facts.errors or {}
@@ -289,6 +296,10 @@ function Report.Collect(labels)
 		facts.language = Agio.Strings.Lang()
 	end
 	facts.skin = SkinText(labels or {})
+	local slow = Agio.OpenTiming and Agio.OpenTiming.Slowest and Agio.OpenTiming.Slowest() or nil
+	if slow then
+		facts.selection = slow
+	end
 	local measure = Agio.OpenTiming and Agio.OpenTiming.Last() or nil
 	if measure then
 		facts.opening = {
