@@ -7,6 +7,14 @@ What changed for players in each version. The section of a version is also its t
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.
 Every action needs your click. Tell us what fails at agioah.com/report.
 
+### Performance
+
+- The auction house does much less work when it opens, above all after new prices arrive.
+- New prices no longer rebuild the whole item list: only the new items are added.
+- The shopping lists window is drawn once when it opens, instead of four times.
+- The daily background price reading waits until the window is open.
+- Timing measures run only in debug mode, which is off by default. It is on the Data page of the configuration.
+
 ### Auction house
 
 - Non-stackable items can be bought again, one per click. The middle click marks the profitable ones, and the buy button
@@ -14,7 +22,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - The quantity you typed stays after a purchase. Stack and Max appear only on stackable items.
 - Only the middle click calculates the profit. A batch of one row shows its quantity.
 - The buy bar turns red when a price is over your limit. The post button says what is missing.
-- Less work when the window opens, and a category without results no longer stops it.
+- A category without results no longer stops the window.
 
 ### Shopping lists
 
@@ -36,7 +44,6 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 
 - New Mailbox page in the configuration. The gold you typed stays until you close the window.
 - Shorter notices, visible opening animations, the size of a window while you resize it, and clearer help texts.
-- Debug mode is in the configuration, on the Data page. It is off by default.
 - Agio is open source (GPL-3.0).
 
 ## 0.18.0-beta1
