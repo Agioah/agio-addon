@@ -3,7 +3,7 @@
 -- ignores a broken pair; a repeated name takes the same suffix in both languages; a rename clears the names; a text edit keeps
 -- or clears them; export writes no names; the uniqueness holds in both languages; undo keeps the names; an open window follows a
 -- change of language. Loaded by tests/run.lua with (Test, AssertEq, AssertTrue).
-return function(Test, AssertEq, AssertTrue)
+return function(RunTest, AssertEq, AssertTrue)
 	local Agio = _G.Agio
 	local Model = Agio.MODULES.BuyLists
 	local Transfer = Agio.MODULES.BuyListsTransfer
@@ -19,6 +19,30 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db.windowLayout = {}
 		Agio.db.uiLanguage = "es"
 		Transfer.ClearUndo()
+	end
+
+	-- Every test here writes the language and the stores: each one gives them back, whatever its result, so the next files
+	-- of the run read the state they expect.
+	local STATE = { "shoppingLists", "shoppingListPresets", "windowLayout", "uiLanguage" }
+	local function Test(name, fn)
+		RunTest(name, function()
+			local saved = {}
+			for _, key in ipairs(STATE) do
+				saved[key] = Agio.db[key]
+			end
+			local ok, err = pcall(fn)
+			local language = Agio.db.uiLanguage
+			for _, key in ipairs(STATE) do
+				Agio.db[key] = saved[key]
+			end
+			Transfer.ClearUndo()
+			if language ~= saved.uiLanguage and Agio.Events and Agio.Events.Emit then
+				Agio.Events.Emit("LANGUAGE_CHANGED")
+			end
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end
 
 	local function WithLanguage(lang, fn)
