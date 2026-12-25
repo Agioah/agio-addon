@@ -332,6 +332,23 @@ namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`;
 Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these tables; the prices still go through
 `Agio.PriceEngine` (see `docs/spec/02`).
 
+## Website price files (`Agio.WebPrices`)
+
+`Agio.WebPrices` (`addons/Agio/Core/WebPrices.lua`) receives the price files that a player downloads from the website into the
+optional folder `Agio_WebPrices` (not part of this repository or the release ZIP). `Agio_WebPrices` depends on `Agio`, lists
+every possible house file in its TOC (missing files on disk are normal and ignored by the client, since the player copies only
+their own house files), and calls `Agio.WebPrices.Add(tbl)` once per present house before login (normally the player's own
+faction house and the neutral house).
+
+- `Add(tbl) -> boolean`: validates the schema (`"agio.web_prices"`, `schema_version = 1`) and field types. A broken file or a
+  newer `schema_version` is ignored with one warning log and one short notice per session.
+- Scope filtering: accepted tables are kept pending until the player's region and ruleset are resolved, then only houses of that
+  region and ruleset are kept and the rest are dropped. When only files of other realms were loaded, one short notice per session
+  names `agioah.com`.
+- Nothing is copied to `SavedVariables` and nothing is decoded until read. Rows and daily history are read lazily through
+  `Agio.PackedRow` and the market provider's history decoder, and exposed only through `Agio.PriceEngine`.
+- Source label: es `"Descarga web"`, en `"Web download"` (`Agio.WebPrices.SourceLabel()`).
+
 ## SavedVariables (stores)
 
 1. `AgioDB` - Hot settings, window layouts, shopping lists, mail history and alt rules, accounting ledger, the latest price of every item the core has seen (`latestPrices`, see `docs/spec/02`), the last known prices of the other houses (`houseLatest`) the list of history requests for Agio Sync (`historyWanted`), and the price download preference that Agio Sync reads (`priceDownload`, see `docs/spec/02`). The farm addon keeps its loot session and its archive in `AgioFarmDB` (see `docs/spec/09-FARM.md`).

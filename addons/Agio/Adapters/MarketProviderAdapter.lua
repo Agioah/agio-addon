@@ -224,6 +224,16 @@ local function RefreshScopes()
 		realmReason = realmReason,
 		regionReason = regionReason,
 	}
+	if Agio.WebPrices and type(Agio.WebPrices.ApplyScope) == "function" then
+		local rulesetCode = RulesetCode(ruleset)
+		local regionCode = nil
+		if type(region) == "string" then
+			regionCode = region:match("^Forever%-HC%-(%u%u)$") or region:match("^Forever%-(%u%u)$")
+		end
+		if rulesetCode and regionCode then
+			Agio.WebPrices.ApplyScope(Slug(regionCode), rulesetCode)
+		end
+	end
 	Agio.Log("debug", "provider", "scope.resolved", "Active scopes resolved", {
 		realmKnown = realm ~= nil,
 		region = region or "none",
@@ -1122,6 +1132,14 @@ function Bridge.GetItemPrices(itemKey)
 		row.source = "provider"
 		return row
 	end
+	if not Bridge.HasActivePricebook() and Agio.WebPrices then
+		EnsureScopes()
+		local own = active.faction and Slug(active.faction) or nil
+		local web = own and Agio.WebPrices.ReadItem(own, key) or nil
+		if HasPrice(web) then
+			return web
+		end
+	end
 	local app = ReadExternalItem(key)
 	if HasPrice(app) then
 		return MergeItemPrices(row, app)
@@ -1446,10 +1464,20 @@ end
 ---@return table|nil
 function Bridge.GetHouseItemPrices(houseKey, itemKey)
 	if IsOwnHouse(houseKey) then
+		if Bridge.HasActivePricebook() then
+			return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
+		end
+		local web = Agio.WebPrices and Agio.WebPrices.ReadItem(houseKey, itemKey) or nil
+		if web then
+			return web
+		end
 		return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
 	end
 	local key = NormalizeKey(itemKey)
-	return HousesFileRow(houseKey, itemKey) or (key and ReadExternalOtherHouse(houseKey, key)) or nil
+	return HousesFileRow(houseKey, itemKey)
+		or (Agio.WebPrices and Agio.WebPrices.ReadItem(houseKey, itemKey))
+		or (key and ReadExternalOtherHouse(houseKey, key))
+		or nil
 end
 
 --- Item ids that a house of the region carries: positive integers, ascending, deduplicated (the data keys may be numbers or
@@ -1468,10 +1496,20 @@ function Bridge.GetHouseItemIds(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "item_ids")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" or type(house.data) ~= "table" then
-		return {}
+	if type(house) == "table" and type(house.data) == "table" then
+		return ItemIdsOf(house.data)
 	end
-	return ItemIdsOf(house.data)
+	if Agio.WebPrices then
+		return Agio.WebPrices.GetItemIds(houseKey)
+	end
+	return {}
+end
+
+--- Whether a web download file covers `houseKey` for the player's region and ruleset.
+---@param houseKey string|nil
+---@return boolean
+function Bridge.HasWebHouse(houseKey)
+	return Agio.WebPrices ~= nil and Agio.WebPrices.HasHouse(houseKey) == true
 end
 
 -- The desktop-app rows of a house with a price (the region's sales alone are no price), nil when the data does not have it.
@@ -1521,10 +1559,10 @@ function Bridge.GetHouseAsOfDay(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "as_of_day")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" then
-		return nil
+	if type(house) == "table" then
+		return DayKeyOfIso(house.as_of_date)
 	end
-	return DayKeyOfIso(house.as_of_date)
+	return Agio.WebPrices and Agio.WebPrices.GetAsOfDay(houseKey) or nil
 end
 
 --- The UTC hour key (unix seconds // 3600) of the newest row of one house (the asOfHour column): the active pricebook's rows
@@ -1543,10 +1581,10 @@ function Bridge.GetHouseAsOfHour(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "as_of_hour")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" then
-		return nil
+	if type(house) == "table" then
+		return NewestHourOf(house.data, HouseColumnIndex(house).asOfHour)
 	end
-	return NewestHourOf(house.data, HouseColumnIndex(house).asOfHour)
+	return Agio.WebPrices and Agio.WebPrices.GetAsOfHour(houseKey) or nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -1655,7 +1693,25 @@ function Bridge.GetHistoryPoints(itemKey)
 	end
 	local hist = ActiveHistory()
 	if not hist then
-		return nil
+		if Bridge.HasActivePricebook() or not Agio.WebPrices then
+			return nil
+		end
+		local own = OwnHouseKey()
+		local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
+		if not webTbl or type(webTbl.history) ~= "table" then
+			return nil
+		end
+		if historyCache.tbl ~= webTbl then
+			historyCache = { tbl = webTbl, items = {}, count = nil }
+		end
+		local cached = historyCache.items[key]
+		if cached == nil then
+			local idStr = key:match("^i:(%d+)")
+			local packed = idStr and webTbl.history[tonumber(idStr)] or nil
+			cached = (type(packed) == "string" and DecodePacked(packed)) or false
+			historyCache.items[key] = cached
+		end
+		return cached or nil
 	end
 	if historyCache.tbl ~= hist then
 		historyCache = { tbl = hist, items = {}, count = nil }
@@ -1675,6 +1731,10 @@ end
 function Bridge.HasHistory()
 	local hist = ActiveHistory()
 	if not hist or type(hist.items) ~= "table" then
+		if not Bridge.HasActivePricebook() and Agio.WebPrices then
+			local own = OwnHouseKey()
+			return own ~= nil and Agio.WebPrices.HasHistory(own)
+		end
 		return false
 	end
 	if historyCache.tbl ~= hist then
@@ -1688,6 +1748,16 @@ function Bridge.HasHistory()
 		historyCache.count = n
 	end
 	return historyCache.count > 0
+end
+
+--- True when history is served from a web download file (no Agio Sync history and no Agio Sync active pricebook).
+---@return boolean
+function Bridge.HasWebHistory()
+	if ActiveHistory() ~= nil or Bridge.HasActivePricebook() or not Agio.WebPrices then
+		return false
+	end
+	local own = OwnHouseKey()
+	return own ~= nil and Agio.WebPrices.HasHistory(own)
 end
 
 -- Whether the active pricebook history covers every item of the series (no per-item request needed).
@@ -1760,6 +1830,14 @@ function Bridge.GetAllItemKeys()
 	if type(pbData) == "table" then
 		for k in pairs(pbData) do
 			Visit(Memo(k))
+		end
+	elseif Agio.WebPrices then
+		local own = OwnHouseKey()
+		local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
+		if webTbl and type(webTbl.items) == "table" then
+			for k in pairs(webTbl.items) do
+				Visit(Memo(k))
+			end
 		end
 	end
 	for norm in pairs(extRows) do
@@ -1841,9 +1919,26 @@ function Bridge.GetStats()
 	if clientStatus then
 		downloadTime = tonumber(clientStatus.last_sync_unix) or tonumber(clientStatus.last_check_unix) or 0
 	end
+	local source = nil
+	if rows > 0 then
+		source = "provider"
+	elseif Agio.WebPrices then
+		local own = OwnHouseKey()
+		if own and Agio.WebPrices.HasHouse(own) then
+			rows = #Agio.WebPrices.GetItemIds(own)
+			local hour = Agio.WebPrices.GetAsOfHour(own)
+			if hour and downloadTime == 0 then
+				downloadTime = hour * 3600
+			end
+			if rows > 0 then
+				source = "web_prices"
+			end
+		end
+	end
 	return {
 		rows = rows,
 		downloadTime = downloadTime,
+		source = source,
 		scopes = Bridge.GetActiveScopes(),
 		clientStatus = clientStatus,
 	}
@@ -1860,6 +1955,9 @@ function Bridge.ResetForTests()
 	extRows = {}
 	extOther = nil
 	extDownloadTime = 0
+	if Agio.WebPrices and type(Agio.WebPrices.ResetForTests) == "function" then
+		Agio.WebPrices.ResetForTests()
+	end
 	PackedRow.Clear()
 	pricebookCache = { pb = nil, cols = nil, count = nil }
 	bisCache = nil
@@ -1898,6 +1996,7 @@ end
 Agio.Events.On(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, function()
 	allKeysCache = nil
 	bisCache = nil
+	historyCache = { tbl = nil, items = {}, count = nil }
 	PackedRow.Clear()
 	dataVersion = dataVersion + 1
 end)

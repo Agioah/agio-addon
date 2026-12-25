@@ -236,6 +236,10 @@ function Page.Create(ctx)
 		end
 		if av.provider == true then
 			local age = MarketAgePhrase(av.providerAgeDays)
+			if av.providerSource == "web_prices" then
+				local label = (Agio and Agio.PriceEngine and Agio.PriceEngine.SourceLabel and Agio.PriceEngine.SourceLabel("web_prices")) or "Web download"
+				return age and CT("cfg_mkt_web_yes", label, age) or CT("cfg_mkt_web_yes_plain", label)
+			end
 			local base = age and CT("cfg_mkt_provider_yes", age) or CT("cfg_mkt_provider_yes_plain")
 			return base .. appTag
 		end
@@ -267,7 +271,12 @@ function Page.Create(ctx)
 			local av = ReadMarketAvailability()
 			providerFS:SetText(ProviderLine(av))
 			if av.pricebookHistory == true then
-				historyFS:SetText(CT("cfg_mkt_history_yes"))
+				if av.historySource == "web_prices" then
+					local label = (Agio and Agio.PriceEngine and Agio.PriceEngine.SourceLabel and Agio.PriceEngine.SourceLabel("web_prices")) or "Web download"
+					historyFS:SetText(CT("cfg_mkt_history_web", label))
+				else
+					historyFS:SetText(CT("cfg_mkt_history_yes"))
+				end
 			else
 				historyFS:SetText(CT("cfg_mkt_history_no"))
 			end
