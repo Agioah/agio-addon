@@ -32,3 +32,4 @@ UI\MovesTab.lua
 UI\ItemsTab.lua
 UI\ConfigAccounting.lua
 Agio_Accounting.lua
+UI\Tours\Accounting.lua

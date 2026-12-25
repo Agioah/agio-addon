@@ -28,3 +28,4 @@ Core\DealsModel.lua
 UI\DealsWindow.lua
 UI\ConfigDealsPage.lua
 Deals.lua
+UI\Tours\Deals.lua

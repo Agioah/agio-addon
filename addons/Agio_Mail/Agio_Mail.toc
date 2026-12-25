@@ -36,3 +36,4 @@ UI\Mail\MailSendPanel.lua
 UI\Mail\MailContactPopover.lua
 UI\Mail\MailAltsPanel.lua
 UI\MailPanel.lua
+UI\Tours\Mail.lua
