@@ -30,7 +30,7 @@ addon itself, like every module (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`).
   the sync connection, the three houses (Horde, Alliance and Blackwater) and the age of the file.
 - A direction lists rows only when both of its houses have prices (`Model.DirectionReady`). The prices come from the player's
   own scans or from the Agio Sync file; Deals opens and works without Agio Sync. With no direction ready the list is empty and
-  its empty state says: "Escanea las dos casas para comparar sus precios. Usa los precios de Agio Sync si los tienes."
+  its empty state says: "Haz un Full Scan en las dos casas para comparar sus precios." (en: "Run a Full Scan in both auction houses to compare their prices.")
 - The houses are named for the player's faction: the faction house is "Horde" or "Alliance" and the neutral house is
   "Blackwater".
 

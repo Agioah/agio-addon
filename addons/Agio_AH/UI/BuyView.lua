@@ -242,6 +242,8 @@ end
 ---@field IsBrowseMode fun(self: AHBuyView): boolean
 ---@field BrowseLayoutForTests fun(self: AHBuyView): table
 ---@field CategoryRowsForTests fun(self: AHBuyView): table[]
+---@field ModeSwitchForTests fun(self: AHBuyView): table
+---@field RefreshTopSellersOfferedForTests fun(self: AHBuyView)
 ---@field SetOffersStale fun(self: AHBuyView, stale: boolean)
 ---@field IsOffersStale fun(self: AHBuyView): boolean
 ---@field OffersRefreshButtonForTests fun(self: AHBuyView): AgioBuyOffersRefreshButton
@@ -386,8 +388,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	local topRows, hiddenTopRows = {}, {}
 	local topRankingSize = 0
 	local topHidden = false
-	-- "Más vendidos" is offered at the player's own house only: its ranking is the own faction house's (RefreshHouseTabs).
-	local topSellersOffered = true
+	-- "Más vendidos" is offered at the player's own house only, and only with sales data (RefreshTopSellersOffered). nil until
+	-- the first answer: the tab stays hidden until then.
+	local topSellersOffered = nil
 	-- "Categorías" is offered unless browse mode has no named item to make a category (ApplyBrowseMode, RenderNav).
 	local categoriesOffered = true
 	-- The live minimum of each item read in the open house, by item key: the core's one map (Agio.PriceFeed).
@@ -4225,6 +4228,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		}
 	end
 
+	-- Offline tests and the smoke run: the left column's mode switch (shown only with both tabs), the tab in use, and the top
+	-- of the content under the mode tabs (the tree or the list starts there).
+	function root:ModeSwitchForTests()
+		return {
+			shown = N.modeSeg.frame:IsShown() == true,
+			mode = navMode,
+			contentTop = N.contentTop,
+			topOffered = topSellersOffered == true,
+		}
+	end
+
 	-- Offline tests and the smoke run: lays the header out at `width` px (the client sizes centerTop by its anchors) and
 	-- reports the width the controls on the right take (`used`, the title's inset included), the room left for the title
 	-- (`room`), the header width and the title as it is shown.
@@ -4364,34 +4378,66 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 	end
 
-	-- "Más vendidos" ranks the player's own faction house, so it is not offered at the neutral house (Agio.IsNeutralAH). There
-	-- the tab is hidden and the list moves to Categorías when it was on "Más vendidos": a fallback without saving, so the
-	-- saved tab keeps its choice (D16). The house is known when the window opens, so the check runs when the view is built
-	-- and every time it is shown.
-	local function RefreshHouseTabs()
-		local offered = not Agio.IsNeutralAH()
+	-- "Más vendidos" is offered when the provider has sales data (Agio.PriceEngine.HasSalesData) and not at the neutral house,
+	-- which has no own ranking (Agio.IsNeutralAH). Without it the tab is hidden and a list on it moves to Categorías: a
+	-- fallback without saving, so the saved tab keeps its choice (D16). The neutral house does not bring the saved tab back;
+	-- the sales data do. The answer is asked when the view is built and shown, when the provider data change
+	-- (PRICEBOOK_PUBLISHED), and when the ranking is built: until then the last answer stays.
+	local RefreshTopSellersOffered
+	RefreshTopSellersOffered = function()
+		local offered, noData = false, false
+		if not Agio.IsNeutralAH() then
+			local has = Agio.PriceEngine.HasSalesData(RefreshTopSellersOffered)
+			if has == nil then
+				return
+			end
+			offered, noData = has, not has
+		end
 		local changed = offered ~= topSellersOffered
 		topSellersOffered = offered
-		if offered then
-			if changed then
-				RenderNav()
+		if not offered then
+			N.topFallbackByData = noData
+			local switching = navMode == "topsellers"
+			if changed and not noData then
+				Agio.Log("debug", "ah.buy", "topsellers.hidden", "Top sellers hidden: the neutral auction house has no own ranking", {
+					house = "neutral",
+					switched = switching,
+				})
+			elseif changed then
+				Agio.Log("debug", "ah.buy", "topsellers.nodata", "Top sellers hidden: the provider has no sales data", {
+					switched = switching,
+				})
+			end
+			if switching then
+				ShowCategories(false)
+			elseif changed then
+				N.LayoutModeButtons()
+				N.SetModeSelected(navMode)
 			end
 			return
 		end
-		local switching = navMode == "topsellers"
-		if changed then
-			Agio.Log("debug", "ah.buy", "topsellers.hidden", "Top sellers hidden: the neutral auction house has no own ranking", {
-				house = "neutral",
-				switched = switching,
-			})
-		end
-		if switching then
-			ShowCategories(false)
+		-- The saved tab comes back only after a fallback for lack of sales data (N.topFallbackByData), never after the neutral house.
+		local back = N.topFallbackByData and navMode == "categories" and lastTab == "topsellers"
+		N.topFallbackByData = false
+		if back then
+			Agio.Log("debug", "ah.buy", "topsellers.back", "Top sellers offered again: the sales data arrived, the saved tab comes back", {})
+			ShowTopSellers(false)
 		elseif changed then
-			RenderNav()
+			N.LayoutModeButtons()
+			N.SetModeSelected(navMode)
+		end
+		if navMode == "topsellers" then
+			RebuildTopSellerRows()
+			RenderItems()
 		end
 	end
-	root:HookScript("OnShow", RefreshHouseTabs)
+	root:HookScript("OnShow", RefreshTopSellersOffered)
+	-- The provider data change (a pricebook publish) can bring the sales data or take them away while the window is open.
+	Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED) or "PRICEBOOK_PUBLISHED", function()
+		if root:IsShown() then
+			RefreshTopSellersOffered()
+		end
+	end)
 	-- A price read anywhere (a browse, another tab, the Sniper, the lists window): the rows that show the item follow.
 	Agio.PriceFeed.Subscribe("ah.buy", {
 		frame = root,
@@ -4401,7 +4447,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 		end,
 	})
-	RefreshHouseTabs()
+	RefreshTopSellersOffered()
+	-- Offline tests: asks the sales-data question again now, as on show or on a provider data change.
+	function root:RefreshTopSellersOfferedForTests()
+		RefreshTopSellersOffered()
+	end
 
 	-- The scalable text of the rows: they are measured again when the text scale changes.
 	if Theme.OnFontsChanged then
