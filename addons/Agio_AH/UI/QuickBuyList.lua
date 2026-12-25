@@ -102,6 +102,7 @@ K.ROW_PAD = 8
 K.MORE_RIGHT = 4
 K.ICON_SLOT = 24
 K.PCT_W = 40
+K.PRICE_CACHE_MAX = 512 -- the most price widths kept at once; a full cache starts again (see MeasurePrice)
 K.EDGE = 6
 K.COL_GAP = 8
 K.BAR_INSET = 0
@@ -600,8 +601,9 @@ local function ReplaceRefresh()
 		end,
 		waiting = function() return Agio.AH.Gate.HasWaitingUser() end,
 		onProgress = function(done, total)
+			-- The progress is in the status bar only: the rows are drawn again by their own price changes.
 			progress = { done = done, total = total }
-			F.Render()
+			F.UpdateStatus()
 		end,
 		onStop = function(reason)
 			progress = nil
@@ -638,17 +640,45 @@ local function OnItemInfoLoaded()
 	end)
 end
 
-local function MeasureText(text, fallback)
+-- The client's width of each price text, measured once. The cache is dropped when the font can change (a text size, a
+-- variation or a language: see Build and the Theme listeners) and when the window hides, so it never outlives the window's
+-- session. A fallback or a 0 is never kept, and an empty text costs no client call.
+local priceWidths = {}
+local priceWidthCount = 0
+
+local function DropPriceWidths()
+	priceWidths = {}
+	priceWidthCount = 0
+end
+
+---@param text string
+---@return number width pixels, 0 for an empty or unmeasured text
+local function MeasurePrice(text)
+	if text == nil or text == "" then
+		return 0
+	end
+	local known = priceWidths[text]
+	if known then
+		return known
+	end
 	ui.measure:SetText(text)
-	local width = Text.Measure(ui.measure, fallback) or fallback
+	local width = Text.Measure(ui.measure, nil)
 	ui.measure:SetText("")
-	return width
+	if type(width) == "number" and width > 0 then
+		if priceWidthCount >= K.PRICE_CACHE_MAX then
+			DropPriceWidths()
+		end
+		priceWidths[text] = width
+		priceWidthCount = priceWidthCount + 1
+		return width
+	end
+	return 0
 end
 
 local cols = { priceW = 48, pctW = K.PCT_W }
 local offs = { price = -(K.MORE_RIGHT + K.ICON_SLOT + K.COL_GAP) - K.PCT_W - K.COL_GAP - K.PRICE_DX, pct = -(K.MORE_RIGHT + K.ICON_SLOT + K.COL_GAP) }
 
-local function MeasureColumns(maxPrice, maxPct)
+local function MeasureColumns(maxPrice)
 	cols.pctW = K.PCT_W
 	cols.priceW = math.max(maxPrice or 0, 42) + 2
 	offs.pct = -(K.MORE_RIGHT + K.ICON_SLOT + K.COL_GAP)
@@ -687,8 +717,7 @@ local function StampItem(e)
 		e.priceText = shown > 0 and Agio.Money.FormatCompact(shown) or ""
 		e.pctText = Agio.MODULES.OfferColumns.FormatPctColor(shown, ref) or ""
 	end
-	local plain = e.ratio and (tostring(math.floor(e.ratio + 0.5)) .. "%") or ""
-	return MeasureText(e.priceText, 0), MeasureText(plain, 0)
+	return MeasurePrice(e.priceText)
 end
 
 local function OrderValue(e, key)
@@ -1609,15 +1638,14 @@ end
 --- by the shared ItemMatch search and ordered by the chosen order (manual keeps the stored order).
 ---@return table[] rows
 ---@return number maxPrice pixels
----@return number maxPct pixels
 local function BuildEntries()
 	local out = {}
 	K.ROW_H = Theme.Num("rowh") or 34
 	K.WHEEL_PX = K.ROW_H * 2
-	local maxPrice, maxPct = 0, 0
+	local maxPrice = 0
 	local active = ActiveList()
 	if not active then
-		return out, maxPrice, maxPct
+		return out, maxPrice
 	end
 	local searching = searchText ~= ""
 	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(searchText) or {}
@@ -1639,9 +1667,7 @@ local function BuildEntries()
 					local info = InfoOf(rec.id)
 					if NameMatches(info.name) then
 						local e = { kind = "item", id = rec.id, record = rec, container = container, name = info.name, h = K.ROW_H }
-						local pw, pp = StampItem(e)
-						maxPrice = math.max(maxPrice, pw)
-						maxPct = math.max(maxPct, pp)
+						maxPrice = math.max(maxPrice, StampItem(e))
 						rows[#rows + 1] = e
 					end
 				end
@@ -1694,7 +1720,31 @@ local function BuildEntries()
 	if not searching and not IsFavorites(ActiveList()) then
 		out[#out + 1] = { kind = "newgroup", h = K.SECTION_H }
 	end
-	return out, maxPrice, maxPct
+	return out, maxPrice
+end
+
+-- The geometry the last full render drew with: the frame, its title bar and the body box. The next-frame pass draws again
+-- only when it differs, or when no render has run since the window was shown.
+local drawnGeom = { frameW = 0, frameH = 0, barW = 0, boxW = 0, boxH = 0 }
+local drawnValid = false
+local geomNow = { frameW = 0, frameH = 0, barW = 0, boxW = 0, boxH = 0 }
+
+local function ReadGeometry(g)
+	g.frameW = frame:GetWidth() or 0
+	g.frameH = frame:GetHeight() or 0
+	g.barW = ui.bar and (ui.bar:GetWidth() or 0) or 0
+	g.boxW = ui.box:GetWidth() or 0
+	g.boxH = ui.box:GetHeight() or 0
+	return g
+end
+
+local function GeometryChanged()
+	if not drawnValid then
+		return true
+	end
+	local g = ReadGeometry(geomNow)
+	return g.frameW ~= drawnGeom.frameW or g.frameH ~= drawnGeom.frameH or g.barW ~= drawnGeom.barW
+		or g.boxW ~= drawnGeom.boxW or g.boxH ~= drawnGeom.boxH
 end
 
 F.Render = function()
@@ -1703,9 +1753,13 @@ F.Render = function()
 	end
 	counts.render = counts.render + 1
 	currentId = CurrentItemId()
-	local rows, maxPrice, maxPct = BuildEntries()
+	-- The anchors of the body come first, so this render reads the box it draws in (one LayoutMain per render).
+	F.LayoutMain()
+	ReadGeometry(drawnGeom)
+	drawnValid = true
+	local rows, maxPrice = BuildEntries()
 	entries = rows
-	MeasureColumns(maxPrice, maxPct)
+	MeasureColumns(maxPrice)
 	UpdateEmpty()
 	-- A list with no rows shows its empty text at the top: the "Nuevo grupo" line goes under it.
 	local y = 0
@@ -1720,9 +1774,15 @@ F.Render = function()
 	contentH = y
 	F.LayoutTitleBar()
 	F.UpdateOrderBar()
-	F.LayoutMain()
 	F.UpdateStatus()
 	F.Draw()
+end
+
+--- Draws again only when the geometry changed since the last render (a size change of the window or its body).
+F.RenderIfGeometryChanged = function()
+	if built and GeometryChanged() then
+		F.Render()
+	end
 end
 
 F.ToggleCollapse = function(node)
@@ -2881,6 +2941,8 @@ F.OnWindowHidden = function()
 	end
 	refreshAgain = false
 	progress = nil
+	DropPriceWidths()
+	drawnValid = false
 	if dragHoverContainer ~= nil then
 		SetDragHoverContainer(nil)
 	end
@@ -2890,12 +2952,10 @@ F.OnWindowHidden = function()
 	Agio.Log("info", K.LOG, "window.close", "Quick buy list closed", {})
 end
 
+--- The next-frame pass of an opening: the box may only have its size one frame later, so the body is drawn again only when
+--- the geometry of the last render is not the current one (or no render has run since the window was shown).
 F.LayoutPass = function()
-	if not built then
-		return
-	end
-	F.LayoutMain()
-	F.Render()
+	F.RenderIfGeometryChanged()
 end
 
 F.ScheduleLayout = function()
@@ -3090,7 +3150,7 @@ local function Build()
 	end
 	ui.box:HookScript("OnSizeChanged", function()
 		if built then
-			F.Render()
+			F.RenderIfGeometryChanged()
 		end
 	end)
 	-- The empty state: the prototype's .empty, an icon over the caption, centred in the free area of the body.
@@ -3118,7 +3178,7 @@ local function Build()
 	frame:HookScript("OnSizeChanged", function()
 		if built then
 			F.SyncFrameSize()
-			F.Render()
+			F.RenderIfGeometryChanged()
 		end
 	end)
 	frame:SetScript("OnHide", function()
@@ -3137,12 +3197,15 @@ local function Build()
 		close = function() QuickBuyList.Hide() end,
 		relayout = function()
 			if built then
-				F.LayoutMain()
 				F.Render()
 			end
 		end,
 	})
+	-- Every change of the text size, the variation, the accent or the language runs the text layouts first (Text.Refresh,
+	-- Text.RefreshLanguage), so the price widths are dropped there, before the rows are drawn again with the new ones. The
+	-- Theme listener below draws after that, and its draw reads the widths the first one measured.
 	Text.OnFontsChanged(function()
+		DropPriceWidths()
 		if built then
 			F.Render()
 		end
@@ -3155,7 +3218,7 @@ local function Build()
 	end)
 
 	built = true
-	MeasureColumns(0, 0)
+	MeasureColumns(0)
 	F.LayoutTitleBar()
 	F.LayoutMain()
 	F.UpdateOrderBar()
@@ -3308,7 +3371,7 @@ function QuickBuyList.Show()
 	RestoreLayout()
 	frame:Show()
 	Agio.Log("info", K.LOG, "window.open", "Quick buy list opened", { side = placedSide })
-	F.LayoutPass()
+	F.Render()
 	F.ScheduleLayout()
 	F.StartRefresh("open")
 end
