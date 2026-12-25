@@ -1097,12 +1097,12 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
 
 - **Result headers.** Hovering a header of the result table (`OBJETO / SUBASTA`, `% MKT`, `PRECIO`, `GANANCIA`) shows its full name
   (`Objeto`, `% del mercado`, `Precio`, `Ganancia`) and what it means, as `<name>: <meaning>`. The profit is what is left when reselling at the market price after the auction house cut.
-- **Aside: Resumen and Mejor ganga.** The aside of the Sniper window (`SniperView.lua`, `CreateAside`) has two blocks. **Resumen**
-  (`Summary`) lists four rows: `Gangas` (`Deals`, the number of lots captured), `Objetos` (`Items`, the number of item groups),
+- **Aside: Resumen and Mejor deal.** The aside of the Sniper window (`SniperView.lua`, `CreateAside`) has two blocks. **Resumen**
+  (`Summary`) lists four rows: `Deals` (`Deals`, the number of lots captured), `Objetos` (`Items`, the number of item groups),
   `Lotes revisados` (`Lots checked`, `%d de %d`: the lots checked of the queued ones) and `Ganancia potencial` (`Potential profit`,
-  the sum of the positive estimated profit of every lot). **Mejor ganga** (`Best deal`) shows the first lot of the first group, the
+  the sum of the positive estimated profit of every lot). **Mejor deal** (`Best deal`) shows the first lot of the first group, the
   groups being sorted by their % of the market: its item, `Precio` (`Price`), `% del mercado` (`% of market`) and `Ganancia`
-  (`Profit`). With no lot it shows the empty text `Aquí verás la mejor ganga: el lote más barato frente a su precio de mercado`,
+  (`Profit`). With no lot it shows the empty text `Aquí verás el mejor deal: el lote más barato frente a su precio de mercado`,
   its icon and text centred in the block below the caption. The results table empty message is centred in the results area below its headers.
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.

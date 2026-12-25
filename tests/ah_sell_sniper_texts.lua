@@ -48,7 +48,7 @@ return function(Test, AssertEq, AssertTrue)
 		{ key = "sniper_stale_tag", es = "[stale]", en = "[stale]" },
 		{ key = "sniper_toast_over_threshold", es = "El precio ya no está bajo el umbral del Sniper.", en = "The price is no longer under the Sniper threshold." },
 		{ key = "sniper_toast_below_profit", es = "La subasta ya no deja ganancia.", en = "The lot no longer leaves a profit." },
-		{ key = "sniper_toast_no_market", es = "Sin precio de mercado no se puede validar la ganga.", en = "Without a market price the deal cannot be validated." },
+		{ key = "sniper_toast_no_market", es = "Sin precio de mercado no se puede validar el deal.", en = "Without a market price the deal cannot be validated." },
 		{ key = "sniper_toast_invalid_lot", es = "Este lote ya no es válido; espera al siguiente escaneo.", en = "This lot is no longer valid; wait for the next scan." },
 		{ key = "sniper_toast_ah_closed", es = "Abre la Casa de Subastas para usar el Sniper.", en = "Open the Auction House to use the Sniper." },
 		{ key = "sniper_toast_unavailable", es = "El Sniper no está disponible en este cliente.", en = "The Sniper is not available on this client." },
