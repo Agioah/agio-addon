@@ -940,8 +940,8 @@ auction house.
   the title and the close button.
 - **Left: the lists.** The Buy list has two modes in browse, the same as the Buy tab's navigation: **Categorías** (shown only
   when the known named items form categories; built by `BrowseIndex.BuildCategories`, with the category filters of the Buy tab)
-  and **Más vendidos** (the top sellers ranking of `Agio.PriceEngine.GetTopSellers`, the same rules as the Buy tab, see
-  "Buy tab: `Más vendidos`"). The search box is hidden and the text typed before the browse starts is dropped: the browse list
+  and **Más vendidos** (the top sellers ranking of `Agio.PriceEngine.GetTopSellers`, the same rules as the Buy tab, shown only
+  with sales data; see "Buy tab: `Más vendidos`"). The search box is hidden and the text typed before the browse starts is dropped: the browse list
   has no text search.
 - **Known items only.** The index holds the items Agio already knows (`PriceEngine.GetKnownItemKeys`: the keys of the price
   provider and the latest prices of the realm). It stores no price; every price is read through `Agio.PriceEngine` when a row is drawn. A row
@@ -1220,6 +1220,13 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
 
 The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`Más vendidos`** (`Top sellers`), the 50 items with the highest regional sales per day.
 
+- **Shown only with sales data:** the `Más vendidos` tab is not shown at all unless the provider has units sold per day for at
+  least one item (from Agio Sync or TradeSkillMaster). Without sales data the Buy list shows only `Categorías`, and nothing
+  explains the missing tab. The tab appears by itself when the data arrive, and disappears when they go away while the window
+  is open. When the saved or current tab is `Más vendidos` and there are no sales data, the list shows `Categorías` without
+  changing the saved choice (`windowLayout.ah.buyListTab`), and the saved tab comes back when the data arrive. With one tab
+  left, the mode switch is hidden and the list takes its room. The same rules apply in browse mode and in every skin and
+  navigation.
 - **Source:** only `Agio.PriceEngine` (docs/spec/02): a core function returns the ranking (item key, sold per day, reference
   price, market value) from the market provider data; the UI never reads the provider or the client for it. Ranking:
   units sold per day, descending, with no price filter (the list is literally the most traded items; the player hides
@@ -1250,8 +1257,8 @@ The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`
   the Ocultos icon over the icon column (see "Item list header line"). The order only reorders these 50 rows;
   the default order is the ranking.
 - **Behaviour:** a click selects the item and loads its offers exactly like a row of the buy lists; the star toggles the
-  item in the Favorites buy list like everywhere. Without provider data the mode shows an empty state with the same text as the rest of the
-  Buy tab for missing market data. The mode label is es/en, the list scales with `uiFontOffset`, and the mode is not a
+  item in the Favorites buy list like everywhere. An empty ranking while the tab is open (the data have just gone away)
+  shows the same text as the rest of the Buy tab for missing market data. The mode label is es/en, the list scales with `uiFontOffset`, and the mode is not a
   preference (session state, returns to the previous default mode when the Auction House closes).
 - Covered by tests: the ranking (order, missing data, 50 cap, caching), hiding (the next item fills the slot, restore one
   and all), the row fields, selection and star, the empty state (`scripts/ui_smoke.lua`); the Ocultos icon is the icon
@@ -1266,7 +1273,8 @@ category tree and the item list (Categorías), or the item list (Más vendidos).
 sellers have no strip: the content starts right under the mode tabs, and the header line of the item list sits at that top
 edge. The lists mode, which the tabs do not reach at the moment, keeps its own controls in that same row. The chosen tab is
 saved in `windowLayout.ah.buyListTab` (`"cats"` or `"top"`; any other value reads as `"cats"`); only a click on a tab saves
-it, so a fallback at the neutral house or in browse mode never overwrites it (D16).
+it, so a fallback at the neutral house, without sales data or in browse mode never overwrites it (D16). With one tab left
+(no sales data, so only `Categorías`), the mode switch is hidden and the list starts right under the search row.
 
 - **Last category.** The Buy tab opens on the category chosen last. The choice is saved as the category id in
   `windowLayout.ah.buyCategoryId` when it is picked, so it is the same in the next session. When the saved id is not in the

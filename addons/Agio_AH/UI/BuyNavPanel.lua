@@ -4,7 +4,7 @@
 -- searches) stays in BuyView, which talks to this panel through the shared table `S`:
 --   S.NavMode(), S.BrowseCount()                 read the view state
 --   S.TopHidden()                                "Más vendidos": the hidden view is on
---   S.TopSellersOffered()                        "Más vendidos" has its tab here (false at the neutral house)
+--   S.TopSellersOffered()                        "Más vendidos" has its tab here (false at the neutral house and without sales data)
 --   S.CategoriesOffered()                        "Categorías" has its tab here (false in browse mode without a named category)
 --   S.GetCatScroll/SetCatScroll, GetItemScroll/SetItemScroll
 --   S.RenderNav(skipLayout), S.RenderItems()     redraw the category tree and the item list
@@ -108,12 +108,17 @@ local function ModeTopY(toolbarOn)
 	return toolbarOn and MODE_TOP or MODE_TOP_BROWSE
 end
 
---- Top of the content under the mode tabs: the search mode has its strip above it.
+--- Top of the content under the mode tabs: the search mode has its strip above it. With the mode switch hidden (one tab
+--- left) the content starts where the switch would have.
 ---@param mode string
 ---@param toolbarOn boolean
+---@param switchOn boolean
 ---@return number
-local function ContentTopY(mode, toolbarOn)
-	local top = ModeTopY(toolbarOn) + MODE_SWITCH_H + MODE_GAP
+local function ContentTopY(mode, toolbarOn, switchOn)
+	local top = ModeTopY(toolbarOn)
+	if switchOn then
+		top = top + MODE_SWITCH_H + MODE_GAP
+	end
 	if mode == "search" then
 		return top + STRIP_ROW_H
 	end
@@ -180,7 +185,7 @@ function BuyNavPanel.Create(root, S)
 
 	-- The mode switch: "Categorías | Más vendidos" as one segmented control across the full row (the same left and right
 	-- edges as the search row), two equal buttons, the active one highlighted (the prototype's .ah-lmode .sg). A tab the
-	-- view does not offer (S.TopSellersOffered, S.CategoriesOffered) is hidden and the other one takes the whole row.
+	-- view does not offer (S.TopSellersOffered, S.CategoriesOffered) is hidden; with one tab left the whole switch is hidden.
 	-- The control paints its own active option (the accent fill with the dark text, prototype .sg button.on).
 	N.modeSeg = Agio.Kit.CreateSegmented(N.left, {
 		fill = true,
@@ -210,10 +215,25 @@ function BuyNavPanel.Create(root, S)
 		N.LayoutLeftPanels()
 	end
 
-	--- Shows or hides the two tabs as the view offers them (the shown ones share the row).
+	--- Whether the mode switch is shown: only with both tabs. With one tab left it is hidden and the list takes its room.
+	---@return boolean
+	local function ModeSwitchShown()
+		return N.modeSeg:IsOptionShown("categories") and N.modeSeg:IsOptionShown("topsellers")
+	end
+
+	--- Shows or hides the two tabs as the view offers them (the shown ones share the row). A switch with one tab left is
+	--- hidden, and the list is laid out again to take the room.
 	function N.LayoutModeButtons()
 		N.modeSeg:SetOptionShown("categories", S.CategoriesOffered())
 		N.modeSeg:SetOptionShown("topsellers", S.TopSellersOffered())
+		local shown = ModeSwitchShown()
+		if shown ~= N.modeSwitchShown then
+			N.modeSwitchShown = shown
+			N.modeSeg.frame:SetShown(shown)
+			if N.LayoutLeftPanels then
+				N.LayoutLeftPanels()
+			end
+		end
 	end
 
 	--- Draws the active tab without a click (the view changes the mode; the click path saves it).
@@ -523,10 +543,12 @@ function BuyNavPanel.Create(root, S)
 		local leftH = N.left:GetHeight()
 		if not leftH or leftH < 120 then leftH = 520 end
 		local mode = S.NavMode()
-		local navTop = ContentTopY(mode, toolbarOn)
+		local switchOn = ModeSwitchShown()
+		local navTop = ContentTopY(mode, toolbarOn, switchOn)
+		N.contentTop = navTop
 		modeSubBar:ClearAllPoints()
-		modeSubBar:SetPoint("TOPLEFT", ROW_INSET, -ContentTopY("", toolbarOn))
-		modeSubBar:SetPoint("TOPRIGHT", -ROW_INSET, -ContentTopY("", toolbarOn))
+		modeSubBar:SetPoint("TOPLEFT", ROW_INSET, -ContentTopY("", toolbarOn, switchOn))
+		modeSubBar:SetPoint("TOPRIGHT", -ROW_INSET, -ContentTopY("", toolbarOn, switchOn))
 		if mode == "search" or mode == "topsellers" then
 			N.navBox:Hide()
 			splitHandle:Hide()

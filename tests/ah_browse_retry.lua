@@ -63,6 +63,8 @@ return function(Test, AssertEq, AssertTrue)
 	_G.CreateFrame = function(kind) return NewWidget(kind) end
 	local realNotify, realModal = Agio.Kit.Notify, Agio.Kit.ShowModal
 	local realLog = Agio.Log
+	-- The provider's answer to "has sales data" (Agio.PriceEngine.HasSalesData): yes unless a test says otherwise.
+	local salesStub = { answer = true, real = nil }
 	-- The gate's safety deadline reads GetTime: the tests move this clock by hand (Advance), never the real time.
 	local realGetTime = _G.GetTime
 	local clock = 1000
@@ -130,6 +132,9 @@ return function(Test, AssertEq, AssertTrue)
 		-- client's own CreateFrame at load time, when no test runs).
 		beginCreateFrame = _G.CreateFrame
 		_G.CreateFrame = function(kind) return NewWidget(kind) end
+		salesStub.answer = true
+		salesStub.real = Agio.PriceEngine.HasSalesData
+		Agio.PriceEngine.HasSalesData = function() return salesStub.answer end
 	end
 
 	local function End()
@@ -137,6 +142,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db.debugLogEnabled = savedDebugMode
 		_G.GetTime = realGetTime
 		_G.CreateFrame = beginCreateFrame
+		Agio.PriceEngine.HasSalesData = salesStub.real
 		Agio.Kit.Notify, Agio.Kit.ShowModal, Agio.Log = realNotify, realModal, realLog
 	end
 
@@ -2214,6 +2220,94 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(cats._active, true, "Categories becomes the mode")
 			AssertEq(Count("topsellers.hidden"), 0, "no hide is logged at the own house")
 		end)
+		End()
+		if not ok then error(err, 0) end
+	end)
+
+	-- "Más vendidos" needs sales data (PriceEngine.HasSalesData, stubbed by salesStub). Without them the tab is not shown, the
+	-- switch with one tab left is hidden and the list moves up; a saved Top sellers falls back to Categorías without being
+	-- overwritten and comes back when the data arrive; a pricebook publish brings the data or takes them away at once.
+	local function PublishPricebook()
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
+	end
+
+	Test("TS7 No sales data: Top sellers is not shown, Categorías alone has no mode switch and the list moves up", function()
+		Begin(true)
+		local restoreTab = SaveBuyTab()
+		SetSavedBuyTab("cats")
+		local ok, err = pcall(function()
+			salesStub.answer = false
+			local root, buttons = BuildAtHouse(nil)
+			local top, cats = TabNamed(buttons, TOP_LABELS), TabNamed(buttons, CATS_LABELS)
+			AssertEq(top._shown, false, "no sales data: the Top sellers tab is not shown")
+			AssertEq(cats._shown, true, "Categorías is the one tab left")
+			local without = root:ModeSwitchForTests()
+			AssertEq(without.shown, false, "one tab left: the mode switch is hidden")
+			AssertEq(without.mode, "categories", "the list is on Categorías")
+			AssertEq(without.topOffered, false, "the view does not offer Top sellers")
+			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "cats", "the saved tab is not written")
+
+			salesStub.answer = true
+			local rootWith, buttonsWith = BuildAtHouse(nil)
+			AssertEq(TabNamed(buttonsWith, TOP_LABELS)._shown, true, "sales data: the Top sellers tab is shown")
+			local with = rootWith:ModeSwitchForTests()
+			AssertEq(with.shown, true, "two tabs: the mode switch is shown")
+			AssertEq(with.contentTop, without.contentTop + 36, "the list starts under the switch only when the switch is shown")
+		end)
+		restoreTab()
+		End()
+		if not ok then error(err, 0) end
+	end)
+
+	Test("TS8 A saved Top sellers without sales data shows Categorías; the saved tab comes back when the data arrive, live", function()
+		Begin(true)
+		local restoreTab = SaveBuyTab()
+		SetSavedBuyTab("top")
+		local ok, err = pcall(function()
+			salesStub.answer = false
+			local root, buttons = BuildAtHouse(nil)
+			local top, cats = TabNamed(buttons, TOP_LABELS), TabNamed(buttons, CATS_LABELS)
+			AssertEq(cats._active, true, "the list falls back to Categorías")
+			AssertEq(top._shown, false, "the Top sellers tab is not shown")
+			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "top", "the fallback does not overwrite the saved tab")
+
+			salesStub.answer = true
+			PublishPricebook()
+			AssertEq(top._shown, true, "the data arrive while the window is open: the tab appears by itself")
+			AssertEq(top._active, true, "the saved tab comes back")
+			AssertEq(root:ModeSwitchForTests().shown, true, "the mode switch is shown again")
+			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "top", "the saved tab is still top")
+
+			salesStub.answer = false
+			PublishPricebook()
+			AssertEq(top._shown, false, "the data go away while the window is open: the tab goes")
+			AssertEq(cats._active, true, "the list falls back to Categorías again")
+			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "top", "the saved tab stays")
+		end)
+		restoreTab()
+		End()
+		if not ok then error(err, 0) end
+	end)
+
+	Test("TS9 A choice of Categorías made by the player is not undone when the sales data come back", function()
+		Begin(true)
+		local restoreTab = SaveBuyTab()
+		SetSavedBuyTab("top")
+		local ok, err = pcall(function()
+			local root, buttons = BuildAtHouse(nil)
+			local top, cats = TabNamed(buttons, TOP_LABELS), TabNamed(buttons, CATS_LABELS)
+			AssertEq(top._active, true, "the saved tab starts as the mode")
+			cats:GetScript("OnClick")()
+			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "cats", "the player's click saves Categorías")
+			salesStub.answer = false
+			PublishPricebook()
+			salesStub.answer = true
+			PublishPricebook()
+			AssertEq(cats._active, true, "the player's Categorías stays the mode")
+			AssertEq(top._active, false, "the saved choice is no longer Top sellers")
+			AssertEq(top._shown, true, "the tab is shown again with the data")
+		end)
+		restoreTab()
 		End()
 		if not ok then error(err, 0) end
 	end)
