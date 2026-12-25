@@ -65,7 +65,7 @@ local KNOWN_RULESETS = {
 	["normal"] = "Normal",
 }
 
--- The ruleset codes of the Agio Sync app (desktop/src-tauri/src/detect.rs, RULESETS): the lower-case name of the ruleset,
+-- The ruleset codes of the Agio Sync app (its ruleset table): the lower-case name of the ruleset,
 -- with a space inside the name turned into '_' ('Roleplay PvP' -> 'roleplay_pvp'). The price series and the history
 -- header use these codes, so the addon and the app name the same series.
 local RULESET_CODES = {
@@ -986,11 +986,46 @@ function Bridge.InstallExternalApiBridge()
 	return true
 end
 
+-- True when a row has a price: a lowest, a typical or a longTerm value. A salesPerDay or listings alone is no price.
+---@param row table|nil
+---@return boolean
+local function HasPrice(row)
+	return row ~= nil and (row.lowest ~= nil or row.typical ~= nil or row.longTerm ~= nil)
+end
+
+-- The row of one item from the Agio Sync row (sync) and the desktop-app row (app, fromApp), in the shape of GetItemPrices.
+-- A Sync row with a price wins as a whole and is returned as it is. Otherwise, when the app row has a price, the result is a
+-- new row with the app's prices, dates, listings and provenance (fromApp = true), and the Sync row's salesPerDay when it has
+-- one. Neither input is changed. nil when neither row has a price.
+---@param sync table|nil
+---@param app table|nil
+---@return table|nil
+local function MergeItemPrices(sync, app)
+	if HasPrice(sync) then
+		return sync
+	end
+	if not app or not HasPrice(app) then
+		return nil
+	end
+	return {
+		lowest = app.lowest,
+		typical = app.typical,
+		recent = app.recent,
+		longTerm = app.longTerm,
+		listings = app.listings,
+		salesPerDay = (sync and sync.salesPerDay) or app.salesPerDay,
+		asOfHour = app.asOfHour,
+		asOfDay = app.asOfDay,
+		source = "provider",
+		fromApp = true,
+	}
+end
+
 -- Prices of an item from the pricebook: { lowest, typical, recent, longTerm, listings, salesPerDay, asOfHour, asOfDay,
 -- source }, or nil when the pricebook has no price or demand for it. Every value is nil when the pricebook has none for
 -- that field. asOfHour is the UTC hour key of the row (nil without the column); asOfDay is its UTC day key, else the day of
--- the pricebook's as_of_date. Falls back to optional external desktop-app data when Agio Sync has no row for the item; such
--- a row carries fromApp = true.
+-- the pricebook's as_of_date. Falls back to optional external desktop-app data when Agio Sync has no price for the item (see
+-- MergeItemPrices); such a row carries fromApp = true.
 ---@param itemKey string|number|table
 ---@return table|nil
 function Bridge.GetItemPrices(itemKey)
@@ -999,11 +1034,19 @@ function Bridge.GetItemPrices(itemKey)
 		return nil
 	end
 	local row = ReadPricebookItem(key)
-	if row and (row.lowest or row.typical or row.longTerm or row.salesPerDay) then
+	if HasPrice(row) then
 		row.source = "provider"
 		return row
 	end
-	return ReadExternalItem(key)
+	local app = ReadExternalItem(key)
+	if HasPrice(app) then
+		return MergeItemPrices(row, app)
+	end
+	if row and row.salesPerDay then
+		row.source = "provider"
+		return row
+	end
+	return app
 end
 
 -- ---------------------------------------------------------------------------
@@ -1084,15 +1127,21 @@ local function IsOwnHouse(houseKey)
 end
 
 --- The figures of one item in the active pricebook, else in the desktop-app data, in the shape of a house row (GetHouseItemPrices). nil without a price.
+--- The same rule as GetItemPrices (MergeItemPrices). A pricebook row with no price is kept when the desktop-app data has none
+--- either, so a row with only listings or salesPerDay still answers.
 ---@param itemKey string|number|table
 ---@return table|nil
 local function ActiveHousePrices(itemKey)
 	local key = NormalizeKey(itemKey)
-	local row = key and ReadPricebookItem(key) or nil
-	if row and not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
-		row = nil
+	if not key then
+		return nil
 	end
-	row = row or (key and ReadExternalAppItem(key)) or nil
+	local sync = ReadPricebookItem(key)
+	local row = sync
+	if not HasPrice(sync) then
+		local app = ReadExternalAppItem(key)
+		row = MergeItemPrices(sync, app) or (sync and (sync.salesPerDay or sync.listings) and sync) or app
+	end
 	if not row or not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
 		return nil
 	end

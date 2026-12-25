@@ -2,8 +2,8 @@
 -- writes). The fixtures are copies of the app's own files:
 --   tests/fixtures/pricebook_history_app.lua  the pricebook_history.lua the app writes (render_history_lua in
 --                                             client/src/writer.rs, for a Roleplay PvP house: roleplay_pvp, horde)
---   tests/fixtures/history_wanted_app.lua     the historyWanted sample the app parses (desktop/src-tauri/tests/fixtures)
--- The ruleset codes are the app's (desktop/src-tauri/src/detect.rs, RULESETS). Loaded by tests/run.lua, which passes its
+--   tests/fixtures/history_wanted_app.lua     the historyWanted sample the app parses
+-- The ruleset codes are the app's own (its ruleset table). Loaded by tests/run.lua, which passes its
 -- helpers in (TestAddonNs, TestPricebookHistory).
 return function(Test, AssertEq, AssertTrue)
 local Agio = _G.Agio
