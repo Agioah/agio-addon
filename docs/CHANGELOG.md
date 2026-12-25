@@ -15,7 +15,17 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - Only the middle click calculates the profit. A batch of one row shows its quantity.
 - The buy bar turns red when a price is over your limit. The post button says what is missing.
 - Less work when the window opens, and a category without results no longer stops it.
-- Other addons can no longer change your shopping lists. List items no longer keep a quantity or a maximum price.
+
+### Shopping lists
+
+- The lists open with the auction house. Minimize them to a strip, or drag them to the other side.
+- Other addons can no longer change your lists. List items no longer keep a quantity or a maximum price.
+
+### Sniper and Deals
+
+- The BiS scan works without Agio Sync, with gear for levels 55 to 60. Agio Sync adds the complete list.
+- Deals: an item that nobody sells leaves the list. Refresh checks every item of the route, with no Full Scan.
+- Deals shows prices up to 10 hours old.
 
 ### Prices and disenchanting
 
@@ -26,6 +36,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 
 - New Mailbox page in the configuration. The gold you typed stays until you close the window.
 - Shorter notices, visible opening animations, the size of a window while you resize it, and clearer help texts.
+- Debug mode is in the configuration, on the Data page. It is off by default.
 - Agio is open source (GPL-3.0).
 
 ## 0.18.0-beta1
