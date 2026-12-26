@@ -4,7 +4,10 @@ _G.Agio = Agio
 -- Guided tour (Agio.Tour, core UI/Tour.lua): the one tour of the Buy section of the Auction House and of Ver subasta (the
 -- browse mode, section "buy_browse"). It walks the window from top to bottom as the eye reads it and explains only the
 -- main thing in each zone. Every zone is read from the window's tourParts (published by AHFrame, BuyView and
--- SideChartPanel); a zone that is not drawn now is skipped by the engine. A step never clicks, searches, buys or writes.
+-- SideChartPanel); a zone that is not drawn now is skipped by the engine. Exception (owner request): in the live Buy tour
+-- (never in browse mode) reveal may probe up to three categories through the normal gate when nothing is known, wait for
+-- the browse index and offers, and mark the first offer on the middle-click step. It never buys, confirms, posts, writes a
+-- preference or replaces the player's selection or mark; onEnd clears the mark and keeps the category it opened.
 -- Three steps have a text that depends on the state: `text` is then a function(window) that returns the key to show.
 
 if Agio.Strings and Agio.Strings.Register then
@@ -71,6 +74,19 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Compara el último precio de cada casa; Periodo cambia el historial, y aquí no hay compras.",
 			en = "Compare the last price of each house; Period changes the history, and nothing is bought here.",
 		},
+		buy_waiting_text = {
+			es = "Esperando los primeros objetos y ofertas de la subasta para mostrarte esta zona.",
+			en = "Waiting for the first items and offers from the auction house to show this zone.",
+		},
+		buy_nodata_text = {
+			es = "Aún no llegaron objetos u ofertas. Elige una categoría o haz un Full Scan para ver esta zona en acción.",
+			en = "No items or offers arrived yet. Pick a category or run a Full Scan to see this zone in action.",
+		},
+		browse_empty_title = { es = "Aún sin datos", en = "No data yet" },
+		browse_empty_text = {
+			es = "Sin consultas aquí: abre la casa de subastas y ejecuta un Full Scan para llenar esta vista.",
+			en = "No queries here: open the auction house and run a Full Scan to fill this view.",
+		},
 	})
 end
 
@@ -133,9 +149,43 @@ local function TourApi(window)
 	return type(view) == "table" and view.tour or nil
 end
 
+local function ProbeState(window)
+	local api = TourApi(window)
+	if api and type(api.GetProbeState) == "function" then
+		return api.GetProbeState()
+	end
+	return "idle"
+end
+
+local function IsWaitingState(state)
+	return state == "waiting_index" or state == "waiting_rows" or state == "waiting_offers"
+end
+
+local function IsEmptyOrTimeoutState(state)
+	return state == "empty" or state == "timeout" or state == "blocked"
+end
+
+local function BrowseHasData(window)
+	local api = TourApi(window)
+	if api and type(api.HasData) == "function" then
+		return api.HasData() == true
+	end
+	return false
+end
+
 local function EnsureFirstItem(window)
 	local api = TourApi(window)
-	if api and type(api.SelectFirstItem) == "function" then
+	if not api then
+		return
+	end
+	if type(api.OnProbeUpdate) == "function" then
+		api.OnProbeUpdate(function()
+			if Agio.Tour and Agio.Tour.Refresh then
+				Agio.Tour.Refresh(window)
+			end
+		end)
+	end
+	if type(api.SelectFirstItem) == "function" then
 		api.SelectFirstItem()
 	end
 end
@@ -144,6 +194,13 @@ local function MarkFirstOfferWhenReady(window)
 	local api = TourApi(window)
 	if not api then
 		return
+	end
+	if type(api.OnProbeUpdate) == "function" then
+		api.OnProbeUpdate(function()
+			if Agio.Tour and Agio.Tour.Refresh then
+				Agio.Tour.Refresh(window)
+			end
+		end)
 	end
 	if type(api.SelectFirstItem) == "function" then
 		api.SelectFirstItem()
@@ -167,6 +224,9 @@ local function ClearTourPreview(window)
 	if not api then
 		return
 	end
+	if type(api.OnProbeUpdate) == "function" then
+		api.OnProbeUpdate(nil)
+	end
 	if type(api.OnOffersReady) == "function" then
 		api.OnOffersReady(nil)
 	end
@@ -187,6 +247,7 @@ if Agio.Tour and Agio.Tour.Register then
 			{
 				-- Left column: find the item (search, mode tabs, categories and the list).
 				mouse = "left",
+				reveal = EnsureFirstItem,
 				at = function(window)
 					return Zone(window, { "buy.search", "buy.refresh", "buy.modes", "buy.tree", "buy.items" })
 				end,
@@ -204,18 +265,38 @@ if Agio.Tour and Agio.Tour.Register then
 					return Zone(window, { "buy.quantity", "buy.unit", "buy.stackSize", "buy.bar" })
 				end,
 				title = "buy_qty_title",
-				text = "buy_qty_text",
+				text = function(window)
+					local st = ProbeState(window)
+					if IsWaitingState(st) then
+						return "buy_waiting_text"
+					end
+					if IsEmptyOrTimeoutState(st) then
+						return "buy_nodata_text"
+					end
+					return "buy_qty_text"
+				end,
 			},
 			{
 				-- The profit batch: the middle click on the resale price. It calculates and never buys.
 				mouse = "middle",
 				reveal = MarkFirstOfferWhenReady,
 				at = function(window)
+					local st = ProbeState(window)
+					if IsEmptyOrTimeoutState(st) then
+						return nil
+					end
 					return Zone(window, { "buy.offers", "buy.offersEmpty", "buy.hint" })
 				end,
 				title = "buy_mid_title",
 				-- A non-stackable item (its quantity selector is hidden while it is selected) buys one piece per click.
 				text = function(window)
+					local st = ProbeState(window)
+					if IsWaitingState(st) then
+						return "buy_waiting_text"
+					end
+					if IsEmptyOrTimeoutState(st) then
+						return "buy_nodata_text"
+					end
 					local unit = Part(window, "buy.unit")
 					if unit and not unit:IsVisible() then
 						return "buy_mid_single_text"
@@ -267,6 +348,9 @@ if Agio.Tour and Agio.Tour.Register then
 		window = "ah",
 		section = "buy_browse",
 		strings = "tour_buy",
+		onEnd = function(window)
+			ClearTourPreview(window)
+		end,
 		steps = {
 			{
 				at = function(window)
@@ -276,8 +360,21 @@ if Agio.Tour and Agio.Tour.Register then
 				text = "browse_source_text",
 			},
 			{
+				at = function(window)
+					if BrowseHasData(window) then
+						return nil
+					end
+					return Zone(window, { "buy.items", "buy.tree", "source" })
+				end,
+				title = "browse_empty_title",
+				text = "browse_empty_text",
+			},
+			{
 				mouse = "left",
 				at = function(window)
+					if not BrowseHasData(window) then
+						return nil
+					end
 					return Zone(window, { "buy.tree", "buy.modes", "buy.items" })
 				end,
 				title = "browse_list_title",
@@ -286,6 +383,9 @@ if Agio.Tour and Agio.Tour.Register then
 			{
 				reveal = EnsureFirstItem,
 				at = function(window)
+					if not BrowseHasData(window) then
+						return nil
+					end
 					return Zone(window, { "side.houses", "side.stats", "side.range", "side.chart" })
 				end,
 				title = "browse_price_title",

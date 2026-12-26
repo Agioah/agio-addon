@@ -2929,7 +2929,7 @@ local function BuildFrame()
 
 	-- Every close of the window ends the mailbox session: the panel's own close, the native close of the Blizzard mailbox
 	-- (it hides this window too) and MAIL_CLOSED. A running Open All stops at once.
-	f:SetScript("OnHide", Guard("window.hide", function()
+	f:HookScript("OnHide", Guard("window.hide", function()
 		pendingOpenRender = false
 		if MailFSM then
 			MailFSM.StopOpenAllOnClose()
@@ -2949,7 +2949,7 @@ local function BuildFrame()
 		end
 	end))
 
-	f:SetScript("OnShow", Guard("window.show", function()
+	f:HookScript("OnShow", Guard("window.show", function()
 		NMailInboxPanel.LayoutActionButtons()
 		if refreshUI then
 			refreshUI()

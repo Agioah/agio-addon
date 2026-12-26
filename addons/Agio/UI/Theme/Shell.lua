@@ -791,8 +791,13 @@ end
 ---@class AgioHelpButton : Button
 ---@field _hover boolean
 ---@field Restyle fun(self: AgioHelpButton)
+---@field SyncPulse fun(self: AgioHelpButton)
 ---@field SetPending fun(self: AgioHelpButton, pending: boolean)
 ---@field _pending boolean
+
+local HELP_PULSE_MIN = 0.25
+local HELP_PULSE_MAX = 1.0
+local HELP_PULSE_DUR = 1.0
 
 --- The "?" of a guided tour in the title bar: the native button's size and family (28 px, the icon-button look), the glyph
 --- is the registry's help icon (design/icons/help.svg). Its click runs the tour again.
@@ -812,26 +817,49 @@ local function CreateHelpButton(parent, onClick)
     Theme.Paint(self, "iconbutton", { hover = self._hover })
     Theme.Icon(glyph, "help", self._pending and "acc" or self._hover and "text" or "dim")
   end
-  --- A tour the player has not finished: the "?" takes the accent and blinks slowly (steady with the animations off).
-  function btn:SetPending(pending)
-    local changed = self._pending ~= pending
-    self._pending = pending
-    if not changed then
+  --- Single place that drives the "?" blink and accent glow. Re-checks visibility and animation state every time so a
+  --- group stopped by hiding a parent frame restarts cleanly on show, section change or after a tour ends.
+  function btn:SyncPulse()
+    self:Restyle()
+    if not self._pending then
+      if Agio.Motion and Agio.Motion.SetPulse then
+        Agio.Motion.SetPulse(self, false)
+      end
+      if Agio.Motion and Agio.Motion.Stop then
+        Agio.Motion.Stop(self)
+      end
+      self:SetAlpha(1)
       return
     end
-    if pending then
-      Agio.Motion.Pulse(self, 0.35, 1, 1.2)
-    else
-      Agio.Motion.Stop(self)
+    local animOn = Agio.Motion and Agio.Motion.AnimationsEnabled and Agio.Motion.AnimationsEnabled()
+    if not animOn then
+      if Agio.Motion and Agio.Motion.SetPulse then
+        Agio.Motion.SetPulse(self, false)
+      end
+      if Agio.Motion and Agio.Motion.Stop then
+        Agio.Motion.Stop(self)
+      end
       self:SetAlpha(1)
+      return
     end
-    self:Restyle()
+    if self.IsShown and not self:IsShown() then
+      return
+    end
+    if Agio.Motion and Agio.Motion.Pulse then
+      Agio.Motion.Pulse(self, HELP_PULSE_MIN, HELP_PULSE_MAX, HELP_PULSE_DUR)
+    end
+    if Agio.Motion and Agio.Motion.SetPulse then
+      Agio.Motion.SetPulse(self, true)
+    end
   end
-  -- A hidden frame stops its animation: the blink starts again with the window.
+  --- A tour the player has not finished: the "?" takes the accent and blinks clearly (steady with animations off).
+  function btn:SetPending(pending)
+    self._pending = pending == true
+    self:SyncPulse()
+  end
+  -- A hidden frame stops its animation groups in the client: start the blink and glow again when shown.
   btn:SetScript("OnShow", function(self)
-    if self._pending then
-      Agio.Motion.Pulse(self, 0.35, 1, 1.2)
-    end
+    self:SyncPulse()
   end)
   btn:SetScript("OnEnter", function(self)
     self._hover = true

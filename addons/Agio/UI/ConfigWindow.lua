@@ -3180,11 +3180,11 @@ local function BuildConfigFrame()
 	cfgView:Hide()
 	f.content = cfgView -- the page API (SelectPage, GetPageKey) of ConfigWindow
 
-	f:SetScript("OnShow", function()
+	f:HookScript("OnShow", function()
 		cfgView:Show()
 		cfgView:EnsureBuilt()
 	end)
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		cfgView:ResetSearch()
 	end)
 
