@@ -1541,6 +1541,9 @@ local function Finish()
 		state.frame:Hide()
 		Log("info", "welcome.finish", "Welcome finished", { reload = reload }, ElapsedMs(state.openedAt))
 		Agio.Kit.Notify(T("toast_done"), "success")
+		if Agio.Tour and Agio.Tour.OnBlockEnded then
+			Agio.Tour.OnBlockEnded()
+		end
 	end
 	if not reload then
 		Save()
@@ -1584,6 +1587,9 @@ local function OnHidden()
 	RestoreTransparency()
 	SaveStatus("skipped")
 	Log("info", "welcome.skip", "Welcome closed before the last step", { step = state.step })
+	if Agio.Tour and Agio.Tour.OnBlockEnded then
+		Agio.Tour.OnBlockEnded()
+	end
 end
 
 -- The footer (.wf): Omitir on the left, the step count and the dots centred, Atrás and the main button on the right. The
@@ -1777,11 +1783,11 @@ local function Build()
 
 	frame:EnableKeyboard(true)
 	frame:SetScript("OnKeyDown", OnKeyDown)
-	frame:SetScript("OnShow", function()
+	frame:HookScript("OnShow", function()
 		Refresh()
 	end)
 	frame:Hide()
-	frame:SetScript("OnHide", OnHidden)
+	frame:HookScript("OnHide", OnHidden)
 
 	-- The texts follow the skin's font size and the language; the open page is laid out again.
 	Text.OnFontsChanged(function()

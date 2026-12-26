@@ -143,6 +143,17 @@ local function NewFrameStub(frameType)
 	end
 	function Methods.IsShown(self) return self.__shown == true end
 	function Methods.SetScript(self, event, fn) self.__scripts[event] = fn end
+	function Methods.HookScript(self, event, fn)
+		local prev = self.__scripts[event]
+		if not prev then
+			self.__scripts[event] = fn
+		else
+			self.__scripts[event] = function(...)
+				prev(...)
+				fn(...)
+			end
+		end
+	end
 	function Methods.GetScript(self, event) return self.__scripts[event] end
 	function Methods.GetFontString() return nil end
 	function Methods.GetName() return nil end
@@ -371,6 +382,7 @@ end)
 -- and the reload. ctx.toasts holds the notices. Every stub is restored afterwards, also when the body fails.
 local function FinishRun(opts, body)
 	local ctx = { order = {}, toasts = {}, recording = false, changed = nil }
+	local inCombat = false
 	local order = ctx.order
 	local realSet = Agio.Config.Set
 	local frameHideRestore = nil
@@ -388,7 +400,7 @@ local function FinishRun(opts, body)
 		owners = {
 			[_G] = {
 				CreateFrame = function(frameType) return NewFrameStub(frameType) end,
-				InCombatLockdown = function() return opts.combat == true end,
+				InCombatLockdown = function() return inCombat end,
 				ReloadUI = reloadUI,
 			},
 			[Agio.Kit] = { Notify = function(text) ctx.toasts[#ctx.toasts + 1] = text end },
@@ -430,6 +442,7 @@ local function FinishRun(opts, body)
 			d.pct = 150
 			Welcome.ForTests.setDraft(d)
 			ctx.recording = true
+			inCombat = opts.combat == true
 			Welcome.ForTests.finish()
 			ctx.recording = false
 			body(ctx)

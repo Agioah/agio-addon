@@ -223,6 +223,8 @@ end
 ---@class FarmWidgetFrame: Frame
 ---@field _persistLayout fun()|nil
 ---@field _agioResizeBounds number[]|nil
+---@field _agioWindowKey string|nil
+---@field UpdateHelpButton fun(self: FarmWidgetFrame)|nil
 ---@field titlebar Frame
 ---@field closeButton Button
 ---@field _twBgAlpha number|nil
@@ -1194,7 +1196,11 @@ function FarmWidget.SetMode(mode)
 	end
 	view.mode = m
 	if frame then
+		frame._agioWindowKey = m == MODE_COMPACT and "farmCompact" or "farm"
 		SyncModeIcon()
+		if frame.UpdateHelpButton then
+			frame:UpdateHelpButton()
+		end
 	end
 	Remember({ mode = m, sizes = view.sizes })
 	if frame and frame._persistLayout then
@@ -1202,6 +1208,9 @@ function FarmWidget.SetMode(mode)
 	end
 	if frame then
 		FarmWidget.Refresh()
+		if Agio.Tour and Agio.Tour.Refresh then
+			Agio.Tour.Refresh(frame)
+		end
 	end
 	Agio.Log("info", LOG, "farm.widget.mode", "Farm widget mode changed", { mode = m })
 end

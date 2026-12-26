@@ -3419,7 +3419,7 @@ local function Build()
 			F.RenderIfGeometryChanged()
 		end
 	end)
-	frame:SetScript("OnHide", function()
+	frame:HookScript("OnHide", function()
 		F.OnWindowHidden()
 	end)
 
