@@ -333,4 +333,29 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(s.calls.click, 0, "and is no click")
 		end)
 	end)
+
+	Test("Quick list drag: when OnMouseUp never arrives, IsMouseButtonDown false ends the drag and docks once", function()
+		local savedDown = _G.IsMouseButtonDown
+		WithStubs(function()
+			local down = true
+			_G.IsMouseButtonDown = function(btn)
+				return btn == "LeftButton" and down
+			end
+			local s = Setup(true)
+			Press(s, 1000, 300)
+			Move(s, 700, 300)
+			AssertEq(s.drag.IsDragging(), true, "dragging while button is down")
+			down = false
+			Move(s, 700, 300)
+			AssertEq(#s.calls.dock, 1, "docks once when button goes up without OnMouseUp")
+			AssertEq(s.calls.dock[1], "left", "to the highlighted side")
+			AssertEq(s.calls.click, 0, "not a click")
+			AssertEq(s.drag.Highlight():IsShown(), false, "highlight hides")
+			AssertEq(s.grab:GetScript("OnUpdate"), nil, "OnUpdate clears")
+			-- A late OnMouseUp after OnUpdate already released does nothing.
+			Release(s, 700, 300)
+			AssertEq(#s.calls.dock, 1, "late OnMouseUp does not dock again")
+		end)
+		_G.IsMouseButtonDown = savedDown
+	end)
 end

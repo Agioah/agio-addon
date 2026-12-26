@@ -74,6 +74,7 @@ Agio.Tour.Register({
 	window = "quicklist",
 	section = "_",
 	strings = "tour_lists",
+	noButton = true, -- the "?" of the Auction House beside it already covers the lists
 	steps = {
 		{
 			mouse = "left",

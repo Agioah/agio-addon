@@ -949,6 +949,9 @@ auction house.
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
+- **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
+  Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
+  here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
 - **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel: price by house") shows the price chart of the
   selected item and its last known price.
 - **Buy lists window.** It opens with the browse window, docked beside it as in the Auction House, open or minimised as the
@@ -991,7 +994,8 @@ auction house.
 - **Change side by dragging.** There are no side arrows. The player drags the window by its title bar, or by the strip when it is
   minimised. While it is dragged, the place where it would dock (left or right of the Auction House, with the size the window has
   now) is highlighted in the accent colour; the side is the one of the half of the Auction House the cursor is on. On release the
-  window docks to the highlighted side, and that side is remembered. A press with no drag does not move it. A drag that is
+  window docks to the highlighted side, and that side is remembered. When it does not fit there, the Auction House moves
+  sideways just enough to make room; when both are wider than the screen, a toast says so and it stays where it was. A press with no drag does not move it. A drag that is
   interrupted (the Auction House closes) keeps the side it had.
 - **Title bar.** The active list's name at the left (with the star icon for Favorites), the minimise button and one
   `Listas` menu. The menu is the only place for list actions: each list with its count (Favorites first, marked with its

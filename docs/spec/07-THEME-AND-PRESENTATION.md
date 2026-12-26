@@ -206,8 +206,8 @@ colours; the default accent follows the active variation's `acc` token.
 
 - A window with a guided tour for its current section shows a "?" button in its title bar, directly left of the native button
   (left of the close button when there is none). It is the same size and family as the native button (`Theme.Button`
-  icon-button look, 28 px, dim at rest and text colour on hover), with the "?" drawn as text in the theme's button font; the
-  icon registry has no "?" glyph yet. Its tooltip is "Guía de esta ventana" / "Guide to this window".
+  icon-button look, 28 px, dim at rest and text colour on hover), with the registry's `help` icon: a plain "?" with no
+  circle. While the section's tour is not finished it takes the accent and blinks slowly (steady with the animations off). Its tooltip is "Guía de esta ventana" / "Guide to this window".
 - The button is shown only while the window has a tour for its current section, and never in the welcome. The `titleExtra`
   controls move left by the button's width when it is shown; the native and close buttons keep their places.
 
@@ -286,6 +286,5 @@ game, and it is above the window's content but below nothing else of the window.
 - **Keys.** Left and Right move between steps, Enter moves on, Escape leaves the tour and silences the window; other keys go
   to the game.
 
-The "?" button of the title bar (section 6.1) has the native button's size and family; its glyph is text in the button font
-until the icon registry has a "?" glyph.
+The "?" button of the title bar (section 6.1) has the native button's size and family; its glyph is the `help` icon.
 

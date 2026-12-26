@@ -218,6 +218,7 @@ end
 --- The Buy view (BuyView.Create): its root frame and the methods the Auction House window and the tests call on it.
 ---@class AHBuyView: Frame
 ---@field tourParts table the frames of the guided tour's zones (firstBuy is a function that returns the frame of the moment)
+---@field tour table the guided tour preview helpers (SelectFirstItem, MarkFirstOffer, ClearTourMark, OnOffersReady)
 ---@field SearchReagents fun(self: AHBuyView, payload: table): boolean
 ---@field CancelReagentSearch fun(self: AHBuyView)
 ---@field SetColumnWidths fun(self: AHBuyView, leftW: number, sideW: number)
@@ -2998,11 +2999,24 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return btn
 	end
 
+	-- True while the house has no Full Scan and no market data. With no house open it is the player's own.
+	function N.NeedsFirstScan()
+		local engine = Agio.MODULES.SniperEngine
+		local house = Agio.AH.GetOpenHouseKey() or Agio.AH.PlayerHouseKey()
+		return house ~= nil and engine ~= nil and engine.GetDataNotice(house) == "first"
+	end
+
 	-- The empty state of the item list (its text and its icon): nil when it has rows. A category list with no category
 	-- picked, and no text typed, asks the player to pick one.
 	local function ItemsEmptyText(total, topMode, hiddenView)
 		if total > 0 then
 			return nil
+		end
+		-- No Full Scan yet and no market data: the list has nothing to show until the first one.
+		-- Wait for the browse index to finish building before showing it (no flash).
+		local buildingBrowse = browseMode and navMode == "categories" and type(selectedCatFilters) == "table" and CatalogIndex() == nil
+		if not buildingBrowse and (browseMode or (topMode and not hiddenView and topRankingSize == 0)) and N.NeedsFirstScan() then
+			return NavText(browseMode and "empty_no_scan_browse" or "empty_no_scan"), "bag"
 		end
 		if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
 			return NavText("empty_pick_category"), "bag"
@@ -3807,6 +3821,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			RenderItems()
 			-- Render immediately, then capture min price passively via C_Timer.After(0).
 			RenderOffers()
+			if N.tourOffersCb then
+				local cb = N.tourOffersCb
+				N.tourOffersCb = nil
+				Agio.SafeCall("tour", "offersReady", cb, #offers)
+			end
 			-- An answer with no offer says so in the grid at once; an answer with offers clears the note.
 			N.setOfferNote(#offers == 0 and Text("offer_nobody") or nil)
 			SearchTiming.Drawn(timing, { offers = #offers, commodity = isComm == true })
@@ -4488,6 +4507,104 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		quantity = quickQtyBox,
 		unit = unitSelector and unitSelector.frame or nil,
 		stackSize = stackSizeLbl,
+	}
+
+	-- Guided tour preview helpers (UI/Tours/Buy.lua): select the first visible item (when none is selected) and mark the
+	-- first offer using the real middle-click path (ToggleLotRange). Never buys, confirms, posts or overwrites player state.
+	root.tour = {
+		SelectFirstItem = function()
+			if selectedItem ~= nil then
+				return true
+			end
+			local function PickShown()
+				if N.browseLazy and itemOrder == "" and #N.browseLazy.hits > 0 then
+					N.MaterializeLazyRows(1)
+					local it = N.browseLazy.rows[1]
+					if it then
+						SelectItem(it, false)
+						return true
+					end
+				end
+				local shown = DisplayedItems()
+				if shown and shown[1] then
+					SelectItem(shown[1], false)
+					return true
+				end
+				return false
+			end
+			if PickShown() then
+				return true
+			end
+			-- Empty because no category is picked: try Más vendidos first, then the first category with rows.
+			if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
+				if topSellersOffered then
+					SelectMode("topsellers")
+					if PickShown() then
+						return true
+					end
+				end
+				local tree = CategoryTree()
+				for i = 1, #tree do
+					local node = tree[i]
+					if node and type(node.filters) == "table" and #node.filters > 0 then
+						local hits = N.KnownHits(node.filters)
+						if hits and #hits > 0 then
+							selectedCatId = node.id
+							selectedCatFilters = node.filters
+							N.ShowLazyRows(hits)
+							RenderItems()
+							if PickShown() then
+								return true
+							end
+						end
+					end
+				end
+			end
+			return false
+		end,
+		MarkFirstOffer = function()
+			if not selectedItem then
+				return false
+			end
+			-- Preserve any mark the player already has or one already set by the tour.
+			if lotBatch ~= nil or N.tourMark ~= nil then
+				return true
+			end
+			local offers = selectedItem.offers
+			if type(offers) ~= "table" or #offers == 0 then
+				return false
+			end
+			local prevQty = flipQtyInput and flipQtyInput:GetValue() or 0
+			ToggleLotRange(offers[1])
+			if lotBatch ~= nil then
+				N.tourMark = { itemKey = selectedItem.key, prevQty = prevQty }
+			end
+			RenderOffers()
+			return true
+		end,
+		ClearTourMark = function()
+			if not N.tourMark then
+				return
+			end
+			local mark = N.tourMark
+			N.tourMark = nil
+			if lotBatch and (not selectedItem or selectedItem.key == mark.itemKey) then
+				lotBatch = nil
+				if flipQtyInput then
+					flipQtyInput:SetValue(mark.prevQty or 0)
+				end
+				RenderOffers()
+			end
+		end,
+		OnOffersReady = function(cb)
+			N.tourOffersCb = cb
+		end,
+		IsMarked = function()
+			return lotBatch ~= nil
+		end,
+		HasTourMark = function()
+			return N.tourMark ~= nil
+		end,
 	}
 
 	return root

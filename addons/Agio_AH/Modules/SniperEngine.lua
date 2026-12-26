@@ -173,10 +173,11 @@ end
 
 --- The notice of the open house when no market data covers it (see PriceEngine.HasMarketData): "first" with no complete Full
 --- Scan day yet, "few" with one or two days (the Sniper still works), nil with three or more days or with market data.
+---@param of? string the house to look at (the open house when nil)
 ---@return string|nil
-function SniperEngine.GetDataNotice()
+function SniperEngine.GetDataNotice(of)
 	local pe = Agio.PriceEngine
-	local house = Agio.AH.GetOpenHouseKey()
+	local house = of or Agio.AH.GetOpenHouseKey()
 	if not pe or not house or pe.HasMarketData(house) then
 		return nil
 	end

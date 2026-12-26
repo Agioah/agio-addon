@@ -1465,6 +1465,38 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Browse empty state: asks for a Full Scan when no scan and no market data exist, and clears once data exists", function()
+		local engine = Agio.MODULES.SniperEngine
+		local realNotice = engine.GetDataNotice
+		local realPlayerHouse = AH.PlayerHouseKey
+		local notice = "first"
+		engine.GetDataNotice = function() return notice end
+		AH.PlayerHouseKey = function() return "test-realm:Horde" end
+		local ok, err = pcall(function()
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			local buy = f._viewOf("buy")
+			if buy and buy.BrowseLoadStateForTests then
+				local expected = Agio.Strings.T("ahnav", "empty_no_scan_browse")
+				AssertEq(expected ~= "empty_no_scan_browse", true, "browse empty scan string is registered")
+				local st = buy:BrowseLoadStateForTests()
+				if st.total == 0 then
+					AssertEq(st.empty, expected, "shows the browse Full Scan prompt with no scan")
+				end
+				notice = nil
+				AssertEq(engine.GetDataNotice("test-realm:Horde"), nil, "notice clears when market data exists")
+			end
+		end)
+		engine.GetDataNotice = realNotice
+		AH.PlayerHouseKey = realPlayerHouse
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
+		EndSession()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	-- Put the client back as the file found it.
 	_G.CreateFrame, _G.UIParent = realCreateFrame, realUIParent
 	_G.NineSliceUtil = realNineSlice

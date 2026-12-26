@@ -405,6 +405,8 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
 - `Agio.Tour.Start(window, cause)`: starts the tour of the window's current section. `cause` is `"auto"` (the first time,
   the blocks below apply) or `"button"` (the "?" button). Returns `true` when it started. It refuses in combat, when the
   window is not shown or has no tour, and while a modal dialog or menu is open.
+- `Agio.Tour.IsPending(window)`: true when the current section has a tour that the player has not finished and that is not
+  running now (the "?" blinks).
 - `Agio.Tour.HasTour(window)`: true when the window has a tour for its current section (the "?" is shown only then).
 - `Agio.Tour.Attach(frame, key)`: called by `Theme.Window.Create` for every window frame. It is the only hook a window needs.
 
@@ -422,6 +424,10 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
 - `reveal` scrolls the zone into view with the window's own scroll function, before `at` is read again. It changes nothing else.
 - `at` and `reveal` run through `Agio.SafeCall`: an error skips the step and writes a log entry.
 - A step never clicks, selects, searches, buys, writes a preference or changes a list.
+  - **Exception (Buy tour preview, owner request):** in the Auction House's `buy` and `buy_browse` tours, `reveal` may select
+    the first visible item when none is selected (at most one query through the normal gate; none in browse mode), and the
+    `buy` middle-click step marks the first offer through the real middle-click path when the player has no mark. It never
+    buys, confirms or posts, never replaces the player's selection or mark, and clears its mark and quantity on `onEnd`.
 
 ### Automatic start (the first time)
 
@@ -466,6 +472,10 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
   tour for its current section, never in the welcome. Its tooltip is "Guía de esta ventana" / "Guide to this window". Clicking
   it runs `Agio.Tour.Start(window, "button")`, the same steps as the first time. When it is shown, the `titleExtra` controls move left by its width so they
   never overlap; the native and close buttons keep their places.
+- It blinks while the section's tour is not finished (`Agio.Tour.IsPending`), also after the player left it, and stops at the
+  last step's "Listo" / "Done". It does not blink while the tour runs. The automatic start does not change.
+- A tour registered with `noButton = true` has no "?": the buy lists window, whose zone the Auction House's tour explains.
+  Its automatic first tour does not change.
 
 ### Logs
 

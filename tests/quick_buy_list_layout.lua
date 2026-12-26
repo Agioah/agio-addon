@@ -2210,4 +2210,83 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Quick.IsShown(), false, "and so does the Auction House closing")
 		end)
 	end)
+
+	Test("Buy list dock MakeRoom: dropping on a side with no room moves the Auction House just enough and docks there", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1920, 1080
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1000, 680
+			-- Simulate the real client updating GetLeft/GetRight when SetPoint anchors to UIParent BOTTOMLEFT.
+			local baseSetPoint = ah.SetPoint
+			ah.SetPoint = function(self, point, rel, relPoint, x, y)
+				baseSetPoint(self, point, rel, relPoint, x, y)
+				if point == "TOPLEFT" and rel == _G.UIParent and relPoint == "BOTTOMLEFT" then
+					self._l, self._r, self._t = x, x + (self._w or 0), y
+				end
+			end
+			-- Near the left edge: no room on the left for a 340 px list + 4 px gap (344 px).
+			ah._l, ah._r, ah._t = 50, 1050, 800
+			Quick.Show()
+			local w = Win()
+			cursorX, cursorY = 550, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 200, 300
+			Fire(w.titleBar, "OnUpdate")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "left", "docks on the left")
+			AssertEq(ah._points[1].point, "TOPLEFT", "AH moved with TOPLEFT anchor")
+			AssertEq(ah._points[1].x, 344, "AH moved right just enough for list + gap")
+			-- Near the right edge: no room on the right on a 1920 px screen.
+			ah._l, ah._r, ah._t = 880, 1880, 800
+			cursorX, cursorY = 1200, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 1700, 300
+			Fire(w.titleBar, "OnUpdate")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "right", "docks on the right")
+			AssertEq(ah._points[1].x, 1920 - 344 - 1000, "AH moved left just enough for list + gap")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list dock MakeRoom: house plus lists wider than the screen keeps its side and warns", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1920, 1080
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1800, 680
+			ah._l, ah._r, ah._t = 60, 1860, 800
+			local savedNotify = Agio.Kit.Notify
+			local notices = {}
+			Agio.Kit.Notify = function(text, kind)
+				notices[#notices + 1] = { text = text, kind = kind }
+			end
+			local ok, err = pcall(function()
+				Quick.Show()
+				local w = Win()
+				local before = w.dockSide
+				cursorX, cursorY = 900, 300
+				Fire(w.titleBar, "OnMouseDown", "LeftButton")
+				cursorX, cursorY = 200, 300
+				Fire(w.titleBar, "OnUpdate")
+				Fire(w.titleBar, "OnMouseUp", "LeftButton")
+				w = Win()
+				AssertEq(w.dockSide, before, "keeps its side when house + lists do not fit")
+				AssertEq(#notices, 1, "shows one warning toast")
+				AssertEq(notices[1].text, T("dock_no_room"), "with the dock_no_room text")
+				CloseWindow()
+			end)
+			Agio.Kit.Notify = savedNotify
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
 end

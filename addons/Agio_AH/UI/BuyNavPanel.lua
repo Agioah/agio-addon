@@ -88,6 +88,11 @@ Agio.Strings.Register("ahnav", {
 	list_delete_tip = { es = "Borrar esta lista", en = "Delete this list" },
 	refresh_tip = { es = "Actualizar precios de la lista", en = "Refresh list prices" },
 	empty_no_market = { es = "Sin datos de mercado todavía.", en = "No market data yet." },
+	empty_no_scan = { es = "Haz un Full Scan para empezar.", en = "Run a Full Scan to get started." },
+	empty_no_scan_browse = {
+		es = "Haz al menos un Full Scan en la casa de subastas para ver aquí sus objetos.",
+		en = "Run at least one Full Scan at the auction house to see its items here.",
+	},
 	empty_all_hidden = {
 		es = "Todos los objetos están ignorados. Restaura alguno para verlo otra vez.",
 		en = "Every item is ignored. Restore one to see it again.",

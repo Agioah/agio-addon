@@ -791,6 +791,8 @@ end
 ---@class AgioHelpButton : Button
 ---@field _hover boolean
 ---@field Restyle fun(self: AgioHelpButton)
+---@field SetPending fun(self: AgioHelpButton, pending: boolean)
+---@field _pending boolean
 
 --- The "?" of a guided tour in the title bar: the native button's size and family (28 px, the icon-button look), the glyph
 --- is the registry's help icon (design/icons/help.svg). Its click runs the tour again.
@@ -805,10 +807,32 @@ local function CreateHelpButton(parent, onClick)
   glyph:SetSize(16, 16)
   glyph:SetPoint("CENTER", btn, "CENTER", 0, 0)
   btn._hover = false
+  btn._pending = false
   function btn:Restyle()
     Theme.Paint(self, "iconbutton", { hover = self._hover })
-    Theme.Icon(glyph, "help", self._hover and "text" or "dim")
+    Theme.Icon(glyph, "help", self._pending and "acc" or self._hover and "text" or "dim")
   end
+  --- A tour the player has not finished: the "?" takes the accent and blinks slowly (steady with the animations off).
+  function btn:SetPending(pending)
+    local changed = self._pending ~= pending
+    self._pending = pending
+    if not changed then
+      return
+    end
+    if pending then
+      Agio.Motion.Pulse(self, 0.35, 1, 1.2)
+    else
+      Agio.Motion.Stop(self)
+      self:SetAlpha(1)
+    end
+    self:Restyle()
+  end
+  -- A hidden frame stops its animation: the blink starts again with the window.
+  btn:SetScript("OnShow", function(self)
+    if self._pending then
+      Agio.Motion.Pulse(self, 0.35, 1, 1.2)
+    end
+  end)
   btn:SetScript("OnEnter", function(self)
     self._hover = true
     self:Restyle()
@@ -993,11 +1017,16 @@ function Window.Create(def)
   local function UpdateHelp()
     local on = Agio.Tour ~= nil and Agio.Tour.HasTour ~= nil and Agio.Tour.HasTour(f)
     helpBtn:SetShown(on == true)
+    helpBtn:SetPending(on == true and Agio.Tour.IsPending ~= nil and Agio.Tour.IsPending(f))
     if f.titleExtra then
       -- The "?" takes 30 px more (28 px and a 2 px gap); the extra controls move left so they never overlap it.
       f.titleExtra:ClearAllPoints()
       f.titleExtra:SetPoint("RIGHT", tb, "RIGHT", extraBase - (on and 30 or 0), 0)
     end
+  end
+
+  function f:UpdateHelpButton()
+    UpdateHelp()
   end
 
   -- Extra title bar controls
