@@ -1194,11 +1194,12 @@ function SideChart.Create(parent)
 		end
 	end
 
-	-- The request button and its status for the item. The button is hidden when the history of every item is downloaded.
+	-- The request button and its status for the item. The row is hidden when Agio Sync is not active or when the history
+	-- of every item is downloaded.
 	local function RefreshRequest(key)
 		local allItems = Agio.PriceEngine ~= nil and type(Agio.PriceEngine.IsHistoryAllItems) == "function"
 			and Agio.PriceEngine.IsHistoryAllItems() == true
-		if allItems then
+		if not syncOn or allItems then
 			requestRow:Hide()
 			requestBtn:Hide()
 			requestStatus:SetText("")
@@ -1322,6 +1323,9 @@ function SideChart.Create(parent)
 			scrollWrap:Hide()
 			npcLine:Hide()
 			requestRow:Hide()
+			requestBtn:Hide()
+			requestStatus:SetText("")
+			requestStatus:Hide()
 			metricsFrame:Hide()
 			-- The panel itself stays shown (its tab decides that): only the empty-state message is drawn in it.
 			emptyLbl:SetText(Text("chart_pick_item"))

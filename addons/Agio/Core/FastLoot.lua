@@ -140,7 +140,43 @@ end
 
 -- Bag fit (own implementation). The backpack and the bags: LastBagIndex is the highest bag index read.
 local function LastBagIndex()
-	return _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or _G.NUM_BAG_SLOTS or 4
+	local last = _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or _G.NUM_BAG_SLOTS or 4
+	if Agio.Client and type(Agio.Client.LastBagIndex) == "function" then
+		return Agio.Client.LastBagIndex(last)
+	end
+	return last
+end
+
+local function ReagentBagIndex()
+	if Agio.Client and type(Agio.Client.ReagentBagIndex) == "function" then
+		return Agio.Client.ReagentBagIndex()
+	end
+	return nil
+end
+
+-- True/false when the client marks the item as a crafting reagent, nil when it gives no answer.
+local function CraftingReagentFlag(itemId)
+	local client = Agio.Client
+	if not client or type(client.GetItemInfo) ~= "function" then
+		return nil
+	end
+	local ok, packed = Agio.SafeCall(MODULE, "fastloot.bags.reagent", function()
+		return { client.GetItemInfo(itemId) }
+	end)
+	if not ok or type(packed) ~= "table" then
+		return nil
+	end
+	local first = packed[1]
+	if type(first) == "table" then
+		first = first.isCraftingReagent
+	else
+		first = packed[17]
+	end
+	-- A plain false is an answer ("not a reagent") and must not become nil.
+	if type(first) == "boolean" then
+		return first
+	end
+	return nil
 end
 
 -- True when the two bag family masks share a bit. Plain arithmetic: Lua 5.1 has no bit operators.
@@ -220,12 +256,31 @@ local function BagFits(run, itemId)
 		local family = _G.GetItemFamily(itemId)
 		itemFamily = tonumber(family) or 0
 	end
+	local reagentBag = ReagentBagIndex()
+	local isReagent = nil
+	local function ReagentItem()
+		if isReagent == nil then
+			local flag = CraftingReagentFlag(itemId)
+			if flag ~= nil then
+				isReagent = flag
+			else
+				isReagent = itemFamily ~= 0
+			end
+		end
+		return isReagent
+	end
 	for bag = 0, last do
 		local free, family = FreeSlots(bag)
 		free = tonumber(free) or 0
 		family = tonumber(family) or 0
-		if free > 0 and (family == 0 or SharesBit(family, itemFamily)) then
-			return true
+		if free > 0 then
+			if bag == reagentBag then
+				if ReagentItem() then
+					return true
+				end
+			elseif family == 0 or SharesBit(family, itemFamily) then
+				return true
+			end
 		end
 	end
 	return false

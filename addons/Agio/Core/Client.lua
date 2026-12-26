@@ -183,4 +183,24 @@ function Client.ServerTime()
 	return type(fn) == "function" and fn() or 0
 end
 
+--- The reagent bag index of this client (Enum.BagIndex.ReagentBag), nil when the client has no number for it.
+---@return number|nil
+function Client.ReagentBagIndex()
+	local enum = _G.Enum
+	local bagIndex = type(enum) == "table" and type(enum.BagIndex) == "table" and enum.BagIndex.ReagentBag or nil
+	return type(bagIndex) == "number" and bagIndex or nil
+end
+
+--- Highest bag index to scan: `last` (the backpack and bag slots), extended to the reagent bag when the client has one.
+---@param last number|nil
+---@return number
+function Client.LastBagIndex(last)
+	local highest = tonumber(last) or 4
+	local reagentBag = Client.ReagentBagIndex()
+	if reagentBag ~= nil and reagentBag > highest then
+		highest = reagentBag
+	end
+	return highest
+end
+
 return Client

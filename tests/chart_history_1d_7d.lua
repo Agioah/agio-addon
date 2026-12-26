@@ -485,7 +485,9 @@ return function(Test, AssertEq, AssertTrue)
 			{ region = "EU", ruleset = "Normal", faction = "Alliance" }, { all_items = true })
 		AssertEq(PE.IsHistoryAllItems(), false, "false for another series")
 
-		-- Verify SideChartPanel hides requestRow/btn/status when all_items = true and restores when false
+		-- Verify SideChartPanel hides requestRow/btn/status without Agio Sync or with all_items = true, and restores them
+		-- when all_items = false and when Agio Sync comes back.
+		local syncPresent = true
 		WithStubs({
 			CreateFrame = function(_, _, parent) return NewWidget("Frame", nil, parent) end,
 			C_Timer = nil,
@@ -493,7 +495,18 @@ return function(Test, AssertEq, AssertTrue)
 		}, {
 			{ tbl = Agio, key = "Theme", value = setmetatable(ThemeStub, { __index = Agio.Theme }) },
 			{ tbl = Agio.UI, key = "ChartWidget", value = { Create = function(p) return NewWidget("Frame", nil, p) end } },
+			{ tbl = Agio.Sync, key = "IsPresent", value = function() return syncPresent end },
 		}, function()
+			syncPresent = false
+			TestPricebookHistory.Set(TestAddonNs, {}, nil, { all_items = false })
+			local noSync = SideChart.Create(NewWidget("Frame"))
+			noSync:SetItem(ITEM)
+			local hiddenRow, hiddenBtn, hiddenStatus = noSync:GetRequestControls()
+			AssertEq(hiddenRow:IsShown(), false, "requestRow hidden without Agio Sync")
+			AssertEq(hiddenBtn:IsShown(), false, "requestBtn hidden without Agio Sync")
+			AssertEq(hiddenStatus:IsShown(), false, "requestStatus hidden without Agio Sync")
+
+			syncPresent = true
 			TestPricebookHistory.Set(TestAddonNs, {}, nil, { all_items = true })
 			local panel = SideChart.Create(NewWidget("Frame"))
 			panel:SetItem(ITEM)
@@ -506,6 +519,17 @@ return function(Test, AssertEq, AssertTrue)
 			panel:Refresh()
 			AssertEq(row:IsShown(), true, "requestRow shown again when all_items = false")
 			AssertEq(btn:IsShown(), true, "requestBtn shown again when all_items = false")
+
+			syncPresent = false
+			Agio.Events.Emit(Agio.Contracts.EVENTS.SYNC_STATE_CHANGED, { present = false, reason = "no_status" })
+			AssertEq(row:IsShown(), false, "requestRow hidden when Agio Sync goes away")
+			AssertEq(btn:IsShown(), false, "requestBtn hidden when Agio Sync goes away")
+			AssertEq(status:IsShown(), false, "requestStatus hidden when Agio Sync goes away")
+
+			syncPresent = true
+			Agio.Events.Emit(Agio.Contracts.EVENTS.SYNC_STATE_CHANGED, { present = true, reason = "fresh" })
+			AssertEq(row:IsShown(), true, "requestRow back when Agio Sync returns")
+			AssertEq(btn:IsShown(), true, "requestBtn back when Agio Sync returns")
 		end)
 		TestPricebookHistory.Clear(TestAddonNs)
 	end)

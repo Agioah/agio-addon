@@ -174,7 +174,7 @@
   - Takes: one slot every 0.05 s, back to front. A slot is taken when it is an item, money or currency slot
     (`GetLootSlotType`), not locked (`GetLootSlotInfo`), tried fewer than 2 times, with no pending bind confirm, and fits
     the bags (money and currency always fit; an item fits when a bag already holds it or a bag of a compatible family has
-    a free slot; a missing API counts as fitting). The per-slot counts follow the items when a cleared slot leaves the
+    a free slot, and the reagent bag counts only for a reagent; a missing API counts as fitting). The per-slot counts follow the items when a cleared slot leaves the
     list (only when the item count drops).
   - `LOOT_SLOT_CLEARED` confirms a take. A check every 0.25 s: nothing lootable left and nothing pending closes the
     window (`CloseLoot`, outcome `looted`); a take with no confirm after 0.5 s is tried once more; lootable items left
@@ -428,7 +428,9 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
     the first visible item when none is selected, and in the live `buy` tour (never in `buy_browse`) when nothing is known it
     may pick the first category through the normal request gate (up to three categories if earlier ones answer empty, never
     while a purchase, posting, cancel, Full Scan or Sniper runs), wait for the browse index event and for rows and offers, and
-    mark the first offer on the middle-click step through the real middle-click path when the player has no mark. While
+    mark an offer around the middle of the drawn offers on the middle-click step (the first from there upward, also past the drawn page, whose
+    profit batch has a profitable offer that fits on screen with it, else the last markable one; with one or two offers the last) through the real middle-click
+    path when the player has no mark. While
     waiting or after a timeout, steps that need an item explain it in words instead of lighting an empty place. In
     `buy_browse` with no data, zero queries are sent and the tour shows only the steps that make sense plus a Full Scan
     hint. It never buys, confirms or posts, never writes a preference, never replaces the player's selection or mark (any
