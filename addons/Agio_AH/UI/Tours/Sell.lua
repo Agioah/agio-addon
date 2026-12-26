@@ -83,7 +83,7 @@ if Agio.Tour and Agio.Tour.Register then
 		section = "sell",
 		strings = "tour_sell",
 		steps = {
-			{ at = function(window) return Zone(window, { "bags" }) end, title = "bags_title", text = "bags_text", mouse = "left" },
+			{ at = function(window) return Zone(window, { "bags", "refresh" }) end, title = "bags_title", text = "bags_text", mouse = "left" },
 			{ at = function(window) return Zone(window, { "price", "useRecommended" }) end, title = "price_title", text = "price_text" },
 			{ at = function(window) return Zone(window, { "competition" }) end, title = "comp_title", text = "comp_text", mouse = "left" },
 			{ at = function(window) return Zone(window, { "radar", "compRows" }) end, title = "radar_title", text = "radar_text", mouse = "middle" },

@@ -47,6 +47,7 @@ local SEARCH_GAP = 8
 ---@field copper AgioThemeEditBox
 ---@field GetCopper fun(self: AgioThemeMoneyInput): number
 ---@field SetCopper fun(self: AgioThemeMoneyInput, copper: number)
+---@field SetPartWidths fun(self: AgioThemeMoneyInput, goldW: number, partW: number)
 
 -- The most a numeric box holds: its typed digits, without leading zeros, never above maxValue. The text is rewritten
 -- when it differs (a paste of 0212391293 into a box of 40 shows 40), the caret keeps its digits, and an empty box stays
@@ -320,12 +321,31 @@ function Fields.CreateMoneyInput(parent, opts)
     eb:SetJustifyV("MIDDLE")
     -- The same 12 base size as the inline quantity fields: at the default offset it renders the prototype's 13 px.
     Theme.Text.Apply(eb, "text", 12)
-    return eb
+    return eb, box
   end
 
-  f.gold = makeBox(0, GOLD_W, Money.MAX_GOLD, "g", "ffe5c158")
-  f.silver = makeBox(GOLD_W + GAP, PART_W, Money.MAX_SUBUNIT, "s", "ffb8bcc4")
-  f.copper = makeBox(GOLD_W + PART_W + 2 * GAP, PART_W, Money.MAX_SUBUNIT, "c", "ffc98b5a")
+  local goldBox, silverBox, copperBox
+  f.gold, goldBox = makeBox(0, GOLD_W, Money.MAX_GOLD, "g", "ffe5c158")
+  f.silver, silverBox = makeBox(GOLD_W + GAP, PART_W, Money.MAX_SUBUNIT, "s", "ffb8bcc4")
+  f.copper, copperBox = makeBox(GOLD_W + PART_W + 2 * GAP, PART_W, Money.MAX_SUBUNIT, "c", "ffc98b5a")
+
+  --- Adjusts the gold, silver and copper box widths (silver and copper share `partW`) and repositions them.
+  ---@param goldW number
+  ---@param partW number
+  function f:SetPartWidths(goldW, partW)
+    local gw = math.max(1, tonumber(goldW) or GOLD_W)
+    local pw = math.max(1, tonumber(partW) or PART_W)
+    goldBox:SetSize(gw, h)
+    goldBox:ClearAllPoints()
+    goldBox:SetPoint("LEFT", f, "LEFT", 0, 0)
+    silverBox:SetSize(pw, h)
+    silverBox:ClearAllPoints()
+    silverBox:SetPoint("LEFT", f, "LEFT", gw + GAP, 0)
+    copperBox:SetSize(pw, h)
+    copperBox:ClearAllPoints()
+    copperBox:SetPoint("LEFT", f, "LEFT", gw + pw + 2 * GAP, 0)
+    self:SetWidth(gw + 2 * pw + 2 * GAP)
+  end
 
   -- Keeps the three boxes within their units and the total within the copper limit. The boxes are rewritten only when they
   -- hold something else; the guard stops the rewrite from running this again.

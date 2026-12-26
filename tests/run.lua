@@ -502,6 +502,8 @@ assert(loadfile("../tests/ah_services.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_post_confirm.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/post_cancel_entry.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_post_pending.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_sell_post_row.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_sell_price_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_refresh_stop_all.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/full_scan_window.lua"))()(Test, AssertEq, AssertTrue)
 -- Loaded before Sandbox.Seal(): the layer tests read the addon sources with io.

@@ -35,10 +35,10 @@ PriceRefresh.WAIT_SEC = 0.5
 local LOG = "ah.refresh"
 
 --- Guard reasons a StartWhenFree request waits out (another scan, or the Buy tab's or Arbitrage's refresh, holds the client).
-local WAIT_REASONS = { buy_tab = true, quick_list = true, fullscan = true, sniper = true, deals = true }
+local WAIT_REASONS = { buy_tab = true, sell_tab = true, quick_list = true, fullscan = true, sniper = true, deals = true }
 
---- Owners of the runs on screen (deps.owner): "buy" for the Buy tab, "quick" for the quick buy list and "deals" for the
---- Arbitrage window. Two runs never share the
+--- Owners of the runs on screen (deps.owner): "buy" for the Buy tab, "sell" for the Sell tab, "quick" for the quick buy list
+--- and "deals" for the Arbitrage window. Two runs never share the
 --- client: each one's guard refuses while the other runs, so a batch answer always goes to the run that sent it.
 local runningBy = {}
 
@@ -79,6 +79,19 @@ end
 ---@return boolean
 function PriceRefresh.IsRunning(owner)
 	return runningBy[owner] == true
+end
+
+--- Pumps every running refresh when the auction client becomes ready again.
+function PriceRefresh.PumpAll()
+	for run in pairs(registry) do
+		if run.IsRunning and run.IsRunning() then
+			run.Pump()
+		end
+	end
+end
+
+if Agio.Events and Agio.Events.On then
+	Agio.Events.On("AH_THROTTLE_READY", PriceRefresh.PumpAll)
 end
 
 --- The default for the absent entries of a complete answer: their rows show no offers (Query.RecordBrowseAbsent).
