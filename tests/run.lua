@@ -741,6 +741,8 @@ assert(loadfile("../tests/qa_tester.lua"))()(Test, AssertEq, AssertTrue)
 -- and the QA tester without any animation. Loaded after the QA tester, which loads the QA module.
 assert(loadfile("../tests/motion_windows.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/window_transparency.lua"))()(Test, AssertEq, AssertTrue)
+-- The look of the windows with the transparency on and off: the Welcome's style step, region by region (issue #238).
+assert(loadfile("../tests/window_transparency_look.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/skins.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/qa_capture_frame.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/qa_matrix.lua"))()(Test, AssertEq, AssertTrue)

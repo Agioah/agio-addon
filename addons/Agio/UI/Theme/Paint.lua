@@ -322,8 +322,7 @@ end
 --- (`from`) to the right (`to`). The client's SetGradient takes the minimum (bottom or left) and the maximum (top or right).
 ---@param tex Texture|nil
 ---@param gradient table|nil { orientation, from, to } as Theme.Gradient gives it
----@param factor number|nil the window transparency factor: multiplies the alpha of both colours
-local function PaintGradient(tex, gradient, factor)
+local function PaintGradient(tex, gradient)
   if not (tex and type(gradient) == "table" and tex.SetGradient and _G.CreateColor and gradient.from and gradient.to) then
     return
   end
@@ -336,11 +335,10 @@ local function PaintGradient(tex, gradient, factor)
   end
   -- The vertex colour is white first, so the gradient is drawn in its own colours.
   tex:SetVertexColor(1, 1, 1, 1)
-  local f = factor or 1
   tex:SetGradient(
     horizontal and "HORIZONTAL" or "VERTICAL",
-    _G.CreateColor(low.r, low.g, low.b, (low.a or 1) * f),
-    _G.CreateColor(high.r, high.g, high.b, (high.a or 1) * f)
+    _G.CreateColor(low.r, low.g, low.b, low.a or 1),
+    _G.CreateColor(high.r, high.g, high.b, high.a or 1)
   )
   tex._agioGradientSet = true
 end
@@ -348,11 +346,13 @@ end
 --- The gradient of the window (Theme.Gradient("win")): drawn above its flat background, from its top edge down over
 --- `length` pixels (the whole frame without one), in the window's radius. Its bottom colour is the flat one, so the rest of
 --- the window shows the same colour.
+--- A translucent window has no gradient: over the flat fill it would take the transparency twice, and its end would show as
+--- a seam across the window. The flat fill alone is the same at every height.
 ---@param frame AgioThemePaintedFrame
 ---@param radius number
 ---@param factor number|nil the window transparency factor
 local function PaintWindowGradient(frame, radius, factor)
-  local gradient = Theme.Gradient("win")
+  local gradient = (not factor or factor >= 1) and Theme.Gradient("win") or nil
   local tex = ensureTexture(frame, "gradient", "BACKGROUND", 1)
   if not tex then
     return
@@ -372,7 +372,7 @@ local function PaintWindowGradient(frame, radius, factor)
   else
     tex:SetAllPoints(frame)
   end
-  PaintGradient(tex, gradient, factor)
+  PaintGradient(tex, gradient)
   tex:Show()
 end
 
@@ -562,7 +562,9 @@ local function applyRole(frame, role, opts)
     end
   elseif role == "titlebar" then
     -- The bar has no fill of its own when the window has a gradient, so the gradient shows through it.
-    bgToken = (not Theme.Gradient("win")) and "win" or nil
+    -- A translucent window paints no gradient (PaintWindowGradient): its bar has the fill of the skins without one.
+    local translucent = not sessionOpaque and TransparencyDegree() ~= nil and LevelBehind(frame) ~= nil
+    bgToken = (translucent or not Theme.Gradient("win")) and "win" or nil
     radius = r
   elseif role == "logo" then
     -- The title bar's "A" mark: the prototype .lg captured as one mask (ring and letter), tinted with the accent.
@@ -980,12 +982,33 @@ local function FrameDepth(frame)
   return depth
 end
 
+-- The failures of a repaint, by role and message: each distinct one is logged once, not at every theme change or slider step.
+local loggedRepaintFailures = {}
+
+--- True the first time a repaint failure of this role and message is seen (so it is logged once).
+---@param role string
+---@param err any
+---@return boolean
+local function IsNewRepaintFailure(role, err)
+  local key = tostring(role) .. "|" .. tostring(err)
+  if loggedRepaintFailures[key] then
+    return false
+  end
+  loggedRepaintFailures[key] = true
+  return true
+end
+
 --- Repaints every frame painted by Theme.Paint: a theme change. The frames are repainted from the outside in (by depth), so a
---- container reads the level of the window and the containers above it as they are now.
+--- container reads the level of the window and the containers above it as they are now. Each frame is repainted on its own:
+--- one that fails is logged once and left as it is, and the others are still repainted.
 function Theme._RepaintAll()
   local list = {}
   for frame, info in pairs(painted) do
-    list[#list + 1] = { frame = frame, info = info, depth = FrameDepth(frame) }
+    local ok, depth = pcall(FrameDepth, frame)
+    if not ok and IsNewRepaintFailure(info.role, depth) and ns.Log then
+      ns.Log("error", "theme", "repaint.failed", "Theme repaint failed for one frame; the others are repainted", { role = info.role, error = tostring(depth) })
+    end
+    list[#list + 1] = { frame = frame, info = info, depth = ok and depth or 0 }
   end
   table.sort(list, function(a, b)
     return a.depth < b.depth
@@ -993,11 +1016,16 @@ function Theme._RepaintAll()
   for _, item in ipairs(list) do
     local frame, info = item.frame, item.info
     ---@cast frame AgioThemePaintedFrame
-    -- The parts of the previous colour (a gradient, a shadow, a ring) are hidden first: a role only shows the parts it paints.
-    ClearPaint(frame)
-    applyRole(frame, info.role, info.opts)
-    if frame._twBgAlpha ~= nil then
-      Theme.SetBackgroundAlpha(frame, frame._twBgAlpha)
+    local ok, err = pcall(function()
+      -- The parts of the previous colour (a gradient, a shadow, a ring) are hidden first: a role only shows the parts it paints.
+      ClearPaint(frame)
+      applyRole(frame, info.role, info.opts)
+      if frame._twBgAlpha ~= nil then
+        Theme.SetBackgroundAlpha(frame, frame._twBgAlpha)
+      end
+    end)
+    if not ok and IsNewRepaintFailure(info.role, err) and ns.Log then
+      ns.Log("error", "theme", "repaint.failed", "Theme repaint failed for one frame; the others are repainted", { role = info.role, error = tostring(err) })
     end
   end
 end
