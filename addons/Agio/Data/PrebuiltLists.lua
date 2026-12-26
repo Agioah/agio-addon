@@ -39,11 +39,10 @@ local function CopyArray(src)
 	return out
 end
 
--- The addon ships seven prebuilt lists: the raid consumables, the cloths, ores and herbs, and five cheap dungeon lists, one
--- per role (`card = "dungeon"`: the Welcome shows them on one card, a chip each). The other prebuilt lists (enchanting
--- materials, PvP consumables, bags and utilities) are published on the website (agioah.com). A list a player already loaded
--- from one of them stays in `shoppingLists` as an ordinary list: Sync walks only CATALOG, and KeyFromListId returns nil for
--- a key that is not here, so the list records no tombstone and nothing is re-created.
+-- The addon ships six prebuilt lists: the raid consumables and five cheap dungeon lists, one per role (`card = "dungeon"`:
+-- the Welcome shows them on one card, a chip each). A list a player already loaded from a key that is no longer here stays in
+-- `shoppingLists` as an ordinary list: Sync walks only CATALOG, and KeyFromListId returns nil for a key that is not here, so
+-- the list records no tombstone, nothing is re-created, and its name (`name`, and `names` when it was stored with them) stays.
 -- The items are item ids only: a list holds no quantity and no price.
 local CATALOG = {
 	{
@@ -76,43 +75,6 @@ local CATALOG = {
 			13928, -- Grilled Squid
 			20520, -- Dark Rune
 			12820, -- Winterfall Firewater
-		},
-	},
-	{
-		key = "craft_mats",
-		nameKey = "preset_list_craft_mats_name",
-		descKey = "preset_list_craft_mats_desc",
-		defaultSelected = true,
-		items = {
-			2589,  -- Linen Cloth
-			2592,  -- Wool Cloth
-			4306,  -- Silk Cloth
-			4338,  -- Mageweave Cloth
-			14047, -- Runecloth
-			14256, -- Felcloth
-			14342, -- Mooncloth
-			2772,  -- Iron Ore
-			3858,  -- Mithril Ore
-			10620, -- Thorium Ore
-			12359, -- Thorium Bar
-			12360, -- Arcanite Bar
-			8831,  -- Purple Lotus
-			8838,  -- Sungrass
-			8845,  -- Ghost Mushroom
-			13463, -- Dreamfoil
-			13464, -- Golden Sansam
-			13465, -- Mountain Silversage
-			13466, -- Plaguebloom
-			13467, -- Icecap
-			13468, -- Black Lotus
-			4304,  -- Thick Leather
-			8170,  -- Rugged Leather
-			15407, -- Cured Rugged Hide
-			7076,  -- Essence of Earth
-			7078,  -- Essence of Fire
-			7080,  -- Essence of Water
-			7082,  -- Essence of Air
-			12363, -- Arcane Crystal
 		},
 	},
 	{

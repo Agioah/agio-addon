@@ -161,11 +161,6 @@ Agio.Strings.Register("welcome", {
 		es = "Frascos, elixires, pociones, comida y piedras de afilar.",
 		en = "Flasks, elixirs, potions, food and sharpening stones.",
 	},
-	preset_list_craft_mats_name = { es = "Telas, menas y hierbas", en = "Cloths, ores and herbs" },
-	preset_list_craft_mats_desc = {
-		es = "Telas, minerales, barras, hierbas, cueros y esencias elementales.",
-		en = "Cloths, ores, bars, herbs, leathers and elemental essences.",
-	},
 	s_lists_dungeon_title = { es = "Mazmorras baratas", en = "Cheap dungeons" },
 	s_lists_dungeon_desc = {
 		es = "Consumibles baratos para mazmorras, una lista por rol.",

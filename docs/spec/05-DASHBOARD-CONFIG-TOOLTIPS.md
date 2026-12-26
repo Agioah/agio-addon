@@ -713,9 +713,9 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      instant card's text ends with "there is no undo.", drawn in the skin's red. A sample offer (13 gold against a usual price of 10
      gold) shows **High price** or **Good price** against the safe maximum. The stepper **Warn me when the price is too high**
      (`safeBuyMaxPctMarket`, 50% to 300% in steps of 5%, default 120%) sits under it.
-  7. **Shopping lists** (`lists`): four cards on the left, and the panel **What it has (n)** (es: Qué trae) on the right.
-     - **Raid consumables** (`raid_consumes`, with the Recommended badge) and **Cloths, ores and herbs** (`craft_mats`): one
-       card each, with its item count and a check. Both are ticked on a first run.
+  7. **Shopping lists** (`lists`): two cards on the left, and the panel **What it has (n)** (es: Qué trae) on the right.
+     - **Raid consumables** (`raid_consumes`, with the Recommended badge): one card, with its item count and a check. It is
+       ticked on a first run.
      - **Cheap dungeons**: one card with five role chips (toggles, Theme.Button chips with `role = "chip"`): **Healer**
        (`dungeon_healer`), **Tank** (`dungeon_tank`), **Caster DPS** (`dungeon_caster`), **Ranged DPS** (`dungeon_ranged`) and
        **Melee DPS** (`dungeon_melee`). Several chips may be on; none is on at the start. Each chip is one list of its own.
@@ -733,14 +733,14 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
        ticked, and finishing the welcome does not create it again; the player ticks it to bring it back. Finishing creates a
        ticked list, or merges its new items into the list that exists (`Agio.PrebuiltLists.ApplySelection`).
      - Names in both languages (`names`), so each list's name in the shopping lists window follows the language of Agio at
-       once: "Consumibles de raid" / "Raid consumables", "Telas, menas y hierbas" / "Cloths, ores and herbs", and
+       once: "Consumibles de raid" / "Raid consumables", and
        "Mazmorra: sanador" / "Dungeon: healer", "Mazmorra: tanque" / "Dungeon: tank", "Mazmorra: DPS mágico" / "Dungeon:
        caster DPS", "Mazmorra: DPS a distancia" / "Dungeon: ranged DPS", "Mazmorra: DPS cuerpo a cuerpo" / "Dungeon: melee
        DPS". A list created before keeps the name it was given (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Names that follow the
        language).
      - A line under the cards points to agioah.com for the other lists (the switch `SHOW_MORE_LISTS_LINK` in
-       `Agio/UI/Welcome.lua` turns it off). The other prebuilt lists (enchanting materials, PvP consumables, bags and
-       utilities) are on the website only; a list a player loaded from one of them stays as an ordinary list.
+       `Agio/UI/Welcome.lua` turns it off). A list a player loaded from a key the addon no longer ships stays as an ordinary
+       list: it keeps its name, its items and its place, and it can be renamed and deleted.
   8. **Tooltip prices** (`tooltips`): six selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
      `tooltipShowStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
      tooltip of a sample item with the checked lines, or "No lines: just the name." when none is checked.

@@ -10,8 +10,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 ### First steps
 
 - A short guided tour explains each window the first time you open it. The "?" in the title bar runs it again.
-- The welcome offers ready-made shopping lists: raid consumables, crafting materials and cheap dungeon consumables for
-  the roles you pick.
+- The welcome offers ready-made shopping lists: raid consumables and cheap dungeon consumables for the roles you pick.
 - The names of the lists that come with Agio follow the language you choose.
 
 ### Performance
