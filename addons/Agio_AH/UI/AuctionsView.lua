@@ -438,10 +438,32 @@ function AuctionsView.Create(parent)
 		return w
 	end
 
+	local lastListW = -1
+	local renderFont = nil -- the cell font the last render measured the row names at
+	local layoutBusy = false
+	local function CurrentFontKey()
+		local path, size = cItem:GetFont()
+		return tostring(path or "") .. ":" .. tostring(size or "")
+	end
+	-- Runs fn with the layout flag set and always clears it: an error is raised again, and it never leaves the layout blocked.
+	local function GuardedLayout(fn)
+		if layoutBusy then
+			return
+		end
+		layoutBusy = true
+		local ok, err = pcall(fn)
+		layoutBusy = false
+		if not ok then
+			error(err, 0)
+		end
+	end
 	local function LayoutColumns()
 		-- The columns are laid out on the width a row keeps when the vertical bar shows (rows stop SCROLL_GUTTER px short of the
 		-- list's right edge then): the last column is never clipped by a row's view, with or without the bar.
-		local w = (listBox:GetWidth() or 720) - SCROLL_GUTTER
+		local boxW = listBox:GetWidth() or 720
+		local widthChanged = math.abs(boxW - lastListW) > 0.5
+		lastListW = boxW
+		local w = boxW - SCROLL_GUTTER
 		local compact = w < 620
 		local gap = compact and 10 or 14
 		local align = Agio.Kit.GetGridTextAlign()
@@ -530,13 +552,22 @@ function AuctionsView.Create(parent)
 			row._name:SetPoint("LEFT", row, "LEFT", ITEM_LEFT, 0)
 			row._name:SetWidth(itemW)
 		end
+		return widthChanged
 	end
 	if Theme.OnFontsChanged then
-		Theme.OnFontsChanged(LayoutColumns)
+		Theme.OnFontsChanged(function()
+			GuardedLayout(function()
+				LayoutColumns()
+				-- A size change reported while the new font was being applied may already have redrawn the rows.
+				if renderFont ~= CurrentFontKey() then
+					Render()
+				end
+			end)
+		end)
 	end
 
 	local shownActive = nil
-	Render = function()
+	local function RenderNow()
 		ownedList = Agio.AH.Query.GetOwnedList()
 		PreloadItemData()
 
@@ -601,6 +632,7 @@ function AuctionsView.Create(parent)
 
 		if #visibleList == 0 then
 			LayoutColumns()
+			renderFont = CurrentFontKey()
 			local caption = AText("empty_all")
 			if filterKey == "sold" then
 				caption = AText("empty_sold")
@@ -737,14 +769,18 @@ function AuctionsView.Create(parent)
 			row:Show()
 		end
 		LayoutColumns()
+		renderFont = CurrentFontKey()
 	end
+	Render = RenderNow
 
 	listBox:SetScript("OnSizeChanged", function()
-		local prev = visibleRows
-		LayoutColumns()
-		if visibleRows ~= prev then
-			Render()
-		end
+		GuardedLayout(function()
+			local prev = visibleRows
+			local widthChanged = LayoutColumns()
+			if visibleRows ~= prev or widthChanged then
+				Render()
+			end
+		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.
 	hBar = GridHScroll.CreateBar(root, {

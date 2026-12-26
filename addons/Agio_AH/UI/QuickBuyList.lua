@@ -35,6 +35,7 @@ Agio.UI.QuickBuyList = QuickBuyList
 ---@field _ico Texture
 ---@field _icoBox Frame
 ---@field _name FontString
+---@field _fullName string|nil
 ---@field _price FontString
 ---@field _hit table
 
@@ -432,6 +433,8 @@ local drawnRows, drawnSections = {}, {}
 local prices = Agio.PriceFeed.Live() -- item key -> cheapest live price read in the open house (copper): the core's one map
 local progress = nil -- { done, total } of the refresh on screen
 local hits = {} -- catalogue suggestions of the search text (not in the active list)
+local suggestionFontVersion = 0 -- bumped on every text refresh, so the open suggestions cut their names again
+local sugFit = { w = -1, font = -1 } -- the suggestion box width and font version last cut into the names
 local searchText = ""
 local order = "" -- "", "name", "price" or "mkt" (saved in the window layout; manual keeps stored order)
 local currentId = nil -- item highlighted in the list (session, synchronized with the Buy tab selection)
@@ -798,6 +801,40 @@ local function SuggestionsShown()
 	return searchText ~= "" and #hits > 0
 end
 
+local function SuggestionBoxWidth()
+	local w = ui.sug:GetWidth() or 0
+	return w > 0 and w or 280
+end
+
+-- Cuts one suggestion's name to its room at the suggestion box width; the full name is kept so a later width or font
+-- change can cut it again without searching the catalogue again.
+local function FitSuggestionRow(row, width)
+	local hit = row._hit
+	local info = hit and hit.id and InfoOf(hit.id) or nil
+	local name = info and info.name or row._fullName or row._name:GetText()
+	row._fullName = name
+	Text.Fit(row._name, name, Room(width - 120))
+end
+
+-- Cuts the names of the open suggestions again when the box width or the text size changed; repeated reports of the
+-- same width and text size do nothing.
+local function RefitSuggestions()
+	if not SuggestionsShown() then
+		return
+	end
+	local w = SuggestionBoxWidth()
+	if math.abs(w - sugFit.w) <= 0.5 and sugFit.font == suggestionFontVersion then
+		return
+	end
+	sugFit.w, sugFit.font = w, suggestionFontVersion
+	for i = 1, #hits do
+		local row = ui.sugRows[i]
+		if row and row:IsShown() then
+			FitSuggestionRow(row, w)
+		end
+	end
+end
+
 local function FillSuggestions()
 	local active = ActiveList()
 	hits = {}
@@ -858,7 +895,8 @@ local function FillSuggestions()
 		row._ico:SetTexture(info.icon)
 		local cr, cg, cb = Theme.QualityColor(info.quality or 1)
 		row._name:SetTextColor(cr, cg, cb, 1)
-		Text.Fit(row._name, info.name, Room((ui.sug:GetWidth() or 280) - 120))
+		row._fullName = info.name
+		FitSuggestionRow(row, SuggestionBoxWidth())
 		local shown, known = PriceFigures(info.key)
 		row._price:SetText(known and shown > 0 and Agio.Money.FormatCompact(shown) or "")
 		row:SetScript("OnClick", function()
@@ -869,6 +907,7 @@ local function FillSuggestions()
 		row:SetPoint("RIGHT", ui.sug, "RIGHT", 0, 0)
 		row:Show()
 	end
+	sugFit.w, sugFit.font = SuggestionBoxWidth(), suggestionFontVersion
 	ui.sug._height = K.SUG_PAD + K.SUG_HEADER_H + #hits * K.SUG_ROW_H + K.SUG_PAD
 end
 F.FillSuggestions = FillSuggestions
@@ -1970,6 +2009,7 @@ F.LayoutMain = function()
 	ui.box:ClearAllPoints()
 	ui.box:SetPoint("TOPLEFT", frame, "TOPLEFT", K.BOX_SIDE, top)
 	ui.box:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -K.BOX_SIDE, K.FOOT_H)
+	RefitSuggestions()
 end
 
 -- ---------------------------------------------------------------------------
@@ -3453,6 +3493,7 @@ local function Build()
 	-- Theme listener below draws after that, and its draw reads the widths the first one measured.
 	Text.OnFontsChanged(function()
 		DropPriceWidths()
+		suggestionFontVersion = suggestionFontVersion + 1
 		if built then
 			F.Render()
 		end

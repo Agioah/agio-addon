@@ -4520,9 +4520,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		RefreshTopSellersOffered()
 	end
 
-	-- The scalable text of the rows: they are measured again when the text scale changes.
+	-- The scalable text of the rows: they are measured again when the text scale changes. The heading's height changes
+	-- with the text, so the columns below it are placed again before the rows are measured.
 	if Theme.OnFontsChanged then
 		Theme.OnFontsChanged(function()
+			LayoutColumns()
 			if RenderItems then
 				RenderItems()
 			end

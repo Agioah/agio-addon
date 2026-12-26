@@ -414,6 +414,19 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	local chevPool, chevUsed = {}, 0
 
 	local RenderCategories, RenderResults, SyncControls
+	local layoutBusy = false
+	-- Runs fn with the layout flag set and always clears it: an error is raised again, and it never leaves the layout blocked.
+	local function GuardedLayout(fn)
+		if layoutBusy then
+			return
+		end
+		layoutBusy = true
+		local ok, err = pcall(fn)
+		layoutBusy = false
+		if not ok then
+			error(err, 0)
+		end
+	end
 
 	-- Page header: the title and the count of deals and items, on the same band as Buy and Sell.
 	local titleFs = Theme.CreateText(root, "h2", "text")
@@ -1354,10 +1367,13 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		if RenderResults then RenderResults() end
 		if RenderCategories then RenderCategories() end
 	end)
-	-- A text size change re-measures the category chips and the result columns.
+	-- A text size change re-places the heading, and re-measures the category chips and the result columns.
 	Theme.OnFontsChanged(function()
-		if RenderCategories then RenderCategories() end
-		if RenderResults then RenderResults() end
+		GuardedLayout(function()
+			PlaceHeading()
+			if RenderCategories then RenderCategories() end
+			if RenderResults then RenderResults() end
+		end)
 	end)
 
 	SyncControls = function()
@@ -1452,13 +1468,15 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	end)
 
 	listBox:SetScript("OnSizeChanged", function()
-		local nextVis = math.max(1, math.floor((listBox:GetHeight() or 280) / LIST_ROW_H))
-		local changed = (nextVis ~= visibleListRows)
-		visibleListRows = nextVis
-		LayoutResultColumns()
-		if changed then
-			RenderResults()
-		end
+		GuardedLayout(function()
+			local nextVis = math.max(1, math.floor((listBox:GetHeight() or 280) / LIST_ROW_H))
+			local changed = (nextVis ~= visibleListRows)
+			visibleListRows = nextVis
+			LayoutResultColumns()
+			if changed then
+				RenderResults()
+			end
+		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.
 	resultHBar = GridHScroll.CreateBar(center, {

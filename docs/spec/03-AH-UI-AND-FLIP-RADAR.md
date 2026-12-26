@@ -482,6 +482,12 @@ quantity rule, the unit selector and the price checks are the same in both.
   text size the card fits inside the column.
 - The posting row keeps its one-line behaviour: it wraps only as the last resort when it cannot fit.
 
+## Auction House views: resizing and text size
+
+- A text size change re-places the page heading of the Buy and Sniper views, so the columns below it move down and never sit under it.
+- In My Auctions, a width change or a text size change cuts the row names again to their column at once, and no server request is sent. A height change redraws only when it changes the number of visible rows.
+- The open suggestions of the buy lists window cut their names again when the window width or the text size changes, without running a new search. A change that leaves both alone redraws nothing.
+
 ## Sell tab: quick sell and non-stackable items
 
 - The price is a gold amount field (see docs/spec/01, "Money inputs"); the net line under the posting strip updates on every
