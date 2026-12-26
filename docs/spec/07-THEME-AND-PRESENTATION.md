@@ -106,7 +106,9 @@ a panel (or inside a side panel) is 0, and a frame over a panel is 1 - 0.25 / 0.
 texts, icons and controls stay solid. Selected and highlighted rows are solid, their tint laid over the panel colour.
 Overlays (menus, tooltips, toasts, popups, dialogs, the look preview) and frames that keep their own opacity (Farm) stay
 opaque. `Theme.SetOpaque` suppresses the transparency for a session without writing it (the QA captures use it). Switched
-off, the colours are the tokens' own. A change of either preference repaints the open windows at once.
+off, the colours are the tokens' own. A change of either preference updates only the background fill alpha and window
+gradient visibility of the open windows at once (it never touches fonts or layouts); dragging the slider throttles
+updates and flushes the final value on release.
 
 ### 3.2 Skins (#244)
 
@@ -216,9 +218,12 @@ colours; the default accent follows the active variation's `acc` token.
 A change of `uiVariation`, `uiAccent`, `uiNavigation`, `uiFontOffset` or `uiLanguage` is applied at once, with no reload
 (and `uiTransparency` or `uiTransparencyPct` repaints the open windows at once, section 3.1):
 `Theme.OnConfigChanged` (through `CONFIG_CHANGED`) calls `Theme.NotifyChange(reason)` once when the value really changed.
-`NotifyChange` rebuilds the palette, repaints every painted frame, refreshes every registered text, then runs the
-`Theme.OnChange` listeners; `Theme.Windows` relays out open windows and `Theme.LookPicker` refreshes its marks. Setting
-the same value again repaints nothing. `CONFIG_CHANGED` for any other preference does not repaint the theme.
+`NotifyChange` rebuilds the palette, repaints every painted frame, refreshes every registered text (preloading the chosen
+family's font files, skipping unchanged `SetFont` calls, replaying existing text after applying a font, retrying failed
+`SetFont` calls up to a limit on subsequent frames, and falling back to the default font with one structured log line
+carrying `family`, `weight`, and `size`), then runs the `Theme.OnChange` listeners; `Theme.Windows` relays out open
+windows and `Theme.LookPicker` refreshes its marks. Setting the same value again repaints nothing. `CONFIG_CHANGED` for
+any other preference does not repaint the theme.
 
 ## 8. Saved data
 

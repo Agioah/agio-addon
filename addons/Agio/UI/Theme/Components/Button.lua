@@ -200,8 +200,11 @@ function Button.Create(parent, opts)
   -- Any label change (a component call or a window setting the text directly) refits the button.
   local setLabelText = btn._label.SetText
   function btn._label:SetText(value)
+    ---@cast self AgioThemeFontString
     setLabelText(self, value)
-    FitButton(btn)
+    if not self._twComposing then
+      FitButton(btn)
+    end
   end
   TrackFit(btn)
   if opts.text ~= nil then

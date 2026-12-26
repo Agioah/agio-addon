@@ -1800,12 +1800,15 @@ function Kit.CreateSlider(parent, opts)
 	local width = tonumber(cfg.width) or 180
 	local height = tonumber(cfg.height) or 22
 
+	local DRAG_THROTTLE_SEC = 0.05
 	local st = {
 		min = tonumber(cfg.min) or 0,
 		max = tonumber(cfg.max) or 4,
 		step = math.max(1, math.floor(tonumber(cfg.step) or 1)),
 		value = tonumber(cfg.value) or tonumber(cfg.min) or 0,
 		dragging = false,
+		lastEmit = nil,
+		pendingChange = nil,
 	}
 
 	local function Snap(val)
@@ -1879,6 +1882,21 @@ function Kit.CreateSlider(parent, opts)
 	-- The accent of the fill and the thumb is read at each paint: a palette change repaints them at once.
 	Agio.Theme.OnChange(Render)
 
+	local function EmitChange(val)
+		st.pendingChange = nil
+		st.lastEmit = type(_G.GetTime) == "function" and _G.GetTime() or nil
+		if type(cfg.onChange) == "function" then
+			Agio.SafeCall("kit", "slider.onChange", cfg.onChange, val)
+		end
+	end
+
+	local function FlushPending()
+		if st.pendingChange ~= nil then
+			local pending = st.pendingChange
+			EmitChange(pending)
+		end
+	end
+
 	local function UpdateFromCursor()
 		local scale = track:GetEffectiveScale()
 		local left = track:GetLeft()
@@ -1892,8 +1910,11 @@ function Kit.CreateSlider(parent, opts)
 		if nextVal ~= st.value then
 			st.value = nextVal
 			Render()
-			if type(cfg.onChange) == "function" then
-				Agio.SafeCall("kit", "slider.onChange", cfg.onChange, st.value)
+			local now = type(_G.GetTime) == "function" and _G.GetTime() or nil
+			if st.dragging and now and st.lastEmit and (now - st.lastEmit) < DRAG_THROTTLE_SEC then
+				st.pendingChange = st.value
+			else
+				EmitChange(st.value)
 			end
 		end
 	end
@@ -1907,9 +1928,11 @@ function Kit.CreateSlider(parent, opts)
 	end)
 	track:SetScript("OnMouseUp", function()
 		st.dragging = false
+		FlushPending()
 	end)
 	track:SetScript("OnHide", function()
 		st.dragging = false
+		FlushPending()
 	end)
 	track:SetScript("OnUpdate", function()
 		if not st.dragging then
@@ -1917,6 +1940,7 @@ function Kit.CreateSlider(parent, opts)
 		end
 		if _G.IsMouseButtonDown and not _G.IsMouseButtonDown("LeftButton") then
 			st.dragging = false
+			FlushPending()
 			return
 		end
 		UpdateFromCursor()

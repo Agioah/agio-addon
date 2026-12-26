@@ -1643,6 +1643,9 @@ Refresh = function()
 	for pageId, page in pairs(state.pages) do
 		if pageId == id then
 			page.frame:Show()
+			if Text.OnContainerShown then
+				Text.OnContainerShown(page.frame)
+			end
 			LayoutPage(page)
 			page.refresh()
 		else
