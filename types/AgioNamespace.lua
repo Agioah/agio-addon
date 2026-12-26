@@ -803,6 +803,8 @@ Agio = nil
 ---@field RequestLoadItemDataByID fun(itemID: number)
 ---@field Time fun(): number
 ---@field ServerTime fun(): number
+---@field ReagentBagIndex fun(): number|nil
+---@field LastBagIndex fun(last: number|nil): number
 
 ---@class AgioItemKey
 ---@field GenericLabel function

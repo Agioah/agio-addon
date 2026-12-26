@@ -372,6 +372,116 @@ return function(Test, AssertEq, AssertTrue)
 		return { result }
 	end
 
+	-- Offers of one test item: each one a commodity of quantity 1 at the given unit prices.
+	local function OffersAt(prices, opts)
+		opts = opts or {}
+		local offers = {}
+		for i = 1, #prices do
+			offers[i] = {
+				id = i,
+				auctionID = 9000 + i,
+				itemID = 990137,
+				isCommodity = opts.commodity ~= false,
+				maxStack = opts.commodity == false and 1 or 20,
+				price = prices[i],
+				unitPrice = prices[i],
+				qty = 1,
+				hasBuyout = true,
+			}
+		end
+		return offers
+	end
+
+	local function ItemWithOffers(id, offers, opts)
+		opts = opts or {}
+		return {
+			id = id,
+			key = "i:" .. id,
+			name = "Prueba de tour",
+			quality = 1,
+			icon = "",
+			maxStack = opts.maxStack,
+			isCommodity = opts.isCommodity ~= false,
+			itemKey = { itemID = id },
+			offers = offers,
+		}
+	end
+
+	Test("Tour Buy: MarkFirstOffer marks the middle visible offer, restores the quantity, and 1 or 2 offers take the last", function()
+		WithWindow(function(f)
+			local buy = f._viewOf("buy")
+			AssertTrue(buy and buy.tour ~= nil, "the built window has the Buy tour helpers")
+			local box = buy:QuantityBoxForTests()
+
+			buy:SelectItemForTests(ItemWithOffers(990137, OffersAt({ 100, 200, 300, 400, 500 })))
+			box:SetValue(4)
+			local before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks an offer")
+			AssertEq(buy.tour.IsMarked(), true, "a mark exists")
+			AssertEq(box:GetValue(), 2, "the middle offer (300) leaves the two cheaper rows profitable")
+			AssertEq(buy.tour.HasTourMark(), true, "the tour owns the mark")
+			AssertEq(buy.tour.MarkFirstOffer(), true, "a second call keeps the mark")
+			buy.tour.ClearTourMark()
+			AssertEq(buy.tour.IsMarked(), false, "ClearTourMark clears it")
+			AssertEq(box:GetValue(), before, "and restores the quantity")
+
+			-- Many offers: the middle of the drawn rows is marked, not the first row and not the middle of the whole list.
+			local prices = {}
+			for i = 1, 100 do
+				prices[i] = i * 100
+			end
+			buy:SelectItemForTests(ItemWithOffers(990138, OffersAt(prices)))
+			box:SetValue(5)
+			before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks a visible offer")
+			local marked = box:GetValue()
+			AssertTrue(marked > 0 and marked < 20, "only the cheaper rows in the visible page are profitable: " .. tostring(marked))
+			buy.tour.ClearTourMark()
+			AssertEq(box:GetValue(), before, "quantity restored")
+
+			-- Close prices: no drawn row leaves a profit, so the mark goes past the drawn page, up to one that does.
+			for i = 1, 100 do
+				prices[i] = i <= 60 and 10000 or 20000
+			end
+			buy:SelectItemForTests(ItemWithOffers(990141, OffersAt(prices)))
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks an offer past the first page")
+			AssertEq(box:GetValue(), 60, "the first offer that leaves a profit is marked")
+			buy.tour.ClearTourMark()
+
+			buy:SelectItemForTests(ItemWithOffers(990139, OffersAt({ 100, 1000 })))
+			box:SetValue(2)
+			before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "with two offers the tour marks one")
+			AssertEq(buy.tour.IsMarked(), true, "the last offer is marked")
+			AssertEq(box:GetValue(), 1, "the last offer (1000) leaves the cheaper row profitable")
+			buy.tour.ClearTourMark()
+			AssertEq(box:GetValue(), before, "quantity restored")
+			buy:SelectItemForTests(nil)
+		end)
+	end)
+
+	Test("Tour Buy: MarkFirstOffer skips offers that cannot be marked and falls back to a markable one", function()
+		WithWindow(function(f)
+			local buy = f._viewOf("buy")
+			local first = { id = 1, auctionID = 9001, itemID = 990140, isCommodity = true, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			local second = { id = 2, auctionID = 9002, itemID = 990140, isCommodity = true, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			local last = { id = 3, auctionID = 9003, itemID = 990140, isCommodity = false, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			-- Unknown stack size and item.isCommodity = false: the commodity rows cannot be marked, the single-auction row can.
+			local item = ItemWithOffers(990140, { first, second, last }, { isCommodity = false })
+			AssertEq(Agio.MODULES.BuyValidation.StackSize(item), nil, "the test item has no known stack size")
+			AssertEq(Agio.MODULES.BuyValidation.IsSingleAuctionRow(item, last), true, "the last row can be marked alone")
+			local box = buy:QuantityBoxForTests()
+			buy:SelectItemForTests(item)
+			box:SetValue(2)
+			local before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour finds the markable row")
+			AssertEq(buy.tour.IsMarked(), true, "the single-auction row is marked")
+			AssertEq(box:GetValue(), before, "a single-auction mark writes no quantity")
+			buy.tour.ClearTourMark()
+			buy:SelectItemForTests(nil)
+		end)
+	end)
+
 	Test("Tour Buy: in the built window the zones are visible frames, the empty state is what the steps find, nothing is changed", function()
 		WithWindow(function(f)
 			AssertTrue(f ~= nil, "the Auction House window builds with the fake client")

@@ -524,8 +524,8 @@ quantity rule, the unit selector and the price checks are the same in both.
   sets the same maximum.
 - **Empty box.** An empty `Cant` box posts one unit, because the posting quantity falls back to `1` when the box
   holds no number. This is the current behaviour; it is not a confirmed requirement (see "Open points").
-- **Bag scan (`Agio.AH.Post.ScanSellableBags`).** It visits bags `0` to `NUM_TOTAL_EQUIPPED_BAG_SLOTS`
-  (4 when the constant is missing), which includes the reagent bag; skips bound items and items that
+- **Bag scan (`Agio.AH.Post.ScanSellableBags`).** It visits bags `0` to `Agio.AH.Api.LastBagIndex()`
+  (`NUM_TOTAL_EQUIPPED_BAG_SLOTS`, raised to `Enum.BagIndex.ReagentBag` when that is a larger number, else 4), which includes the reagent bag; skips bound items and items that
   `IsSellItemValid` rejects; sums `stackCount` over all stacks of the same item into `bagQty`; and records
   `slotQty`, the stack of the first slot found (the slot `PostFromBag` posts from).
 - A non-stackable item (`maxStack == 1`) always uses a single-row selection, posts exactly one unit per
@@ -712,7 +712,10 @@ bolsas` / `Select an item from your bags` (`sell_pick_item`). Selecting an item 
   the Comprar button as its last column, as in Buy (54 px compact, 60 px otherwise).
 - **Price chart (side panel).** With no item selected, the chart panel shows the centred text `Selecciona un objeto para ver
 su historial de precios` / `Select an item to see its price history` (`chart_pick_item`) in place of the chart. The chart
-  never keeps the item the previous tab left behind. The panel stays visible; its tab decides that.
+  never keeps the item the previous tab left behind. The panel stays visible; its tab decides that. The `Pedir historial` /
+  `Request history` row shows only while Agio Sync is active (`Agio.Sync.IsPresent()`); without it the row, its button and
+  its status hide and leave no empty place, and come back when Agio Sync returns. The saved requests (`Agio.HistoryWanted`)
+  are not changed.
 - **Chart ranges.** `1D` plots 24 hourly slots ending with the current hour and `7D` plots 28 six-hour buckets aligned to
   local 00, 06, 12 and 18 (`Agio.PriceEngine.BuildHourlySeries`, see `docs/spec/02-HISTORY365-MARKET-PROVIDER.md`). A slot with no
   real reading is a gap: the curve breaks there and is not interpolated. An isolated reading between gaps is drawn as a short mark.

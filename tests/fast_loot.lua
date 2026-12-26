@@ -13,7 +13,8 @@ return function(Test, AssertEq, AssertTrue)
 	local CLIENT_NAMES = {
 		"C_Timer", "GetTime", "GetNumLootItems", "GetLootSlotType", "GetLootSlotInfo", "GetLootSlotLink", "LootSlot",
 		"CloseLoot", "SetCVar", "ConfirmLootSlot", "ShowUIPanel", "UIParent", "LootFrame", "CreateFrame", "C_Container",
-		"GetItemFamily", "ERR_LOOT_ROLL_PENDING",
+		"GetItemFamily", "ERR_LOOT_ROLL_PENDING", "Enum", "NUM_TOTAL_EQUIPPED_BAG_SLOTS", "NUM_BAG_SLOTS", "C_Item",
+		"GetItemInfo",
 	}
 
 	-- The earliest queued timer due by `limit`, as an index into `queue` (ties keep their order), or nil.
@@ -614,6 +615,72 @@ return function(Test, AssertEq, AssertTrue)
 			local left = LogEntries("fastloot.slot.left")
 			AssertEq(#left, 2, "both slots are left")
 			AssertEq(left[1].data.reason, "no_room", "each slot is reported as no room")
+		end)
+	end)
+
+	Test("FastLoot: a free reagent bag does not take an item that is not a reagent", function()
+		WithClient(1, function(c)
+			Agio.Config.Set("fastLootEnabled", true)
+			_G.Enum = { BagIndex = { ReagentBag = 5 } }
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			_G.NUM_BAG_SLOTS = nil
+			_G.C_Item = nil
+			_G.GetItemInfo = nil
+			_G.C_Container = {
+				GetContainerNumSlots = function(bag) return bag == 5 and 4 or 0 end,
+				GetContainerNumFreeSlots = function(bag) return (bag == 5 and 4 or 0), 0 end,
+				GetContainerItemID = function() return nil end,
+			}
+			_G.GetItemFamily = function() return 0 end
+			Fire("LOOT_READY")
+			c.FlushTo(3.01)
+			AssertEq(#c.taken, 0, "a non-reagent item is not taken into the free reagent bag")
+			AssertEq(Agio.FastLoot.IsBusy(), false, "handed over at 3 s")
+			AssertEq(LogEntries("fastloot.slot.left")[1].data.reason, "no_room", "the reason is no room")
+		end)
+	end)
+
+	Test("FastLoot: an item the client marks as not a reagent stays out of the reagent bag, whatever its family", function()
+		WithClient(1, function(c)
+			Agio.Config.Set("fastLootEnabled", true)
+			_G.Enum = { BagIndex = { ReagentBag = 5 } }
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			_G.NUM_BAG_SLOTS = nil
+			local info = { "Item" }
+			for i = 2, 16 do info[i] = 0 end
+			info[17] = false
+			_G.C_Item = { GetItemInfo = function() return unpack(info, 1, 17) end }
+			_G.C_Container = {
+				GetContainerNumSlots = function(bag) return bag == 5 and 4 or 0 end,
+				GetContainerNumFreeSlots = function(bag) return (bag == 5 and 4 or 0), 0 end,
+				GetContainerItemID = function() return nil end,
+			}
+			_G.GetItemFamily = function() return 64 end
+			Fire("LOOT_READY")
+			c.FlushTo(3.01)
+			AssertEq(#c.taken, 0, "the reagent bag gives no room")
+		end)
+	end)
+
+	Test("FastLoot: the reagent bag fits a reagent item without NUM_TOTAL_EQUIPPED_BAG_SLOTS", function()
+		WithClient(1, function(c)
+			Agio.Config.Set("fastLootEnabled", true)
+			_G.Enum = { BagIndex = { ReagentBag = 5 } }
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			_G.NUM_BAG_SLOTS = nil
+			_G.C_Item = nil
+			_G.GetItemInfo = nil
+			_G.C_Container = {
+				GetContainerNumSlots = function(bag) return bag == 5 and 4 or 0 end,
+				GetContainerNumFreeSlots = function(bag) return (bag == 5 and 4 or 0), 0 end,
+				GetContainerItemID = function() return nil end,
+			}
+			_G.GetItemFamily = function() return 64 end
+			AssertEq(Agio.Client.LastBagIndex(4), 5, "the bag range reaches the reagent bag")
+			Fire("LOOT_READY")
+			c.Flush()
+			AssertEq(table.concat(c.taken, ","), "1", "the reagent item is taken")
+			AssertEq(#c.items, 0, "the corpse is empty")
 		end)
 	end)
 

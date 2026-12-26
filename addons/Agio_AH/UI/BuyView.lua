@@ -4845,9 +4845,93 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				return false
 			end
 			local prevQty = flipQtyInput and flipQtyInput:GetValue() or 0
-			N.tourProbe.internalMark = true
-			ToggleLotRange(offers[1])
-			N.tourProbe.internalMark = false
+			local Lot = Agio.MODULES.BuyLot
+			local rows = math.max(1, visibleOfferRows)
+			-- Whether a row can take the middle-click mark, and whether its profit batch has a green row that fits on
+			-- screen together with it.
+			local function Markability(idx)
+				local offer = offers[idx]
+				if type(offer) ~= "table" then
+					return false, false
+				end
+				local single = BV.IsSingleAuctionRow(selectedItem, offer)
+				if not single and not BV.ShowQuantity(selectedItem) then
+					return false, false
+				end
+				local batch = Lot.ProfitBatch(offers, idx)
+				if not single and FieldValueOf(batch) == nil then
+					return false, false
+				end
+				for green = idx - 1, math.max(1, idx - rows + 1), -1 do
+					if batch.rows[green] ~= nil then
+						return true, true
+					end
+				end
+				return true, false
+			end
+
+			local first = math.max(1, math.min(#offers, offerScrollOffset + 1))
+			local last = math.min(#offers, offerScrollOffset + rows)
+			if last < first then
+				first, last = 1, math.min(#offers, rows)
+			end
+			local chosen = nil
+			if #offers <= 2 then
+				for idx = last, first, -1 do
+					local markable = Markability(idx)
+					if markable then
+						chosen = idx
+						break
+					end
+				end
+			else
+				local middle = math.floor((first + last) / 2)
+				-- Close prices leave no profit on the first page: the search goes on past it (bounded).
+				for idx = middle, math.min(#offers, middle + 200) do
+					local markable, profitable = Markability(idx)
+					if markable and profitable then
+						chosen = idx
+						break
+					end
+				end
+				if not chosen then
+					for idx = last, first, -1 do
+						local markable = Markability(idx)
+						if markable then
+							chosen = idx
+							break
+						end
+					end
+				end
+			end
+			if chosen then
+				N.tourProbe.internalMark = true
+				ToggleLotRange(offers[chosen])
+				N.tourProbe.internalMark = false
+				if lotBatch then
+					-- Keep the marked row and at least one green row in the visible window.
+					local target = lotBatch.last
+					local batch = CurrentBatch()
+					local green = 0
+					for idx = math.min(target - 1, #offers), 1, -1 do
+						if batch and batch.rows[idx] ~= nil then
+							green = idx
+							break
+						end
+					end
+					local loIdx = green > 0 and math.min(green, target) or target
+					local hiIdx = green > 0 and math.max(green, target) or target
+					if hiIdx - loIdx + 1 <= rows then
+						local minOff = math.max(0, hiIdx - rows)
+						local maxOff = math.max(0, math.min(loIdx - 1, #offers - rows))
+						if offerScrollOffset < minOff then
+							offerScrollOffset = minOff
+						elseif offerScrollOffset > maxOff then
+							offerScrollOffset = maxOff
+						end
+					end
+				end
+			end
 			if lotBatch ~= nil then
 				N.tourMark = { itemKey = selectedItem.key, prevQty = prevQty }
 			end
