@@ -94,6 +94,18 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Espera a que termine la actualización de Deals.",
 			en = "Wait for the Deals refresh to finish.",
 		},
+		refresh_refused_buy = {
+			es = "Espera a que termine la actualización de Comprar.",
+			en = "Wait for the Buy refresh to finish.",
+		},
+		refresh_refused_quick = {
+			es = "Espera a que termine la actualización de las listas.",
+			en = "Wait for the lists refresh to finish.",
+		},
+		refresh_refused_sell = {
+			es = "Espera a que termine la actualización de Vender.",
+			en = "Wait for the Sell refresh to finish.",
+		},
 		refresh_refused_browse = {
 			es = "Abre la casa de subastas para actualizar precios.",
 			en = "Open the Auction House to refresh prices.",
@@ -3465,6 +3477,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if Agio.MODULES.PriceRefresh.IsRunning("deals") then
 			return "deals"
 		end
+		if Agio.MODULES.PriceRefresh.IsRunning("sell") then
+			return "sell_tab"
+		end
 		return nil
 	end
 
@@ -3565,6 +3580,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			Agio.Kit.Notify(Text("refresh_refused_sniper"), "warn")
 		elseif reason == "deals" then
 			Agio.Kit.Notify(Text("refresh_refused_deals"), "warn")
+		elseif reason == "sell_tab" then
+			Agio.Kit.Notify(Text("refresh_refused_sell"), "warn")
 		elseif reason == "browse" then
 			Agio.Kit.Notify(Text("refresh_refused_browse"), "warn")
 		elseif reason == "empty" then

@@ -1280,6 +1280,7 @@ local function RefreshGuard()
     if PR and PR.IsRunning then
         if PR.IsRunning("buy") then return "buy_tab" end
         if PR.IsRunning("quick") then return "quick_list" end
+        if PR.IsRunning("sell") then return "sell_tab" end
     end
     return nil
 end

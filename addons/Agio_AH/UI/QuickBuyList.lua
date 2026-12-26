@@ -613,6 +613,9 @@ local function ReplaceRefresh()
 			if Agio.MODULES.PriceRefresh.IsRunning("deals") then
 				return "deals"
 			end
+			if Agio.MODULES.PriceRefresh.IsRunning("sell") then
+				return "sell_tab"
+			end
 			return nil
 		end,
 		waiting = function() return Agio.AH.Gate.HasWaitingUser() end,
