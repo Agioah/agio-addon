@@ -1,12 +1,14 @@
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 
--- Guided tour (Agio.Tour, core UI/Tour.lua): the one tour of the buy lists window (window key "quicklist", no sections). It
--- walks the window from top to bottom and explains only its main things. Every zone is read from QuickBuyList.TourParts,
--- which is nil while the window is a strip: no step runs on the strip.
+-- Guided tour data of the buy lists window, shared by the Auction House Buy and Ver subasta tours (window "ah",
+-- sections "buy" and "buy_browse"). The lists window has no tour of its own: its steps are appended once to both tours,
+-- and only the Auction House's "?" runs them. Every zone is read from QuickBuyList.TourParts (nil while the window is not
+-- drawn or is a strip): the engine skips the steps whose zone is not there. The refresh step is skipped in browse mode,
+-- because there the refresh button only refuses the action (no auction house is open).
 
 if Agio.Strings and Agio.Strings.Register then
-	Agio.Strings.Register("tour_lists", {
+	Agio.Strings.Register("tour_buy", {
 		picker_title = { es = "Cambiar de lista", en = "Switch list" },
 		picker_text = {
 			es = "Ten una lista para cada compra: cámbialas desde Listas, y crea o edita las que quieras.",
@@ -40,6 +42,10 @@ if Agio.Strings and Agio.Strings.Register then
 	})
 end
 
+local function BrowseOn()
+	return Agio.AH ~= nil and type(Agio.AH.IsBrowse) == "function" and Agio.AH.IsBrowse() == true
+end
+
 local function Parts()
 	local Quick = Agio.UI and Agio.UI.QuickBuyList
 	return Quick and Quick.TourParts and Quick.TourParts() or nil
@@ -70,70 +76,68 @@ local function Reveal()
 	end
 end
 
-Agio.Tour.Register({
-	window = "quicklist",
-	section = "_",
-	strings = "tour_lists",
-	noButton = true, -- the "?" of the Auction House beside it already covers the lists
-	steps = {
-		{
-			mouse = "left",
-			at = function()
-				local p = Parts()
-				return p and Visible(p.listName, p.listsBtn)
-			end,
-			title = "picker_title",
-			text = "picker_text",
-		},
-		{
-			at = function()
-				local p = Parts()
-				return p and Visible(p.search, p.suggestions)
-			end,
-			title = "add_title",
-			text = "add_text",
-		},
-		{
-			mouse = "left",
-			at = function()
-				local p = Parts()
-				return p and Visible(p.refresh, p.status)
-			end,
-			title = "refresh_title",
-			text = "refresh_text",
-		},
-		{
-			mouse = "left",
-			at = function()
-				local p = Parts()
-				return p and Visible(p.orderBar)
-			end,
-			title = "order_title",
-			text = "order_text",
-		},
-		{
-			mouse = "left",
-			at = function()
-				local p = Parts()
-				return p and Visible(p.row)
-			end,
-			title = "row_title",
-			text = "row_text",
-		},
-		{
-			mouse = "drag",
-			at = function()
-				local p = Parts()
-				if p and not p.group and p.hasGroups then
-					-- The first group is below the top of the body: scroll it into view, then read it.
-					Reveal()
-					p = Parts()
-				end
-				return p and Visible(p.group)
-			end,
-			title = "group_title",
-			text = "group_text",
-			reveal = Reveal,
-		},
+Agio.UI = Agio.UI or {}
+Agio.UI.AHTourListSteps = {
+	{
+		mouse = "left",
+		at = function()
+			local p = Parts()
+			return p and Visible(p.listName, p.listsBtn)
+		end,
+		title = "picker_title",
+		text = "picker_text",
 	},
-})
+	{
+		at = function()
+			local p = Parts()
+			return p and Visible(p.search, p.suggestions)
+		end,
+		title = "add_title",
+		text = "add_text",
+	},
+	{
+		mouse = "left",
+		at = function()
+			if BrowseOn() then
+				return nil
+			end
+			local p = Parts()
+			return p and Visible(p.refresh, p.status)
+		end,
+		title = "refresh_title",
+		text = "refresh_text",
+	},
+	{
+		mouse = "left",
+		at = function()
+			local p = Parts()
+			return p and Visible(p.orderBar)
+		end,
+		title = "order_title",
+		text = "order_text",
+	},
+	{
+		mouse = "left",
+		at = function()
+			local p = Parts()
+			return p and Visible(p.row)
+		end,
+		title = "row_title",
+		text = "row_text",
+	},
+	{
+		mouse = "drag",
+		at = function()
+			local p = Parts()
+			if p and not p.group and p.hasGroups then
+				-- The first group is below the top of the body: scroll it into view, then read it.
+				Reveal()
+				p = Parts()
+			end
+			return p and Visible(p.group)
+		end,
+		title = "group_title",
+		text = "group_text",
+		reveal = Reveal,
+	},
+}

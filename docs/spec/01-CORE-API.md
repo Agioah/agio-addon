@@ -417,7 +417,11 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
   mouse with that button lit.
 - A tour has 4 to 6 steps per section (3 to 4 in small windows and in the configuration pages): the main things only. Small
   neighbours share one step; what any player guesses and the rare options are left out. Texts are one sentence, at most
-  110 characters in each language, and start with what the player gets.
+  110 characters in each language, and start with what the player gets. The Auction House Buy tours (`buy` and
+  `buy_browse`) also append the buy lists window's shared steps near the end and close on its minimize button or strip, so
+  they are longer; the buy lists window has no tour of its own (no "?", no automatic tour, no separate registration). The
+  list steps are written and registered once in `Agio_AH/UI/Tours/Lists.lua` (strings in `tour_buy`), shared by both tours.
+  In browse mode a list step whose control does nothing there is skipped (the refresh step).
 - `at` runs when the step is shown, never at load. It reads the live frames, creates nothing and returns the frame to light,
   a list of frames (their joined box), or nil when the zone is not there (hidden, module off, Agio Sync missing, one tab only).
 - A step whose zone is nil or not visible is **skipped and not counted**: the counter ("2 de 7") counts the visible steps.
@@ -469,20 +473,29 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
 - A section change ends the tour of the old section without marking anything. The first-time rule of the new section then applies.
 - The tour follows its window: moved, resized, relayout, text size, language, skin and navigation change repaint and re-measure
   it. A change of the window's shown section, or the window closing, ends the tour (closing silences it, see above).
+- A step's zone may be in another window (the buy lists window docked beside the Auction House). The overlay covers the
+  joined area of the tour's window and the zone's window, stays above both windows (strata and level), shields the lit
+  zone in the other window too and places the card avoiding both windows when possible. A relayout, resize or drag of
+  that window refreshes the running tour; hiding it skips the step as any zone not on screen. The guide never opens,
+  minimizes or changes the lists window except for the group step's existing scroll reveal.
 - The tour is drawn by frames that the client has (see the look in `07-THEME-AND-PRESENTATION.md`); the frames are built on the
   first tour and reused. Nothing runs per frame when idle: no `OnUpdate` outside an animation, and opening a window costs one
   table lookup when it has no tour.
 
 ### Title bar "?" button
 
-- Shown in the title bar directly left of the native button (left of the close button when there is none), only when the window has a
-  tour for its current section, never in the welcome. Its tooltip is "Guía de esta ventana" / "Guide to this window". Clicking
-  it runs `Agio.Tour.Start(window, "button")`, the same steps as the first time. When it is shown, the `titleExtra` controls move left by its width so they
-  never overlap; the native and close buttons keep their places.
+- Shown in the title bar directly left of the native button when it is shown now (left of the close button when the native
+  button is hidden or there is none), only when the window has a tour for its current section, never in the welcome. Its
+  position follows `IsShown` of the native button, not the window's definition: offset 68 with it, 38 without it, updated
+  whenever the window shows or hides its native button. Its tooltip is "Guía de esta ventana" / "Guide to this window".
+  Clicking it runs `Agio.Tour.Start(window, "button")`, the same steps as the first time. The `titleExtra` controls move left
+  by the button's width when it is shown and by the native button's room when it is hidden, so they never overlap either;
+  the native and close buttons keep their places.
 - It blinks while the section's tour is not finished (`Agio.Tour.IsPending`), also after the player left it, and stops at the
   last step's "Listo" / "Done". It does not blink while the tour runs. The automatic start does not change.
-- A tour registered with `noButton = true` has no "?": the buy lists window, whose zone the Auction House's tour explains.
-  Its automatic first tour does not change.
+- The buy lists window has no tour registration of its own: no "?", no automatic start, and its steps run only from the
+  Auction House's Buy and browse tours. The seen marks (`tourSeen.ah.buy` and `tourSeen.ah.buy_browse`) keep working
+  unchanged; no saved data migration is needed.
 
 ### Logs
 
@@ -615,7 +628,7 @@ AgioDB.inventory = {
 | Source    | Refresh                                                                                                                                 | Read                                                                                                                                                                                                                                                 | Notes                                                                                                                                                                                                                                                                                                                                    |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bags`    | `PLAYER_LOGIN`, `PLAYER_ENTERING_WORLD`; `BAG_UPDATE` and `BAG_UPDATE_DELAYED` (one read, debounced 0.5 s)                              | bag 0 to `Agio.AH.Api.LastBagIndex()` (backpack and bag slots, through `Agio.AH.Api.GetContainerNumSlots` and `GetContainerItemInfo`); the reagent bag (`Enum.BagIndex.ReagentBag`) is read as its own step when the range does not already reach it | Counts bound items too: they are owned. Empty slots (no `itemID`) are skipped.                                                                                                                                                                                                                                                           |
-| `bank`    | `BANKFRAME_OPENED` (full read); while open, `PLAYERBANKSLOTS_CHANGED`, `BAG_UPDATE` and `BAG_UPDATE_DELAYED`; `BANKFRAME_CLOSED` (stop) | the bank container (`BANK_CONTAINER`, -1), the purchased bank bags (`Enum.BagIndex.BankBag_1` onward, `NUM_BANKBAGSLOTS` of them) and the reagent bank (`Enum.BagIndex.Reagentbank`)                                                                 | Read only while the bank is open. On close the last snapshot stays and its `ts` is not touched. A closed bank never writes zero. If a bank bag index cannot be resolved the capture is `complete = false` (reason `not_readable`). A reagent bank index the client does not have is logged (`container_unavailable`, debug) and skipped. |
+| `bank`    | `BANKFRAME_OPENED` (full read); while open, `PLAYERBANKSLOTS_CHANGED`, `BAG_UPDATE` and `BAG_UPDATE_DELAYED`; `BANKFRAME_CLOSED` (stop) | when `Enum.BagIndex.CharacterBankTab_1` exists: every existing `CharacterBankTab_n` index (1 to 9), each as its own step, never `AccountBankTab_n` and none of the old containers; otherwise the old path: the bank container (`BANK_CONTAINER`, -1), the purchased bank bags (`Enum.BagIndex.BankBag_1` onward, `NUM_BANKBAGSLOTS` of them) and the reagent bank (`Enum.BagIndex.Reagentbank`) | Read only while the bank is open. On close the last snapshot stays and its `ts` is not touched. A closed bank never writes zero. On the character bank tab path an unpurchased tab has 0 slots and is simply empty, with no `not_readable` mark; if all tabs report 0 slots the data is not ready, so no snapshot is written (a good one stays) and the read retries at most 5 times, 2 s apart (`start_skipped` debug, reason `bank_not_ready`; then `source_skipped` warn). On the old path, if a bank bag index cannot be resolved the capture is `complete = false` (reason `not_readable`). A reagent bank index the client does not have is logged (`container_unavailable`, debug) and skipped. |
 | `mail`    | `MAIL_SHOW` (mailbox open); `MAIL_INBOX_UPDATE` while open (full read); `MAIL_CLOSED` (stop)                                            | `GetInboxNumItems()` (`numItems`, `totalItems`); `GetInboxHeaderInfo(i)` (eighth return, `hasItem`) for mails with an attachment; `GetInboxItem(i, j)` per attachment (`itemID`, `count`)                                                            | Attachments only. Sold-auction gold is not an item and is not counted. `totalItems > numItems` gives `complete = false` (reason `mail_over_page`); no automatic `CheckInbox`. The shapes are listed as unverified in `Agio_Mail/Modules/MailApi.lua` and must be checked in game.                                                        |
 | `auction` | `OWNED_AUCTIONS_UPDATED`; `AUCTION_CANCELED`; the owned list the Auction House already loads (`Agio.AH.Query.GetOwnedList`)             | rows with active status only (`saleStatus == 0`); the row `qty`                                                                                                                                                                                      | No extra server request. Sold rows (gold waiting in the mailbox) are not items and are not counted.                                                                                                                                                                                                                                      |
 
@@ -623,8 +636,8 @@ AgioDB.inventory = {
 while the job waits is ignored, because the job reads the latest state. A trigger that arrives while the job is already
 reading sets one follow-up read after it. A source is read at most once every 2 s. The bag read runs in combat (it calls no
 protected function). Bank, mail and auction reads requested in combat wait for `PLAYER_REGEN_ENABLED`. Bag reads are
-chunked, one bag per `C_Timer.After(0)` step, so the bank (up to 7 bags) never runs in one frame. Without `C_Timer` the
-steps run inline (the offline tests).
+chunked, one bag per `C_Timer.After(0)` step, so the bank (up to 9 character bank tabs, or 7 bags on the old path) never
+runs in one frame. Without `C_Timer` the steps run inline (the offline tests).
 
 **Robustness.** Every timer callback and every step runs through `Agio.SafeCall`. An error releases its source at once
 (the flags are cleared, so the next trigger starts a fresh read; the source never stays waiting or running). While the
@@ -727,8 +740,8 @@ ledger never stores inventory values.
 - `inventory.changed` (debug): `{ source, items }`.
 - `inventory.count_match` (debug): `{ checked }`; `inventory.count_mismatch` (warn): `{ checked, mismatches, examples }`,
   where `examples` are item IDs (section 3, validation).
-- `inventory.source_skipped` (warn): `{ source, reason = "secret_value" | "not_readable" | "over_budget" | "mail_over_page" }`.
-- `inventory.start_skipped` (info or debug): a read postponed (character unknown), deferred (combat) or skipped (bank closed,
+- `inventory.source_skipped` (warn): `{ source, reason = "secret_value" | "not_readable" | "over_budget" | "mail_over_page" | "bank_not_ready" | "character_unknown" }`.
+- `inventory.start_skipped` (info or debug): a read postponed (character unknown, bank not ready), deferred (combat) or skipped (bank closed,
   unknown source) with its `source` and `reason`.
 - `inventory.released` (warn): `{ source, redo }`, a source freed after an error (its error is logged by `SafeCall`).
 - `inventory.container_unavailable` (debug): `{ container, reason = "no_index" }`, once per container name and session, when the
@@ -740,7 +753,9 @@ ledger never stores inventory values.
 
 **Tests.** `tests/inventory_contract.lua`, `tests/inventory_capture.lua` and `tests/inventory_consumers.lua`, with synthetic
 data in `tests/fixtures/inventory_fixtures.lua`. They are registered in `tests/run.lua` and are neither listed in a TOC
-nor copied by the deploy script. Numbering follows `tests/inventory_contract.lua`; there is no test 8.
+nor copied by the deploy script. Numbering follows `tests/inventory_contract.lua`; there is no test 8. The capture tests
+also cover the character bank tabs (read and complete), account bank tabs (never read), and the zero-slots read that keeps
+the old snapshot until a later read writes.
 
 1. Account count = sum of the characters, two characters, three sources.
 2. Character count never exceeds the account count.
@@ -773,7 +788,7 @@ announced event; the wording of the ages and of the notes shown outside the tool
 **Open in-game checks** (the offline tests cannot prove them):
 
 - The bags, the bank opened and closed, the mailbox with attachments and with over 50 items, the owned auctions, and one alt login.
-- The bank container and bank bag indexes (`BANK_CONTAINER`, `Enum.BagIndex.BankBag_1`, `NUM_BANKBAGSLOTS`); the `GetInboxHeaderInfo`
+- The bank indexes (`Enum.BagIndex.CharacterBankTab_1`..`CharacterBankTab_9` on this client, or `BANK_CONTAINER`, `Enum.BagIndex.BankBag_1`, `NUM_BANKBAGSLOTS` on the old path) and the character bank tab data after `BANKFRAME_OPENED`; the `GetInboxHeaderInfo`
   eighth return (`hasItem`) and the `GetInboxItem` return shape (`itemID`, `count`), and `ATTACHMENTS_MAX_RECEIVED`; the owned auction
   quantity (`info.quantity` or `info.count`) for item and commodity auctions; that `OWNED_AUCTIONS_UPDATED` fires after the owned list
   loads; the bank count of `C_Item.GetItemCount(id, true)` against the bank bags with the bank open; and that the logged-in character's

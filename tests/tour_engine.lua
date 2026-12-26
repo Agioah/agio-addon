@@ -887,6 +887,148 @@ Test("tour placement: avoids outlined zone box and picks a free side outside win
 	end)
 end)
 
+Test("tour placement: the card for the small lists minimise button stays on screen and clear of the zone on both dock sides", function()
+	WithStub(function()
+		local cases = {
+			-- Lists docked on the left of the Auction House: the minimise button at the right of its title bar.
+			{ zone = { L = 403, B = 554, R = 431, T = 582 }, win = { L = 450, B = 200, R = 900, T = 600 } },
+			-- Lists docked on the right, at the screen edge: the minimise button near the right edge of the screen.
+			{ zone = { L = 963, B = 554, R = 991, T = 582 }, win = { L = 100, B = 200, R = 656, T = 600 } },
+		}
+		for i = 1, #cases do
+			local c = cases[i]
+			local x, top = Tour.ForTests.place(c.zone, 260, 120, c.win)
+			AssertTrue(x >= 0 and x + 260 <= 1000 and top <= 800 and top - 120 >= 0, "the card stays on the screen on dock side " .. i)
+			local z = c.zone
+			local clear = x + 260 <= z.L - 8 or x >= z.R + 8 or top <= z.B - 8 or top - 120 >= z.T + 8
+			AssertTrue(clear, "the card never covers the minimise button on dock side " .. i)
+		end
+	end)
+end)
+
+Test("tour help button and titleExtra follow whether the native button is shown now", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = Theme.Window.Create({
+			key = KEYS.main,
+			name = "AgioTourNativePlacement",
+			title = "Prueba",
+			native = { tip = "native", onClick = function() end },
+			titleExtra = function() end,
+		})
+		local function RightX(frame)
+			return frame._points[1] and frame._points[1][4] or nil
+		end
+		AssertTrue(w.helpButton ~= nil and w.nativeButton ~= nil and w.titleExtra ~= nil, "the test window has the native, help and extra frames")
+		w.nativeButton:Show()
+		w:UpdateHelpButton()
+		AssertEq(RightX(w.helpButton), -(1 + 68), "with the native button shown the help button uses offset 68")
+		AssertEq(RightX(w.titleExtra), -72 - 30, "titleExtra moves left of the shown help button")
+		w.nativeButton:Hide()
+		w:UpdateHelpButton()
+		AssertEq(RightX(w.helpButton), -(1 + 38), "with the native button hidden the help button uses offset 38")
+		AssertEq(RightX(w.titleExtra), -42 - 30, "titleExtra follows the help button")
+		w.nativeButton:Show()
+		w:UpdateHelpButton()
+		AssertEq(RightX(w.helpButton), -(1 + 68), "showing the native button again restores offset 68")
+		AssertEq(RightX(w.titleExtra), -72 - 30, "titleExtra moves back with it")
+
+		local bare = Theme.Window.Create({
+			key = "tour_test_native_notour",
+			name = "AgioTourNativeNoTour",
+			title = "Prueba",
+			native = { tip = "native", onClick = function() end },
+			titleExtra = function() end,
+		})
+		AssertEq(bare.helpButton:IsShown(), false, "no tour, no help button")
+		bare.nativeButton:Show()
+		bare:UpdateHelpButton()
+		AssertEq(RightX(bare.titleExtra), -72, "titleExtra sits left of the shown native button")
+		bare.nativeButton:Hide()
+		bare:UpdateHelpButton()
+		AssertEq(RightX(bare.titleExtra), -42, "titleExtra sits left of the close button without the native button")
+	end)
+end)
+
+Test("tour cross-window zone: the overlay covers the other window above its level, shields the zone and keeps the card clear", function()
+	WithStub(function()
+		Strings()
+		local leader = MakeWindow(KEYS.main)
+		local follower = MakeWindow(KEYS.compact)
+		follower._l, follower._t, follower._w, follower._h = 500, 650, 220, 400
+		follower.zoneA._l, follower.zoneA._t, follower.zoneA._w, follower.zoneA._h = 540, 620, 80, 28
+		follower._level = 50
+		RegisterTour(KEYS.main, "_", {
+			{ at = function() return follower.zoneA end, title = "a_title", text = "a_text", mouse = "left" },
+			{ at = function(w) return w.zoneB end, title = "a_title", text = "a_text" },
+		})
+		leader:Show()
+		follower:Show()
+		AssertEq(Tour.Start(leader, "button"), true, "the tour starts on a zone of the other window")
+		Settle()
+		local u = Tour.ForTests.ui()
+		local r = Tour.ForTests.run()
+		AssertTrue(r ~= nil and r.otherWindow == follower, "the running tour knows the window of its zone")
+		AssertTrue(u.root:GetFrameLevel() > follower:GetFrameLevel(), "the overlay is above the zone window")
+		AssertTrue(u.veils[1]:GetFrameLevel() > follower:GetFrameLevel(), "the veil is above the zone window")
+		AssertTrue(u.shield:GetFrameLevel() > follower:GetFrameLevel(), "the shield is above the zone window")
+		AssertTrue(u.card:GetFrameLevel() > follower:GetFrameLevel(), "the card is above the zone window")
+		AssertEq(u.root._w, 620, "the overlay covers the joined width of both windows")
+		AssertEq(u.root._h, 450, "the overlay covers the joined height of both windows")
+		local p1, p2 = u.shield._points[1], u.shield._points[2]
+		AssertEq(p1[4], 440, "the shield starts at the zone's left inside the joined cover")
+		AssertEq(p1[5], -80, "the shield starts at the zone's top inside the joined cover")
+		AssertEq(p2[4], 520, "the shield ends at the zone's right inside the joined cover")
+		AssertEq(p2[5], -108, "the shield ends at the zone's bottom inside the joined cover")
+		local placed = u.placed
+		AssertTrue(placed ~= nil, "the card is placed")
+		local zl, zt, zh = follower.zoneA._l, follower.zoneA._t, follower.zoneA._h
+		local cw, ch = u.card:GetWidth(), u.card:GetHeight()
+		local clear = placed.x + cw <= zl - 8 or placed.x >= zl + follower.zoneA._w + 8
+			or placed.top <= zt - zh - 8 or placed.top - ch >= zt + 8
+		AssertTrue(clear, "the card does not cover the cross-window zone")
+		AssertTrue(placed.x >= 0 and placed.x + cw <= 1000 and placed.top <= 800 and placed.top - ch >= 0,
+			"the card stays on the screen")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
+Test("tour cross-window zone: a relayout, resize or drag of the other window refreshes the running Tour of its leader", function()
+	WithStub(function()
+		Strings()
+		local leader = MakeWindow(KEYS.main)
+		local follower = MakeWindow(KEYS.compact)
+		follower._l, follower._t, follower._w, follower._h = 500, 650, 220, 400
+		follower.zoneA._l, follower.zoneA._t, follower.zoneA._w, follower.zoneA._h = 540, 620, 80, 28
+		RegisterTour(KEYS.main, "_", {
+			{ at = function() return follower.zoneA end, title = "a_title", text = "a_text", mouse = "left" },
+		})
+		leader:Show()
+		follower:Show()
+		AssertEq(Tour.Start(leader, "button"), true, "the tour starts")
+		Settle()
+		local u = Tour.ForTests.ui()
+		local function ShieldX()
+			return u.shield._points[1][4]
+		end
+		AssertEq(ShieldX(), 440, "the shield starts over the zone")
+		follower.zoneA._l = follower.zoneA._l + 20
+		follower:RelayoutShell()
+		AssertEq(ShieldX(), 460, "a relayout of the lists window refreshes the running Auction House tour")
+		AssertTrue(Tour.ForTests.run() ~= nil, "the tour keeps running")
+		follower.zoneA._l = follower.zoneA._l + 10
+		Fire(follower, "OnSizeChanged")
+		AssertEq(ShieldX(), 470, "a resize of the other window refreshes the running tour")
+		follower.zoneA._l = follower.zoneA._l + 5
+		Fire(follower.titlebar, "OnDragStop")
+		AssertEq(ShieldX(), 475, "a drag of the other window refreshes the running tour")
+		Tour.Leave()
+		Settle()
+	end)
+end)
+
 Test("tour exhaustive: HasTour returns true for every registered window and section", function()
 	local count = 0
 	for windowKey, bySection in pairs(Tour.ForTests.tours()) do
@@ -896,15 +1038,15 @@ Test("tour exhaustive: HasTour returns true for every registered window and sect
 			if windowKey == "ah" and sectionId == "buy_browse" then
 				w.tourSection = function() return "buy_browse" end
 			end
-			local hasButton = windowKey ~= "quicklist" -- the Auction House's own "?" covers the lists beside it
-			AssertEq(Tour.HasTour(w), hasButton, "the \"?\" of " .. windowKey .. "/" .. sectionId)
+			AssertEq(Tour.HasTour(w), true, "the \"?\" of " .. windowKey .. "/" .. sectionId)
 		end
 	end
+	AssertTrue(Tour.Get("quicklist", nil) == nil, "the buy lists window has no tour of its own")
 	AssertTrue(count >= 20, "all module tours are registered (" .. count .. ")")
 	for _, entry in ipairs(Theme.Windows.Frames()) do
 		local f = entry.frame
 		if f._agioWindowKey and Tour.Get(f._agioWindowKey, f._activeSection or "_") then
-			AssertEq(Tour.HasTour(f), f._agioWindowKey ~= "quicklist", "real built window has tour: " .. tostring(f._agioWindowKey))
+			AssertEq(Tour.HasTour(f), true, "real built window has tour: " .. tostring(f._agioWindowKey))
 		end
 	end
 end)

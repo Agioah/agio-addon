@@ -42,6 +42,7 @@ end
 ---@class AHFrameWindow: Frame
 ---@field titleReserve number|nil the room kept at the right of the title bar
 ---@field RelayoutShell fun(self: AHFrameWindow)|nil
+---@field UpdateHelpButton fun(self: AHFrameWindow)|nil
 ---@field titleBar Frame the title bar
 ---@field titlebar Frame the shell's title bar
 ---@field titleText FontString the shell's title text
@@ -897,15 +898,19 @@ local function BuildFrame()
 	f._loadingBar = ahLoadingBar -- the test hook of the bar (tests/full_scan_window.lua)
 	f._fullScanBtn = fullScanBtn -- the test hook of the Full Scan button (tests/full_scan_window.lua)
 	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua), read only: the footer's Full Scan and its status (shown in every
-	-- section, hidden in browse mode), the browse source line, the lists window's title bar (a function: the window is built on
-	-- its first show) and the views' own parts. A tour lights a zone and never changes it.
+	-- section, hidden in browse mode), the browse source line, the lists window's minimise button (or its strip when
+	-- minimised; a function: the window is built on its first show) and the views' own parts. A tour lights a zone and never
+	-- changes it.
 	f.tourParts = {
 		fullScan = fullScanBtn,
 		status = ahLoadingBar,
 		source = function() return sourceLine end,
 		lists = function()
-			local lists = rawget(_G, "AgioQuickBuyListFrame") -- the lists window's frame (QuickBuyList, K.FRAME_NAME)
-			return lists and lists.titleBar or nil
+			local quick = Agio.UI and Agio.UI.QuickBuyList
+			if quick and type(quick.TourListsZone) == "function" then
+				return quick.TourListsZone()
+			end
+			return nil
 		end,
 		buy = buyView.tourParts,
 		side = sideChart.tourParts,
@@ -1361,6 +1366,9 @@ local function BuildFrame()
 		-- The side bar and the rail belong to the open auction house: the body takes their room while browsing.
 		Relayout()
 		nativeBtn:SetShown(not browse)
+		if f.UpdateHelpButton then
+			f:UpdateHelpButton()
+		end
 		fullScanBtn:SetShown(not browse)
 		for _, key in ipairs({ "buy", "sell", "sniper", "auctions" }) do
 			-- Browse mode has no tab row at all (one section, as the prototype); otherwise the tabs show unless the side bar does.

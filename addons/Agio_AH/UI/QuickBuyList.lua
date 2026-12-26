@@ -2945,6 +2945,9 @@ F.ApplyPlacement = function()
 	frame:SetClampedToScreen(true)
 	ApplySizeBounds()
 	UpdateMinimiseButton()
+	if Agio.Tour and type(Agio.Tour.Refresh) == "function" then
+		Agio.Tour.Refresh(frame)
+	end
 end
 
 --- Restores the saved state at once (no roll): the side, the order, the open width or the strip, and the active list.
@@ -3047,6 +3050,9 @@ F.RollEnded = function()
 	else
 		F.Render()
 		F.ScheduleLayout()
+	end
+	if frame and Agio.Tour and type(Agio.Tour.Refresh) == "function" then
+		Agio.Tour.Refresh(frame)
 	end
 end
 
@@ -3683,6 +3689,19 @@ function QuickBuyList.IsMinimised()
 	return minimized
 end
 
+--- The lit zone of the Auction House tour's lists step: the minimise button, or the strip when the window is minimised.
+--- Nil while the window is not built or not shown. Works in browse mode too.
+---@return Frame|nil
+function QuickBuyList.TourListsZone()
+	if not built or not frame or not frame:IsShown() then
+		return nil
+	end
+	if minimized then
+		return ui.strip
+	end
+	return ui.minBtn
+end
+
 --- Opens the "Editar como texto" dialog of the active list (the Listas menu does the same).
 function QuickBuyList.OpenEditText()
 	if not built then
@@ -3745,8 +3764,9 @@ function QuickBuyList.WindowForTests()
 	}
 end
 
--- Guided tour (UI/Tours/Lists.lua): the zones of the window as drawn now, read only. Nil while the window is not built or not
--- shown, and while it is rolled into its strip (no step runs on the strip). It creates nothing.
+-- Guided tour (UI/Tours/Lists.lua, shared by the Auction House Buy tours): the zones of the window as drawn now, read only.
+-- Nil while the window is not built or not shown, and while it is rolled into its strip (only the strip step runs then). It
+-- creates nothing.
 do
 	local function TourFirstGroup()
 		for i = 1, #entries do

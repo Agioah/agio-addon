@@ -154,9 +154,13 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end
 
-	Test("Tour Buy: seven steps for the window and four for Ver subasta, each text within the limits in both languages", function()
-		CheckTour(Def, "tour buy", 7)
-		CheckTour(BrowseDef, "tour buy browse", 5)
+	Test("Tour Buy: the window and Ver subasta include the shared lists steps and end on the minimize step, all texts within the limits", function()
+		CheckTour(Def, "tour buy", 13)
+		CheckTour(BrowseDef, "tour buy browse", 11)
+		AssertEq(Def.steps[#Def.steps].title, "buy_lists_title", "the Buy tour closes on the lists minimize step")
+		AssertEq(BrowseDef.steps[#BrowseDef.steps].title, "buy_lists_title", "the browse tour closes on the lists minimize step")
+		AssertEq(Def.steps[#Def.steps - 1].title, "group_title", "the shared lists steps sit right before it")
+		AssertEq(BrowseDef.steps[#BrowseDef.steps - 1].title, "group_title", "in both tours")
 	end)
 
 	Test("Tour Buy: the middle click has its own step, and the purchase step names the mode the player has and where to change it", function()
@@ -225,9 +229,31 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	Test("Tour Buy: both lists steps ask for a left click and light the minimise button or the strip", function()
+		local function VisFrame()
+			return { IsVisible = function() return true end, IsShown = function() return true end }
+		end
+		local minBtn, strip = VisFrame(), VisFrame()
+		local win = { tourParts = { lists = function() return minBtn end } }
+		for _, def in ipairs({ Def, BrowseDef }) do
+			local lists
+			for i = 1, #def.steps do
+				if def.steps[i].title == "buy_lists_title" then
+					lists = def.steps[i]
+				end
+			end
+			AssertTrue(lists ~= nil, "the tour has its lists step")
+			AssertEq(lists.mouse, "left", "the lists step asks for a left click")
+			AssertTrue(lists.at(win) == minBtn, "open lists: the step lights the minimise button")
+			win.tourParts.lists = function() return strip end
+			AssertTrue(lists.at(win) == strip, "minimised lists: the step lights the strip")
+			win.tourParts.lists = function() return minBtn end
+		end
+	end)
+
 	-- A fake client frame: it keeps its shown state and runs the OnShow and OnHide scripts when it changes, as a frame does.
 	local function NewWidget(kind, parent)
-		local w = { _kind = kind, _parent = parent, _shown = true, _text = "", _scripts = {} }
+		local w = { _kind = kind, _parent = parent, _shown = true, _text = "", _scripts = {}, _points = {} }
 		return setmetatable(w, {
 			__index = function(_, k)
 				if type(k) ~= "string" or not k:match("^%u") then
@@ -238,6 +264,14 @@ return function(Test, AssertEq, AssertTrue)
 				end
 				if k == "IsShown" or k == "IsVisible" then
 					return function(self) return self._shown end
+				end
+				if k == "SetPoint" then
+					return function(self, point, rel, relPoint, x, y)
+						self._points[#self._points + 1] = { point, rel, relPoint, x or 0, y or 0 }
+					end
+				end
+				if k == "ClearAllPoints" then
+					return function(self) self._points = {} end
 				end
 				if k == "Show" then
 					return function(self)
@@ -493,11 +527,21 @@ return function(Test, AssertEq, AssertTrue)
 				AHFrame.ApplyMode()
 				AssertEq(Agio.Tour.HasTour(f), true, "HasTour is true for buy_browse")
 				AssertEq(f.helpButton:IsShown(), true, "'?' button is shown for buy_browse")
+				AssertEq(f.nativeButton:IsShown(), false, "the native button is hidden in browse mode")
+				AssertEq(f.helpButton._points[1][4], -(1 + 38), "the help button takes the close-button offset without the native button")
+				AssertEq(f.titleExtra._points[1][4], -42 - 30, "the titleExtra controls follow the help button")
 				FlushAuto()
 				local r = Agio.Tour.ForTests.run()
 				AssertTrue(r ~= nil, "automatic tour started for buy_browse")
 				AssertEq(r and r.section, "buy_browse", "automatic tour section matches buy_browse")
 				Agio.Tour.Finish(r, "section", false)
+
+				-- Back to the normal mode: the native button shows again and the "?" and titleExtra move back.
+				Agio.AH.IsBrowse = function() return false end
+				AHFrame.ApplyMode()
+				AssertEq(f.nativeButton:IsShown(), true, "the native button is shown again in the normal mode")
+				AssertEq(f.helpButton._points[1][4], -(1 + 68), "the help button takes the native-button offset again")
+				AssertEq(f.titleExtra._points[1][4], -72 - 30, "the titleExtra controls stay left of the help button")
 			end)
 
 			if Agio.UI.SniperView then

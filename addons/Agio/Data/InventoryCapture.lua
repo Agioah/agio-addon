@@ -54,7 +54,8 @@ end
 local function StateOf(source)
 	local st = states[source]
 	if not st then
-		st = { waiting = false, waitToken = 0, running = false, dirty = false, lastAt = nil, retries = 0, givenUp = false }
+		st = { waiting = false, waitToken = 0, running = false, dirty = false, lastAt = nil, retries = 0, givenUp = false,
+			bankRetries = 0 }
 		states[source] = st
 	end
 	return st
@@ -129,15 +130,16 @@ local function ReadContainer(job, bag)
 	local api = Agio.AH and Agio.AH.Api
 	if not api then
 		Abort(job, "not_readable")
-		return
+		return 0
 	end
-	local slots = api.GetContainerNumSlots(bag)
+	local slots = tonumber(api.GetContainerNumSlots(bag)) or 0
 	for slot = 1, slots do
 		local info = api.GetContainerItemInfo(bag, slot)
 		if info then
 			AddItem(job, info.itemID, info.stackCount)
 		end
 	end
+	return slots
 end
 
 -- The container index of a name in Enum.BagIndex, or nil when this client has no such index (guarded, never an error).
@@ -188,8 +190,11 @@ local function BagSteps(job)
 	return steps
 end
 
--- The bank container (BANK_CONTAINER, -1), the purchased bank bags (Enum.BagIndex.BankBag_1 onward) and the reagent
--- bank (Enum.BagIndex.Reagentbank). The reagent bank is read with the bank, so it is part of the character's bank.
+-- The bank. A client with Enum.BagIndex.CharacterBankTab_1 has character bank tabs instead of the old containers:
+-- every existing CharacterBankTab_n index is read as its own step, and never an AccountBankTab_n. A tab that is not
+-- purchased has 0 slots and is simply empty; when every tab reports 0 slots the data is not ready yet (the read writes no
+-- snapshot and retries). A client without those names keeps the old path: the bank container (BANK_CONTAINER, -1), the
+-- purchased bank bags (Enum.BagIndex.BankBag_1 onward) and the reagent bank (Enum.BagIndex.Reagentbank).
 local function BankSteps(job)
 	local api = Agio.AH and Agio.AH.Api
 	if not api or not api.CanReadBags() then
@@ -197,6 +202,22 @@ local function BankSteps(job)
 		return {}
 	end
 	local steps = {}
+	if BagIndexOf("CharacterBankTab_1") ~= nil then
+		job.characterBankTabs = true
+		job.bankHasSlots = false
+		for i = 1, 9 do
+			local bag = BagIndexOf("CharacterBankTab_" .. i)
+			if bag ~= nil then
+				steps[#steps + 1] = function(j)
+					local slots = ReadContainer(j, bag)
+					if slots > 0 then
+						j.bankHasSlots = true
+					end
+				end
+			end
+		end
+		return steps
+	end
 	steps[#steps + 1] = function(j) ReadContainer(j, _G.BANK_CONTAINER or -1) end
 	local enumIndex = type(_G.Enum) == "table" and _G.Enum.BagIndex or nil
 	local first = enumIndex and enumIndex.BankBag_1
@@ -339,12 +360,37 @@ local function CheckAgainstClient(job)
 	end
 end
 
+-- A character bank tab read where every tab reports 0 slots: the data can arrive after BANKFRAME_OPENED, so no snapshot
+-- is written (a good one stays) and the read is tried again after RETRY_SEC, at most MAX_RETRIES times.
+local function RetryBankNotReady(job)
+	local st = StateOf(job.source)
+	st.bankRetries = (st.bankRetries or 0) + 1
+	if st.bankRetries > MAX_RETRIES then
+		local attempts = st.bankRetries - 1
+		st.bankRetries = 0
+		Agio.Log("warn", LOG, "source_skipped", "Inventory read given up", {
+			source = job.source, reason = "bank_not_ready", attempts = attempts,
+		}, nil, job.op)
+		return
+	end
+	Agio.Log("debug", LOG, "start_skipped", "Inventory read postponed", {
+		source = job.source, reason = "bank_not_ready", retry = st.bankRetries,
+	}, nil, job.op)
+	Schedule(job.source, RETRY_SEC)
+end
+
 local function Finish(job)
 	local st = StateOf(job.source)
 	local duration = NowClock() - job.started
 	st.running = false
 	st.lastAt = NowClock()
-	if not job.aborted then
+	local bankNotReady = job.source == "bank" and job.characterBankTabs and not job.bankHasSlots and not job.aborted
+	if bankNotReady then
+		RetryBankNotReady(job)
+	elseif not job.aborted then
+		if job.source == "bank" then
+			st.bankRetries = 0
+		end
 		local written = Agio.SafeCall(LOG, "capture.write." .. job.source, Agio.Inventory.WriteSource,
 			job.charKey, job.source, job.items, job.complete, job.guid)
 		if written then
@@ -545,6 +591,7 @@ On("BAG_UPDATE_DELAYED", OnBagUpdate)
 On("BANKFRAME_OPENED", function()
 	bankOpen = true
 	bankCapturedThisOpen = false
+	StateOf("bank").bankRetries = 0
 	Capture.Trigger("bank")
 end)
 On("PLAYERBANKSLOTS_CHANGED", function()
@@ -555,6 +602,10 @@ end)
 On("BANKFRAME_CLOSED", function()
 	bankOpen = false
 	bankCapturedThisOpen = false
+	local st = states["bank"]
+	if st then
+		st.bankRetries = 0
+	end
 end)
 On("MAIL_SHOW", function()
 	mailOpen = true
