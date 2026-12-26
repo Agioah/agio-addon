@@ -39,24 +39,95 @@ local FONT_OFFSET_DEFAULT = 1
 ---@field _twSource table|nil
 ---@field _twSourceText string|nil
 ---@field _twRender (fun(): string)|nil
+---@field _twReplay boolean|nil
 
 local texts = setmetatable({}, { __mode = "k" }) -- FontString -> { role, size, token, colour, applied* }
 local fontSubs = {}
 
 local MAX_FONT_RETRIES = 5
 local PRELOAD_SIZES = { 12, 13, 15, 24 }
-local WARMUP_STAGES = { 0, 0.25, 1.0 }
+local WARMUP_STAGES = { 0, 0.25, 1, 3, 6 }
+local WARMUP_FILE_AGE = WARMUP_STAGES[#WARMUP_STAGES] + 1 -- derived from the last stage: a young file still joins the warmup
+local WARMUP_MAX_TICK = 0.1 -- at most this many seconds of a hitch are added to the stages in one frame
+local WARMUP_SIZE_NUDGE = 1 -- a font size one px away forces the client to rebuild the text
 local pendingRetries = setmetatable({}, { __mode = "k" }) -- FontString -> retry entry
 local loggedFallbacks = {}
 local preloadedFamilies = {}
-local seenFiles = {}
+local seenFiles = {} -- path -> time of its first use (seconds)
 local preloadFrame = nil
 local preloadStrings = {}
 local lastFamily = nil
 local familyGeneration = 0
 local retryDriver = nil
 local warmupDriver = nil
-local warmupState = nil -- { stage = 1, elapsed = 0, files = {}, texts = setmetatable({}, { __mode = "k" }) }
+local warmupState = nil -- { files = {}, texts = setmetatable({}, { __mode = "k" }), textCount = 0 }
+
+local Composing
+local FontFlags
+local QueueFontRetry
+
+local function NowSeconds()
+	if type(_G.GetTime) == "function" then
+		local ok, now = pcall(_G.GetTime)
+		if ok and type(now) == "number" then
+			return now
+		end
+	end
+	return 0
+end
+
+local function IsFileYoung(path, now)
+	local first = type(path) == "string" and seenFiles[path] or nil
+	if type(first) ~= "number" then
+		return false
+	end
+	return (now - first) <= WARMUP_FILE_AGE
+end
+
+local function FontKey(path, size, flags)
+	return tostring(path) .. "|" .. tostring(size) .. "|" .. tostring(flags or "")
+end
+
+local function ResolveSpecFont(spec)
+	local path, baseSize, flags = Theme.FontFor(spec.fontRole)
+	local size = spec.size and math.max(6, spec.size + Text.FontOffset()) or baseSize
+	local finalFlags = FontFlags(flags, spec.italic)
+	return path, size, finalFlags
+end
+
+local function RememberFont(spec, path, size, flags)
+	spec.appliedPath = path
+	spec.appliedSize = size
+	spec.appliedFlags = flags
+	spec.appliedOk = true
+	spec.appliedFallback = false
+	spec.hadAppliedOnce = true
+end
+
+local function IsEffectivelyShown(fs)
+	local f = fs
+	local depth = 0
+	while type(f) == "table" and depth < 32 do
+		if type(f.IsShown) == "function" then
+			local ok, shown = pcall(f.IsShown, f)
+			if ok and shown == false then
+				return false
+			end
+		elseif type(f.IsVisible) == "function" then
+			local ok, shown = pcall(f.IsVisible, f)
+			if ok and shown == false then
+				return false
+			end
+		end
+		local parent = type(f.GetParent) == "function" and f:GetParent() or nil
+		if parent == f or type(parent) ~= "table" then
+			break
+		end
+		f = parent
+		depth = depth + 1
+	end
+	return true
+end
 
 ---@param family string|nil
 local function PreloadFamily(family)
@@ -118,9 +189,6 @@ local function ActiveFamily()
 	return nil
 end
 
-local Composing
-local FontFlags
-
 local function ForceReplayText(fs)
 	if type(fs.GetText) ~= "function" or type(fs.SetText) ~= "function" then
 		return
@@ -129,13 +197,33 @@ local function ForceReplayText(fs)
 	if ok and type(current) == "string" and current ~= "" then
 		Composing(fs, function()
 			fs:SetText("")
-			fs:SetText(current)
+			fs._twReplay = true
+			local setOk, setErr = pcall(fs.SetText, fs, current)
+			fs._twReplay = nil
+			if not setOk then
+				error(setErr, 0)
+			end
 		end)
 	end
 end
 
 local function ReplayText(fs)
 	ForceReplayText(fs)
+end
+
+--- Forces the client to rebuild the text with a one px size nudge, then the exact font, and replays it in the same tick.
+--- Returns false when the exact font could not be set: the caller hands the text to the retry path.
+local function ForcedFontWrite(fs, path, size, flags)
+	if type(fs.SetFont) ~= "function" then
+		return false
+	end
+	Agio.SafeCall("theme", "text.setfont_nudge", fs.SetFont, fs, path, size + WARMUP_SIZE_NUDGE, flags)
+	local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, flags)
+	if called ~= true or fontSet == false then
+		return false
+	end
+	ForceReplayText(fs)
+	return true
 end
 
 local function FontMatchesReal(fs, path, size, flags)
@@ -197,19 +285,31 @@ end
 local function ScheduleWarmup(fs, spec, path)
 	if not warmupState then
 		warmupState = {
-			stage = 1,
-			elapsed = 0,
 			files = {},
 			texts = setmetatable({}, { __mode = "k" }),
+			textCount = 0,
 		}
 	end
-	if path then
-		warmupState.files[path] = true
+	local finalPath, size, flags = ResolveSpecFont(spec)
+	local pathKey = finalPath or path
+	if pathKey then
+		warmupState.files[pathKey] = true
 	end
-	if fs and spec then
-		warmupState.texts[fs] = spec
+	spec.warmupKey = FontKey(pathKey, size, flags)
+	local existing = warmupState.texts[fs]
+	if not existing or existing.spec ~= spec then
+		warmupState.texts[fs] = { spec = spec, stage = 1, elapsed = 0 }
+		warmupState.textCount = (warmupState.textCount or 0) + 1
 	end
 	EnsureWarmupDriver()
+end
+
+--- Offline tests: forgets the warm-up state and the first use times of the font files.
+function Text.ResetForTests()
+	warmupState = nil
+	StopWarmupDriver()
+	warmupDriver = nil
+	seenFiles = {}
 end
 
 ---@return boolean
@@ -217,7 +317,8 @@ function Text.WarmupActive()
 	return warmupState ~= nil
 end
 
---- Runs one bounded warmup tick (next frame, ~0.25 s, ~1 s) even when SetFont returned true.
+--- Runs one bounded warmup tick (next frame, ~0.25 s, ~1 s, ~3 s, ~6 s) even when SetFont returned true. The elapsed of
+--- a hitch is clamped so the stages spread over drawn frames, and every text advances its own stages.
 ---@param elapsed number|nil
 function Text.TickWarmup(elapsed)
 	local st = warmupState
@@ -225,40 +326,45 @@ function Text.TickWarmup(elapsed)
 		StopWarmupDriver()
 		return
 	end
-	st.elapsed = st.elapsed + (tonumber(elapsed) or 0)
-	local target = WARMUP_STAGES[st.stage]
-	if not target or st.elapsed < target then
-		return
+	local dt = tonumber(elapsed) or 0
+	if dt > WARMUP_MAX_TICK then
+		dt = WARMUP_MAX_TICK
+	elseif dt < 0 then
+		dt = 0
 	end
 	local batch = {}
-	for fs, spec in pairs(st.texts) do
-		batch[#batch + 1] = { fs = fs, spec = spec }
+	for fs, entry in pairs(st.texts) do
+		batch[#batch + 1] = { fs = fs, entry = entry }
 	end
 	for i = 1, #batch do
-		local fs, spec = batch[i].fs, batch[i].spec
-		if texts[fs] == spec then
-			local path, baseSize, flags = Theme.FontFor(spec.fontRole)
-			local size = spec.size and math.max(6, spec.size + Text.FontOffset()) or baseSize
-			local finalFlags = FontFlags(flags, spec.italic)
-			if fs.SetFont then
-				local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, finalFlags)
-				if called == true and fontSet ~= false then
-					spec.appliedPath = path
-					spec.appliedSize = size
-					spec.appliedFlags = finalFlags
-					spec.appliedOk = true
-					spec.hadAppliedOnce = true
-					ForceReplayText(fs)
+		local fs, entry = batch[i].fs, batch[i].entry
+		local spec = entry.spec
+		if texts[fs] ~= spec then
+			st.texts[fs] = nil
+		else
+			entry.elapsed = entry.elapsed + dt
+			local target = WARMUP_STAGES[entry.stage]
+			if target and entry.elapsed >= target then
+				local path, size, finalFlags = ResolveSpecFont(spec)
+				if ForcedFontWrite(fs, path, size, finalFlags) then
+					RememberFont(spec, path, size, finalFlags)
+					spec.needsShowReplay = not IsEffectivelyShown(fs)
+					entry.stage = entry.stage + 1
+					if entry.stage > #WARMUP_STAGES then
+						spec.warmupKey = FontKey(path, size, finalFlags)
+						st.texts[fs] = nil
+					end
+				else
+					spec.warmupKey = FontKey(path, size, finalFlags)
+					st.texts[fs] = nil
+					QueueFontRetry(fs, spec, path, size, finalFlags)
 				end
 			end
-		else
-			st.texts[fs] = nil
 		end
 	end
-	st.stage = st.stage + 1
-	if st.stage > #WARMUP_STAGES then
+	if next(st.texts) == nil then
 		local fileCount = CountKeys(st.files)
-		local textCount = CountKeys(st.texts)
+		local textCount = st.textCount or 0
 		warmupState = nil
 		StopWarmupDriver()
 		if type(Agio.Log) == "function" then
@@ -290,35 +396,43 @@ end
 ---@class AgioThemeContainerFrame: Frame
 ---@field _twSeenFamilyGen number|nil
 
---- Re-applies fonts and replays texts inside `container` the first time it is shown after a family change.
+--- Re-applies fonts and replays texts inside `container` the first time it is shown after a family change, and replays the
+--- texts that were painted or warmed while hidden the first time they are shown.
 ---@param container Frame|nil
 function Text.OnContainerShown(container)
 	if not container or type(container) ~= "table" then
 		return
 	end
 	---@cast container AgioThemeContainerFrame
-	if container._twSeenFamilyGen == familyGeneration then
-		return
-	end
+	local familyChanged = container._twSeenFamilyGen ~= familyGeneration
 	container._twSeenFamilyGen = familyGeneration
-	if familyGeneration == 0 then
-		return
-	end
+	local reapplyAll = familyChanged and familyGeneration ~= 0
 	for fs, spec in pairs(texts) do
 		if IsDescendantOf(fs, container) then
-			local path, baseSize, flags = Theme.FontFor(spec.fontRole)
-			local size = spec.size and math.max(6, spec.size + Text.FontOffset()) or baseSize
-			local finalFlags = FontFlags(flags, spec.italic)
-			if fs.SetFont then
-				local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, finalFlags)
-				if called == true and fontSet ~= false then
-					spec.appliedPath = path
-					spec.appliedSize = size
-					spec.appliedFlags = finalFlags
-					spec.appliedOk = true
-					spec.hadAppliedOnce = true
-					ForceReplayText(fs)
+			if reapplyAll then
+				local path, baseSize, flags = Theme.FontFor(spec.fontRole)
+				local size = spec.size and math.max(6, spec.size + Text.FontOffset()) or baseSize
+				local finalFlags = FontFlags(flags, spec.italic)
+				if fs.SetFont then
+					local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, finalFlags)
+					if called == true and fontSet ~= false then
+						RememberFont(spec, path, size, finalFlags)
+						if IsEffectivelyShown(fs) then
+							ForceReplayText(fs)
+							spec.needsShowReplay = false
+						else
+							spec.needsShowReplay = true
+						end
+					end
 				end
+			elseif spec.needsShowReplay == true and IsEffectivelyShown(fs) then
+				local path, size, finalFlags = ResolveSpecFont(spec)
+				if ForcedFontWrite(fs, path, size, finalFlags) then
+					RememberFont(spec, path, size, finalFlags)
+				else
+					QueueFontRetry(fs, spec, path, size, finalFlags)
+				end
+				spec.needsShowReplay = false
 			end
 		end
 	end
@@ -365,6 +479,7 @@ local function ApplyLastResortFallback(fs, entry)
 	end
 	entry.spec.appliedFallback = true
 	ReplayText(fs)
+	entry.spec.needsShowReplay = not IsEffectivelyShown(fs)
 	LogFallbackOnce(entry)
 end
 
@@ -390,14 +505,18 @@ function Text.ProcessRetries()
 				ok = called == true and fontSet ~= false
 			end
 			if ok then
-				entry.spec.appliedPath = entry.path
-				entry.spec.appliedSize = entry.size
-				entry.spec.appliedFlags = entry.flags
-				entry.spec.appliedOk = true
-				entry.spec.appliedFallback = false
-				entry.spec.hadAppliedOnce = true
+				RememberFont(entry.spec, entry.path, entry.size, entry.flags)
 				pendingRetries[fs] = nil
 				ReplayText(fs)
+				entry.spec.needsShowReplay = not IsEffectivelyShown(fs)
+				local now = NowSeconds()
+				if seenFiles[entry.path] == nil then
+					seenFiles[entry.path] = now
+				end
+				local key = FontKey(entry.path, entry.size, entry.flags)
+				if entry.spec.warmupKey ~= key and IsFileYoung(entry.path, now) then
+					ScheduleWarmup(fs, entry.spec, entry.path)
+				end
 			else
 				entry.attempts = entry.attempts + 1
 				if entry.attempts >= MAX_FONT_RETRIES then
@@ -439,6 +558,28 @@ local function EnsureRetryDriver()
 			retryDriver:Show()
 		end
 	end
+end
+
+--- Hands a text whose exact SetFont failed to the existing retry path: a fallback font object replaces any nudge and
+--- the exact font is retried on later frames.
+QueueFontRetry = function(fs, spec, path, size, flags, family, weight)
+	spec.appliedOk = false
+	if fs.SetFontObject then
+		Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
+	end
+	if family == nil and type(Theme.FontMetaOf) == "function" then
+		family, weight = Theme.FontMetaOf(spec.fontRole)
+	end
+	pendingRetries[fs] = {
+		spec = spec,
+		path = path,
+		size = size,
+		flags = flags,
+		attempts = 1,
+		family = family,
+		weight = weight,
+	}
+	EnsureRetryDriver()
 end
 
 local function ClampFontOffset(val)
@@ -591,9 +732,9 @@ local function Paint(fs, spec, force)
 		and spec.appliedFlags == finalFlags
 		and spec.appliedOk == true
 	local needsFont = force == true or (realMatch == false) or (realMatch == nil and not sameRemembered) or not spec.appliedOk
-	local firstUseOfFile = type(path) == "string" and path ~= "" and not seenFiles[path]
-	if firstUseOfFile then
-		seenFiles[path] = true
+	local now = NowSeconds()
+	if type(path) == "string" and path ~= "" and seenFiles[path] == nil then
+		seenFiles[path] = now
 	end
 	if needsFont then
 		local ok = false
@@ -602,13 +743,10 @@ local function Paint(fs, spec, force)
 			ok = called == true and fontSet ~= false
 		end
 		if ok then
-			spec.appliedPath = path
-			spec.appliedSize = size
-			spec.appliedFlags = finalFlags
-			spec.appliedOk = true
-			spec.appliedFallback = false
+			local hadApplied = spec.hadAppliedOnce
+			RememberFont(spec, path, size, finalFlags)
 			pendingRetries[fs] = nil
-			if spec.hadAppliedOnce then
+			if hadApplied then
 				ReplayText(fs)
 			elseif type(fs.GetText) == "function" then
 				local gotOk, current = pcall(fs.GetText, fs)
@@ -616,25 +754,13 @@ local function Paint(fs, spec, force)
 					ForceReplayText(fs)
 				end
 			end
-			spec.hadAppliedOnce = true
-			if firstUseOfFile then
+			spec.needsShowReplay = not IsEffectivelyShown(fs)
+			local key = FontKey(path, size, finalFlags)
+			if spec.warmupKey ~= key and IsFileYoung(path, now) then
 				ScheduleWarmup(fs, spec, path)
 			end
 		else
-			spec.appliedOk = false
-			if fs.SetFontObject then
-				Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
-			end
-			pendingRetries[fs] = {
-				spec = spec,
-				path = path,
-				size = size,
-				flags = finalFlags,
-				attempts = 1,
-				family = family,
-				weight = weight,
-			}
-			EnsureRetryDriver()
+			QueueFontRetry(fs, spec, path, size, finalFlags, family, weight)
 		end
 	end
 	if fs.SetShadowOffset then
@@ -683,8 +809,19 @@ function Text.Apply(fs, role, sizeOrToken)
 		spec.appliedOk = prev.appliedOk
 		spec.appliedFallback = prev.appliedFallback
 		spec.hadAppliedOnce = prev.hadAppliedOnce
+		spec.warmupKey = prev.warmupKey
+		spec.needsShowReplay = prev.needsShowReplay
 	end
 	texts[fs] = spec
+	if warmupState then
+		local entry = warmupState.texts[fs]
+		if entry and prev and entry.spec == prev and prev.warmupKey ~= nil then
+			local path, size, flags = ResolveSpecFont(spec)
+			if FontKey(path, size, flags) == prev.warmupKey then
+				entry.spec = spec
+			end
+		end
+	end
 	Paint(fs, spec)
 end
 

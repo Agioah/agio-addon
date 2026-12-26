@@ -57,6 +57,18 @@ local function MakeFontString(behavior)
 	return fs
 end
 
+-- Drives the warmup with short frames: each tick adds at most 0.1 s, so this is the clamped time that passes.
+local function RunWarmup(seconds)
+	local left = tonumber(seconds) or 0
+	local guard = 0
+	while left > 1e-9 and guard < 10000 do
+		local dt = math.min(0.1, left)
+		left = left - dt
+		Text.TickWarmup(dt)
+		guard = guard + 1
+	end
+end
+
 Test("bold text #112: transparency changes do zero SetFont calls and skip duplicate CONFIG_CHANGED", function()
 	local restore = SavePrefs({ "uiTransparency", "uiTransparencyPct", "uiVariation" })
 	local ok, err = pcall(function()
@@ -378,13 +390,13 @@ Test("bold text #112: SetFont returning true with delayed glyphs recovers via bo
 		AssertTrue(Text.WarmupActive(), "warmup still active after stage 1")
 
 		ready = true
-		Text.TickWarmup(0.25) -- stage 2: ~0.25 s (now ready, SetText("") then text draws it)
+		RunWarmup(0.25) -- stage 2: ~0.25 s (now ready, SetText("") then text draws it)
 		for i = 1, #items do
 			AssertTrue(items[i]._drawn, "role " .. roles[i].role .. " drawn after warmup replay")
 			AssertEq(items[i]._text, roles[i].text, "text preserved for " .. roles[i].role)
 		end
 
-		Text.TickWarmup(0.8) -- stage 3: ~1.0 s finishes
+		RunWarmup(6.0) -- last stage: ~6 s finishes
 		AssertEq(Text.WarmupActive(), false, "warmup stops cleanly and leaves no OnUpdate")
 
 		local warmupLogs = 0
@@ -428,6 +440,626 @@ Test("bold text #112: skip compares against real GetFont when another caller cha
 		AssertEq(fs._fontCalls, 2, "mismatched real GetFont triggers SetFont")
 		AssertEq(fs._lastFont.path, expectedPath, "font restored to expected path")
 	end)
+	restore()
+	if not ok then error(err, 0) end
+end)
+
+-- A fake client for the warm-up tests: a font string stays blank when its font file was not ready at SetFont time and
+-- ignores a SetFont call with the same arguments as the last one; it draws only when SetText is replayed on a ready, shown
+-- string. Frames keep their children and scripts, and Show runs OnShow so the theme's container hook runs like the client.
+local function NewFakeClient()
+	local client = { filesReady = {}, frames = {} }
+
+	local function NewFontString(parent)
+		local fs = {
+			__kind = "FontString",
+			__parent = parent,
+			_shown = true,
+			_scripts = {},
+			_hooks = {},
+			_text = "",
+			_fontCalls = 0,
+			_textCalls = 0,
+			_fontLog = {},
+			_font = nil,
+			_fontObject = nil,
+			_setFontBehavior = nil,
+			_lastArgs = nil,
+			_fontValid = false,
+			_drawn = false,
+			_width = 0,
+			_height = 0,
+			_color = nil,
+		}
+		if type(parent) == "table" and parent._children then
+			parent._children[#parent._children + 1] = fs
+		end
+		function fs:IsShown()
+			if self._shown == false then
+				return false
+			end
+			local p = self.__parent
+			if type(p) == "table" and type(p.IsShown) == "function" then
+				return p:IsShown()
+			end
+			return true
+		end
+		function fs:IsVisible() return self:IsShown() end
+		function fs:SetFont(path, size, flags)
+			self._fontCalls = self._fontCalls + 1
+			self._fontLog[#self._fontLog + 1] = { path = path, size = size, flags = flags }
+			if self._lastArgs and self._lastArgs.path == path and self._lastArgs.size == size and self._lastArgs.flags == flags then
+				return true
+			end
+			if self._setFontBehavior and self._setFontBehavior(self, path, size, flags) == false then
+				return false
+			end
+			self._lastArgs = { path = path, size = size, flags = flags }
+			self._font = { path = path, size = size, flags = flags }
+			self._fontObject = nil
+			if client.filesReady[path] == true then
+				self._fontValid = true
+			else
+				self._fontValid = false
+				self._drawn = false
+			end
+			return true
+		end
+		function fs:SetFontObject(obj)
+			self._fontObject = obj
+			self._font = nil
+			self._lastArgs = nil
+			self._fontValid = false
+			self._drawn = false
+		end
+		function fs:GetFont()
+			if not self._font then
+				return nil
+			end
+			return self._font.path, self._font.size, self._font.flags
+		end
+		function fs:SetText(val)
+			self._textCalls = self._textCalls + 1
+			self._text = tostring(val or "")
+			if self._text == "" then
+				self._drawn = false
+			elseif self._fontValid and self:IsShown() then
+				self._drawn = true
+			else
+				self._drawn = false
+			end
+		end
+		function fs:GetText() return self._text end
+		function fs:SetTextColor(r, g, b, a) self._color = { r, g, b, a or 1 } end
+		function fs:SetShadowOffset() end
+		function fs:SetShadowColor() end
+		function fs:GetStringWidth()
+			if not self._fontValid then
+				return 0
+			end
+			local plain = tostring(self._text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+			return #plain * 6
+		end
+		function fs:GetStringHeight() return 16 end
+		function fs:GetNumLines() return 1 end
+		function fs:GetWidth() return self._width end
+		function fs:SetWidth(w) self._width = w; return self end
+		function fs:GetHeight() return self._height end
+		function fs:SetHeight(h) self._height = h; return self end
+		function fs:SetShown(v) return v and self:Show() or self:Hide() end
+		function fs:Show() self._shown = true; return self end
+		function fs:Hide() self._shown = false; return self end
+		function fs:GetParent() return self.__parent end
+		function fs:SetScript(ev, fn) self._scripts[ev] = fn; return self end
+		function fs:GetScript(ev) return self._scripts[ev] end
+		function fs:HookScript(ev, fn)
+			local list = self._hooks[ev] or {}
+			self._hooks[ev] = list
+			list[#list + 1] = fn
+			return self
+		end
+		setmetatable(fs, {
+			__index = function(_, k)
+				if type(k) == "string" and k:match("^%u") then
+					return function(s) return s end
+				end
+				return nil
+			end,
+		})
+		return fs
+	end
+
+	local function NewFrame(kind, name, parent)
+		local f = {
+			__kind = kind or "Frame",
+			__name = name,
+			__parent = parent,
+			_shown = true,
+			_enabled = true,
+			_alpha = 1,
+			_children = {},
+			_scripts = {},
+			_hooks = {},
+			_w = 100,
+			_h = 40,
+		}
+		if type(parent) == "table" and parent._children then
+			parent._children[#parent._children + 1] = f
+		end
+		function f:GetParent() return self.__parent end
+		function f:GetName() return self.__name end
+		function f:_Fire(ev, ...)
+			local fn = self._scripts[ev]
+			if fn then
+				fn(self, ...)
+			end
+			local list = self._hooks[ev]
+			if list then
+				for i = 1, #list do
+					list[i](self, ...)
+				end
+			end
+		end
+		function f:IsShown()
+			if self._shown == false then
+				return false
+			end
+			local p = self.__parent
+			if type(p) == "table" and type(p.IsShown) == "function" then
+				return p:IsShown()
+			end
+			return true
+		end
+		function f:IsVisible() return self:IsShown() end
+		function f:Show()
+			local was = self._shown ~= false
+			self._shown = true
+			if not was then
+				self:_Fire("OnShow")
+			end
+			return self
+		end
+		function f:Hide()
+			local was = self._shown ~= false
+			self._shown = false
+			if was then
+				self:_Fire("OnHide")
+			end
+			return self
+		end
+		function f:SetShown(v) return v and self:Show() or self:Hide() end
+		function f:IsEnabled() return self._enabled == true end
+		function f:Enable() self._enabled = true; return self end
+		function f:Disable() self._enabled = false; return self end
+		function f:SetAlpha(a) self._alpha = a; return self end
+		function f:GetAlpha() return self._alpha end
+		function f:SetScript(ev, fn) self._scripts[ev] = fn; return self end
+		function f:GetScript(ev) return self._scripts[ev] end
+		function f:HookScript(ev, fn)
+			local list = self._hooks[ev] or {}
+			self._hooks[ev] = list
+			list[#list + 1] = fn
+			return self
+		end
+		function f:GetWidth() return self._w end
+		function f:GetHeight() return self._h end
+		function f:SetWidth(w) self._w = w; return self end
+		function f:SetHeight(h) self._h = h; return self end
+		function f:SetSize(w, h) self._w, self._h = w, h; return self end
+		function f:GetFrameLevel() return 1 end
+		function f:GetEffectiveScale() return 1 end
+		function f:GetScale() return 1 end
+		function f:GetStringWidth() return 0 end
+		function f:GetStringHeight() return 0 end
+		function f:CreateFontString() return NewFontString(self) end
+		function f:CreateTexture() return NewFrame("Texture", nil, self) end
+		function f:CreateMaskTexture() return NewFrame("MaskTexture", nil, self) end
+		setmetatable(f, {
+			__index = function(_, k)
+				if type(k) == "string" and k:match("^Is") then
+					return function() return false end
+				end
+				if type(k) == "string" and k:match("^%u") then
+					return function(s) return s end
+				end
+				return nil
+			end,
+		})
+		client.frames[#client.frames + 1] = f
+		return f
+	end
+
+	client.NewFontString = NewFontString
+	client.NewFrame = NewFrame
+	function client.CreateFrame(kind, name, parent)
+		return NewFrame(kind, name, parent)
+	end
+	function client.ReadyAll()
+		for _, family in ipairs({ "Manrope", "Inter" }) do
+			for _, path in ipairs(Theme.FontFilesOf(family)) do
+				client.filesReady[path] = true
+			end
+		end
+	end
+	return client
+end
+
+local function ReadiedFake(body)
+	local savedCreate = _G.CreateFrame
+	local restore = SavePrefs({ "uiVariation", "welcomeStatus" })
+	local client = NewFakeClient()
+	_G.CreateFrame = client.CreateFrame
+	if Text.ResetForTests then Text.ResetForTests() end
+	local ok, err = pcall(function()
+		Agio.Config.Set("uiVariation", "jade") -- Manrope
+		if Text.ResetForTests then Text.ResetForTests() end
+		body(client)
+	end)
+	if Text.ResetForTests then Text.ResetForTests() end
+	_G.CreateFrame = savedCreate
+	restore()
+	if not ok then error(err, 0) end
+end
+
+Test("bold text #112: every text of a young font file joins the warmup, not only the first", function()
+	ReadiedFake(function(client)
+		local path, _, flags = Theme.FontFor("header")
+		local size = 12 + Text.FontOffset()
+		local finalFlags = flags or ""
+		local names = { "Primero", "Segundo", "Tercero" }
+		local items = {}
+		for i = 1, #names do
+			local fs = client.NewFontString(nil)
+			Text.Apply(fs, "header", 12)
+			fs:SetText(names[i])
+			items[i] = fs
+		end
+		AssertTrue(Text.WarmupActive(), "warmup active for the young file")
+		Text.TickWarmup(0) -- stage 1, file not ready yet
+		AssertTrue(Text.WarmupActive(), "still warming up after the first stage")
+		client.filesReady[path] = true
+		RunWarmup(0.2) -- save time for one stage-2 tick
+		local fontCallsBefore = items[1]._fontCalls
+		local textCallsBefore = items[1]._textCalls
+		Text.TickWarmup(0.1) -- stage 2, ready: nudge, final font and replay in one tick
+		AssertEq(items[1]._fontCalls - fontCallsBefore, 2, "the forced write makes both SetFont calls in this tick")
+		AssertEq(items[1]._textCalls - textCallsBefore, 2, "the replay happens in the same tick")
+		for i = 1, #items do
+			local fs = items[i]
+			AssertTrue(fs._drawn, "text " .. i .. " of the same file is drawn")
+			AssertEq(fs._text, names[i], "text " .. i .. " preserved")
+			AssertTrue(fs._font ~= nil and fs._font.path == path, "text " .. i .. " keeps the right font file")
+			AssertTrue(fs._font ~= nil and fs._font.size == size and fs._font.flags == finalFlags, "text " .. i .. " keeps exact size and flags")
+			local log = fs._fontLog
+			AssertTrue(#log >= 3, "text " .. i .. " was forced through a different size and then the right one")
+			AssertTrue(log[#log - 1].size ~= log[#log].size and log[#log].size == size, "final SetFont call is the exact size after a nudge")
+		end
+		RunWarmup(6.0)
+		AssertEq(Text.WarmupActive(), false, "warmup finishes after the last stage")
+	end)
+end)
+
+Test("bold text #112: a text added in the middle of a warmup gets all its stages", function()
+	ReadiedFake(function(client)
+		local path, _, flags = Theme.FontFor("header")
+		local size = 12 + Text.FontOffset()
+		local finalFlags = flags or ""
+		local first = client.NewFontString(nil)
+		Text.Apply(first, "header", 12)
+		first:SetText("Uno")
+		Text.TickWarmup(0) -- first: stage 1
+		RunWarmup(1.5) -- first: stage 4, waiting for ~3 s
+
+		local second = client.NewFontString(nil)
+		Text.Apply(second, "header", 12)
+		second:SetText("Dos")
+		AssertTrue(Text.WarmupActive(), "warmup still active when the late text joins")
+
+		client.filesReady[path] = true
+		RunWarmup(4.6) -- first reaches ~6.1 s (done), second ~4.6 s (last stage still pending)
+		AssertTrue(first._drawn, "first text drawn when the file is ready")
+		AssertTrue(Text.WarmupActive(), "the warmup does not end while the late text still needs its last stage")
+		local firstFontCalls = first._fontCalls
+		local secondFontCalls = second._fontCalls
+
+		RunWarmup(1.5) -- second reaches ~6.1 s (done)
+		AssertEq(Text.WarmupActive(), false, "warmup finishes after the late text's last stage")
+		AssertTrue(second._drawn, "late text is drawn")
+		AssertEq(second._text, "Dos", "late text preserved")
+		AssertTrue(second._font ~= nil and second._font.path == path and second._font.size == size and second._font.flags == finalFlags,
+			"late text ends with the exact font, size and flags")
+		AssertEq(first._fontCalls, firstFontCalls, "a text already done gets no repeated pass")
+		AssertTrue(second._fontCalls > secondFontCalls, "the late text got its last stage")
+	end)
+end)
+
+Test("bold text #112: a text hidden during the warmup is replayed when its window and page are shown", function()
+	ReadiedFake(function(client)
+		local root = client.NewFrame("Frame")
+		root:Hide()
+		local footer = client.NewFrame("Frame", nil, root)
+		local page = client.NewFrame("Frame", nil, root)
+		page:Hide()
+		local footerText = Text.Create(footer, "header", 12)
+		footerText:SetText("Pie")
+		local pageText = Text.Create(page, "header", 12)
+		pageText:SetText("Pagina")
+		Text.OnContainerShown(root) -- seen while hidden, before the warmup
+
+		client.ReadyAll()
+		RunWarmup(6.1)
+		AssertEq(Text.WarmupActive(), false, "warmup finished while the window was hidden")
+		AssertEq(footerText._drawn, false, "replay on a hidden text does not draw it yet")
+		AssertEq(pageText._drawn, false, "hidden page text does not draw yet")
+
+		root:HookScript("OnShow", function(self)
+			Text.OnContainerShown(self)
+		end)
+		root:Show()
+		AssertTrue(footerText._drawn, "footer text replays on the first show of its window")
+		AssertEq(footerText._text, "Pie", "footer text preserved")
+		AssertEq(pageText._drawn, false, "the still hidden page waits for its own show")
+
+		page:Show()
+		Text.OnContainerShown(page)
+		AssertTrue(pageText._drawn, "page text replays when its page is shown")
+		AssertEq(pageText._text, "Pagina", "page text preserved")
+		local path, _, flags = Theme.FontFor("header")
+		AssertTrue(pageText._font ~= nil and pageText._font.path == path and pageText._font.size == 12 + Text.FontOffset()
+			and pageText._font.flags == (flags or ""), "page text keeps the exact final font")
+	end)
+end)
+
+Test("bold text #112: the warmup driver stops at the end and done texts are not warmed again", function()
+	ReadiedFake(function(client)
+		local parent = client.NewFrame("Frame")
+		local fs = client.NewFontString(parent)
+		Text.Apply(fs, "header", 12)
+		fs:SetText("Final")
+		local driver = nil
+		for i = 1, #client.frames do
+			if client.frames[i]._scripts and client.frames[i]._scripts.OnUpdate ~= nil then
+				driver = client.frames[i]
+				break
+			end
+		end
+		AssertTrue(driver ~= nil, "warmup driver has an OnUpdate while active")
+		local path = Theme.FontFor("header")
+		client.filesReady[path] = true
+		RunWarmup(6.1)
+		AssertEq(Text.WarmupActive(), false, "warmup ended")
+		AssertTrue(driver._scripts.OnUpdate == nil, "OnUpdate removed after the last stage")
+		AssertEq(driver._shown, false, "driver hidden after the last stage")
+		AssertTrue(fs._drawn, "text drawn during the warmup")
+
+		local fontCalls = fs._fontCalls
+		Text.Apply(fs, "header", 12)
+		fs:SetText("Final")
+		Text.TickWarmup(0)
+		AssertEq(Text.WarmupActive(), false, "no repeated warmup pass for a text already done")
+		AssertEq(fs._fontCalls, fontCalls, "no SetFont calls after the warmup finished")
+		for i = 1, #client.frames do
+			local frame = client.frames[i]
+			AssertTrue(not (frame._scripts and frame._scripts.OnUpdate ~= nil), "no frame keeps an OnUpdate after the warmup")
+		end
+	end)
+end)
+
+Test("bold text #112: Fit and SetComposed keep their source, render and language refresh through the warmup", function()
+	ReadiedFake(function(client)
+		local language = "es"
+		local path = Theme.FontFor("header")
+		local composed = client.NewFontString(nil)
+		Text.Apply(composed, "header", 12)
+		Text.SetComposed(composed, function() return "Idioma " .. language end)
+		local fit = client.NewFontString(nil)
+		Text.Apply(fit, "header", 12)
+		Text.Fit(fit, function() return "Texto " .. language end, 500)
+
+		client.filesReady[path] = true
+		RunWarmup(6.1)
+		AssertEq(Text.WarmupActive(), false, "warmup finished")
+		AssertTrue(composed._drawn and fit._drawn, "composed and fit texts are drawn")
+		AssertEq(composed._text, "Idioma es", "composed text preserved")
+		AssertEq(fit._text, "Texto es", "fit text preserved")
+		AssertTrue(type(composed._twRender) == "function", "SetComposed keeps its render")
+		AssertTrue(type(fit._twRender) == "function", "Fit keeps its render")
+
+		language = "en"
+		Text.RefreshLanguage()
+		AssertEq(composed._text, "Idioma en", "SetComposed follows the language after the warmup")
+		AssertEq(fit._text, "Texto en", "Fit follows the language after the warmup")
+	end)
+end)
+
+Test("bold text #112: a hitch tick is clamped so the stages spread until the font file is ready", function()
+	ReadiedFake(function(client)
+		local path, _, flags = Theme.FontFor("header")
+		local size = 12 + Text.FontOffset()
+		local finalFlags = flags or ""
+		local fs = client.NewFontString(nil)
+		Text.Apply(fs, "header", 12)
+		fs:SetText("Retrasado")
+
+		Text.TickWarmup(5) -- first frame hitches: only 0.1 s may be added
+		for _ = 1, 19 do
+			Text.TickWarmup(1) -- 19 more clamped ticks: 2.0 s of clamped time in total
+		end
+		AssertEq(fs._drawn, false, "still blank while the file is not ready")
+		client.filesReady[path] = true
+		local guard = 0
+		while Text.WarmupActive() and guard < 200 do
+			Text.TickWarmup(1)
+			guard = guard + 1
+		end
+		AssertEq(Text.WarmupActive(), false, "warmup finishes after the last stage")
+		AssertTrue(fs._drawn, "text is drawn after the file becomes ready at 2 s")
+		AssertEq(fs._text, "Retrasado", "text preserved")
+		AssertTrue(fs._font ~= nil and fs._font.path == path and fs._font.size == size and fs._font.flags == finalFlags,
+			"final font exact")
+	end)
+end)
+
+Test("bold text #112: a file that becomes ready at about 4 seconds still ends drawn", function()
+	ReadiedFake(function(client)
+		local path, _, flags = Theme.FontFor("header")
+		local size = 12 + Text.FontOffset()
+		local finalFlags = flags or ""
+		local fs = client.NewFontString(nil)
+		Text.Apply(fs, "header", 12)
+		fs:SetText("Tarde")
+		RunWarmup(4.0)
+		AssertTrue(Text.WarmupActive(), "warmup still active at 4 s")
+		AssertEq(fs._drawn, false, "still blank before the file is ready")
+		client.filesReady[path] = true
+		RunWarmup(2.1)
+		AssertEq(Text.WarmupActive(), false, "warmup finished after the 6 s stage")
+		AssertTrue(fs._drawn, "text drawn once the file is ready at 4 s")
+		AssertEq(fs._text, "Tarde", "text preserved")
+		AssertTrue(fs._font ~= nil and fs._font.path == path and fs._font.size == size and fs._font.flags == finalFlags,
+			"final font exact")
+	end)
+end)
+
+Test("bold text #112: a label whose text changes between stages ends with the new text", function()
+	ReadiedFake(function(client)
+		local parent = client.NewFrame("Frame")
+		local button = Theme.Button.Create(parent, { text = "Primero", variant = "primary" })
+		local label = button._label
+		AssertTrue(label ~= nil, "the primary button has a label")
+		local path, expectedSize, expectedFlags = Theme.FontFor("button_on")
+
+		Text.TickWarmup(0) -- stage 1
+		RunWarmup(0.25) -- stage 2, file not ready
+		button:SetText("Segundo") -- between stages
+		client.filesReady[path] = true
+		RunWarmup(0.8) -- stage 3, ready, replays the new label
+		AssertEq(label._text, "Segundo", "stage 3 draws the text set between stages")
+		AssertTrue(label._drawn, "the new text is drawn")
+		AssertEq(button:GetWidth(), math.max(56, #"Segundo" * 6 + 30), "button width follows the new text")
+
+		button:SetText("Tercero") -- changed again before the last stages
+		RunWarmup(5.2) -- stages 4 and 5, ~3 s and ~6 s
+		AssertEq(Text.WarmupActive(), false, "warmup finished after the last stage")
+		AssertEq(label._text, "Tercero", "the label ends with the newest text")
+		AssertTrue(label._drawn, "the newest text is drawn")
+		AssertEq(button:GetWidth(), math.max(56, #"Tercero" * 6 + 30), "button width follows the newest text")
+		AssertTrue(label._font ~= nil and label._font.path == path and label._font.size == expectedSize
+			and label._font.flags == expectedFlags, "final primary font exact")
+	end)
+end)
+
+Test("bold text #112: a replay keeps a layout width and refits a button measured before the font was ready", function()
+	ReadiedFake(function(client)
+		local parent = client.NewFrame("Frame")
+		local layoutButton = Theme.Button.Create(parent, { text = "Layout", variant = "primary" })
+		local measuredButton = Theme.Button.Create(parent, { text = "Medida", variant = "primary" })
+		AssertEq(measuredButton._label:GetStringWidth(), 0, "the label measures 0 before the font is ready")
+		local measuredInitial = measuredButton:GetWidth()
+		layoutButton:SetWidth(85)
+		AssertTrue(layoutButton._twFitWidth ~= nil and layoutButton._twFitWidth ~= 85,
+			"the layout width differs from the last fitted width")
+		AssertEq(layoutButton:GetWidth(), 85, "layout width set")
+
+		client.ReadyAll()
+		RunWarmup(6.1)
+		AssertEq(Text.WarmupActive(), false, "warmup finished")
+		AssertEq(layoutButton:GetWidth(), 85, "a width set by a layout is kept after the warm-up replay")
+		AssertTrue(layoutButton._label._drawn, "the layout button label is drawn")
+		local expected = math.max(56, #"Medida" * 6 + 30)
+		AssertEq(measuredButton:GetWidth(), expected, "the button measured with a not-ready font gets its right width")
+		AssertTrue(measuredButton:GetWidth() > measuredInitial, "the refitted width grew from the not-ready measure")
+		AssertTrue(measuredButton._label._drawn, "the measured button label is drawn")
+	end)
+end)
+
+Test("bold text #112: a failed second SetFont of the forced write goes to the retry path without the nudge", function()
+	ReadiedFake(function(client)
+		local path, _, flags = Theme.FontFor("header")
+		local size = 12 + Text.FontOffset()
+		local finalFlags = flags or ""
+		local fs = client.NewFontString(nil)
+		Text.Apply(fs, "header", 12)
+		fs:SetText("Reintento")
+		client.filesReady[path] = true
+		fs._setFontBehavior = function(_, _, callSize, callFlags)
+			if callSize == size and callFlags == finalFlags then
+				return false
+			end
+			return true
+		end
+		local pendingBefore = Text.PendingRetryCount()
+
+		Text.TickWarmup(0) -- stage 1: nudge succeeds, exact font fails
+		AssertEq(Text.WarmupActive(), false, "warmup handed the text to the retry path")
+		AssertTrue(Text.PendingRetryCount() >= pendingBefore + 1, "failed SetFont queued for retry")
+		AssertEq(fs._fontObject, "GameFontHighlightSmall", "fallback font object replaces the nudge")
+		AssertTrue(fs._font == nil or fs._font.size ~= size + 1, "the nudge is not left applied")
+
+		fs._setFontBehavior = nil
+		Text.ProcessRetries()
+		AssertTrue(fs._font ~= nil and fs._font.path == path and fs._font.size == size and fs._font.flags == finalFlags,
+			"retry applies the exact font")
+		AssertTrue(fs._drawn, "retry replays the text")
+		AssertEq(fs._text, "Reintento", "text preserved")
+		AssertTrue(Text.PendingRetryCount() <= pendingBefore, "pending retry cleared after success")
+	end)
+end)
+
+Test("bold text #112: Welcome primary button label is drawn on every step including the last one", function()
+	if not Agio.Welcome or not Agio.Welcome.Open or not Agio.Welcome.ForTests.forgetFrame then
+		return
+	end
+	local savedCreate = _G.CreateFrame
+	local restore = SavePrefs({ "uiVariation", "welcomeStatus" })
+	local client = NewFakeClient()
+	local Welcome = Agio.Welcome
+	local ok, err = pcall(function()
+		Agio.Config.Set("uiVariation", "jade") -- Manrope
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		if Text.ResetForTests then Text.ResetForTests() end
+		_G.CreateFrame = client.CreateFrame
+		Welcome.ForTests.reset()
+		Welcome.ForTests.forgetFrame()
+		AssertTrue(Welcome.Open("command"), "welcome opens with the fake client")
+		local root = Welcome.ForTests.frame()
+		local main = nil
+		for _, child in ipairs(root._children or {}) do
+			if child._variant == "primary" and child._label then
+				main = child
+				break
+			end
+		end
+		AssertTrue(main ~= nil and main._label ~= nil, "the welcome footer has its primary button")
+
+		Text.TickWarmup(0) -- stage 1, files not ready yet
+		client.ReadyAll()
+		RunWarmup(6.1)
+		AssertEq(Text.WarmupActive(), false, "warmup finished")
+		AssertTrue(main._label._drawn, "primary label is drawn after the warmup")
+
+		local steps = Welcome.ForTests.steps()
+		local expectedPath, expectedSize, expectedFlags = Theme.FontFor("button_on")
+		for i = 1, #steps do
+			Welcome.ForTests.goTo(i)
+			local id = steps[i]
+			local key = Welcome.ForTests.mainLabelKey(id, Welcome.ForTests.modulesChanged())
+			local expected = Agio.Strings.T("welcome", key)
+			AssertEq(main._label._text, expected, "step " .. i .. " (" .. id .. ") has its main label")
+			AssertTrue(main._label._drawn, "step " .. i .. " (" .. id .. ") draws the main label")
+			AssertTrue(main._label._font ~= nil and main._label._font.path == expectedPath
+				and main._label._font.size == expectedSize and main._label._font.flags == expectedFlags,
+				"step " .. i .. " keeps the exact primary font, size and flags")
+			local expectedW = math.max(56, #expected * 6 + 30)
+			AssertEq(main:GetWidth(), expectedW, "step " .. i .. " keeps the button width for its label")
+		end
+	end)
+	if Text.ResetForTests then Text.ResetForTests() end
+	if Agio.Welcome and Agio.Welcome.ForTests and Agio.Welcome.ForTests.forgetFrame then
+		Agio.Welcome.ForTests.reset()
+		Agio.Welcome.ForTests.forgetFrame()
+	end
+	_G.CreateFrame = savedCreate
 	restore()
 	if not ok then error(err, 0) end
 end)

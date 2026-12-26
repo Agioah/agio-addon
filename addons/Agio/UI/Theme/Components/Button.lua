@@ -23,6 +23,7 @@ Theme.Button = Button
 ---@field _hover boolean|nil
 ---@field _active boolean|nil
 ---@field _minWidth number
+---@field _twFitWidth number|nil the last width FitButton gave; a layout width set later is kept on replay
 ---@field _icon Texture|nil the icon texture, created by the first SetIcon
 ---@field _iconName string|nil the prototype icon name (Theme.Icons)
 ---@field _iconSize number|nil the icon's side in px
@@ -97,6 +98,7 @@ local fitted = setmetatable({}, { __mode = "k" })
 local fitHooked = false
 
 local ICON_GAP = 6 -- prototype `.bt` gap between an icon and its label
+local FIT_WIDTH_TOLERANCE = 0.01 -- float noise allowed when comparing the present width with the fitted one
 
 --- Places the icon and the label of a button with an icon: the pair is centred in the width `w` (icon, gap, label).
 ---@param btn AgioThemeComponentButton
@@ -136,8 +138,22 @@ local function FitButton(btn)
     local iconW = (type(btn._icon) == "table" and not btn._iconHidden) and ((tonumber(btn._iconSize) or 0) + ICON_GAP) or 0
     w = math.max(btn._minWidth or 56, textW + iconW + pad)
   end
+  btn._twFitWidth = w
   btn:SetWidth(w)
   LayoutContent(btn, w)
+end
+
+--- Refits a button after a text replay only when its present width is still the one FitButton gave last. A width a layout
+--- set afterwards is kept, and only the content is placed again in that width.
+---@param btn AgioThemeComponentButton
+local function RefitAfterReplay(btn)
+  local present = type(btn.GetWidth) == "function" and btn:GetWidth() or nil
+  local fittedWidth = btn._twFitWidth
+  if type(present) == "number" and type(fittedWidth) == "number" and math.abs(present - fittedWidth) > FIT_WIDTH_TOLERANCE then
+    LayoutContent(btn, present)
+  else
+    FitButton(btn)
+  end
 end
 
 --- Gives a button its icon (a prototype glyph by name, drawn before the label and tinted like it).
@@ -204,6 +220,8 @@ function Button.Create(parent, opts)
     setLabelText(self, value)
     if not self._twComposing then
       FitButton(btn)
+    elseif self._twReplay then
+      RefitAfterReplay(btn)
     end
   end
   TrackFit(btn)
