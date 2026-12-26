@@ -42,8 +42,8 @@ end
 -- The text of one competition cell, as the prototype's offers table draws it (ah-sell.js): VEND. is the plain number of
 -- sellers (the player's own offer keeps its mark), and GANANCIA is the profit of one unit after the auction cut, signed and
 -- coloured. Every other cell keeps OfferColumns' text. `profit` is nil when the market price is unknown.
--- The profit of one unit of a competing offer: the target price after the auction cut (the highlighted row's price, or
--- the middle-click Flip Radar target), less the unit price (copper). The same calculation as FlipRadar.Evaluate.
+-- The profit of one unit of a competing offer: the target price after the auction cut (the middle-click
+-- Flip Radar target), less the unit price (copper). The same calculation as FlipRadar.Evaluate.
 local function CompRowProfit(offer, netTarget)
 	if not netTarget or netTarget <= 0 then
 		return nil
@@ -67,12 +67,12 @@ local function CompCellText(key, offer, ctx, profit)
 	return Agio.MODULES.OfferColumns.FormatCell(key, ctx, "")
 end
 
--- Last row of the competition GANANCIA column: the middle-click Flip Radar target row when active, else the row of
--- the primary-click selection. Rows below it leave the profit cell empty.
-local function ProfitLastRow(offers, selected, targetPrice)
+-- Last row of the competition GANANCIA column: the row of the middle-click Flip Radar target. Rows below it, and
+-- every row without a target, leave the profit cell empty (the primary click only selects and copies the price).
+local function ProfitLastRow(offers, targetPrice)
 	local RS = Agio.MODULES and Agio.MODULES.RowSelection
 	if RS and type(RS.ProfitLimit) == "function" then
-		return RS.ProfitLimit(offers, selected, nil, targetPrice)
+		return RS.ProfitLimit(offers, nil, targetPrice)
 	end
 	return 0
 end
@@ -88,6 +88,8 @@ if Agio.Strings and Agio.Strings.Register then
 		sell_max = { es = "Máx", en = "Max" },
 		sell_post = { es = "Publicar", en = "Post" },
 		sell_post_confirm = { es = "Confirmar", en = "Confirm" },
+		sell_post_no_price = { es = "Indica un precio por unidad.", en = "Enter a price per unit." },
+		sell_post_bad_qty = { es = "Indica una cantidad entre 1 y %d.", en = "Enter a quantity from 1 to %d." },
 		sell_competition = { es = "COMPETENCIA", en = "COMPETITION" },
 		sell_restore = { es = "Restaurar", en = "Restore" },
 		sell_bag_locked = { es = "Bloqueado en bolsa — quita el candado desde la bolsa", en = "Locked in bag — unlock it from your bag" },
@@ -120,6 +122,7 @@ end
 
 --- The Sell view (SellView.Create): its root frame and the methods the Auction House window and the tests call on it.
 ---@class AHSellView: Frame
+---@field tourParts table<string, Frame|FontString|nil> the zones the guided tour lights (UI/Tours/Sell.lua)
 ---@field OnCountChanged fun()|nil called when the number of items ready to sell changes
 ---@field SellableCount fun(self: AHSellView): number|nil
 ---@field SetColumnWidths fun(self: AHSellView, leftW: number, sideW: number)
@@ -130,6 +133,9 @@ end
 ---@field GetSelectedItem fun(self: AHSellView): table|nil
 ---@field SelectItemForTests fun(self: AHSellView, item: table)
 ---@field QuantityBoxForTests fun(self: AHSellView): AgioKitInlineField
+---@field PriceBoxForTests fun(self: AHSellView): table
+---@field RefreshButtonForTests fun(self: AHSellView): table
+---@field PriceRefreshForTests fun(self: AHSellView): AHPriceRefreshRun
 ---@field GetBagItems fun(self: AHSellView): table
 ---@field GetBagRowPrices fun(self: AHSellView): table
 
@@ -366,6 +372,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 	qtyBox.editBox:SetPoint("TOPLEFT", qtyBox, "TOPLEFT", 0, -1)
 	qtyBox.editBox:SetPoint("BOTTOMRIGHT", qtyBox, "BOTTOMRIGHT", 0, -1)
 	qtyBox.editBox:SetJustifyV("MIDDLE")
+	-- Each keystroke of the quantity repaints Publicar and its quote: a blank or zero box disables it (PostBlockReason). The
+	-- field itself commits only on Enter or on leaving it, so this hook is the one that sees the typing.
+	qtyBox.editBox:HookScript("OnTextChanged", function(_, userInput)
+		if userInput then
+			UpdateNetLine()
+		end
+	end)
 	do
 		local qtyLbl = Theme.CreateText(postBar, "caps", "muted")
 		Theme.Text.SetComposed(qtyLbl, function() return Theme.Text.Caps(Text("sell_qty_label")) end)
@@ -458,35 +471,167 @@ function SellView.Create(parent, sideChart, executePurchase)
 	-- The primary button with its send icon (the prototype's `.bt.p` with the send glyph).
 	local postBtn = Theme.Button.Create(postBar, { text = Text("sell_post"), variant = "primary", icon = "send", width = 74, height = 30 })
 	postBtn:SetPoint("BOTTOMLEFT", durSeg, "BOTTOMRIGHT", 10, 0)
-	-- .sl-bar wraps (flex-wrap): in a narrow column Publicar takes a line of its own under the fields. Returns the height the
-	-- second line adds to the box.
-	local BAR_GAP = 10
-	local function LayoutPostBar()
-		local fieldsW = 84 + BAR_GAP + maxBtn:GetWidth() + BAR_GAP + priceInput:GetWidth()
-			+ BAR_GAP + durSeg:GetWidth()
-		local room = (postBar:GetWidth() or 0) - 2 * POST_PAD_X
-		local wraps = room > 0 and fieldsW + BAR_GAP + postBtn:GetWidth() > room
-		postBtn:ClearAllPoints()
-		if wraps then
-			postBtn:SetPoint("TOPLEFT", qtyBox, "BOTTOMLEFT", 0, -BAR_GAP)
-			return 30 + BAR_GAP
-		end
-		postBtn:SetPoint("BOTTOMLEFT", durSeg, "BOTTOMRIGHT", BAR_GAP, 0)
-		return 0
-	end
 	-- The label changes in place while the NPC-pays-more warning is armed ("Confirmar"): Publicar and Confirmar share the
 	-- width of the wider one, so the button never moves. The send icon with its gap (20 px) and the button's padding
 	-- (30 px) are added to each label; Kit.FitButtonToLabels pads the label alone, which would leave the icon no room.
 	local POST_ICON_PAD = 50
+	local POST_ICON_PAD_MIN = 32 -- icon (14) + gap (6) + tight side padding (6 + 6)
+	local POST_NOICON_PAD_MIN = 12 -- tight side padding (6 + 6) when the send icon is dropped
+	local BAR_GAP = 10
+	local BAR_GAP_MIN = 6
+	local QTY_W_DEF = 84
+	local QTY_BOX_PAD = 12
+	local PRICE_GOLD_DEF, PRICE_PART_DEF, PRICE_COIN_GAP = 76, 50, 4
+	local PRICE_BOX_CHROME = 28 -- 8 px left inset + 20 px right room for the coin letter
+	local LayoutCompArea ---@type fun(hasStrip: boolean)|nil
+	local flipBar ---@type Frame|nil
+	local lastPostBarW = 0
+	local lastQtyDigits = 4
+
+	-- Digits of the largest quantity the field can take now (the selected item's stock or posting cap), never less than 4.
+	local function QtyMaxDigits()
+		local stock = selectedItem and tonumber(selectedItem.bagQty) or 0
+		local def = selectedItem and tonumber(Agio.MODULES.SellPlanner.PostDefaultQty(selectedItem)) or 0
+		local largest = math.max(0, math.floor(math.max(stock, def)))
+		return math.max(4, #tostring(largest))
+	end
+
 	local function FitPostButton()
 		postBtn._twPinnedWidth = Agio.Kit.LabelsWidth({ Text("sell_post"), Text("sell_post_confirm") }, 74, POST_ICON_PAD, "button_on")
 		postBtn:Fit()
 	end
 	FitPostButton()
+
+	-- Keeps quantity, Max, price, duration and Publicar on one line in that order. When room is short, gives up space in
+	-- order: gaps (10 -> 6 px), button spare padding, quantity and price widths (down to their longest real values), then
+	-- the button's send icon. Wraps Publicar to a second line only as the last resort when one line cannot fit.
+	-- Returns the height the second line adds to the box (0 on one line).
+	local function LayoutPostBar()
+		local postLabels = { Text("sell_post"), Text("sell_post_confirm") }
+		local postWDef = Agio.Kit.LabelsWidth(postLabels, 74, POST_ICON_PAD, "button_on")
+		local postWTight = Agio.Kit.LabelsWidth(postLabels, 0, POST_ICON_PAD_MIN, "button_on")
+		local postWNoIcon = Agio.Kit.LabelsWidth(postLabels, 0, POST_NOICON_PAD_MIN, "button_on")
+		local qtySample = string.rep("9", QtyMaxDigits())
+		local qtyMin = Agio.Kit.LabelsWidth({ qtySample }, 32, QTY_BOX_PAD, "body")
+		local maxGoldText = tostring(Agio.Money and Agio.Money.MAX_GOLD or 214748)
+		local goldMin = math.min(PRICE_GOLD_DEF, Agio.Kit.LabelsWidth({ maxGoldText }, 44, PRICE_BOX_CHROME, "body"))
+		local partMin = math.min(PRICE_PART_DEF, Agio.Kit.LabelsWidth({ "99" }, 36, PRICE_BOX_CHROME, "body"))
+
+		local gap = BAR_GAP
+		local postW = postWDef
+		local showIcon = true
+		local qtyW = QTY_W_DEF
+		local goldW = PRICE_GOLD_DEF
+		local partW = PRICE_PART_DEF
+		local maxW = maxBtn:GetWidth() or 40
+		local durW = durSeg:GetWidth() or 117
+		local room = (postBar:GetWidth() or 0) - 2 * POST_PAD_X
+
+		local function RowWidth()
+			local priceW = goldW + 2 * partW + 2 * PRICE_COIN_GAP
+			return qtyW + gap + maxW + gap + priceW + gap + durW + gap + postW
+		end
+
+		local wraps = false
+		if room > 0 and RowWidth() > room then
+			-- 1. Shrink the four gaps from 10 px down to 6 px.
+			local gapDrop = math.min(gap - BAR_GAP_MIN, math.ceil((RowWidth() - room) / 4))
+			gap = gap - math.max(0, gapDrop)
+			-- 2. Give up the button's spare padding.
+			if RowWidth() > room and postW > postWTight then
+				postW = math.max(postWTight, postW - (RowWidth() - room))
+			end
+			-- 3. Narrow quantity, then silver/copper and gold, down to what their longest real values need.
+			if RowWidth() > room and qtyW > qtyMin then
+				qtyW = math.max(qtyMin, qtyW - (RowWidth() - room))
+			end
+			if RowWidth() > room and (partW > partMin or goldW > goldMin) then
+				local each = math.min(partW - partMin, math.ceil((RowWidth() - room) / 2))
+				if each > 0 then
+					partW = partW - each
+				end
+				if RowWidth() > room and goldW > goldMin then
+					goldW = math.max(goldMin, goldW - (RowWidth() - room))
+				end
+			end
+			-- 4. Drop the button's send icon.
+			if RowWidth() > room then
+				showIcon = false
+				postW = math.min(postW, postWNoIcon)
+			end
+			-- 5. Last resort: Publicar moves to a second line under quantity. Restore the full button (padding + icon)
+			--    and squeeze only the first line (without the button) to stay inside the column.
+			if RowWidth() > room then
+				wraps = true
+				gap = BAR_GAP
+				postW = postWDef
+				showIcon = true
+				qtyW = QTY_W_DEF
+				goldW = PRICE_GOLD_DEF
+				partW = PRICE_PART_DEF
+				local function Line1Width()
+					local priceW = goldW + 2 * partW + 2 * PRICE_COIN_GAP
+					return qtyW + gap + maxW + gap + priceW + gap + durW
+				end
+				if Line1Width() > room then
+					local l1GapDrop = math.min(gap - BAR_GAP_MIN, math.ceil((Line1Width() - room) / 3))
+					gap = gap - math.max(0, l1GapDrop)
+					if Line1Width() > room and qtyW > qtyMin then
+						qtyW = math.max(qtyMin, qtyW - (Line1Width() - room))
+					end
+					if Line1Width() > room and (partW > partMin or goldW > goldMin) then
+						local each = math.min(partW - partMin, math.ceil((Line1Width() - room) / 2))
+						if each > 0 then
+							partW = partW - each
+						end
+						if Line1Width() > room and goldW > goldMin then
+							goldW = math.max(goldMin, goldW - (Line1Width() - room))
+						end
+					end
+				end
+			end
+		end
+
+		qtyBox:SetWidth(qtyW)
+		if priceInput.SetPartWidths then
+			priceInput:SetPartWidths(goldW, partW)
+		end
+		maxBtn:ClearAllPoints()
+		maxBtn:SetPoint("BOTTOMLEFT", qtyBox, "BOTTOMRIGHT", gap, 1)
+		priceInput:ClearAllPoints()
+		priceInput:SetPoint("BOTTOMLEFT", maxBtn, "BOTTOMRIGHT", gap, -1)
+		durSeg:ClearAllPoints()
+		durSeg:SetPoint("BOTTOMLEFT", priceInput, "BOTTOMRIGHT", gap, 0)
+		postBtn._twPinnedWidth = postW
+		if postBtn.SetIconShown then
+			postBtn:SetIconShown(showIcon)
+		end
+		postBtn:Fit()
+		postBtn:ClearAllPoints()
+		if wraps then
+			postBtn:SetPoint("TOPLEFT", qtyBox, "BOTTOMLEFT", 0, -BAR_GAP)
+			return 30 + BAR_GAP
+		end
+		postBtn:SetPoint("BOTTOMLEFT", durSeg, "BOTTOMRIGHT", gap, 0)
+		return 0
+	end
 	Theme.OnFontsChanged(function()
 		FitMaxButton()
 		LayoutDurations()
 		FitPostButton()
+		if LayoutCompArea then
+			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
+		end
+	end)
+	postBar:HookScript("OnSizeChanged", function()
+		local w = postBar:GetWidth() or 0
+		if math.abs(w - lastPostBarW) <= 0.5 then
+			return
+		end
+		lastPostBarW = w
+		if LayoutCompArea then
+			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
+		end
 	end)
 
 	-- The net line under the fields (the prototype's `.sl-net`, 12 px, 69 px from the top: 12 px, a label, 2 px, the 30 px
@@ -520,7 +665,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- The advisor strip: the last line of the posting card (see LayoutCompArea), 14 px in from the card's sides, as the
 	-- prototype's .sl-adv. Its fill and its four rules take the colour of the advisor (PaintFlipStrip).
-	local flipBar = CreateFrame("Frame", nil, postBar)
+	flipBar = CreateFrame("Frame", nil, postBar)
 	flipBar:SetHeight(FLIP_H)
 	flipBar:SetPoint("TOPLEFT", POST_PAD_X, -STRIP_TOP)
 	flipBar:SetPoint("TOPRIGHT", -POST_PAD_X, -STRIP_TOP)
@@ -585,6 +730,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		updatingOn = false
+		if N and N.refresh and N.refresh.IsRunning() then
+			N.EmitRefreshProgress()
+			return
+		end
 		local frame = Agio.UI and Agio.UI.AHFrame
 		if frame and type(frame.SetLoading) == "function" then
 			frame.SetLoading(false)
@@ -1034,11 +1183,31 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return Agio.MODULES.SellPlanner.ClampPostQty(selectedItem, qtyBox:GetValue())
 	end
 
+	-- The most one posting of the selected item carries (the same bound PostQty clamps to): the N of the quantity reason.
+	local function PostQtyLimit()
+		return selectedItem and Agio.MODULES.SellPlanner.PostDefaultQty(selectedItem) or 1
+	end
+
+	-- Whether the quantity box reads a quantity: a whole number from 1 to PostQtyLimit, as the player sees it in the box. A blank
+	-- or zero box is not one: PostQty would post 1 while the box shows nothing (the posting is then refused, see PostBlockReason).
+	local function TypedQtyReads()
+		local digits = (qtyBox.editBox:GetText() or ""):gsub("[%s%.]", "")
+		local n = digits:match("^%d+$") and tonumber(digits) or nil
+		return n ~= nil and n >= 1 and n <= PostQtyLimit()
+	end
+
 	-- The quantity field holds at most what one posting of the selected item carries (the bag, the posting cap and an item
 	-- auction's slot: the Max button's value). It follows every change of item, bags and posting: each selection, each
 	-- bag refresh and each UpdateNetLine call it, before the value is set. Without a selected item the field holds 1.
 	local function SyncPostQtyMax()
 		qtyBox:SetMax(selectedItem and Agio.MODULES.SellPlanner.PostDefaultQty(selectedItem) or 1)
+		local digits = QtyMaxDigits()
+		if digits ~= lastQtyDigits then
+			lastQtyDigits = digits
+			if LayoutCompArea then
+				LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
+			end
+		end
 	end
 
 	-- Row of a bag item in the sell list, read when a posting is accepted (see AdvancePostedSelection).
@@ -1078,8 +1247,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return Agio.AH.Gate.IsReadyToSend() and not Agio.AH.Gate.IsBusy()
 	end
 
-	-- The reason Publicar is disabled now, or nil when it is enabled: the posting in flight, or the client not ready yet. A
-	-- held or armed posting (Confirmar) is always enabled. Its tooltip shows this reason first (#245).
+	-- The reason Publicar is disabled now, or nil when it is enabled: the posting in flight, the price or the quantity not
+	-- set (with an item selected), or the client not ready yet. A held or armed posting (Confirmar) is always enabled. Its
+	-- tooltip shows this reason first (#245). The price is read first, as the prototype does.
 	local function PostBlockReason()
 		local held = pendingPost ~= nil and pendingPost.awaitingConfirm == true
 		local inFlight = pendingPost ~= nil and not held
@@ -1087,7 +1257,18 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if inFlight then
 			return Text("sell_post_busy")
 		end
-		if not (held or armed) and postReadyWaiting then
+		if held or armed then
+			return nil
+		end
+		if selectedItem then
+			if CurrentUnitPrice() <= 0 then
+				return Text("sell_post_no_price")
+			end
+			if not TypedQtyReads() then
+				return string.format(Text("sell_post_bad_qty"), PostQtyLimit())
+			end
+		end
+		if postReadyWaiting then
 			return Text("sell_post_client_wait")
 		end
 		return nil
@@ -1232,11 +1413,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return true
 	end
 
-	-- The view hides (tab, window or Auction House): the armed warning and a posting waiting for its confirmation are dropped.
+	-- The view hides (tab, window or Auction House): the armed warning, a posting waiting for its confirmation and a bag
+	-- price refresh are dropped.
 	root:HookScript("OnHide", function()
 		DisarmNpcWarn("hidden")
 		DropHeldPost("hidden")
 		pendingId = nil
+		if N and N.refresh and N.refresh.IsRunning() then
+			N.refresh.Stop("view_hidden")
+		end
 		ClearUpdating()
 	end)
 
@@ -1325,6 +1510,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 			DropHeldPost("selection")
 			netLine:SetText(Text("sell_pick_item"))
 			hint.refresh()
+			if postBtn then
+				PaintPostButton()
+			end
 			return
 		end
 		SnapPostQtyBox()
@@ -1334,12 +1522,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local net = Agio.Money.NetAfterCut(gross)
 		local cut = gross - net
 		local dur = DURATIONS[durIndex]
+		local typedOk = TypedQtyReads()
 		-- A changed selection, quantity, price or duration disarms an armed NPC-pays-more warning: the next Publicar
-		-- is a first click again.
+		-- is a first click again. A quantity the box does not read (blank or zero) disarms it too.
 		if npcWarn then
 			local reason = nil
 			if npcWarn.key ~= selectedItem.key then
 				reason = "selection"
+			elseif not typedOk then
+				reason = "quantity_unset"
 			elseif npcWarn.qty ~= qty then
 				reason = "quantity"
 			elseif npcWarn.unit ~= unit then
@@ -1358,6 +1549,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 			local reason = nil
 			if held.key ~= selectedItem.key then
 				reason = "selection"
+			elseif not typedOk then
+				reason = "quantity_unset"
 			elseif held.qty ~= qty then
 				reason = "quantity"
 			elseif held.unitPrice ~= unit then
@@ -1402,13 +1595,17 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if RefreshPostingStrip then
 			RefreshPostingStrip()
 		end
-		-- An open advice tooltip follows the price too: it shows the new text, or closes.
+		-- Publicar follows the price, the quantity and the selection at once: its disabled reason (PostBlockReason) and its
+		-- tooltip. PaintPostButton also refreshes an open advice tooltip.
+		if postBtn then
+			PaintPostButton()
+		end
 		Agio.UI.SellPriceHint.RefreshAdvice()
 	end
 
 	-- The strip is the posting card's last line: with the strip shown the card grows by STRIP_SHIFT, and the label and the
 	-- table card move down with it (the prototype's order: posting card, competition label, table card).
-	local function LayoutCompArea(hasStrip)
+	LayoutCompArea = function(hasStrip)
 		colHdr:ClearAllPoints()
 		compBox:ClearAllPoints()
 		compTop:ClearAllPoints()
@@ -1445,7 +1642,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
-		if qty < 1 or unit <= 0 then
+		-- The quote is the posting's: no quote while the price is 0 or the quantity box does not read a quantity (the prototype's
+		-- `.sl-adv` shows only for a valid posting).
+		if qty < 1 or unit <= 0 or not TypedQtyReads() then
 			LayoutCompArea(false)
 			return
 		end
@@ -1524,12 +1723,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			local cost = compSelection.price or ((compSelection.unitPrice or 0) * qty)
 			local Lot = Agio.MODULES.BuyLot
 			local money = (Agio.Money and type(Agio.Money.PlayerCopper) == "function") and Agio.Money.PlayerCopper() or 0
-			local warn = Lot.ExceedsWalletShare(cost, money) == true
-			local summary = Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(cost))
-			if warn then
-				summary = summary .. Lot.WalletWarningText()
-			end
-			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(warn)
+			-- The price over the player's limit first, else the wallet share, as the purchase checks them.
+			local warning = Agio.MODULES.BuyCoordinator.PriceWarning(selectedItem, radar, qty, cost)
+				or (Lot.ExceedsWalletShare(cost, money) and Lot.WalletWarningText()) or nil
+			local summary = Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(cost)) .. (warning or "")
+			local bg, edge = Agio.UI.OfferGrid.AdvisorBarColors(warning ~= nil)
 			PaintFlipStrip(bg, edge)
 			flipSummary:SetText(summary)
 		else
@@ -1574,12 +1772,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 
 		local paint = CompPaintSet(offers)
-		local profitLast = ProfitLastRow(offers, compSelection, radar and radar.targetPrice or nil)
-		-- Primary click and middle click share one calculation: rows 1..profitLast use the target row's price after the cut.
+		local profitLast = ProfitLastRow(offers, radar and radar.targetPrice or nil)
+		-- Rows 1..profitLast use the target row's price after the cut.
 		local targetPrice = radar and radar.targetPrice or nil
-		if (not targetPrice or targetPrice <= 0) and profitLast > 0 and offers[profitLast] then
-			targetPrice = math.floor(tonumber(offers[profitLast].unitPrice or offers[profitLast].price) or 0)
-		end
 		local targetNet = targetPrice and targetPrice > 0 and FlipRadar.NetTarget(targetPrice) or 0
 		local acc = Theme.Token("acc")
 
@@ -1690,11 +1885,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;
 				-- MiddleClick (green) toggles the Flip Radar target exactly like in Buy.
 				row:SetScript("OnClick", function(_, btn)
-					local action = Agio.UI.OfferGrid.RowClickAction(btn, Agio.Config and Agio.Config.Get and Agio.Config.Get("ahGoblinMode"))
-					if action == Agio.Enums.RowClickAction.NONE then
-						-- Middle click only works in Goblin Mode: no selection, no marker, no side effect.
-						return
-					end
+					local action = Agio.UI.OfferGrid.RowClickAction(btn)
 					if action == Agio.Enums.RowClickAction.RADAR then
 						local unit = offer.unitPrice or offer.price
 						FlipRadar.Toggle(radar, selectedItem.id, unit)
@@ -2246,6 +2437,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if sideChart and sideChart.Refresh and selectedItem then
 			sideChart:Refresh()
 		end
+		-- A market price that arrives changes the advice of Publicar (its tooltip), so the button is painted again.
+		if postBtn then
+			PaintPostButton()
+		end
 	end
 
 	-- The store's commit of a search answer runs in the next frame (C_Timer.After(0) in RecordLiveMin): the repaint is queued
@@ -2293,6 +2488,146 @@ function SellView.Create(parent, sideChart, executePurchase)
 		lastHidden = nil
 		RenderBags()
 	end)
+
+	-- The bag list price refresh: uses PriceRefresh with owner "sell" (same batches, gate kind "refresh" and dispatch as
+	-- Buy, quick buy lists and Deals). All state and helpers live on N to stay under Lua 5.1's 200-local limit.
+	N.refreshOwnedLoading = false
+	N.RefreshEntries = function()
+		return Agio.MODULES.PriceRefresh.Entries(bagItems, nil)
+	end
+	N.RefreshBlockReason = function()
+		local gate = Agio.AH and Agio.AH.Gate
+		if not (gate and gate.IsAHOpen and gate.IsAHOpen()) then
+			return "browse"
+		end
+		local scanner = Agio.AuctionScanner
+		local status = scanner and scanner.GetFullScanStatus and scanner.GetFullScanStatus() or nil
+		if status and status.state ~= "idle" then
+			return "fullscan"
+		end
+		local sniper = Agio.MODULES.SniperEngine
+		if sniper and sniper.IsActive and sniper.IsActive() then
+			return "sniper"
+		end
+		local PR = Agio.MODULES.PriceRefresh
+		if PR.IsRunning("buy") then
+			return "buy_tab"
+		end
+		if PR.IsRunning("quick") then
+			return "quick_list"
+		end
+		if PR.IsRunning("deals") then
+			return "deals"
+		end
+		return nil
+	end
+	N.EmitRefreshProgress = function()
+		if not N.refresh then
+			return
+		end
+		local scanner = Agio.AuctionScanner
+		local status = scanner and scanner.GetFullScanStatus and scanner.GetFullScanStatus() or nil
+		if status and status.state ~= "idle" then
+			return
+		end
+		local done, total = N.refresh.Progress()
+		local text = Agio.Strings.T("ah", "refresh_progress", done, total)
+		N.refreshOwnedLoading = true
+		if Agio.UI and Agio.UI.AHFrame and type(Agio.UI.AHFrame.SetLoading) == "function" then
+			Agio.UI.AHFrame.SetLoading(true, text, done, total)
+		elseif Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_LOADING_STATE", true, text, done, total)
+		end
+	end
+	N.ClearRefreshLoading = function()
+		if not N.refreshOwnedLoading then
+			return
+		end
+		N.refreshOwnedLoading = false
+		local scanner = Agio.AuctionScanner
+		local status = scanner and scanner.GetFullScanStatus and scanner.GetFullScanStatus() or nil
+		if status and status.state ~= "idle" then
+			return
+		end
+		if Agio.UI and Agio.UI.AHFrame and type(Agio.UI.AHFrame.SetLoading) == "function" then
+			Agio.UI.AHFrame.SetLoading(false)
+		elseif Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_LOADING_STATE", false, nil)
+		end
+	end
+	N.refresh = Agio.MODULES.PriceRefresh.New({
+		owner = "sell",
+		now = function() return _G.GetTime and _G.GetTime() or 0 end,
+		after = function(sec, fn)
+			if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				_G.C_Timer.After(sec, fn)
+			end
+		end,
+		send = function(itemKeys) return Agio.AH.Query.SearchItemKeys(itemKeys) end,
+		apply = function(entry, copper)
+			Agio.PriceFeed.Publish({ [entry.key] = copper }, "refresh")
+		end,
+		guard = N.RefreshBlockReason,
+		waiting = function() return Agio.AH.Gate.HasWaitingUser() end,
+		onProgress = function()
+			if N.refresh and N.refresh.IsRunning() then
+				N.EmitRefreshProgress()
+			end
+			if root:IsShown() then
+				RepaintPrices()
+				UpdateNetLine()
+			end
+		end,
+		onStop = function()
+			N.SetRefreshBusy(false)
+			N.ClearRefreshLoading()
+			if root:IsShown() then
+				RepaintPrices()
+				UpdateNetLine()
+			end
+		end,
+	})
+	N.refreshBtn:SetScript("OnClick", function()
+		if N.refresh.IsRunning() then
+			N.refresh.Stop("second_click")
+			return
+		end
+		N.SetRefreshBusy(true)
+		local ok, reason = N.refresh.Start(N.RefreshEntries(), "sell")
+		if ok then
+			return
+		end
+		N.SetRefreshBusy(false)
+		if reason == "fullscan" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_fullscan"), "warn")
+		elseif reason == "sniper" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_sniper"), "warn")
+		elseif reason == "buy_tab" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_buy"), "warn")
+		elseif reason == "quick_list" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_quick"), "warn")
+		elseif reason == "deals" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_deals"), "warn")
+		elseif reason == "browse" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_refused_browse"), "warn")
+		elseif reason == "empty" then
+			Agio.Kit.Notify(Agio.Strings.T("ah", "refresh_empty"), "info")
+		end
+	end)
+	if Agio.Events and Agio.Events.On then
+		Agio.Events.On("FULL_SCAN_STATE", function(status)
+			if N.refresh.IsRunning() and type(status) == "table" and status.state ~= "idle" then
+				N.refresh.Stop("fullscan_started")
+			end
+		end)
+	end
+	if Agio.MODULES.SniperEngine and Agio.MODULES.SniperEngine.OnUpdate then
+		Agio.MODULES.SniperEngine.OnUpdate(function()
+			if N.refresh.IsRunning() and Agio.MODULES.SniperEngine.IsActive and Agio.MODULES.SniperEngine.IsActive() then
+				N.refresh.Stop("sniper_started")
+			end
+		end)
+	end
 
 	maxBtn:SetScript("OnClick", function()
 		if not selectedItem then return end
@@ -2404,13 +2739,30 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if PostInFlight() then
 			return
 		end
-		if not selectedItem or (selectedItem.bagQty or 0) <= 0 then
+		-- A disabled Publicar is not clicked in the client; a press that still reaches here posts nothing and says why in the log.
+		if not selectedItem then
+			Agio.Log("debug", "ah.sell", "post.click_no_item", "Publicar pressed with no item selected: nothing posted", {})
+			return
+		end
+		if (selectedItem.bagQty or 0) <= 0 then
+			Agio.Log("warn", "ah.sell", "post.click_no_stock", "Publicar pressed for an item the bags no longer hold: nothing posted", {
+				key = selectedItem.key,
+			})
 			return
 		end
 		SnapPostQtyBox()
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
 		if unit <= 0 then
+			Agio.Log("warn", "ah.sell", "post.click_no_price", "Publicar pressed with no price per unit: nothing posted", {
+				key = selectedItem.key, qty = qty,
+			})
+			return
+		end
+		if not TypedQtyReads() then
+			Agio.Log("warn", "ah.sell", "post.click_qty_invalid", "Publicar pressed with a quantity the box does not read: nothing posted", {
+				key = selectedItem.key, limit = PostQtyLimit(),
+			})
 			return
 		end
 
@@ -2551,6 +2903,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 			DisarmNpcWarn("closed")
 			DropHeldPost("closed")
 			SettlePendingPost("closed")
+			if N and N.refresh and N.refresh.IsRunning() then
+				N.refresh.Stop("ah_closed")
+			end
 			ClearUpdating()
 		end)
 
@@ -2672,6 +3027,24 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end)
 	end
 
+	-- The zones the guided tour lights (UI/Tours/Sell.lua reads them at each step; it never creates or changes them).
+	root.tourParts = {
+		bags = N.bagsBox,
+		bagOrder = N.orderBtn,
+		refresh = N.refreshBtn,
+		hiddenToggle = N.hiddenToggleBtn,
+		quantity = qtyBox,
+		max = maxBtn,
+		price = priceInput,
+		useRecommended = hint.useBtn,
+		duration = durSeg,
+		net = netLine,
+		competition = compCard,
+		compRows = compBox,
+		radar = flipBar,
+		publish = postBtn,
+	}
+
 	-- The same three-column geometry as Buy and Sniper: the shared left width, gap and aside width from the window.
 	function root:SetColumnWidths(leftW, sideW)
 		leftWidth = tonumber(leftW) or leftWidth
@@ -2682,15 +3055,24 @@ function SellView.Create(parent, sideChart, executePurchase)
 		center:ClearAllPoints()
 		center:SetPoint("TOPLEFT", N.left, "TOPRIGHT", columnGap, 0)
 		center:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -sideWidth, 0)
+		LayoutCompArea(flipBar:IsShown())
 		LayoutCompColumns()
+	end
+	if root.HookScript then
+		root:HookScript("OnShow", function()
+			LayoutCompArea(flipBar:IsShown())
+		end)
 	end
 
 	function root:SetSideWidth(sideW)
 		root:SetColumnWidths(leftWidth, sideW)
 	end
 
-	-- Leaving the Sell tab drops its parked search, as the other tabs drop their parked browse queries.
+	-- Leaving the Sell tab drops its parked search and stops a bag price refresh.
 	function root:CancelParkedQuery(reason)
+		if N and N.refresh and N.refresh.IsRunning() then
+			N.refresh.Stop(reason or "tab_changed")
+		end
 		if not sellParked then
 			return false
 		end
@@ -2742,6 +3124,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return qtyBox
 	end
 
+	-- Offline tests: the unit price boxes (gold, silver, copper), as the player types them.
+	function root:PriceBoxForTests()
+		return priceInput
+	end
+
 	-- The sellable bags in the displayed order: the rows, and the order NextSellIndex advances through (read only).
 	--- The items ready to sell (the count of the side navigation), nil until the bags were read.
 	---@return number|nil
@@ -2763,6 +3150,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return texts
 	end
 
+
+	-- Offline tests: the price refresh button and its PriceRefresh run.
+	function root:RefreshButtonForTests()
+		return N.refreshBtn
+	end
+
+	function root:PriceRefreshForTests()
+		return N.refresh
+	end
 
 	return root
 end

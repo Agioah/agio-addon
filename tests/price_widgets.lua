@@ -25,7 +25,7 @@ assert(ChartWidget and Dashboard and Tooltip and OfferColumns, "price_widgets: t
 local TODAY = 21000
 
 local function Fresh()
-	Agio.historyDB = nil
+	_G.AgioHistoryStore = nil
 	H.ResetLRU()
 end
 

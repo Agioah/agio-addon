@@ -269,6 +269,28 @@ local function RestoreBlizzardMail()
 	end
 end
 
+-- Back to Agio: the icon on the game's own mailbox window (Agio.NativeReturn, docs/spec/04). A click shows Agio's window
+-- through the same path as MAIL_SHOW (MailPanel.OnMailShow), which parks the mailbox again; the session stays open.
+local function AttachReturnIcon()
+	if not Agio.NativeReturn then
+		return
+	end
+	Agio.SafeCall("mail", "blizzard.return", function()
+		Agio.NativeReturn.Attach({
+			key = "mail",
+			window = _G.MailFrame,
+			tooltip = function() return T("mail_return_tip") end,
+			isOn = function() return Agio.Modules.Enabled("Agio_Mail") end,
+			isParked = function() return Agio.NativePanels.IsParked(_G.MailFrame) end,
+			onClick = function()
+				if MailPanel.OnMailShow then
+					MailPanel.OnMailShow()
+				end
+			end,
+		})
+	end)
+end
+
 local function BuildFrame()
 	if mainFrame or not _G.CreateFrame then
 		return mainFrame
@@ -1462,14 +1484,13 @@ local function BuildFrame()
 	-- Restores one ignored item from the ignored list (the row click and the row's eye button): it leaves the ignored
 	-- list, goes back to the sendable list, and a toast confirms it. When the last ignored item is restored the view
 	-- returns to the sendable list at once.
-	local function RestoreIgnoredItem(itemID, itemName)
+	local function RestoreIgnoredItem(itemID)
 		if BulkSendRunning() or not itemID then
 			return
 		end
 		if MailFSM and MailFSM.UnhideItem then
 			MailFSM.UnhideItem(itemID)
 		end
-		Agio.Kit.Notify(T("mail_item_unhidden", itemName or tostring(itemID)), "success")
 		if #((MailFSM and MailFSM.GetHiddenItems and MailFSM.GetHiddenItems()) or {}) == 0 then
 			showIgnored = false
 			NMailSendPanel.previewOffset = 0
@@ -1573,13 +1594,12 @@ local function BuildFrame()
 						local itemID = self._parentRow._itemID
 						local itemName = self._parentRow._itemName or tostring(itemID)
 						if self._parentRow._isIgnored then
-							RestoreIgnoredItem(itemID, itemName)
+							RestoreIgnoredItem(itemID)
 						else
 							if MailFSM and MailFSM.HideItem then
 								MailFSM.HideItem(itemID, itemName)
 							end
 							selection[itemID] = nil
-							Agio.Kit.Notify(T("mail_item_hidden", itemName), "info")
 							RenderPreview(nil, true)
 						end
 					end), { iconSize = 16, restAlpha = 1 }) ---@cast hideBtn MailHideButton
@@ -1594,7 +1614,7 @@ local function BuildFrame()
 						if BulkSendRunning() or not parent or not parent._itemID then
 							return
 						end
-						RestoreIgnoredItem(parent._itemID, parent._itemName or tostring(parent._itemID))
+						RestoreIgnoredItem(parent._itemID)
 					end), { iconName = "eye", iconSize = 16, restAlpha = 1 }) ---@cast restoreBtn MailHideButton
 					row._restoreBtn = restoreBtn
 					restoreBtn._parentRow = row
@@ -1611,7 +1631,7 @@ local function BuildFrame()
 					row:SetScript("OnClick", Guard("row.toggle", function(self)
 						if self._isGroup or self._isPlan or self._isIgnored then
 							if self._isIgnored then
-								RestoreIgnoredItem(self._itemID, self._itemName)
+								RestoreIgnoredItem(self._itemID)
 							end
 							return
 						end
@@ -2840,7 +2860,7 @@ local function BuildFrame()
 	end)
 
 	-- Typing clamps the gold field at once: it never shows more than the money the character can send (the cap the
-	-- MAIL_SHOW and PLAYER_MONEY events set). The field is emptied when the bottom bar hides, as the mailbox closes.
+	-- MAIL_SHOW and PLAYER_MONEY events set). The field is emptied only when the window closes (see its OnHide).
 	for _, box in ipairs({ NMailSendPanel.goldInput.gold, NMailSendPanel.goldInput.silver, NMailSendPanel.goldInput.copper }) do
 		box:HookScript("OnTextChanged", Guard("gold.clamp", function(_, userInput)
 			if userInput and NMailSendPanel.goldInput:GetCopper() > moneyCap then
@@ -2848,9 +2868,6 @@ local function BuildFrame()
 			end
 		end))
 	end
-	NMailSendPanel.bottomBar:HookScript("OnHide", Guard("gold.reset", function()
-		NMailSendPanel.goldInput:SetCopper(0)
-	end))
 
 	NMailSendPanel.toInput:HookScript("OnTextChanged", function(_, userInput)
 		-- A new recipient starts a new selection (never during a bulk send: see ReconcileRecipient).
@@ -2912,11 +2929,12 @@ local function BuildFrame()
 
 	-- Every close of the window ends the mailbox session: the panel's own close, the native close of the Blizzard mailbox
 	-- (it hides this window too) and MAIL_CLOSED. A running Open All stops at once.
-	f:SetScript("OnHide", Guard("window.hide", function()
+	f:HookScript("OnHide", Guard("window.hide", function()
 		pendingOpenRender = false
 		if MailFSM then
 			MailFSM.StopOpenAllOnClose()
 		end
+		ClearMoney()
 		HideContactsPicker()
 		HideSuggest()
 		HideTooltip()
@@ -2931,7 +2949,7 @@ local function BuildFrame()
 		end
 	end))
 
-	f:SetScript("OnShow", Guard("window.show", function()
+	f:HookScript("OnShow", Guard("window.show", function()
 		NMailInboxPanel.LayoutActionButtons()
 		if refreshUI then
 			refreshUI()
@@ -3033,6 +3051,25 @@ local function BuildFrame()
 	MailPanel.Controller = controller
 	MailPanel._renderPreview = RenderPreview
 
+	-- The guided tour (UI/Tours/Mail.lua) lights these frames, one zone at a time, from the top of each section. It only reads
+	-- them: a zone is skipped while none of its frames is on screen.
+	f.tourParts = {
+		collect = { NMailInboxPanel.openAllBtn, NMailInboxPanel.openGoldBtn, NMailInboxPanel.stopBtn },
+		filters = { NMailInboxPanel.viewInBtn, NMailInboxPanel.viewHistBtn, NMailInboxPanel.histBox, NMailInboxPanel.searchBox },
+		list = { NMailReaderPanel.readerBox, NMailInboxPanel.inboxBox },
+		expiring = { NMailAside.title, NMailAside.note },
+		sendItems = { NMailSendPanel.searchBox, NMailSendPanel.previewBox },
+		sendMode = { NMailSendPanel.sendModePicker },
+		sendGo = { NMailSendPanel.goldInput, NMailSendPanel.sendBtn },
+		recipient = { NMailSendPanel.toInput, NMailSendPanel.contactosBtn, NMailContactPopover.panel },
+		altsList = { NMailAltsPanel.listBox },
+		-- The alt's detail shows its own frames once an alt is chosen, and the empty text ("Choose an alt") until then.
+		altsRules = { NMailAltsPanel.rulesBox, NMailAltsPanel.addBox, NMailAltsPanel.emptyTxt },
+		altsValue = { NMailAltsPanel.marketBtn, NMailAltsPanel.marketScopePicker, NMailAltsPanel.emptyTxt },
+		altsSuggest = { NMailAltsPanel.sugLbl, NMailAltsPanel.sugBox, NMailAltsPanel.emptyTxt },
+		altsSendNow = { NMailAltsPanel.footerTxt, NMailAltsPanel.sendNowBtn, NMailAltsPanel.emptyTxt },
+	}
+
 	-- Selects an alt of the Alts section by name: the same callback as a click on the alt list (the QA capture uses it
 	-- to show the prototype's selected alt).
 	f.SelectAlt = function(name)
@@ -3101,6 +3138,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			syncMoneyCap()
 		end
 		Agio.SafeCall("mail", "blizzard.hide", HideBlizzardMail)
+		AttachReturnIcon()
 		if refreshUI then
 			refreshUI()
 		end
@@ -3138,6 +3176,16 @@ if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS t
 	Agio.Events.On(Agio.Contracts.EVENTS.BAG_LOCK_CHANGED, function()
 		if mainFrame and mainFrame:IsShown() and MailPanel._renderPreview then
 			MailPanel._renderPreview()
+		end
+	end)
+end
+
+-- The configuration's Mailbox page changed the market alt, what it receives, an ignored suggestion or the saved data: an open
+-- window redraws at once (the next time it is shown it reads them anyway).
+if Agio.Events and Agio.Events.On and Agio.Contracts and Agio.Contracts.EVENTS then
+	Agio.Events.On(Agio.Contracts.EVENTS.MAIL_SETTINGS_CHANGED, function()
+		if mainFrame and mainFrame:IsShown() and refreshUI then
+			refreshUI()
 		end
 	end)
 end

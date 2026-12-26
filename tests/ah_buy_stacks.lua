@@ -225,7 +225,12 @@ return function(Test, AssertEq, AssertTrue)
 		local ok, err = pcall(function()
 			WithUnit("stacks", function()
 				AssertEq(BV.StackSize(unknown), nil, "the size is unknown")
-				AssertEq(BV.QtyUnit(unknown), "stacks", "the item still shows the stacks field")
+				-- While the size is unknown and no commodity offer proves a stackable item, the quantity bar stays hidden (docs/spec/03),
+				-- and an item without the selector counts units: the stacks field is not shown for it.
+				AssertEq(BV.QtyUnit(unknown), "units", "no selector for an unknown size: it counts units")
+				-- A commodity offer proves the item is stackable: the stacks field shows, and a stacks purchase still waits for the size.
+				unknown.offers = Commodities()
+				AssertEq(BV.QtyUnit(unknown), "stacks", "a commodity offer shows the stacks field")
 				local plan, reason = BV.PlanRowPurchase(unknown, Commodities()[1], Commodities(), "2")
 				AssertEq(plan, nil, "no plan is made")
 				AssertEq(reason, Valid.STACK_UNKNOWN, "the reason is STACK_UNKNOWN: the view shows its toast")
@@ -236,8 +241,8 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		itemInfo.Resolve, catalog.Get = savedResolve, savedGet
 		if not ok then error(err, 0) end
-		AssertEq(BV.TEXT.toast_stack_unknown.es, "Aún no se conoce el tamaño de la pila; inténtalo de nuevo en un momento", "the es toast")
-		AssertEq(BV.TEXT.toast_stack_unknown.en, "The stack size is not known yet; try again in a moment", "the en toast")
+		AssertEq(BV.TEXT.toast_stack_unknown.es, "Leyendo el tamaño de la pila. Inténtalo de nuevo.", "the es toast")
+		AssertEq(BV.TEXT.toast_stack_unknown.en, "Reading the stack size. Try again.", "the en toast")
 	end)
 
 	Test("Stacks: a partial commodity buy reports whole stacks and remainder accurately", function()

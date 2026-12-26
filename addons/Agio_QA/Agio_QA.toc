@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: |cffDCA77FAgio|r QA
 ## Notes: Development only, opened from code (QA.Open). Opens each window in one state with sample data that is never saved.
-## Version: 0.18.0-beta2
+## Version: 0.18.0
 ## SavedVariables: AgioQADB
 ## X-Agio-DevTool: qa
 ## X-Agio-DevTool-Menu: QA

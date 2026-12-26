@@ -139,6 +139,7 @@ end
 
 -- A frame the painter has given its background and border textures.
 ---@class AgioThemePaintedFrame: Frame
+---@field _agioBgMeta table|nil
 ---@field _agioIconMask MaskTexture|nil the mask of an item icon's picture
 ---@field _twBgAlpha number|nil
 ---@field _agioBg Texture|nil
@@ -322,8 +323,7 @@ end
 --- (`from`) to the right (`to`). The client's SetGradient takes the minimum (bottom or left) and the maximum (top or right).
 ---@param tex Texture|nil
 ---@param gradient table|nil { orientation, from, to } as Theme.Gradient gives it
----@param factor number|nil the window transparency factor: multiplies the alpha of both colours
-local function PaintGradient(tex, gradient, factor)
+local function PaintGradient(tex, gradient)
   if not (tex and type(gradient) == "table" and tex.SetGradient and _G.CreateColor and gradient.from and gradient.to) then
     return
   end
@@ -336,11 +336,10 @@ local function PaintGradient(tex, gradient, factor)
   end
   -- The vertex colour is white first, so the gradient is drawn in its own colours.
   tex:SetVertexColor(1, 1, 1, 1)
-  local f = factor or 1
   tex:SetGradient(
     horizontal and "HORIZONTAL" or "VERTICAL",
-    _G.CreateColor(low.r, low.g, low.b, (low.a or 1) * f),
-    _G.CreateColor(high.r, high.g, high.b, (high.a or 1) * f)
+    _G.CreateColor(low.r, low.g, low.b, low.a or 1),
+    _G.CreateColor(high.r, high.g, high.b, high.a or 1)
   )
   tex._agioGradientSet = true
 end
@@ -348,11 +347,13 @@ end
 --- The gradient of the window (Theme.Gradient("win")): drawn above its flat background, from its top edge down over
 --- `length` pixels (the whole frame without one), in the window's radius. Its bottom colour is the flat one, so the rest of
 --- the window shows the same colour.
+--- A translucent window has no gradient: over the flat fill it would take the transparency twice, and its end would show as
+--- a seam across the window. The flat fill alone is the same at every height.
 ---@param frame AgioThemePaintedFrame
 ---@param radius number
 ---@param factor number|nil the window transparency factor
 local function PaintWindowGradient(frame, radius, factor)
-  local gradient = Theme.Gradient("win")
+  local gradient = (not factor or factor >= 1) and Theme.Gradient("win") or nil
   local tex = ensureTexture(frame, "gradient", "BACKGROUND", 1)
   if not tex then
     return
@@ -372,7 +373,7 @@ local function PaintWindowGradient(frame, radius, factor)
   else
     tex:SetAllPoints(frame)
   end
-  PaintGradient(tex, gradient, factor)
+  PaintGradient(tex, gradient)
   tex:Show()
 end
 
@@ -562,7 +563,9 @@ local function applyRole(frame, role, opts)
     end
   elseif role == "titlebar" then
     -- The bar has no fill of its own when the window has a gradient, so the gradient shows through it.
-    bgToken = (not Theme.Gradient("win")) and "win" or nil
+    -- A translucent window paints no gradient (PaintWindowGradient): its bar has the fill of the skins without one.
+    local translucent = not sessionOpaque and TransparencyDegree() ~= nil and LevelBehind(frame) ~= nil
+    bgToken = (translucent or not Theme.Gradient("win")) and "win" or nil
     radius = r
   elseif role == "logo" then
     -- The title bar's "A" mark: the prototype .lg captured as one mask (ring and letter), tinted with the accent.
@@ -574,7 +577,7 @@ local function applyRole(frame, role, opts)
     end
     Theme.Color(bd, "acc")
     bd:Show()
-    frame._agioRole = role
+  frame._agioRole = role
     return
   elseif role == "itemicon" then
     -- Prototype .ico: 4 px corners in every colour.
@@ -588,7 +591,7 @@ local function applyRole(frame, role, opts)
     if quality and frame._agioBorder then
       frame._agioBorder:SetVertexColor(Theme.QualityColor(quality))
     end
-    frame._agioRole = role
+  frame._agioRole = role
     return
   elseif role == "nav.tabs" or role == "footer" then
     -- Prototype .ft: the side colour with a 1 px top rule in tbline (no full-frame border at radius 0).
@@ -634,7 +637,7 @@ local function applyRole(frame, role, opts)
       Theme.Color(rule, "tbline")
       rule:Show()
     end
-    frame._agioRole = role
+  frame._agioRole = role
     return
   elseif role == "panel" then
     -- Prototype .pn / .wcard: the panel fill with the panel edge; the accent edge when selected (.wcard.on).
@@ -757,7 +760,7 @@ local function applyRole(frame, role, opts)
         line:Hide()
       end
     end
-    frame._agioRole = role
+  frame._agioRole = role
     return
   elseif role == "field" or role == "search" or role == "coins" or role == "select" or role == "editbox" then
     bgToken = "field"
@@ -914,6 +917,13 @@ local function applyRole(frame, role, opts)
       rule:Show()
     end
   end
+  frame._agioBgMeta = {
+    token = bgToken,
+    alpha = bgAlpha,
+    radius = radius,
+    solid = solidFill ~= nil,
+    popupSection = isPopup and opts.kind == "section" or false,
+  }
   frame._agioRole = role
 end
 
@@ -980,12 +990,123 @@ local function FrameDepth(frame)
   return depth
 end
 
---- Repaints every frame painted by Theme.Paint: a theme change. The frames are repainted from the outside in (by depth), so a
---- container reads the level of the window and the containers above it as they are now.
-function Theme._RepaintAll()
+-- The failures of a repaint, by role and message: each distinct one is logged once, not at every theme change or slider step.
+local loggedRepaintFailures = {}
+
+--- True the first time a repaint failure of this role and message is seen (so it is logged once).
+---@param role string
+---@param err any
+---@return boolean
+local function IsNewRepaintFailure(role, err)
+  local key = tostring(role) .. "|" .. tostring(err)
+  if loggedRepaintFailures[key] then
+    return false
+  end
+  loggedRepaintFailures[key] = true
+  return true
+end
+
+-- The transparency state the painter last applied: duplicate CONFIG_CHANGED events do zero work.
+local lastTranspOn = nil
+local lastTranspPct = nil
+
+local function CurrentTranspState()
+  local cfg = ns.Config and ns.Config.Get
+  local on = cfg and cfg("uiTransparency") == true or false
+  local pct = cfg and tonumber(cfg("uiTransparencyPct")) or 15
+  if pct ~= pct then
+    pct = 15
+  end
+  return on, math.max(5, math.min(30, pct))
+end
+
+local function ClearLevel(frame)
+  ---@cast frame AgioThemePaintedFrame
+  frame._agioLevel = nil
+end
+
+--- Fast path for transparency changes: updates only background fill alpha and window gradient visibility.
+--- Never calls ClearPaint, never rebuilds borders/corners/shadows/rings, never touches fonts or layouts.
+---@param skipIfUnchanged boolean|nil
+---@return boolean repainted
+function Theme._RepaintTransparency(skipIfUnchanged)
+  local on, pct = CurrentTranspState()
+  if skipIfUnchanged and lastTranspOn == on and lastTranspPct == pct then
+    return false
+  end
+  lastTranspOn, lastTranspPct = on, pct
+
   local list = {}
   for frame, info in pairs(painted) do
-    list[#list + 1] = { frame = frame, info = info, depth = FrameDepth(frame) }
+    local ok, depth = pcall(FrameDepth, frame)
+    if not ok and IsNewRepaintFailure(info.role, depth) and ns.Log then
+      ns.Log("error", "theme", "repaint.failed", "Theme transparency repaint failed for one frame; the others are repainted", { role = info.role, error = tostring(depth) })
+    end
+    list[#list + 1] = { frame = frame, info = info, depth = ok and depth or 0 }
+  end
+  table.sort(list, function(a, b)
+    return a.depth < b.depth
+  end)
+
+  for _, item in ipairs(list) do
+    local frame, info = item.frame, item.info
+    ---@cast frame AgioThemePaintedFrame
+    local role = info.role
+    local meta = frame._agioBgMeta
+    local isPopupSection = meta and meta.popupSection == true or false
+    local affected = role == "window" or FRAME_ROLES[role] or PANEL_ROLES[role] or isPopupSection or frame._twBgAlpha ~= nil
+    if affected then
+      local ok, err = pcall(function()
+        ClearLevel(frame)
+        local fillFactor = nil
+        if role == "window" then
+          fillFactor = WindowFactor(frame)
+          local p = TransparencyDegree()
+          frame._agioLevel = (not sessionOpaque and frame._agioTransp ~= TRANSP_OPAQUE and p) and (p / 100) or nil
+        elseif FRAME_ROLES[role] then
+          fillFactor = FrameAlpha(frame)
+        elseif PANEL_ROLES[role] or isPopupSection then
+          fillFactor = PanelAlpha(frame)
+        end
+        if fillFactor and meta and meta.token and not meta.solid then
+          local bg = frame._agioBg
+          local r, g, b, own = Theme.Get(meta.token, meta.alpha)
+          local finalAlpha = (own or 1) * fillFactor
+          if bg and bg.SetVertexColor then
+            ---@cast bg AgioThemeGradientTexture
+            bg._twBaseColor = { r, g, b, finalAlpha }
+            bg:SetVertexColor(r, g, b, finalAlpha)
+          else
+            PaintBackground(frame, meta.token, meta.alpha, meta.radius or 0, fillFactor)
+          end
+        end
+        if role == "window" then
+          PaintWindowGradient(frame, meta and meta.radius or 0, fillFactor)
+        end
+        if frame._twBgAlpha ~= nil then
+          Theme.SetBackgroundAlpha(frame, frame._twBgAlpha)
+        end
+      end)
+      if not ok and IsNewRepaintFailure(role, err) and ns.Log then
+        ns.Log("error", "theme", "repaint.failed", "Theme transparency repaint failed for one frame; the others are repainted", { role = role, error = tostring(err) })
+      end
+    end
+  end
+  return true
+end
+
+--- Repaints every frame painted by Theme.Paint: a theme change. The frames are repainted from the outside in (by depth), so a
+--- container reads the level of the window and the containers above it as they are now. Each frame is repainted on its own:
+--- one that fails is logged once and left as it is, and the others are still repainted.
+function Theme._RepaintAll()
+  lastTranspOn, lastTranspPct = CurrentTranspState()
+  local list = {}
+  for frame, info in pairs(painted) do
+    local ok, depth = pcall(FrameDepth, frame)
+    if not ok and IsNewRepaintFailure(info.role, depth) and ns.Log then
+      ns.Log("error", "theme", "repaint.failed", "Theme repaint failed for one frame; the others are repainted", { role = info.role, error = tostring(depth) })
+    end
+    list[#list + 1] = { frame = frame, info = info, depth = ok and depth or 0 }
   end
   table.sort(list, function(a, b)
     return a.depth < b.depth
@@ -993,11 +1114,16 @@ function Theme._RepaintAll()
   for _, item in ipairs(list) do
     local frame, info = item.frame, item.info
     ---@cast frame AgioThemePaintedFrame
-    -- The parts of the previous colour (a gradient, a shadow, a ring) are hidden first: a role only shows the parts it paints.
-    ClearPaint(frame)
-    applyRole(frame, info.role, info.opts)
-    if frame._twBgAlpha ~= nil then
-      Theme.SetBackgroundAlpha(frame, frame._twBgAlpha)
+    local ok, err = pcall(function()
+      -- The parts of the previous colour (a gradient, a shadow, a ring) are hidden first: a role only shows the parts it paints.
+      ClearPaint(frame)
+      applyRole(frame, info.role, info.opts)
+      if frame._twBgAlpha ~= nil then
+        Theme.SetBackgroundAlpha(frame, frame._twBgAlpha)
+      end
+    end)
+    if not ok and IsNewRepaintFailure(info.role, err) and ns.Log then
+      ns.Log("error", "theme", "repaint.failed", "Theme repaint failed for one frame; the others are repainted", { role = info.role, error = tostring(err) })
     end
   end
 end
@@ -1044,11 +1170,11 @@ function Theme.TransparencyFactors()
   return 1 - p / 100, 1 - SHARE.panel, 1 - SHARE.frame
 end
 
--- A change of the switch or of the degree repaints the open windows at once (no relayout, no reload).
+-- A change of the switch or of the degree updates only background alpha and window gradient visibility (no fonts, no relayout).
 if ns.Events and ns.Events.On then
   ns.Events.On("CONFIG_CHANGED", function(key)
     if key == "uiTransparency" or key == "uiTransparencyPct" then
-      Theme._RepaintAll()
+      Theme._RepaintTransparency(true)
     end
   end)
 end

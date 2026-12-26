@@ -21,14 +21,13 @@ return function(Test, AssertEq, AssertTrue)
 
 	local function Fresh()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 		H.ResetLRU()
 	end
 
 	-- Any history read runs EnsureDB, which creates the saved store (and its tables).
 	local function Db()
 		H.GetSeries("i:0", "7D", H.TodayKey(), H.HourKey())
-		return Agio.historyDB
+		return Agio.History365.EnsureDB()
 	end
 
 	-- The hourly records of one item in the test series, decoded (key = hour number, value = packed record).

@@ -143,6 +143,17 @@ local function NewFrameStub(frameType)
 	end
 	function Methods.IsShown(self) return self.__shown == true end
 	function Methods.SetScript(self, event, fn) self.__scripts[event] = fn end
+	function Methods.HookScript(self, event, fn)
+		local prev = self.__scripts[event]
+		if not prev then
+			self.__scripts[event] = fn
+		else
+			self.__scripts[event] = function(...)
+				prev(...)
+				fn(...)
+			end
+		end
+	end
 	function Methods.GetScript(self, event) return self.__scripts[event] end
 	function Methods.GetFontString() return nil end
 	function Methods.GetName() return nil end
@@ -358,6 +369,298 @@ Test("Welcome: a module choice needs the reload only when it differs from what r
 		Welcome.ForTests.setDraft(nil)
 		Agio.db.welcomeStatus = nil
 		Welcome.ForTests.reset()
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- The last step's reload (Agio.RequestReload): asked first in the click, the save and the close as its work
+-- ---------------------------------------------------------------------------
+
+-- Opens the welcome (its status done, so the draft equals what runs), optionally switches one module in the draft, and runs
+-- the last step (Finish) with the client stubs of `opts`: combat, a ReloadUI that exists, and a ReloadUI the client refuses.
+-- Every write of the last step is recorded in ctx.order in the order it happens: a module switch, a preference, the close
+-- and the reload. ctx.toasts holds the notices. Every stub is restored afterwards, also when the body fails.
+local function FinishRun(opts, body)
+	local ctx = { order = {}, toasts = {}, recording = false, changed = nil }
+	local inCombat = false
+	local order = ctx.order
+	local realSet = Agio.Config.Set
+	local frameHideRestore = nil
+	local reloadUI = nil
+	if opts.reloadUI then
+		reloadUI = function()
+			order[#order + 1] = "ReloadUI"
+			if opts.refuse then
+				Agio.Events.FireWoWEventForTests("ADDON_ACTION_BLOCKED", "Agio", "Reload()")
+			end
+		end
+	end
+	local enabled = { Agio_Farm = true }
+	local stubs = {
+		owners = {
+			[_G] = {
+				CreateFrame = function(frameType) return NewFrameStub(frameType) end,
+				InCombatLockdown = function() return inCombat end,
+				ReloadUI = reloadUI,
+			},
+			[Agio.Kit] = { Notify = function(text) ctx.toasts[#ctx.toasts + 1] = text end },
+			[Modules] = {
+				Installed = ModulesStub(enabled).Installed,
+				Enabled = ModulesStub(enabled).Enabled,
+				SetEnabled = function(addon) if ctx.recording then order[#order + 1] = "SetEnabled:" .. addon end end,
+			},
+			[Agio.Config] = {
+				Set = function(key, value)
+					if ctx.recording then order[#order + 1] = "Set:" .. key end
+					return realSet(key, value)
+				end,
+			},
+		},
+	}
+	WithStubs(stubs, function()
+		Welcome.ForTests.reset()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Welcome.Open("command")
+		local frame = Welcome.ForTests.frame()
+		local realHide = frame.Hide
+		frame.Hide = function(self)
+			if ctx.recording then order[#order + 1] = "Hide" end
+			return realHide(self)
+		end
+		frameHideRestore = function() frame.Hide = nil end
+		local ok, err = pcall(function()
+			local d = Welcome.ForTests.freshDraft()
+			if opts.change then
+				for addon, on in pairs(d.modules) do
+					d.modules[addon] = not on
+					ctx.changed = addon
+					break
+				end
+				AssertTrue(ctx.changed ~= nil, "the draft has a module to switch")
+			end
+			d.retention = "60D"
+			d.pct = 150
+			Welcome.ForTests.setDraft(d)
+			ctx.recording = true
+			inCombat = opts.combat == true
+			Welcome.ForTests.finish()
+			ctx.recording = false
+			body(ctx)
+		end)
+		frameHideRestore()
+		Welcome.ForTests.reset()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end
+
+local function CountOf(list, what)
+	local n = 0
+	for _, item in ipairs(list) do
+		if item == what then n = n + 1 end
+	end
+	return n
+end
+
+Test("Welcome: the last step asks the reload first, before any save, module switch or close, and still saves everything", function()
+	FinishRun({ change = true, reloadUI = true }, function(ctx)
+		AssertEq(ctx.order[1], "ReloadUI", "the reload is asked first in the click (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 1, "the reload is asked once")
+		AssertEq(CountOf(ctx.order, "SetEnabled:" .. ctx.changed), 1, "the module switch is still made")
+		AssertTrue(CountOf(ctx.order, "Hide") == 1, "the window still closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention is saved after the reload was asked")
+		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 150, "the safe maximum is saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is saved")
+	end)
+end)
+
+Test("Welcome: a reload the client refuses shows its refusal toast once and keeps the saved choices", function()
+	FinishRun({ change = true, reloadUI = true, refuse = true }, function(ctx)
+		local refusal = Agio.Strings.T("core", "reload_refused")
+		AssertEq(CountOf(ctx.toasts, refusal), 1, "the refusal is shown once")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is still shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention stays saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status stays done")
+		AssertEq(Welcome.IsShown(), false, "the window is closed")
+	end)
+end)
+
+Test("Welcome: in combat a pending reload is refused before anything is written, as before", function()
+	FinishRun({ change = true, reloadUI = true, combat = true }, function(ctx)
+		AssertEq(#ctx.order, 0, "nothing is written, switched, closed or reloaded in combat (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(Welcome.IsShown(), true, "the window stays open, so the player can finish after the combat")
+		AssertEq(Agio.Config.Get("welcomeStatus").at, 1, "the status is not saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_combat")), 1, "the combat notice is shown once")
+	end)
+end)
+
+Test("Welcome: with no module changed the last step asks no reload and only saves and closes", function()
+	FinishRun({ change = false, reloadUI = true }, function(ctx)
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 0, "no module changed: no reload (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "Hide"), 1, "the window closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is shown")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("core", "reload_refused")), 0, "no refusal notice")
+	end)
+end)
+
+Test("Welcome: a missing ReloadUI saves the choices and shows the welcome's notice", function()
+	FinishRun({ change = true, reloadUI = false }, function(ctx)
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_unavailable")), 1, "the notice is shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is done")
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Shopping lists step: the cards, the dungeon chips, the names, the reopening (issue #103)
+-- ---------------------------------------------------------------------------
+
+local DUNGEON_KEYS = { "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+
+-- Opens the welcome on the lists step (step 7, index 7 of the nine).
+local function OpenListsStep()
+	Welcome.ForTests.reset()
+	Welcome.Open("command")
+	Welcome.ForTests.goTo(7)
+	return Welcome.ForTests.listRoles()
+end
+
+-- The keys of the lists a store holds, in the order of its shoppingLists (the dungeon ones and the rest).
+local function PresetIds(store)
+	local ids = {}
+	for _, list in ipairs(store.shoppingLists) do
+		if type(list.id) == "string" and list.id:sub(1, 7) == "preset:" then
+			ids[#ids + 1] = list.id
+		end
+	end
+	return table.concat(ids, ",")
+end
+
+Test("Welcome lists: a first run ticks the raid consumables and no dungeon list", function()
+	WindowStubs({}, function()
+		Welcome.ForTests.reset()
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid consumables are ticked")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft")
+		for _, key in ipairs(DUNGEON_KEYS) do
+			AssertEq(d.lists[key], false, key .. " starts unticked")
+		end
+	end)
+end)
+
+Test("Welcome lists: the dungeon card has five role chips in order, none on at the start", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		AssertEq(#roles, 5, "five chips")
+		for i, role in ipairs(roles) do
+			AssertEq(role.preset.key, DUNGEON_KEYS[i], "chip " .. i .. " is " .. DUNGEON_KEYS[i])
+			AssertTrue(not role.chip._active, "chip " .. i .. " starts off")
+		end
+	end)
+end)
+
+Test("Welcome lists: zero, one and several picked roles make the lists they name, and no others", function()
+	-- Zero: no chip clicked, the commit creates no dungeon list.
+	WindowStubs({}, function()
+		OpenListsStep()
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes", "only the ticked raid card is created")
+	end)
+	-- One: the healer chip only.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, true, "the healer chip is on")
+		AssertEq(roles[2].chip._active, false, "the tank chip stays off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_healer", "one dungeon list")
+	end)
+	-- Several: the tank and the melee chips; a second click on a chip switches it off again.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[2].chip:GetScript("OnClick")()
+		roles[5].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, false, "a second click switches the healer off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_tank,preset:dungeon_melee", "two dungeon lists")
+	end)
+end)
+
+Test("Welcome lists: the lists the step creates carry their names in both languages", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[3].chip:GetScript("OnClick")()
+		Welcome.ForTests.commit()
+		local caster = nil
+		for _, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_caster" then
+				caster = list
+			end
+		end
+		AssertTrue(caster ~= nil, "the caster list is created")
+		AssertEq(caster.names.es, "Mazmorra: DPS mágico", "its Spanish name")
+		AssertEq(caster.names.en, "Dungeon: caster DPS", "its English name")
+	end)
+end)
+
+Test("Welcome lists: the step's texts never show a price or a quantity", function()
+	local keys = { "s_lists_kicker", "s_lists_title", "s_lists_sub", "s_lists_has", "s_lists_badge", "s_lists_more",
+		"s_lists_dungeon_title", "s_lists_dungeon_desc", "s_lists_dungeon_picked", "s_lists_roles_hint" }
+	for _, preset in ipairs(Agio.PrebuiltLists.Catalog()) do
+		keys[#keys + 1] = preset.nameKey
+		keys[#keys + 1] = preset.descKey or preset.nameKey
+		if preset.roleKey then
+			keys[#keys + 1] = preset.roleKey
+		end
+	end
+	for _, key in ipairs(keys) do
+		local entry = Agio.Strings.Entry("welcome", key)
+		AssertTrue(entry ~= nil, "the text " .. key .. " exists")
+		for _, lang in ipairs({ "es", "en" }) do
+			local text = string.lower(entry[lang] or "")
+			AssertTrue(not text:find("precio", 1, true) and not text:find("price", 1, true), "no price in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("cantidad", 1, true) and not text:find("quantity", 1, true), "no quantity in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("%f[%a]oro%f[^%a]") and not text:find("%f[%a]gold%f[^%a]"), "no gold amount in " .. key .. " (" .. lang .. ")")
+		end
+	end
+end)
+
+Test("Welcome lists: a dungeon list the player deleted is not ticked on reopening, and finishing does not create it", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { dungeon_healer = true, dungeon_tank = true })
+		-- The player deletes the healer list (BuyLists.DeleteNode takes it out of the store), then its tombstone is recorded.
+		for i, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_healer" then
+				table.remove(Agio.db.shoppingLists, i)
+				break
+			end
+		end
+		Agio.PrebuiltLists.RecordDeletedPreset(Agio.db, "dungeon_healer")
+		local roles = OpenListsStep()
+		AssertEq(roles[1].chip._active, false, "the deleted healer chip is off")
+		AssertEq(roles[2].chip._active, true, "the tank chip is on: its list exists")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:dungeon_tank", "finishing keeps the tank list and does not create the deleted one")
+	end)
+end)
+
+Test("Welcome lists: reopening shows the lists that exist now, and the first run's defaults are not used", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "skipped", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { raid_consumes = true, dungeon_caster = true })
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid list exists: ticked")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft on reopening")
+		AssertEq(d.lists.dungeon_caster, true, "the caster list exists: ticked")
+		AssertEq(d.lists.dungeon_tank, false, "a role never picked stays off")
+		local roles = OpenListsStep()
+		AssertEq(roles[3].chip._active, true, "the caster chip shows what exists")
+		AssertEq(roles[1].chip._active, false, "the healer chip does not")
 	end)
 end)
 

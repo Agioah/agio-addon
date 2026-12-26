@@ -21,15 +21,16 @@ if Agio.Strings and Agio.Strings.Register then
 		status_resuming = { es = "Reanudando Sniper...", en = "Resuming Sniper..." },
 		status_new_scan = { es = "Nuevo escaneo...", en = "New scan..." },
 		cat_bis_leveling = { es = "BiS Leveling", en = "Leveling BiS" },
+		cat_bis_short = { es = "BiS nivel 55-60", en = "BiS level 55-60" },
 		status_browse_done = { es = "%s: %d objetos, %d bajo el umbral", en = "%s: %d items, %d under the threshold" },
-		status_reviewed = { es = "Revisado %d/%d · %d gangas", en = "Checked %d/%d · %d deals" },
+		status_reviewed = { es = "Revisado %d/%d · %d deals", en = "Checked %d/%d · %d deals" },
 		status_no_answer_category = { es = "Sin respuesta · siguiente categoría", en = "No answer · next category" },
 		status_no_answer_item = { es = "Sin respuesta · siguiente objeto", en = "No answer · next item" },
 		status_loading_more = { es = "Cargando más resultados...", en = "Loading more results..." },
 		status_api_unavailable = { es = "API de subasta no disponible", en = "Auction API not available" },
 		status_starting = { es = "Iniciando Sniper...", en = "Starting Sniper..." },
 		status_paused = { es = "En pausa", en = "Paused" },
-		status_ready_next = { es = "Listo · %d gangas · siguiente: %s", en = "Done · %d deals · next: %s" },
+		status_ready_next = { es = "Listo · %d deals · siguiente: %s", en = "Done · %d deals · next: %s" },
 		status_scanning_category = { es = "Escaneando %s...", en = "Scanning %s..." },
 		status_reviewing_item = { es = "Revisando %s (%d/%d)...", en = "Checking %s (%d/%d)..." },
 	})
@@ -145,19 +146,50 @@ local function SetState(nextState, msg)
 	EmitUpdate()
 end
 
+-- The reference of an item in the open house, in copper (0 when there is none): the market value (typical) when there is one,
+-- else the usual price (the median of the complete Full Scans of the house, Agio_History/UsualPrice.lua). The latest lowest is never
+-- a reference: the Sniper's own browses write it, so every price would compare with itself and no lot would pass.
 local function ResolveMarketPrice(key)
-	if not key or key == "" then
+	local pe = Agio.PriceEngine
+	local house = Agio.AH.GetOpenHouseKey()
+	if not key or key == "" or not pe or not house then
 		return 0
 	end
-	-- The engine's market reference of the open house: the market value, else the latest lowest (see PriceEngine.GetReference).
-	if Agio.PriceEngine and type(Agio.PriceEngine.GetReference) == "function" then
-		local ref = Agio.PriceEngine.GetReference(key, { market = true, house = Agio.AH.GetOpenHouseKey() })
-		local m = tonumber(ref) or 0
-		if m > 0 then
-			return math.floor(m)
-		end
+	local market = pe.GetMarketValue(key, { house = house })
+	if (tonumber(market) or 0) > 0 then
+		return math.floor(market)
 	end
-	return 0
+	local usual = pe.GetUsualPrice(key, { house = house })
+	return math.floor(tonumber(usual) or 0)
+end
+
+-- The usual prices live in the load-on-demand history addon (Agio_History/UsualPrice.lua): the Sniper loads it before it reads
+-- them. Ensure returns at once when it is loaded.
+local function EnsureUsualStore(reason)
+	if Agio.HistoryStore and Agio.HistoryStore.Ensure then
+		Agio.HistoryStore.Ensure(reason)
+	end
+end
+
+--- The notice of the open house when no market data covers it (see PriceEngine.HasMarketData): "first" with no complete Full
+--- Scan day yet, "few" with one or two days (the Sniper still works), nil with three or more days or with market data.
+---@param of? string the house to look at (the open house when nil)
+---@return string|nil
+function SniperEngine.GetDataNotice(of)
+	local pe = Agio.PriceEngine
+	local house = of or Agio.AH.GetOpenHouseKey()
+	if not pe or not house or pe.HasMarketData(house) then
+		return nil
+	end
+	EnsureUsualStore("sniper.notice")
+	local days = pe.GetScanDays(house)
+	if days <= 0 then
+		return "first"
+	end
+	if days <= 2 then
+		return "few"
+	end
+	return nil
 end
 
 local function Now()
@@ -185,16 +217,16 @@ local function ResetKeyBatchState()
 	batchBrowseSeen = nil
 end
 
--- The BiS Leveling category needs its item list, which only Agio Sync writes. The stored list works with the app closed.
+-- The BiS category has its item list: the shipped level 55-60 list (Agio.BisShort) always has one, and Agio Sync adds to it.
 ---@return boolean
 local function BisAvailable()
 	local pe = Agio.PriceEngine
 	return pe ~= nil and type(pe.GetBisLevelingItemIds) == "function" and pe.GetBisLevelingItemIds() ~= nil
 end
 
---- Category list for the Sniper UI and scan queue: always inserts the virtual "BiS Leveling" category
---- at position 3 (right after Weapons and Armor). Without its item list it stays visible with missingList = true
---- so the UI can show a SYNC label and open the explanatory popup on click, while scans skip it.
+--- Category list for the Sniper UI and scan queue: always inserts the virtual BiS category at position 3 (right after
+--- Weapons and Armor). It is always usable: its name tells which list it scans, "BiS Leveling" when Agio Sync published
+--- the list, "BiS nivel 55-60" (the shipped short list) otherwise.
 ---@return table[]
 function SniperEngine.GetCategories()
 	local raw = (Agio.AH and Agio.AH.Query and Agio.AH.Query.GetCategories and Agio.AH.Query.GetCategories()) or {}
@@ -210,13 +242,14 @@ function SniperEngine.GetCategories()
 		bisClasses = Agio.PriceEngine and type(Agio.PriceEngine.GetBisLevelingClasses) == "function"
 			and Agio.PriceEngine.GetBisLevelingClasses() or nil
 	end
-	local bisName = Agio.Strings.T("ah_sniper", "cat_bis_leveling")
+	local withSync = Agio.PriceEngine and type(Agio.PriceEngine.HasBisSyncList) == "function"
+		and Agio.PriceEngine.HasBisSyncList() == true
+	local bisName = Agio.Strings.T("ah_sniper", withSync and "cat_bis_leveling" or "cat_bis_short")
 	local classesForUi = hasList and ((SniperEngine.GetBisClasses and SniperEngine.GetBisClasses()) or bisClasses) or {}
 	local bisCat = {
 		id = "bis_leveling",
 		name = bisName,
 		kind = "item_keys",
-		missingList = not hasList,
 		itemIds = hasList and bisIds or nil,
 		classes = classesForUi,
 	}
@@ -311,7 +344,7 @@ local function BuildCategoryQueue()
 	end
 end
 
--- The classes the provider publishes for BiS Leveling, or an empty list when the dataset is still flat.
+-- The classes of the BiS list (the shipped ones joined with Agio Sync's), or an empty list when neither has classes.
 local function BisClassList()
 	if not BisAvailable() then
 		return {}
@@ -326,7 +359,7 @@ local function IsBisClassEnabled(cfg, token)
 	return SelectionRules.IsBisClassEnabled(cfg, token)
 end
 
--- The BiS item IDs of the selected classes, or nil when the dataset has no class metadata (the flat list is used).
+-- The BiS item IDs of the selected classes, or nil when the list has no class metadata (the flat list is used).
 local function ResolveBisItemIds(cfg)
 	if #BisClassList() == 0 then
 		return nil
@@ -1098,6 +1131,13 @@ function SniperEngine.IsSubCategoryEnabled(subId)
 	return IsSubCategoryEnabled(CurrentSelection(), subId)
 end
 
+--- The reference of an item in the open house (see ResolveMarketPrice), for the offline tests.
+---@param key string
+---@return integer
+function SniperEngine.ResolveMarketPriceForTests(key)
+	return ResolveMarketPrice(key)
+end
+
 --- Offline tests: the BiS item IDs resolved from the current class selection (nil/empty when no class is selected).
 ---@return integer[]
 function SniperEngine.ResolveBisItemIdsForTests()
@@ -1146,6 +1186,7 @@ function SniperEngine.Start()
 		SetState(STATE_IDLE, Agio.Strings.T("ah_sniper", "status_ah_closed"))
 		return false, Agio.Enums.PurchaseRefusal.AH_CLOSED
 	end
+	EnsureUsualStore("sniper.start")
 	EnsureRuntimeHooks()
 	BuildCategoryQueue()
 	catCursor = 1

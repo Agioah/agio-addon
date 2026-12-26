@@ -22,6 +22,8 @@ Contracts.EVENTS = {
 	LOOT_RECORDED = "LOOT_RECORDED",
 	PROFESSION_REAGENTS_SEARCH = "PROFESSION_REAGENTS_SEARCH",
 	CONFIG_CHANGED = "CONFIG_CHANGED",
+	-- The Mailbox page of the configuration changed the market alt, an ignored suggestion or the saved data (no payload).
+	MAIL_SETTINGS_CHANGED = "MAIL_SETTINGS_CHANGED",
 	INVENTORY_CHANGED = "INVENTORY_CHANGED",
 	LOG_ADDED = "LOG_ADDED",
 	DISENCHANT_RECORDED = "DISENCHANT_RECORDED",
@@ -137,6 +139,8 @@ function Contracts.MakeOffer(raw)
 		isSellTab = raw.isSellTab == true,
 		maxTotalCost = maxTotalCost,
 		maxStack = tonumber(raw.maxStack),
+		-- The item variant of an item search row ("level:suffix"), nil when not read (see AuctionQueryService).
+		variant = type(raw.variant) == "string" and raw.variant or nil,
 	}
 end
 

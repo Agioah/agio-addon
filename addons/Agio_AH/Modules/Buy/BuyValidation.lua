@@ -118,8 +118,8 @@ function BuyValidation.ComputeBuyQty(offer, maxLimit, item)
 end
 
 --- True when the item is proven non-stackable (`maxStack == 1`): weapons, armor, trinkets, recipes, pets, mounts and
---- bags. An item whose metadata is still uncached is stackable, which keeps the legacy behaviour until the client
---- answers.
+--- bags. The stack size is read in one place (StackSize: the saved catalog, then the client), so an item the catalog knows
+--- is non-stackable before the client answers. An item whose stack size is still unknown is not proven non-stackable.
 ---@param item table|nil
 ---@return boolean
 function BuyValidation.IsNonStackable(item)
@@ -130,31 +130,28 @@ function BuyValidation.IsNonStackable(item)
 	if explicit then
 		return explicit == 1
 	end
-	local info = Agio.ItemInfo
-	if info and type(info.IsNonStackable) == "function" then
-		return info.IsNonStackable(item) == true
+	return BuyValidation.StackSize(item) == 1
+end
+
+--- True when one of the offers is a commodity (`isCommodity == true`): the only proof of a stackable item while its stack size
+--- is still unknown.
+---@param offers table[]|nil
+---@return boolean
+local function HasCommodityOffer(offers)
+	if type(offers) ~= "table" then
+		return false
+	end
+	for i = 1, #offers do
+		if offers[i] and offers[i].isCommodity == true then
+			return true
+		end
 	end
 	return false
 end
 
---- True when the item's offers are all item auctions (`isCommodity == false`) and there is at least one of them.
----@param offers table[]|nil
----@return boolean
-local function AllIndividualAuctions(offers)
-	if type(offers) ~= "table" or #offers == 0 then
-		return false
-	end
-	for i = 1, #offers do
-		if not (offers[i] and offers[i].isCommodity == false) then
-			return false
-		end
-	end
-	return true
-end
-
 --- Whether a row is bought one auction per click (owner rule, #57): a non-stackable item (stack size 1), or an item whose stack
 --- size is not known yet and whose offer is an individual auction. Such a row has no quantity: its Comprar buys exactly its own
---- auction, never a commodity purchase and never a plan of more than that auction.
+--- auction (inside an active single-auction batch, the cheapest green one: docs/spec/03), one piece, never a plan of more.
 ---@param item table|nil
 ---@param offer table|nil
 ---@return boolean
@@ -186,19 +183,23 @@ end
 
 --- Whether the quantity selector (Cantidad | Max | Stack pills) and the quantity field are shown. Only a stackable commodity has
 --- a market-wide quantity to buy: a non-stackable item (stack size 1, or proven non-stackable) and an item whose offers are
---- item auctions (`isCommodity == false`) have no quantity, one row is one atomic lot. While the stack size is unknown, an item
---- whose offers are all item auctions has none either (see IsSingleAuctionRow).
+--- item auctions (`isCommodity == false`) have no quantity, one row is one atomic lot. While the stack size is unknown, the
+--- pills stay hidden (a non-stackable item must never show them) until the item or its offers prove a commodity
+--- (`isCommodity == true`). No item selected: shown, as before.
 ---@param item table|nil
 ---@return boolean
 function BuyValidation.ShowQuantity(item)
+	if type(item) ~= "table" then
+		return true
+	end
 	if BuyValidation.IsNonStackable(item) then
 		return false
 	end
-	if type(item) == "table" and item.isCommodity == false then
+	if item.isCommodity == false then
 		return false
 	end
-	if type(item) == "table" and BuyValidation.StackSize(item) == nil and AllIndividualAuctions(item.offers) then
-		return false
+	if BuyValidation.StackSize(item) == nil then
+		return item.isCommodity == true or HasCommodityOffer(item.offers)
 	end
 	return true
 end
@@ -664,7 +665,6 @@ local STRINGS = {
 		es = "Esta subasta no se puede comprar directamente.",
 		en = "This auction cannot be bought directly.",
 	},
-	toast_no_auction_id_title = { es = "Sin compra directa", en = "No direct purchase" },
 	-- The quantity field is the same in every mode: an empty field buys nothing and asks for a quantity.
 	qty_placeholder = { es = "Cant.", en = "Qty" },
 	qty_tip_buy = {
@@ -675,29 +675,28 @@ local STRINGS = {
 		es = "Vacío o 0 no compran nada: indica una cantidad.",
 		en = "Empty or 0 buys nothing: enter a quantity.",
 	},
-	guard_wallet = {
-		es = "Esta compra cuesta %s (%s%% de tu oro).",
-		en = "This purchase costs %s (%s%% of your gold).",
-	},
-	guard_estimate = { es = "Total estimado: %s × %s = %s.", en = "Estimated total: %s × %s = %s." },
-	guard_title = { es = "Confirmar compra", en = "Confirm purchase" },
 	guard_cancel = { es = "Cancelar", en = "Cancel" },
 	toast_partial = {
-		es = "Solo hay %d de las %d unidades pedidas: no hay más en venta.",
-		en = "Only %d of the %d units requested are available: no more are on sale.",
+		es = "Solo hay %d de %d unidades en venta.",
+		en = "Only %d of %d units are on sale.",
 	},
 	toast_partial_stacks = {
-		es = "Solo hay %d de las %d pilas pedidas: no hay más en venta.",
-		en = "Only %d of the %d stacks requested are available: no more are on sale.",
+		es = "Solo hay %d de %d pilas en venta.",
+		en = "Only %d of %d stacks are on sale.",
 	},
 	toast_partial_stacks_rem = {
-		es = "Solo hay %d pilas y %d uds. de las %d pilas pedidas: no hay más en venta.",
-		en = "Only %d stacks and %d units of the %d stacks requested are available: no more are on sale.",
+		es = "Solo hay %d pilas y %d uds. de %d pilas.",
+		en = "Only %d stacks and %d units of %d stacks.",
+	},
+	-- A single-auction batch with no green auction left: nothing is bought.
+	toast_batch_no_green = {
+		es = "No queda ninguna subasta rentable en el lote.",
+		en = "No profitable auction is left in the batch.",
 	},
 	-- Stacks mode, the stack size is not known yet: nothing is bought; the client answers in a moment.
 	toast_stack_unknown = {
-		es = "Aún no se conoce el tamaño de la pila; inténtalo de nuevo en un momento",
-		en = "The stack size is not known yet; try again in a moment",
+		es = "Leyendo el tamaño de la pila. Inténtalo de nuevo.",
+		en = "Reading the stack size. Try again.",
 	},
 	-- A request the single-auction guard refused (#57): nothing is sent; the row buys one auction per click.
 	single_auction_refused = {
@@ -725,19 +724,21 @@ local STRINGS = {
 	-- Ask Mode confirmation prompt
 	ask_title = { es = "Confirmar compra", en = "Confirm purchase" },
 	ask_question = { es = "¿Comprar %s x%d por %s?", en = "Buy %s x%d for %s?" },
-	ask_ceiling_title = { es = "Precio sobre el techo", en = "Price above the ceiling" },
-	ask_ceiling = {
-		es = "%s/u supera el límite rentable (%s/u tras la comisión).",
-		en = "%s/u is above the profitable limit (%s/u after the fee).",
+	-- The titles name the warning in a few words; the quote's red bar carries its limit (bar_ceiling, bar_market).
+	ask_ceiling_title = { es = "Precio sobre el límite rentable", en = "Price above the profitable limit" },
+	ask_market_title = { es = "Precio al %d%% del mercado", en = "Price at %d%% of the market" },
+	ask_wallet_title = { es = "Gastas el %d%% de tu oro", en = "You spend %d%% of your gold" },
+	bar_ceiling = {
+		es = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t Límite rentable: %s/u",
+		en = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t Profitable limit: %s/u",
 	},
-	ask_market_title = { es = "Precio sobre el mercado", en = "Price above the market" },
-	ask_market = {
-		es = "%s/u está al %d%% del mercado (límite %d%%).",
-		en = "%s/u is at %d%% of the market (limit %d%%).",
+	bar_market = {
+		es = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t %d%% del mercado (tope %d%%)",
+		en = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14:14|t %d%% of the market (limit %d%%)",
 	},
 	confirm_unavailable = {
-		es = "No se pudo abrir la confirmación: no se compró nada. Vuelve a intentarlo.",
-		en = "The confirmation could not be opened: nothing was bought. Try again.",
+		es = "No se pudo confirmar: no se compró nada.",
+		en = "Could not confirm: nothing was bought.",
 	},
 	-- A confirm the client refused for now: the quote stays and the next Confirmar click sends it (never by a timer).
 	confirm_busy = {

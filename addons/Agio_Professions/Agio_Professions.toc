@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Profit advisor docked to the profession window and craft profit overlay
-## Version: 0.18.0-beta2
+## Version: 0.18.0
 ## X-Agio-Module: prof
 ## X-Agio-Order: 40
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
@@ -38,3 +38,4 @@ UI\AltsTab.lua
 UI\UnknownTab.lua
 UI\Advisor.lua
 UI\ConfigProfessionsPage.lua
+UI\Tours\Professions.lua

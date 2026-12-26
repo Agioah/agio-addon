@@ -77,8 +77,8 @@ Agio.Strings.Register("deals", {
 	footer_deposit = { es = "El depósito no está incluido en la ganancia.", en = "The deposit is not included in the profit." },
 	empty_rows = { es = "No hay objetos con ganancia en esta dirección.", en = "No profitable items in this direction." },
 	empty_no_prices = {
-		es = "Escanea las dos casas para comparar sus precios. Usa los precios de Agio Sync si los tienes.",
-		en = "Scan both houses to compare their prices. Uses Agio Sync prices when you have them.",
+		es = "Haz un Full Scan en las dos casas para comparar sus precios.",
+		en = "Run a Full Scan in both auction houses to compare their prices.",
 	},
 	warn_stale_file = { es = "Los datos de las casas tienen más de 1 día.", en = "The house data is more than 1 day old." },
 	warn_stopped = { es = "Agio Sync está detenido. Últimos datos de hace %s.", en = "Agio Sync is stopped. Latest data: %s old." },

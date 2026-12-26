@@ -65,7 +65,7 @@ local KNOWN_RULESETS = {
 	["normal"] = "Normal",
 }
 
--- The ruleset codes of the Agio Sync app (desktop/src-tauri/src/detect.rs, RULESETS): the lower-case name of the ruleset,
+-- The ruleset codes of the Agio Sync app (its ruleset table): the lower-case name of the ruleset,
 -- with a space inside the name turned into '_' ('Roleplay PvP' -> 'roleplay_pvp'). The price series and the history
 -- header use these codes, so the addon and the app name the same series.
 local RULESET_CODES = {
@@ -224,6 +224,16 @@ local function RefreshScopes()
 		realmReason = realmReason,
 		regionReason = regionReason,
 	}
+	if Agio.WebPrices and type(Agio.WebPrices.ApplyScope) == "function" then
+		local rulesetCode = RulesetCode(ruleset)
+		local regionCode = nil
+		if type(region) == "string" then
+			regionCode = region:match("^Forever%-HC%-(%u%u)$") or region:match("^Forever%-(%u%u)$")
+		end
+		if rulesetCode and regionCode then
+			Agio.WebPrices.ApplyScope(Slug(regionCode), rulesetCode)
+		end
+	end
 	Agio.Log("debug", "provider", "scope.resolved", "Active scopes resolved", {
 		realmKnown = realm ~= nil,
 		region = region or "none",
@@ -464,17 +474,16 @@ local function NormalizeBisIdList(raw)
 	return out
 end
 
---- Classes of the `bis_leveling` dataset with their item IDs, or nil when the dataset has no class metadata.
---- The provider may publish `class_item_ids` (token -> ids) and an optional ordered `classes` list (id, token). A malformed
---- class entry is ignored, and a dataset without classes keeps the flat `item_ids` path (see GetBisLevelingItemIds).
+--- The classes of one BiS dataset (the shipped Agio.BisShort, or the Agio Sync `bis_leveling` dataset): `class_item_ids`
+--- (token -> ids) and the optional ordered `classes` list (id, token). A malformed class entry is ignored. nil when the
+--- dataset has no class metadata; a dataset without the ordered list still works, its tokens read in alphabetical order.
+---@param ds table|nil
 ---@return table[]|nil { { token, id, itemIds, itemCount }, ... }
-function Bridge.GetBisLevelingClasses()
-	local ds = Bridge.GetExtraDataset("bis_leveling")
-	local byToken = ds and ds.class_item_ids
-	if type(byToken) ~= "table" then
+local function ReadBisClasses(ds)
+	if type(ds) ~= "table" or type(ds.class_item_ids) ~= "table" then
 		return nil
 	end
-	---@cast ds -nil -- byToken is read from ds: a table here, so ds is set
+	local byToken = ds.class_item_ids
 	local classes = {}
 	local consumed = {}
 	local meta = ds.classes
@@ -496,7 +505,6 @@ function Bridge.GetBisLevelingClasses()
 			end
 		end
 	end
-	-- A dataset without the ordered list still works: its class keys are read in a stable alphabetical order.
 	local leftovers = {}
 	for token in pairs(byToken) do
 		if type(token) == "string" and token ~= "" and not consumed[token] then
@@ -517,51 +525,124 @@ function Bridge.GetBisLevelingClasses()
 	return classes
 end
 
---- Deduplicated integer item IDs of the `bis_leveling` dataset, or nil when it is missing or empty. When the dataset
---- carries classes but no flat list, the flat list is built from the class IDs.
----@return integer[]|nil
-function Bridge.GetBisLevelingItemIds()
-	local ds = Bridge.GetExtraDataset("bis_leveling")
-	local out = NormalizeBisIdList(ds and ds.item_ids)
-	if out then
-		return out
-	end
-	local classes = Bridge.GetBisLevelingClasses()
-	if not classes then
-		return nil
-	end
-	local seen = {}
-	local union = {}
-	for i = 1, #classes do
-		local ids = classes[i].itemIds
-		for j = 1, #ids do
-			local id = ids[j]
-			if not seen[id] then
-				seen[id] = true
-				union[#union + 1] = id
+-- The joined BiS list (shipped + Agio Sync), built once and kept while the Sync dataset and the shipped table are the same
+-- tables. Dropped when a pricebook table is published (PRICEBOOK_PUBLISHED). Shape: { shipped, syncDs, hasSync, classes,
+-- classless, itemIds }.
+local bisCache = nil
+
+--- Joins the shipped list (Data/BisShort.lua) with one Agio Sync dataset. A class token in both lists is one class with the
+--- union of its ids, its id taken from the first list that has it; the shipped classes come first, then the Sync-only ones.
+--- Ids of the Sync flat list that belong to no class are `classless`: they have no class to disable, so they stay in.
+---@param syncDs table|nil
+---@return table
+local function BuildBisList(shippedDs, syncDs)
+	local byToken = {}
+	local order = {}
+	local function AddClasses(list)
+		for i = 1, #list do
+			local cls = list[i]
+			local merged = byToken[cls.token]
+			if not merged then
+				merged = { token = cls.token, id = cls.id, ids = {} }
+				byToken[cls.token] = merged
+				order[#order + 1] = merged
+			end
+			if merged.id == nil then
+				merged.id = cls.id
+			end
+			for j = 1, #cls.itemIds do
+				merged.ids[cls.itemIds[j]] = true
 			end
 		end
 	end
-	if #union == 0 then
-		return nil
+	local shipped = ReadBisClasses(shippedDs) or {}
+	local synced = ReadBisClasses(syncDs) or {}
+	AddClasses(shipped)
+	AddClasses(synced)
+
+	local classes = nil
+	local union = {}
+	local seen = {}
+	if #order > 0 then
+		classes = {}
+		for i = 1, #order do
+			local merged = order[i]
+			local ids = {}
+			for id in pairs(merged.ids) do
+				ids[#ids + 1] = id
+			end
+			table.sort(ids)
+			classes[i] = { token = merged.token, id = merged.id, itemIds = ids, itemCount = #ids }
+			for j = 1, #ids do
+				if not seen[ids[j]] then
+					seen[ids[j]] = true
+					union[#union + 1] = ids[j]
+				end
+			end
+		end
 	end
+
+	local classless = {}
+	local flat = syncDs and NormalizeBisIdList(syncDs.item_ids) or nil
+	if flat then
+		for i = 1, #flat do
+			if not seen[flat[i]] then
+				seen[flat[i]] = true
+				classless[#classless + 1] = flat[i]
+				union[#union + 1] = flat[i]
+			end
+		end
+	end
+	table.sort(classless)
 	table.sort(union)
-	return union
+	return {
+		shipped = shippedDs,
+		syncDs = syncDs,
+		hasSync = #synced > 0 or flat ~= nil,
+		classes = classes,
+		classless = classless,
+		itemIds = #union > 0 and union or nil,
+	}
 end
 
---- Deduplicated item IDs of the classes whose token is not explicitly false in `denyMap`. nil when the dataset has no
---- class metadata (the caller falls back to the flat list). An empty table means every class is disabled.
----@param denyMap table|nil token -> false for a disabled class
+--- The joined BiS list, from the cache while the shipped table and the Agio Sync dataset are the same tables.
+---@return table
+local function CurrentBisList()
+	local shippedDs = Agio.BisShort
+	local syncDs = Bridge.GetExtraDataset("bis_leveling")
+	if bisCache == nil or bisCache.shipped ~= shippedDs or bisCache.syncDs ~= syncDs then
+		bisCache = BuildBisList(shippedDs, syncDs)
+	end
+	return bisCache
+end
+
+--- Classes of the BiS list with their item IDs: the shipped classes joined with the Agio Sync ones (see BuildBisList), or nil
+--- when neither has class metadata. The tables are read-only: they are the cache's own.
+---@return table[]|nil { { token, id, itemIds, itemCount }, ... }
+function Bridge.GetBisLevelingClasses()
+	return CurrentBisList().classes
+end
+
+--- Every item ID of the BiS list, deduplicated and sorted: the shipped list and the Agio Sync one, each ID once. nil when
+--- both are empty. The table is read-only: it is the cache's own.
+---@return integer[]|nil
+function Bridge.GetBisLevelingItemIds()
+	return CurrentBisList().itemIds
+end
+
+--- Item IDs of the BiS classes not explicitly disabled in `denyMap` (token -> false), plus the classless Agio Sync IDs,
+--- deduplicated and sorted. nil when there are no classes at all (the caller then uses the flat list).
+---@param denyMap table|nil
 ---@return integer[]|nil
 function Bridge.GetBisLevelingItemIdsForClasses(denyMap)
-	local classes = Bridge.GetBisLevelingClasses()
-	if not classes then
+	local current = CurrentBisList()
+	if not current.classes then
 		return nil
 	end
 	local seen = {}
 	local out = {}
-	for i = 1, #classes do
-		local cls = classes[i]
+	for i = 1, #current.classes do
+		local cls = current.classes[i]
 		if type(denyMap) ~= "table" or denyMap[cls.token] ~= false then
 			for j = 1, #cls.itemIds do
 				local id = cls.itemIds[j]
@@ -572,8 +653,21 @@ function Bridge.GetBisLevelingItemIdsForClasses(denyMap)
 			end
 		end
 	end
+	for i = 1, #current.classless do
+		local id = current.classless[i]
+		if not seen[id] then
+			seen[id] = true
+			out[#out + 1] = id
+		end
+	end
 	table.sort(out)
 	return out
+end
+
+--- True when Agio Sync published the BiS list (a class list or a flat one), which names the category "BiS Leveling".
+---@return boolean
+function Bridge.HasBisSyncList()
+	return CurrentBisList().hasSync == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -986,11 +1080,46 @@ function Bridge.InstallExternalApiBridge()
 	return true
 end
 
+-- True when a row has a price: a lowest, a typical or a longTerm value. A salesPerDay or listings alone is no price.
+---@param row table|nil
+---@return boolean
+local function HasPrice(row)
+	return row ~= nil and (row.lowest ~= nil or row.typical ~= nil or row.longTerm ~= nil)
+end
+
+-- The row of one item from the Agio Sync row (sync) and the desktop-app row (app, fromApp), in the shape of GetItemPrices.
+-- A Sync row with a price wins as a whole and is returned as it is. Otherwise, when the app row has a price, the result is a
+-- new row with the app's prices, dates, listings and provenance (fromApp = true), and the Sync row's salesPerDay when it has
+-- one. Neither input is changed. nil when neither row has a price.
+---@param sync table|nil
+---@param app table|nil
+---@return table|nil
+local function MergeItemPrices(sync, app)
+	if HasPrice(sync) then
+		return sync
+	end
+	if not app or not HasPrice(app) then
+		return nil
+	end
+	return {
+		lowest = app.lowest,
+		typical = app.typical,
+		recent = app.recent,
+		longTerm = app.longTerm,
+		listings = app.listings,
+		salesPerDay = (sync and sync.salesPerDay) or app.salesPerDay,
+		asOfHour = app.asOfHour,
+		asOfDay = app.asOfDay,
+		source = "provider",
+		fromApp = true,
+	}
+end
+
 -- Prices of an item from the pricebook: { lowest, typical, recent, longTerm, listings, salesPerDay, asOfHour, asOfDay,
 -- source }, or nil when the pricebook has no price or demand for it. Every value is nil when the pricebook has none for
 -- that field. asOfHour is the UTC hour key of the row (nil without the column); asOfDay is its UTC day key, else the day of
--- the pricebook's as_of_date. Falls back to optional external desktop-app data when Agio Sync has no row for the item; such
--- a row carries fromApp = true.
+-- the pricebook's as_of_date. Falls back to optional external desktop-app data when Agio Sync has no price for the item (see
+-- MergeItemPrices); such a row carries fromApp = true.
 ---@param itemKey string|number|table
 ---@return table|nil
 function Bridge.GetItemPrices(itemKey)
@@ -999,11 +1128,27 @@ function Bridge.GetItemPrices(itemKey)
 		return nil
 	end
 	local row = ReadPricebookItem(key)
-	if row and (row.lowest or row.typical or row.longTerm or row.salesPerDay) then
+	if HasPrice(row) then
 		row.source = "provider"
 		return row
 	end
-	return ReadExternalItem(key)
+	if not Bridge.HasActivePricebook() and Agio.WebPrices then
+		EnsureScopes()
+		local own = active.faction and Slug(active.faction) or nil
+		local web = own and Agio.WebPrices.ReadItem(own, key) or nil
+		if HasPrice(web) then
+			return web
+		end
+	end
+	local app = ReadExternalItem(key)
+	if HasPrice(app) then
+		return MergeItemPrices(row, app)
+	end
+	if row and row.salesPerDay then
+		row.source = "provider"
+		return row
+	end
+	return app
 end
 
 -- ---------------------------------------------------------------------------
@@ -1084,15 +1229,21 @@ local function IsOwnHouse(houseKey)
 end
 
 --- The figures of one item in the active pricebook, else in the desktop-app data, in the shape of a house row (GetHouseItemPrices). nil without a price.
+--- The same rule as GetItemPrices (MergeItemPrices). A pricebook row with no price is kept when the desktop-app data has none
+--- either, so a row with only listings or salesPerDay still answers.
 ---@param itemKey string|number|table
 ---@return table|nil
 local function ActiveHousePrices(itemKey)
 	local key = NormalizeKey(itemKey)
-	local row = key and ReadPricebookItem(key) or nil
-	if row and not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
-		row = nil
+	if not key then
+		return nil
 	end
-	row = row or (key and ReadExternalAppItem(key)) or nil
+	local sync = ReadPricebookItem(key)
+	local row = sync
+	if not HasPrice(sync) then
+		local app = ReadExternalAppItem(key)
+		row = MergeItemPrices(sync, app) or (sync and (sync.salesPerDay or sync.listings) and sync) or app
+	end
 	if not row or not (row.lowest or row.typical or row.longTerm or row.salesPerDay or row.listings) then
 		return nil
 	end
@@ -1313,10 +1464,20 @@ end
 ---@return table|nil
 function Bridge.GetHouseItemPrices(houseKey, itemKey)
 	if IsOwnHouse(houseKey) then
+		if Bridge.HasActivePricebook() then
+			return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
+		end
+		local web = Agio.WebPrices and Agio.WebPrices.ReadItem(houseKey, itemKey) or nil
+		if web then
+			return web
+		end
 		return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
 	end
 	local key = NormalizeKey(itemKey)
-	return HousesFileRow(houseKey, itemKey) or (key and ReadExternalOtherHouse(houseKey, key)) or nil
+	return HousesFileRow(houseKey, itemKey)
+		or (Agio.WebPrices and Agio.WebPrices.ReadItem(houseKey, itemKey))
+		or (key and ReadExternalOtherHouse(houseKey, key))
+		or nil
 end
 
 --- Item ids that a house of the region carries: positive integers, ascending, deduplicated (the data keys may be numbers or
@@ -1335,10 +1496,20 @@ function Bridge.GetHouseItemIds(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "item_ids")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" or type(house.data) ~= "table" then
-		return {}
+	if type(house) == "table" and type(house.data) == "table" then
+		return ItemIdsOf(house.data)
 	end
-	return ItemIdsOf(house.data)
+	if Agio.WebPrices then
+		return Agio.WebPrices.GetItemIds(houseKey)
+	end
+	return {}
+end
+
+--- Whether a web download file covers `houseKey` for the player's region and ruleset.
+---@param houseKey string|nil
+---@return boolean
+function Bridge.HasWebHouse(houseKey)
+	return Agio.WebPrices ~= nil and Agio.WebPrices.HasHouse(houseKey) == true
 end
 
 -- The desktop-app rows of a house with a price (the region's sales alone are no price), nil when the data does not have it.
@@ -1388,10 +1559,10 @@ function Bridge.GetHouseAsOfDay(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "as_of_day")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" then
-		return nil
+	if type(house) == "table" then
+		return DayKeyOfIso(house.as_of_date)
 	end
-	return DayKeyOfIso(house.as_of_date)
+	return Agio.WebPrices and Agio.WebPrices.GetAsOfDay(houseKey) or nil
 end
 
 --- The UTC hour key (unix seconds // 3600) of the newest row of one house (the asOfHour column): the active pricebook's rows
@@ -1410,10 +1581,10 @@ function Bridge.GetHouseAsOfHour(houseKey)
 	end
 	local book = HousesBookFor(houseKey, "as_of_hour")
 	local house = book and book.houses[houseKey] or nil
-	if type(house) ~= "table" then
-		return nil
+	if type(house) == "table" then
+		return NewestHourOf(house.data, HouseColumnIndex(house).asOfHour)
 	end
-	return NewestHourOf(house.data, HouseColumnIndex(house).asOfHour)
+	return Agio.WebPrices and Agio.WebPrices.GetAsOfHour(houseKey) or nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -1522,7 +1693,25 @@ function Bridge.GetHistoryPoints(itemKey)
 	end
 	local hist = ActiveHistory()
 	if not hist then
-		return nil
+		if Bridge.HasActivePricebook() or not Agio.WebPrices then
+			return nil
+		end
+		local own = OwnHouseKey()
+		local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
+		if not webTbl or type(webTbl.history) ~= "table" then
+			return nil
+		end
+		if historyCache.tbl ~= webTbl then
+			historyCache = { tbl = webTbl, items = {}, count = nil }
+		end
+		local cached = historyCache.items[key]
+		if cached == nil then
+			local idStr = key:match("^i:(%d+)")
+			local packed = idStr and webTbl.history[tonumber(idStr)] or nil
+			cached = (type(packed) == "string" and DecodePacked(packed)) or false
+			historyCache.items[key] = cached
+		end
+		return cached or nil
 	end
 	if historyCache.tbl ~= hist then
 		historyCache = { tbl = hist, items = {}, count = nil }
@@ -1542,6 +1731,10 @@ end
 function Bridge.HasHistory()
 	local hist = ActiveHistory()
 	if not hist or type(hist.items) ~= "table" then
+		if not Bridge.HasActivePricebook() and Agio.WebPrices then
+			local own = OwnHouseKey()
+			return own ~= nil and Agio.WebPrices.HasHistory(own)
+		end
 		return false
 	end
 	if historyCache.tbl ~= hist then
@@ -1555,6 +1748,16 @@ function Bridge.HasHistory()
 		historyCache.count = n
 	end
 	return historyCache.count > 0
+end
+
+--- True when history is served from a web download file (no Agio Sync history and no Agio Sync active pricebook).
+---@return boolean
+function Bridge.HasWebHistory()
+	if ActiveHistory() ~= nil or Bridge.HasActivePricebook() or not Agio.WebPrices then
+		return false
+	end
+	local own = OwnHouseKey()
+	return own ~= nil and Agio.WebPrices.HasHistory(own)
 end
 
 -- Whether the active pricebook history covers every item of the series (no per-item request needed).
@@ -1571,33 +1774,87 @@ function Bridge.GetDataVersion()
 	return dataVersion
 end
 
+-- The last sorted list of the keys, with its set. A cache clear (a new scope, a publish) does not drop it: the next build
+-- reads the keys again and merges only the new ones into it, so a build that adds keys does not sort the whole list.
+local keyBase = nil ---@type { list: string[], set: table<string, boolean> }|nil
+-- The normalized key of each raw pricebook key, kept across builds (a raw key always normalizes to the same string).
+local normMemo = {} ---@type table<any, string|false>
+
+-- Merges the sorted array `extra` into the sorted array `list` (both without duplicates, none in common).
+local function MergeSorted(list, extra)
+	local out, i, j = {}, 1, 1
+	local n, m = #list, #extra
+	while i <= n and j <= m do
+		if list[i] < extra[j] then
+			out[#out + 1] = list[i]
+			i = i + 1
+		else
+			out[#out + 1] = extra[j]
+			j = j + 1
+		end
+	end
+	for k = i, n do out[#out + 1] = list[k] end
+	for k = j, m do out[#out + 1] = extra[k] end
+	return out
+end
+
 -- Returns a deduplicated, sorted array of all item keys ("i:<id>") of the pricebook.
+-- The array is shared: the callers read it and do not change it.
 ---@return string[]
 function Bridge.GetAllItemKeys()
 	EnsureExternal()
 	if allKeysCache then
 		return allKeysCache
 	end
-	local out = {}
-	local seen = {}
+	local base = keyBase
+	local set, count, added = {}, 0, {}
+	local function Memo(raw)
+		local norm = normMemo[raw]
+		if norm == nil then
+			norm = NormalizeKey(raw) or false
+			normMemo[raw] = norm
+		end
+		return norm or nil
+	end
+	local function Visit(norm)
+		if norm and not set[norm] then
+			set[norm] = true
+			count = count + 1
+			if not (base and base.set[norm]) then
+				added[#added + 1] = norm
+			end
+		end
+	end
 	local pb = GetPricebookData()
 	local pbData = pb and pb.items and pb.items.data
 	if type(pbData) == "table" then
 		for k in pairs(pbData) do
-			local norm = NormalizeKey(k)
-			if norm and not seen[norm] then
-				seen[norm] = true
-				out[#out + 1] = norm
+			Visit(Memo(k))
+		end
+	elseif Agio.WebPrices then
+		local own = OwnHouseKey()
+		local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
+		if webTbl and type(webTbl.items) == "table" then
+			for k in pairs(webTbl.items) do
+				Visit(Memo(k))
 			end
 		end
 	end
 	for norm in pairs(extRows) do
-		if not seen[norm] then
-			seen[norm] = true
-			out[#out + 1] = norm
-		end
+		Visit(norm)
 	end
-	table.sort(out)
+	local out
+	if base and count - #added == #base.list then
+		-- Every key of the last list is still here: the new ones are merged in, and the list is the same when none is new.
+		table.sort(added)
+		out = #added == 0 and base.list or MergeSorted(base.list, added)
+	else
+		-- A key was dropped (or there was no base): the list is sorted in full.
+		out = {}
+		for norm in pairs(set) do out[#out + 1] = norm end
+		table.sort(out)
+	end
+	keyBase = { list = out, set = set }
 	allKeysCache = out
 	return out
 end
@@ -1662,9 +1919,26 @@ function Bridge.GetStats()
 	if clientStatus then
 		downloadTime = tonumber(clientStatus.last_sync_unix) or tonumber(clientStatus.last_check_unix) or 0
 	end
+	local source = nil
+	if rows > 0 then
+		source = "provider"
+	elseif Agio.WebPrices then
+		local own = OwnHouseKey()
+		if own and Agio.WebPrices.HasHouse(own) then
+			rows = #Agio.WebPrices.GetItemIds(own)
+			local hour = Agio.WebPrices.GetAsOfHour(own)
+			if hour and downloadTime == 0 then
+				downloadTime = hour * 3600
+			end
+			if rows > 0 then
+				source = "web_prices"
+			end
+		end
+	end
 	return {
 		rows = rows,
 		downloadTime = downloadTime,
+		source = source,
 		scopes = Bridge.GetActiveScopes(),
 		clientStatus = clientStatus,
 	}
@@ -1676,12 +1950,17 @@ function Bridge.ResetForTests()
 	scopesDirty = true
 	warnedUnresolved = false
 	allKeysCache = nil
+	keyBase = nil
 	extBlocks = {}
 	extRows = {}
 	extOther = nil
 	extDownloadTime = 0
+	if Agio.WebPrices and type(Agio.WebPrices.ResetForTests) == "function" then
+		Agio.WebPrices.ResetForTests()
+	end
 	PackedRow.Clear()
 	pricebookCache = { pb = nil, cols = nil, count = nil }
+	bisCache = nil
 	housesUnavailable = false
 	dataVersion = dataVersion + 1
 end
@@ -1716,6 +1995,8 @@ end
 -- A table published to the registry (Agio.Pricebook.Set) changes the item keys and the data version of the active scopes.
 Agio.Events.On(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, function()
 	allKeysCache = nil
+	bisCache = nil
+	historyCache = { tbl = nil, items = {}, count = nil }
 	PackedRow.Clear()
 	dataVersion = dataVersion + 1
 end)
@@ -1765,7 +2046,8 @@ end
 
 Bridge.InstallExternalAppHook()
 if Agio.Events and Agio.Events.RegisterWoWEvent then
-	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(addonName)
+	-- The client's event listeners get the event name first, then the addon name (see Core/Events.lua).
+	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
 		if addonName == EXT_ADDON_NAME then
 			Bridge.InstallExternalAppHook()
 		end

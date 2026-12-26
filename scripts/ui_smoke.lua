@@ -686,6 +686,7 @@ local CORE = {
 	"Agio/Core/Sync.lua",
 	"Agio_History/HistoryCodec.lua",
 	"Agio_History/History365.lua",
+	"Agio_History/UsualPrice.lua",
 	"Agio/Adapters/AH/AuctionApi.lua",
 	"Agio/Adapters/AH/AuctionGate.lua",
 	"Agio/Adapters/AH/AuctionQueryService.lua",
@@ -718,6 +719,7 @@ local CORE = {
 	"Agio/UI/SaleMotion.lua",
 	"Agio/UI/SaleNotice.lua",
 	"Agio/UI/Kit.lua",
+	"Agio/UI/Tour.lua",
 	"Agio/UI/ItemDrag.lua",
 	"Agio/UI/GridHScroll.lua",
 	"Agio/UI/ChartWidget.lua",
@@ -739,6 +741,8 @@ local CORE = {
 	"Agio/UI/ItemFinder.lua",
 	"Agio/UI/MinimapMenu.lua",
 	"Agio/UI/MinimapButton.lua",
+	"Agio/UI/Tours/Finder.lua",
+	"Agio/UI/Tours/Config.lua",
 }
 
 -- The profit advisor and its pure model, in the load order of Agio_Professions.toc.
@@ -771,6 +775,8 @@ if not Agio then
 	osExit(1)
 end
 Agio.Config.Init()
+-- The client fires ADDON_LOADED of the history addon after its files: that binds its saved store (History365.lua).
+FireEvent("AgioEventHub", "ADDON_LOADED", "Agio_History")
 
 -- Every icon name a window asks for during the run (Theme.Icons logs `unknown_icon` for a name it cannot resolve): the
 -- check "Icons" at the end fails when any was unknown. Agio.Log is read at call time, so the wrapper sees every module.
@@ -895,6 +901,7 @@ local AH_LISTS = {
 	"Agio_AH/Modules/ItemListSort.lua",
 	"Agio_AH/Modules/ListPrices.lua",
 	"Agio_AH/Modules/PriceRefresh.lua",
+	"Agio_AH/Modules/OfferCheck.lua",
 	"Agio_AH/Modules/SearchTiming.lua",
 	"Agio_AH/Modules/TopSellers.lua",
 	"Agio_AH/Modules/Buy/BuyValidation.lua",
@@ -917,6 +924,7 @@ local AH_LISTS = {
 	"Agio_AH/Modules/KnownBrowse.lua",
 	"Agio_AH/UI/BuyNavPanel.lua",
 	"Agio_AH/UI/BuyView.lua",
+	"Agio_AH/UI/QuickBuyDock.lua",
 	"Agio_AH/UI/QuickBuyList.lua",
 	"Agio_AH/UI/SellBagsPanel.lua",
 	"Agio_AH/UI/SellPriceHint.lua",
@@ -944,9 +952,24 @@ Load(ROOT .. "/Agio_AH/Modules/SniperEngine.lua")
 Load(ROOT .. "/Agio_AH/UI/FullScanStatus.lua")
 Load(ROOT .. "/Agio_AH/UI/SniperView.lua")
 Load(ROOT .. "/Agio_AH/UI/AHFrame.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Buy.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Sell.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Sniper.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Auctions.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Lists.lua")
+Load(ROOT .. "/Agio_Accounting/UI/Tours/Accounting.lua")
+Load(ROOT .. "/Agio_Mail/UI/Tours/Mail.lua")
+Load(ROOT .. "/Agio_Professions/UI/Tours/Professions.lua")
+Load(ROOT .. "/Agio_Farm/UI/Tours/Farm.lua")
+Load(ROOT .. "/Agio_Deals/UI/Tours/Deals.lua")
 for _, p in ipairs(QA_FILES) do
 	Load(p)
 end
+-- The Buy tab offers "Más vendidos" only with sales data (PriceEngine.HasSalesData). The reference looks (the theme snapshots
+-- and the prototype) are the state with sales data, so the stub holds for the whole run, before any window is built; the
+-- checks of the state without sales data hold "no" for a moment and restore it. Restored at the end of the run.
+local realHasSalesData = Agio.PriceEngine.HasSalesData
+Agio.PriceEngine.HasSalesData = function() return true end
 -- The smoke checks the final state of every window: the session suppresses the animations, as the QA tester and the viewer do.
 Agio.Motion.SetSuppressed(true)
 -- The windows are checked opaque, whatever the player's uiTransparency says (session only, never written).
@@ -2560,7 +2583,7 @@ do
 		end,
 		GetItemInfoInstant = function() return nil end,
 	}
-	Config.RestoreAllTopSellers()
+	Agio.db.ahHiddenTopSellers = nil
 	local topRoot = Agio.UI.BuyView.Create(NewFrame("Frame", "AHTopBuyParent"), { SetItem = function() end }, Noop)
 	local S = Agio.Strings.T
 
@@ -2803,6 +2826,24 @@ do
 		assert(OrderButtonOf(topRoot), "the order button is back in Más vendidos")
 	end)
 
+	Check("Más vendidos: without sales data the mode switch is hidden, the list starts at the mode top and only it is drawn there", function()
+		Agio.PriceEngine.HasSalesData = function() return false end
+		local ok, err = pcall(function()
+			topRoot:RefreshTopSellersOfferedForTests()
+			local st = topRoot:ModeSwitchForTests()
+			assert(st.topOffered == false, "Más vendidos is not offered without sales data")
+			assert(st.shown == false, "the mode switch is still shown with one view left")
+			assert(st.contentTop == 49, "the list does not start at the mode top (49): " .. tostring(st.contentTop))
+			assert(st.mode == "categories", "the list moves to Categorías, which has no header line: the tree starts at the mode top")
+			assert(#ShownAtY(topRoot, -st.contentTop) == 1, "something other than the list is drawn where the list starts")
+		end)
+		Agio.PriceEngine.HasSalesData = function() return true end
+		topRoot:RefreshTopSellersOfferedForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	Check("Más vendidos: no provider data shows the missing market data text; all hidden shows its own text", function()
 		Agio.PriceEngine.GetTopSellers = function() return {} end
 		topRoot:Refresh()
@@ -2815,7 +2856,7 @@ do
 		topRoot:Refresh()
 		assert(#topRoot:GetBrowseItems() == 0, "every item hidden leaves no rows")
 		assert(TextShown(topRoot, S("ahnav", "empty_all_hidden")), "the all-hidden text shows")
-		Config.RestoreAllTopSellers()
+		Config.Set("ahHiddenTopSellers", {})
 		topRoot:Refresh()
 		assert(#topRoot:GetBrowseItems() == 50, "restored, the list is back")
 	end)
@@ -2883,11 +2924,12 @@ do
 	Agio.db.shoppingLists = savedLists
 	Agio.Kit.ShowRefusal = savedRefusal
 	Agio.db.windowLayout = savedLayout
-	Config.RestoreAllTopSellers()
+	Agio.db.ahHiddenTopSellers = nil
 end
 
--- Buy tab "Listas" and the quick buy list window: the Listas icon opens the docked window; its title bar names the
--- active list, the rows show the list root and groups, the Listas menu opens, and the close control closes it.
+-- The quick buy list window: no Listas icon in the Buy tab; the window opens with the Auction House (here: Show) and goes
+-- away only with it; its title bar names the active list, the rows show the list root and groups, the Listas menu opens,
+-- the minimise chevron rolls it into its strip and back, and it has no close button.
 local Quick = Agio.UI.QuickBuyList
 do
 	local Model = Agio.MODULES.BuyLists
@@ -2911,22 +2953,23 @@ do
 	local function Window()
 		return WidgetNamed("AgioQuickBuyListFrame")
 	end
-	Check("Listas: the icon next to the Buy search box opens and closes the quick buy list window", function()
-		local btn = ButtonTipped(quickRoot, Agio.Strings.T("ahnav", "quick_btn"))
-		assert(btn, "no Listas icon next to the Buy search box")
+	Check("Listas: the Buy tab has no Listas icon, and the window is opened and closed only by the Auction House", function()
+		assert(ButtonTipped(quickRoot, "Listas") == nil, "a Listas icon is still next to the Buy search box")
 		assert(not Quick.IsShown(), "the window starts closed")
-		btn:Click()
-		assert(Quick.IsShown() and Window() and Window():IsShown(), "the first click opens the window")
-		btn:Click()
-		assert(not Quick.IsShown(), "the second click closes it")
+		Quick.Show()
+		assert(Quick.IsShown() and Window() and Window():IsShown(), "the Auction House opens the window")
+		assert(Quick.Toggle == nil, "there is no toggle entry point")
+		Quick.CloseWithWindow()
+		assert(not Quick.IsShown(), "the Auction House closing closes it")
 	end)
-	Check("Listas: title bar, rows, groups, Listas menu and close control follow the buy lists window", function()
+	Check("Listas: title bar, rows, groups, Listas menu, minimise and no close control follow the buy lists window", function()
 		Quick.Show()
 		local w = Quick.WindowForTests()
 		assert(w and w.frame:IsShown(), "the window is shown")
 		assert(w.listName:GetText() == TitleText("Telas"), "the title bar names the active list, got " .. tostring(w.listName:GetText()))
-		assert(w.dockBtn ~= nil and w.listsBtn ~= nil and w.search ~= nil and w.orderBar ~= nil and w.status ~= nil,
+		assert(w.minimiseBtn ~= nil and w.listsBtn ~= nil and w.search ~= nil and w.orderBar ~= nil and w.status ~= nil,
 			"the window has its title controls, search, order bar and status")
+		assert(not w.closeButton:IsShown(), "the window has no close button")
 		local seen = {}
 		for i = 1, #w.rows do
 			local e = w.rows[i]._entry
@@ -2946,8 +2989,13 @@ do
 		local menu = Agio.Theme.Menu.Active()
 		assert(menu and menu:IsShown(), "the Listas menu opens")
 		Agio.Theme.Menu.Hide()
-		w.closeButton:Click()
-		assert(not Quick.IsShown(), "the close control closes the window")
+		-- The chevron folds the window into its strip; a second press opens it again (the roll ends with the client's frames).
+		w.minimiseBtn:Click()
+		assert(Quick.IsMinimised(), "the chevron minimises the window")
+		w.minimiseBtn:Click()
+		assert(not Quick.IsMinimised(), "a second press opens it again")
+		assert(Quick.IsShown(), "minimising never closes the window")
+		Quick.CloseWithWindow()
 	end)
 	Agio.db.shoppingLists = savedLists
 	Agio.db.windowLayout = savedLayout
@@ -2986,14 +3034,15 @@ Check("Escape: every Agio window is in UISpecialFrames, and the farm widget is n
 
 	local expected = {
 		"AgioAHFrame", -- checked only when the Auction House window is built in this run (this run does not build it)
-		"AgioDashboardFrame", "AgioConfigFrame", "AgioMailFrame",
-		"AgioQuickBuyListFrame", "AgioMessageModal",
+		"AgioDashboardFrame", "AgioConfigFrame", "AgioMailFrame", "AgioMessageModal",
 	}
 	for _, name in ipairs(expected) do
 		if WidgetNamed(name) then
 			assert(Registered(name), name .. " is not in UISpecialFrames: Escape does not close it")
 		end
 	end
+	-- The buy lists window goes away only with the Auction House: Escape does not close it.
+	assert(not Registered("AgioQuickBuyListFrame"), "the buy lists window is in UISpecialFrames: Escape must not close it")
 	assert(not Registered("AgioFarmWidget"), "the farm widget is in UISpecialFrames: Escape must not close it")
 	-- The Professions window closes with the profession window, never with Escape.
 	if WidgetNamed("AgioProfitAdvisor") then
@@ -3923,7 +3972,107 @@ do
 		Finder.Hide("smoke")
 		assert(not f:IsShown(), "the finder does not close")
 	end)
+	Check("guided tours: every registered tour opens in es and en at the largest text size", function()
+		local Tour = Agio.Tour
+		assert(Tour and Tour.Start, "Agio.Tour is loaded")
+		local savedLang = Agio.Config.Get("uiLanguage")
+		local savedOffset = Agio.Config.Get("uiFontOffset")
+		local savedWelcome = Agio.db and Agio.db.welcomeStatus
+		if Agio.db then
+			Agio.db.welcomeStatus = { state = "done" }
+		end
+		Agio.Config.Set("uiFontOffset", 4)
+		local function WalkTour(win, label)
+			assert(win, label .. " window exists")
+			win:Show()
+			if not Tour.HasTour(win) then
+				win:Hide()
+				return false
+			end
+			local ok = Tour.Start(win, "manual")
+			assert(ok == true, label .. " tour started")
+			local steps = 0
+			while Tour.ForTests.run() ~= nil and not Tour.ForTests.run().ending and steps < 40 do
+				Tour.Next()
+				steps = steps + 1
+			end
+			local active = Tour.ForTests.run()
+			assert(active == nil or active.ending == true, label .. " tour finished within 40 steps")
+			if active then
+				Tour.ForTests.reset()
+			end
+			win:Hide()
+			return true
+		end
+		local ran = 0
+		local langs = { "es", "en" }
+		for _, lang in ipairs(langs) do
+			Agio.Config.Set("uiLanguage", lang)
+			local ah = WidgetNamed("AgioAHFrame") or Agio.UI.AHFrame.BuildForTests()
+			if ah then
+				local ahSections = { "buy", "sell", "sniper", "auctions" }
+				for _, sec in ipairs(ahSections) do
+					if ah.SetSection then
+						ah:SetSection(sec)
+					end
+					if WalkTour(ah, lang .. " ah:" .. sec) then
+						ran = ran + 1
+					end
+				end
+			end
+			local cfg = WidgetNamed("AgioConfigWindow") or (Agio.UI.ConfigWindow and Agio.UI.ConfigWindow.BuildForTests and Agio.UI.ConfigWindow.BuildForTests())
+			if cfg then
+				if WalkTour(cfg, lang .. " config") then
+					ran = ran + 1
+				end
+			end
+			local dash = WidgetNamed("AgioDashboardFrame")
+			if dash then
+				if WalkTour(dash, lang .. " dashboard") then
+					ran = ran + 1
+				end
+			end
+			local mail = WidgetNamed("AgioMailFrame")
+			if mail then
+				if WalkTour(mail, lang .. " mail") then
+					ran = ran + 1
+				end
+			end
+			local finder = WidgetNamed("AgioItemFinderFrame")
+			if not finder and Agio.UI.ItemFinder and Agio.UI.ItemFinder.Show then
+				Agio.UI.ItemFinder.Show()
+				finder = WidgetNamed("AgioItemFinderFrame")
+			end
+			if finder then
+				if WalkTour(finder, lang .. " finder") then
+					ran = ran + 1
+				end
+			end
+			local deals = WidgetNamed("AgioDealsFrame")
+			if deals then
+				if WalkTour(deals, lang .. " deals") then
+					ran = ran + 1
+				end
+			end
+			local farm = WidgetNamed("AgioFarmWidget")
+			if farm then
+				if WalkTour(farm, lang .. " farm") then
+					ran = ran + 1
+				end
+			end
+		end
+		Tour.ForTests.reset()
+		Agio.Config.Set("uiFontOffset", savedOffset)
+		Agio.Config.Set("uiLanguage", savedLang)
+		if Agio.db then
+			Agio.db.welcomeStatus = savedWelcome
+		end
+		assert(ran > 0, "at least one guided tour ran in smoke")
+	end)
 end
+
+-- Back to the state the rest of the run expects: the sales-data stub is removed for good.
+Agio.PriceEngine.HasSalesData = realHasSalesData
 
 if _G.__TW_WRITE_TRACE then
 	_G.__TW_WRITE_TRACE()

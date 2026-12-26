@@ -100,6 +100,16 @@ local COLUMN_DEFS = {
 	lost = { text = function(r) return Money(r.lost) end },
 }
 
+-- The header tooltip of a grid column: its full name and what it means, the same texts the Configuración > Contabilidad >
+-- Columnas list shows (the keys cfg_acc_<nameKey> and cfg_acc_<helpKey>, read on each hover).
+local function GridColumnTip(nameKey, helpKey)
+	return function()
+		local name = nameKey and Agio.Strings.T("cfg", "cfg_acc_" .. nameKey) or nil
+		local meaning = helpKey and Agio.Strings.T("cfg", "cfg_acc_" .. helpKey) or nil
+		return Agio.Kit.ColumnTipText(name, meaning)
+	end
+end
+
 -- The visible columns of the core grid "acc": the fixed item column first, then the saved visible order.
 local function BuildColumns()
 	local out = {}
@@ -117,6 +127,7 @@ local function BuildColumns()
 				rgb = def.rgb,
 				maxWidth = def.maxWidth,
 				strong = true,
+				tip = GridColumnTip(c.nameKey, c.helpKey),
 			}
 		end
 	end
@@ -180,6 +191,11 @@ function Items.Create(host, ctx)
 	end
 
 	local detail = Agio.UI.AccountingItemDetail.Create(ctx.aside)
+	-- The zones the guided tour lights (Agio.Tour): the search, the table and the aside.
+	view.tourParts = {
+		search = box, table = tbl.frame,
+		asideBody = detail.body, asideEmpty = detail.empty, actions = { detail.findBtn, detail.movesBtn },
+	}
 
 	-- The rows the search keeps, in the table's order (the gain, highest first).
 	local function Filtered()

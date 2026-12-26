@@ -26,7 +26,7 @@ function Page.Create(ctx)
 	local CT, InstallHoverCell, InstallHoverSweep, RecomputeHover, Theme, tooltipSyncers = ctx.CT, ctx.InstallHoverCell, ctx.InstallHoverSweep, ctx.RecomputeHover, ctx.Theme, ctx.tooltipSyncers
 	local FitButton, LayoutPage, MeasureText = ctx.FitButton, ctx.LayoutPage, ctx.MeasureText
 	-- =========================================================================
-	-- Tooltips Builder (5 canonical lines, round checks, daily demand preview)
+	-- Tooltips Builder (5 canonical lines, check boxes, daily demand preview)
 	-- =========================================================================
 	local function SyncTooltipUI()
 		for i = 1, #tooltipSyncers do
@@ -338,7 +338,7 @@ function Page.Create(ctx)
 			---@field _cfgKey string|nil the preference the row's check writes
 			---@field _bg Texture
 			---@field _handle Texture the drag icon (grip)
-			---@field _chk AgioKitCheck|nil the line's round check
+			---@field _chk AgioThemeCheck|nil the line's check box
 			---@field _lbl FontString the line's name
 			---@field _desc FontString the line's meaning, under its name
 			---@field _hasMeaning boolean the line has a meaning to show
@@ -504,7 +504,7 @@ function Page.Create(ctx)
 
 	pages["tooltips"] = function(b, page, tracked)
 
-		b.Section(CT("cfg_sec_tt_lines"))
+		b.Section(CT("cfg_sec_tt_lines"), nil, "cfg_sec_tt_lines")
 		b.Note(CT("cfg_tt_lines_help"))
 
 		-- The order and the visibility of the lines are stored once each (tooltipLineOrder and the six show keys).
@@ -512,7 +512,7 @@ function Page.Create(ctx)
 		for i = 1, #Agio.ConfigSchema.TOOLTIP_LINES do
 			showKeys[#showKeys + 1] = Agio.ConfigSchema.TOOLTIP_LINES[i].cfgKey
 		end
-		b.Section(CT("cfg_tt_lines_title"))
+		b.Section(CT("cfg_tt_lines_title"), nil, "cfg_tt_lines_title")
 		b.Custom(function(api) BuildLinesAndPreview(page, api) end, CT("cfg_tt_lines_title"), showKeys,
 			{ hint = CT("cfg_tt_lines_help"), kw = "cfg_kw_tooltip" })
 

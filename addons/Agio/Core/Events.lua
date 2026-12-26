@@ -33,19 +33,31 @@ function Events.Emit(name, ...)
 	end
 end
 
+--- Delivers a client event to its listeners. The time of the listeners of a search answer is added to the Auction House
+--- selection being watched (OpenTiming.AnswerBegin / AnswerEnd); every other event is only delivered.
+---@param eventName string
+local function Dispatch(eventName, ...)
+	local list = wowListeners[eventName]
+	if not list then
+		return
+	end
+	local timing = Agio.OpenTiming
+	local answerStart = timing and timing.AnswerBegin(eventName)
+	for i = 1, #list do
+		Agio.SafeCall("events", "wow." .. eventName, list[i], eventName, ...)
+	end
+	if answerStart then
+		timing.AnswerEnd(answerStart)
+	end
+end
+
 local function EnsureWoWFrame()
 	if wowFrame or not _G.CreateFrame then
 		return wowFrame
 	end
 	wowFrame = CreateFrame("Frame", "AgioEventHub")
 	wowFrame:SetScript("OnEvent", function(_, eventName, ...)
-		local list = wowListeners[eventName]
-		if not list then
-			return
-		end
-		for i = 1, #list do
-			Agio.SafeCall("events", "wow." .. eventName, list[i], eventName, ...)
-		end
+		Dispatch(eventName, ...)
 	end)
 	return wowFrame
 end
@@ -53,13 +65,7 @@ end
 --- Offline tests: delivers a client event to its listeners as the event frame would.
 ---@param eventName string
 function Events.FireWoWEventForTests(eventName, ...)
-	local list = wowListeners[eventName]
-	if not list then
-		return
-	end
-	for i = 1, #list do
-		Agio.SafeCall("events", "wow." .. eventName, list[i], eventName, ...)
-	end
+	Dispatch(eventName, ...)
 end
 
 ---@param eventName string

@@ -204,9 +204,9 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- ---------------------------------------------------------------- hidden items (account state)
-	Test("Top sellers hidden items: hide, restore one, restore all; kept in the account and apart from the Sell list", function()
+	Test("Top sellers hidden items: hide and restore one by one; kept in the account and apart from the Sell list", function()
 		Agio.db = Agio.db or {}
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 		AssertEq(Config.IsTopSellerHidden(910001), false, "not hidden at first")
 		AssertEq(Config.HideTopSeller(910001, "Lino"), true, "hide succeeds")
 		AssertEq(Config.HideTopSeller(910002, "Lana"), true, "a second hide succeeds")
@@ -217,10 +217,10 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Config.UnhideTopSeller(910001), true, "restore one succeeds")
 		AssertEq(Config.IsTopSellerHidden(910001), false, "910001 is back in the list")
 		AssertEq(Config.UnhideTopSeller(910001), false, "a second restore of it changes nothing")
-		AssertEq(Config.RestoreAllTopSellers(), 1, "restore all restores what is left")
+		AssertEq(Config.UnhideTopSeller(910002), true, "the last one is restored too")
 		AssertEq(#Config.GetHiddenTopSellers(), 0, "nothing hidden afterwards")
 		AssertEq(Config.HideTopSeller(nil, "x"), false, "an item without an id is not hidden")
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 	end)
 
 	Test("Top sellers hidden items: the list is state of the account, not a preference of the configuration", function()
@@ -230,7 +230,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Top sellers hidden items: saved in the account (AgioDB), kept across sessions and characters, restore works after a reload", function()
-		Config.RestoreAllTopSellers()
+		Agio.db.ahHiddenTopSellers = nil
 		AssertEq(Config.HideTopSeller(910003, "Hilo"), true, "hide succeeds")
 		AssertEq(Config.HideTopSeller(910004, "Tela"), true, "a second hide succeeds")
 
@@ -255,8 +255,8 @@ return function(Test, AssertEq, AssertTrue)
 		Config.Init()
 		AssertEq(Config.IsTopSellerHidden(910003), false, "the restore is saved too")
 		AssertEq(Config.IsTopSellerHidden(910004), true, "the other item stays hidden")
-		Config.RestoreAllTopSellers()
-		AssertEq(#Config.GetHiddenTopSellers(), 0, "restore all works after the reload")
+		AssertEq(Config.UnhideTopSeller(910004), true, "the last one is restored after the reload")
+		AssertEq(#Config.GetHiddenTopSellers(), 0, "nothing hidden afterwards")
 	end)
 
 	-- ---------------------------------------------------------------- row prices
@@ -446,5 +446,45 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	-- ---------------------------------------------------------------- sales data (the "Más vendidos" offer)
+	Test("Sales data: no provider, or a provider with no units sold per day, answers false", function()
+		WithProvider(nil, function()
+			AssertEq(PE.HasSalesData(), false, "no provider")
+		end)
+		WithProvider(FakeProvider({ [Key(1)] = { typical = 1000 }, [Key(2)] = {} }), function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "prices but no units sold")
+		end)
+	end)
+
+	Test("Sales data: one item with units sold per day answers true, and the answer follows the provider data version", function()
+		local rows = { [Key(1)] = { typical = 1000 }, [Key(2)] = { sold = 0.5 } }
+		local provider = FakeProvider(rows)
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), true, "one item sold")
+			rows[Key(2)] = nil
+			provider.Bump()
+			AssertEq(PE.HasSalesData(), false, "the new data version has no sales: false")
+			rows[Key(1)] = { sold = 3 }
+			provider.Bump()
+			AssertEq(PE.HasSalesData(), true, "and true again when the data have sales")
+		end)
+	end)
+
+	Test("Sales data: while the ranking is built in chunks the answer is nil; onReady gets the answer once it is built", function()
+		WithTimer(function(queue)
+			WithProvider(FakeProvider(BigRows(0)), function()
+				PE.ResetForTests()
+				local ready = 0
+				AssertEq(PE.HasSalesData(function() ready = ready + 1 end), nil, "the ranking is not built yet")
+				AssertEq(ready, 0, "onReady waits for the warm-up")
+				Drain(queue)
+				AssertEq(ready, 1, "onReady ran once the ranking was built")
+				AssertEq(PE.HasSalesData(), true, "the answer is then read from the cached ranking")
+			end)
+		end)
 	end)
 end

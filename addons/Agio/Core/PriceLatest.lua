@@ -145,22 +145,41 @@ function PriceLatest.Get(key)
 	return PriceLatest.Decode(map.items[key])
 end
 
+-- The sorted keys of the map, kept while the set of keys does not change: a new price of a known key keeps the same array. Put and
+-- Publish drop it only when a key is added or removed, and Reset always drops it (the browse index reads the keys on every join).
+local keysCache = nil ---@type { items: table, series: string, list: string[] }|nil
+
+--- Drops the cached keys when the set of keys changed by a write: hadKey is whether the key held a record before the write.
+---@param map table
+---@param key string
+---@param hadKey boolean
+local function KeySetChanged(map, key, hadKey)
+	if hadKey ~= (map.items[key] ~= nil) then
+		keysCache = nil
+	end
+end
+
 --- The item keys ("i:<id>") the map holds for the active series, sorted. Empty while the map belongs to another series or is
---- not loaded. Only the keys are read here: the records are read one by one with PriceLatest.Get.
+--- not loaded. Only the keys are read here: the records are read one by one with PriceLatest.Get. The array is shared until
+--- a key is added or removed: callers read it and do not change it.
 ---@return string[]
 function PriceLatest.Keys()
-	local out = {}
 	local series = ActiveSeries()
 	local map = Map()
 	if not series or not map or map.series ~= series then
-		return out
+		return {}
 	end
+	if keysCache and keysCache.items == map.items and keysCache.series == series then
+		return keysCache.list
+	end
+	local out = {}
 	for key in pairs(map.items) do
 		if type(key) == "string" then
 			out[#out + 1] = key
 		end
 	end
 	table.sort(out)
+	keysCache = { items = map.items, series = series, list = out }
 	return out
 end
 
@@ -182,11 +201,13 @@ function PriceLatest.Put(series, key, rec)
 		return false
 	end
 	local packed = rec and PriceLatest.Encode(rec) or EMPTY_RECORD
+	local hadKey = map.items[key] ~= nil
 	if packed == EMPTY_RECORD then
 		map.items[key] = nil
 	else
 		map.items[key] = packed
 	end
+	KeySetChanged(map, key, hadKey)
 	return true
 end
 
@@ -229,11 +250,13 @@ function PriceLatest.Publish(series, key, day, fields)
 		rec.day = day
 	end
 	local packed = PriceLatest.Encode(rec)
+	local hadKey = map.items[key] ~= nil
 	if packed == EMPTY_RECORD then
 		map.items[key] = nil
 	else
 		map.items[key] = packed
 	end
+	KeySetChanged(map, key, hadKey)
 	return true
 end
 
@@ -294,6 +317,7 @@ function PriceLatest.Reset(series)
 	if not map then
 		return
 	end
+	keysCache = nil
 	map.series = series
 	map.items = {}
 end

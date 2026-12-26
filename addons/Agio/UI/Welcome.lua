@@ -287,7 +287,14 @@ local function FreshDraft()
 	for _, row in ipairs(TOOLTIP_ROWS) do
 		tips[row.key] = Agio.Config.Get(row.key) ~= false
 	end
-	local lists = Agio.PrebuiltLists and Agio.PrebuiltLists.DefaultSelection() or {}
+	local lists = {}
+	if Agio.PrebuiltLists then
+		if firstRun then
+			lists = Agio.PrebuiltLists.DefaultSelection()
+		else
+			lists = Agio.PrebuiltLists.CreatedSelection(Agio.db)
+		end
+	end
 	local transparencyOn = Agio.Config.Get("uiTransparency") == true
 	local transparencyPct = Agio.Config.Get("uiTransparencyPct") or 15
 	return {
@@ -1174,7 +1181,8 @@ end
 -- Shows the line under the lists step that points to the other lists on agioah.com. Off until that page exists.
 local SHOW_MORE_LISTS_LINK = true
 
---- The prebuilt lists step: toggle cards on the left, the items of the list on the right (dimmed while it is not ticked).
+--- The prebuilt lists step: toggle cards on the left (the dungeon lists share one card of role chips), the items of the list
+--- the player clicked last on the right (dimmed while that list is not ticked).
 local ITEM_ROW_H = 21          -- one item line
 local ITEM_ICON = 16           -- the item's icon, at the start of its line
 local ITEM_TEXT_X = 22         -- the name starts after the icon
@@ -1183,6 +1191,7 @@ local ITEM_MIN_COL_W = 150     -- a column needs this width for its names; a nar
 local ITEM_PANEL_BOTTOM = 14   -- room kept under the items panel, above the footer
 local ITEM_PANEL_DIM = 0.4     -- the panel's alpha while its list is not ticked
 local listItemRows = {}        -- the item rows of the lists step: { id, name, icon, textW, named, iconKnown }
+local listRoleChips = {}       -- the dungeon role chips of the lists step: { preset, chip }
 local listItemEvents = false
 
 --- Sets the names and icons the rows still lack. The client is asked once per item (ItemInfo.Request), and the answer
@@ -1224,41 +1233,105 @@ local function WireListItemEvents()
 	end)
 end
 
+local CHIP_H = 26               -- a role chip's height (the prototype's .chip)
+local CHIP_GAP = 6              -- between two chips, across and down
+local LIST_CARD_X = 13          -- the text x of a list card (1 px border + 12 px)
+local LABEL_LINE_H = 15.4       -- the 11 px label line of the prototype's .wl (1.4)
+local LABEL_GAP = 8             -- .wl margin-bottom
+local ROW_TOP, ROW_GAP_Y = 9, 6
+
 local function BuildLists(page)
 	local header = Header(page, "s_lists_kicker", "s_lists_title", "s_lists_sub")
 	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
-	local rows = {}
+	local rows = {}   -- the cards of the single lists: { preset, card }
+	local roles = {}  -- the chips of the dungeon card: { preset, chip }
+	local maxItems = 0
 	for _, preset in ipairs(catalog) do
-		local card = NewCard(page, function()
-			Current().lists[preset.key] = not Current().lists[preset.key]
-			ChooseDraft("list:" .. preset.key, Current().lists[preset.key])
-		end)
-		Text.SetComposed(card.title, function()
-			return string.format("%s (%d)", T(preset.nameKey), #preset.items)
-		end)
-		card.body:SetText(T(preset.descKey))
-		NewCheck(card)
-		if preset.recommended then
-			card.badge = NewBadge(card, "s_lists_badge")
-		end
-		rows[#rows + 1] = { preset = preset, card = card }
+		maxItems = math.max(maxItems, #preset.items)
 	end
-	-- The pointer to the rest of the lists, under the cards. It stays off until the page on the website exists.
-	local more = SHOW_MORE_LISTS_LINK and NewLabel(page, "dim", 11, "s_lists_more") or nil
+	listRoleChips = roles
 
-	-- The items panel: its title, then the items of the list (the addon ships one list: the first of the catalog).
-	local shown = rows[1] and rows[1].preset or nil
+	-- The list the items panel shows: the one the player clicked last (a session choice, not a preference). At the start it
+	-- is the first list of the catalog. visibleCount and itemCols are the panel's own state: the items shown now and the
+	-- columns of the last layout.
+	local focusKey = catalog[1] and catalog[1].key or nil
+	local visibleCount = 0
+	local itemCols = 1
+
+	--- Ticks or unticks a list of the draft, makes it the one the panel shows, and repaints the window.
+	local function PickList(preset)
+		Current().lists[preset.key] = not Current().lists[preset.key]
+		focusKey = preset.key
+		ChooseDraft("list:" .. preset.key, Current().lists[preset.key])
+	end
+
+	local function DungeonPicked()
+		local n = 0
+		for _, role in ipairs(roles) do
+			if Current().lists[role.preset.key] == true then
+				n = n + 1
+			end
+		end
+		return n
+	end
+	local function DungeonCountText()
+		return string.format(T("s_lists_dungeon_picked"), DungeonPicked())
+	end
+
+	local dungeonCard, dungeonCount, dungeonHint = nil, nil, nil
+	for _, preset in ipairs(catalog) do
+		if preset.card == "dungeon" then
+			roles[#roles + 1] = { preset = preset }
+		else
+			local card = NewCard(page, function()
+				PickList(preset)
+			end)
+			Text.SetComposed(card.title, function()
+				return string.format("%s (%d)", T(preset.nameKey), #preset.items)
+			end)
+			card.body:SetText(T(preset.descKey))
+			NewCheck(card)
+			if preset.recommended then
+				card.badge = NewBadge(card, "s_lists_badge")
+			end
+			rows[#rows + 1] = { preset = preset, card = card }
+		end
+	end
+	if #roles > 0 then
+		dungeonCard = NewCard(page, nil)
+		dungeonCard.title:SetText(T("s_lists_dungeon_title"))
+		dungeonCard.body:SetText(T("s_lists_dungeon_desc"))
+		dungeonCount = NewLabel(dungeonCard, "dim", 11)
+		dungeonHint = NewLabel(dungeonCard, "dim", 11, "s_lists_roles_hint")
+		for _, role in ipairs(roles) do
+			role.chip = Theme.Button.Create(dungeonCard, {
+				text = T(role.preset.roleKey),
+				role = "chip",
+				height = CHIP_H,
+				minWidth = 0,
+				onClick = function()
+					PickList(role.preset)
+				end,
+			})
+		end
+	end
+
+	-- The items panel: its title, then the items of the list it shows, in a pool of rows as long as the longest list.
+	local function ListShown()
+		return Agio.PrebuiltLists and Agio.PrebuiltLists.ByKey(focusKey) or nil
+	end
+	local function PanelTitleText()
+		local list = ListShown()
+		return Text.Upper(string.format(T("s_lists_has"), list and #list.items or 0))
+	end
 	local panel = CreateFrame("Frame", nil, page, "BackdropTemplate")
 	Theme.Paint(panel, "popup", { kind = "inset" })
 	local panelTitle = Text.Create(panel, "section", 10)
 	panelTitle:SetJustifyH("LEFT")
 	panelTitle:SetWordWrap(false)
-	Text.SetComposed(panelTitle, function()
-		return Text.Upper(string.format(T("s_lists_has"), shown and #shown.items or 0))
-	end)
 	local container, _, scrollChild = Agio.Kit.CreateSlimScrollFrame(panel, {})
 	listItemRows = {}
-	for i, id in ipairs(shown and shown.items or {}) do
+	for i = 1, maxItems do
 		local row = CreateFrame("Frame", nil, scrollChild)
 		row:EnableMouse(true)
 		local icon = row:CreateTexture(nil, "ARTWORK")
@@ -1269,20 +1342,74 @@ local function BuildLists(page)
 		name:SetJustifyH("LEFT")
 		name:SetWordWrap(false)
 		name:SetPoint("LEFT", row, "LEFT", ITEM_TEXT_X, 0)
+		local entry = { id = nil, frame = row, icon = icon, name = name, textW = 0, named = false, iconKnown = false }
 		row:SetScript("OnEnter", function()
-			Agio.Kit.ShowItemTooltip(row, { itemID = id })
+			if entry.id then
+				Agio.Kit.ShowItemTooltip(row, { itemID = entry.id })
+			end
 		end)
 		row:SetScript("OnLeave", function()
 			Agio.Kit.HideItemTooltip()
 		end)
-		listItemRows[i] = { id = id, frame = row, icon = icon, name = name, textW = 0, named = false, iconKnown = false }
+		listItemRows[i] = entry
 	end
 	WireListItemEvents()
 
-	local labelW = RightWidth() - 2 * CARD_X
-	local LABEL_LINE_H = 15.4       -- the 11 px label line of the prototype's .wl (1.4)
-	local LABEL_GAP = 8             -- .wl margin-bottom
-	local ROW_TOP, ROW_GAP_Y = 9, 6
+	--- Fills the item rows with the items of the list the panel shows; the rows past its end are hidden.
+	local function ShowFocusItems()
+		local list = ListShown()
+		local items = list and list.items or {}
+		visibleCount = #items
+		for i, entry in ipairs(listItemRows) do
+			local id = items[i]
+			if id then
+				if entry.id ~= id then
+					entry.id = id
+					entry.named = false
+					entry.fullName = nil
+					entry.iconKnown = false
+					entry.icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
+					entry.name:SetText("")
+				end
+				entry.frame:Show()
+			else
+				entry.id = nil
+				entry.frame:Hide()
+			end
+		end
+		container:UpdateScroll(math.ceil(visibleCount / itemCols) * ITEM_ROW_H)
+	end
+
+	-- The pointer to the rest of the lists, under the cards. It stays off until the page on the website exists.
+	local more = SHOW_MORE_LISTS_LINK and NewLabel(page, "dim", 11, "s_lists_more") or nil
+
+	--- Lays out the dungeon card under the list cards: the description, the count and the hint, then the chips in rows that
+	--- wrap when they do not fit the card at the largest text size. Returns its height.
+	local function PlaceDungeonCard(card)
+		Text.SetComposed(dungeonCount, DungeonCountText)
+		local h = PlaceCard(card, LeftWidth(), { x = LIST_CARD_X, top = ROW_TOP, gap = 2, bottom = 0 })
+		local innerW = LeftWidth() - 2 * LIST_CARD_X
+		local cy = h + 8
+		At(dungeonCount, card, LIST_CARD_X, cy, innerW)
+		cy = cy + Lines(dungeonCount) * LABEL_LINE_H + 2
+		At(dungeonHint, card, LIST_CARD_X, cy, innerW)
+		cy = cy + Lines(dungeonHint) * LABEL_LINE_H + 8
+		local x, rowY = LIST_CARD_X, cy
+		for _, role in ipairs(roles) do
+			local w = role.chip:GetWidth()
+			if x > LIST_CARD_X and x + w > LIST_CARD_X + innerW then
+				x = LIST_CARD_X
+				rowY = rowY + CHIP_H + CHIP_GAP
+			end
+			role.chip:ClearAllPoints()
+			role.chip:SetPoint("TOPLEFT", card, "TOPLEFT", x, -rowY)
+			x = x + w + CHIP_GAP
+		end
+		local total = rowY + CHIP_H + ROW_TOP
+		CardHeight(card, total)
+		return total
+	end
+
 	return {
 		layout = function()
 			local y = header.place()
@@ -1291,10 +1418,14 @@ local function BuildLists(page)
 				if item.card.badge then
 					SizeBadge(item.card.badge)
 				end
-				local h = PlaceCard(item.card, LeftWidth(), { x = 13, top = ROW_TOP, gap = 2, bottom = ROW_TOP })
+				local h = PlaceCard(item.card, LeftWidth(), { x = LIST_CARD_X, top = ROW_TOP, gap = 2, bottom = ROW_TOP })
 				Slot(item.card, page, 0, cy)
 				CardHeight(item.card, h)
 				cy = cy + h + ROW_GAP_Y
+			end
+			if dungeonCard then
+				Slot(dungeonCard, page, 0, cy)
+				cy = cy + PlaceDungeonCard(dungeonCard) + ROW_GAP_Y
 			end
 			if more then
 				At(more, page, 0, cy - ROW_GAP_Y + NOTE_TEXT_GAP + GapShift(), LeftWidth())
@@ -1306,6 +1437,7 @@ local function BuildLists(page)
 			panel:ClearAllPoints()
 			panel:SetPoint("TOPLEFT", page, "TOPLEFT", LeftWidth() + SplitGap(), -y)
 			panel:SetSize(RightWidth(), panelH)
+			local labelW = RightWidth() - 2 * CARD_X
 			At(panelTitle, panel, CARD_X, CARD_TOP, labelW)
 			local listTop = CARD_TOP + Lines(panelTitle) * LABEL_LINE_H + LABEL_GAP
 			container:ClearAllPoints()
@@ -1316,18 +1448,19 @@ local function BuildLists(page)
 			local childW = labelW - 6
 			local cols = (childW - ITEM_COL_GAP) / 2 >= ITEM_MIN_COL_W and 2 or 1
 			local colW = cols == 2 and (childW - ITEM_COL_GAP) / 2 or childW
-			for i, row in ipairs(listItemRows) do
+			itemCols = cols
+			for i, entry in ipairs(listItemRows) do
 				local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
-				row.frame:ClearAllPoints()
-				row.frame:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", col * (colW + ITEM_COL_GAP), -line * ITEM_ROW_H)
-				row.frame:SetSize(colW, ITEM_ROW_H)
-				row.textW = colW - ITEM_TEXT_X
-				row.name:SetWidth(row.textW)
-				if row.named then
-					Text.Fit(row.name, row.fullName, row.textW)
+				entry.frame:ClearAllPoints()
+				entry.frame:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", col * (colW + ITEM_COL_GAP), -line * ITEM_ROW_H)
+				entry.frame:SetSize(colW, ITEM_ROW_H)
+				entry.textW = colW - ITEM_TEXT_X
+				entry.name:SetWidth(entry.textW)
+				if entry.named then
+					Text.Fit(entry.name, entry.fullName, entry.textW)
 				end
 			end
-			container:UpdateScroll(math.ceil(#listItemRows / cols) * ITEM_ROW_H)
+			container:UpdateScroll(math.ceil(visibleCount / cols) * ITEM_ROW_H)
 			RefreshItemRows()
 		end,
 		refresh = function()
@@ -1336,7 +1469,17 @@ local function BuildLists(page)
 				SetCardSelected(item.card, on)
 				SetCheck(item.card, on)
 			end
-			local ticked = shown and Current().lists[shown.key] == true
+			if dungeonCard then
+				SetCardSelected(dungeonCard, DungeonPicked() > 0)
+				Text.SetComposed(dungeonCount, DungeonCountText)
+				for _, role in ipairs(roles) do
+					role.chip._active = Current().lists[role.preset.key] == true
+					role.chip:Restyle()
+				end
+			end
+			ShowFocusItems()
+			Text.SetComposed(panelTitle, PanelTitleText)
+			local ticked = focusKey ~= nil and Current().lists[focusKey] == true
 			panel:SetAlpha(ticked and 1 or ITEM_PANEL_DIM)
 			RefreshItemRows()
 		end,
@@ -1380,8 +1523,10 @@ local function GoTo(index)
 	Refresh()
 end
 
---- The last step: saves the draft, closes the window and reloads the interface when a module changed. A reload is refused
---- in combat (nothing is saved then), so the player can finish after the combat.
+--- The last step: saves the draft, closes the window and reloads the interface when a module changed. The decision comes
+--- first and writes nothing: a reload in combat is refused (nothing is saved then), so the player can finish after the
+--- combat. A pending reload is asked first in the click (Agio.RequestReload, before any write), and the save, the status,
+--- the close and the notice are its work: the client reloads once the click ends, so they are saved.
 local function Finish()
 	local reload = ModulesChanged()
 	if reload and InCombat() then
@@ -1389,18 +1534,23 @@ local function Finish()
 		Agio.Kit.Notify(T("reload_combat"), "warn")
 		return
 	end
-	CommitDraft()
-	state.finished = true
-	SaveStatus("done")
-	state.frame:Hide()
-	Log("info", "welcome.finish", "Welcome finished", { reload = reload }, ElapsedMs(state.openedAt))
-	Agio.Kit.Notify(T("toast_done"), "success")
-	if reload then
-		if type(_G.ReloadUI) == "function" then
-			Agio.SafeCall("welcome", "welcome.reloadUI", _G.ReloadUI)
-		else
-			Agio.Kit.Notify(T("reload_unavailable"), "warn")
+	local function Save()
+		CommitDraft()
+		state.finished = true
+		SaveStatus("done")
+		state.frame:Hide()
+		Log("info", "welcome.finish", "Welcome finished", { reload = reload }, ElapsedMs(state.openedAt))
+		Agio.Kit.Notify(T("toast_done"), "success")
+		if Agio.Tour and Agio.Tour.OnBlockEnded then
+			Agio.Tour.OnBlockEnded()
 		end
+	end
+	if not reload then
+		Save()
+		return
+	end
+	if not Agio.RequestReload("welcome.finish", Save) then
+		Agio.Kit.Notify(T("reload_unavailable"), "warn")
 	end
 end
 
@@ -1437,6 +1587,9 @@ local function OnHidden()
 	RestoreTransparency()
 	SaveStatus("skipped")
 	Log("info", "welcome.skip", "Welcome closed before the last step", { step = state.step })
+	if Agio.Tour and Agio.Tour.OnBlockEnded then
+		Agio.Tour.OnBlockEnded()
+	end
 end
 
 -- The footer (.wf): Omitir on the left, the step count and the dots centred, Atrás and the main button on the right. The
@@ -1490,6 +1643,9 @@ Refresh = function()
 	for pageId, page in pairs(state.pages) do
 		if pageId == id then
 			page.frame:Show()
+			if Text.OnContainerShown then
+				Text.OnContainerShown(page.frame)
+			end
 			LayoutPage(page)
 			page.refresh()
 		else
@@ -1630,11 +1786,11 @@ local function Build()
 
 	frame:EnableKeyboard(true)
 	frame:SetScript("OnKeyDown", OnKeyDown)
-	frame:SetScript("OnShow", function()
+	frame:HookScript("OnShow", function()
 		Refresh()
 	end)
 	frame:Hide()
-	frame:SetScript("OnHide", OnHidden)
+	frame:HookScript("OnHide", OnHidden)
 
 	-- The texts follow the skin's font size and the language; the open page is laid out again.
 	Text.OnFontsChanged(function()
@@ -1759,6 +1915,7 @@ Welcome.ForTests = {
 	modulesChanged = ModulesChanged,
 	priceHigh = PriceIsHigh,
 	freshDraft = FreshDraft,
+	listRoles = function() return listRoleChips end,
 	commit = CommitDraft,
 	chooseTransparency = ChooseTransparency,
 	hidden = OnHidden,
@@ -1768,6 +1925,26 @@ Welcome.ForTests = {
 	status = Status,
 	finish = Finish,
 	reset = function()
+		-- A test reset closes a window that is still open quietly: no skip is saved for it.
+		if state.frame and state.frame:IsShown() then
+			state.finished = true
+			state.frame:Hide()
+		end
+		baseline = nil
+		draft = nil
+		state.finished = false
+		session.decided = false
+		session.waitingRegen = false
+	end,
+	-- A test reset that also forgets the built window, so the next Open builds it again with the client of that test.
+	forgetFrame = function()
+		if state.frame and state.frame:IsShown() then
+			state.finished = true
+			state.frame:Hide()
+		end
+		state.frame = nil
+		state.pages = {}
+		state.dots = {}
 		baseline = nil
 		draft = nil
 		state.finished = false

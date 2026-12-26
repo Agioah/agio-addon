@@ -16,11 +16,24 @@
 - `Agio.Log(level, module, event, message, data, duration, op)` + `Agio.SafeCall(module, event, fn, ...)`:
   - Single-process WoW structured log (NO W3C Trace Context / OpenTelemetry).
   - Persistent daily log in `AgioLogDB` (schema 2): `{ schema = 2, days = { { day = "YYYY-MM-DD", entries = { ... } }, ... } }`, oldest day first. Every entry of a day is kept (no limit inside the day) and the last 7 days are kept (`Agio.LOG_DAYS_KEPT`); a schema 1 store (one capped list) is split into its days once. Entry schema: `{ seq, time, level, module, event, message, data, duration, op, version }`, where `version` is the `Agio.VERSION` that wrote it. `Agio.GetLogs()` returns today's entries, `Agio.GetLogDays()` every kept day, `Agio.ClearLog()` clears every day.
+  - Debug mode (`Agio.LogDebugOn()`, in both builds): the `debugLogEnabled` preference, off by default, read once the configuration is ready (Data page, LOG section). It is the one switch of the measures (`OpenTiming`, the Buy tab's search timing). Levels: debug mode off in a player build, the session ring keeps every level and the saved store keeps `warn` and `error` (the `logLevel` preference is ignored); debug mode off in a development build, the ring keeps the `logLevel` preference and the saved store keeps `warn` and `error`; debug mode on (either build), the ring keeps `debug` and up and the saved store keeps the `logLevel` preference (`info` by default). The log viewer rows (Abrir registro, Limpiar registro) exist in a development build only.
   - Every risky call uses `SafeCall` (`xpcall` with Lua 5.1 closure args + `debugstack`); zero silent `pcall`.
   - `SafeCall` returns `true` followed by every value the call returned (nils and trailing values included), or
     `false, message` after logging an `error` entry.
   - Privacy: never log secrets, tokens, or real account/realm/character identifiers.
 - `Agio.Events`: internal pub/sub (`On`, `Emit`) plus safe WoW event routing (`RegisterWoWEvent`).
+- `Agio.RequestReload(reason, work) -> boolean` (`Core/Modules.lua`): the one place where Agio asks the client to reload
+  (`_G.ReloadUI`). Its callers are the welcome's last step, the configuration's **Reload UI** button and the development key
+  (`Agio.DevTools.BindReload`). It calls `ReloadUI` first, before any other code of the click (no log, no protected call
+  before it), then runs `work` (optional) through `Agio.SafeCall`, then logs `reload.requested` (info, reason). The client
+  reloads only when the click's code has ended, so the work still runs and its writes are saved. A reload asked late in the
+  click (after the saves) is refused by the client; the caller therefore asks first and does its writes as the work. When
+  `ReloadUI` is missing it runs `work` and returns false: the caller shows its own notice.
+- Refusal: the client refuses a reload asked from addon code with `ADDON_ACTION_BLOCKED` or `ADDON_ACTION_FORBIDDEN` for the
+  addon `Agio` and a function name that contains `Reload`, fired during the call or just after it. One core listener logs it
+  (`reload.refused`, warn, reason) and shows one toast, es "WoW no permitió recargar. Escribe /reload en el chat." / en "WoW did
+  not allow the reload. Type /reload in the chat." (`core.reload_refused`). The choices already saved stay saved. The
+  Auction House buy listener ignores it (`Agio.IsReloadRefusal(addonName, funcName)`), so it is never logged as a purchase.
 - `Agio.Characters`: single account-wide character registry and identity contract.
   - `NormalizeIdentity(target)` accepts `Name`, `Name-Realm` and `Name - Realm`, trims/collapses whitespace and folds case/accents (`UTF-8` included). It also reads the Forever `UnitName("player")` second return as the surname (`fullName`).
   - `IsSelf(target[, me])` rejects the connected character in every spelling (bare or compound name, realm-qualified, case/space variants).
@@ -98,8 +111,8 @@
   `false` with `bind_on_pickup` (bind type 1), `quest` (bind type 4) or `account_bound` (`C_Item.IsItemBindToAccount` or
   `C_Item.IsItemBindToAccountUntilEquip`). Bind on equip and every other bind type give `true`. The item catalog
   (`Agio.ItemCatalog.IsAuctionable`) answers first when it stores the item, with the same bind rule plus the account-bound
-  bind types 7, 8 and 9 and the `Agio.ItemIds.accountBound` list. `nil` while neither the catalog nor the client template
-  knows the item: the item is requested and judged on the next call. Client verdicts are cached per item ID.
+  bind types 7, 8 and 9. `nil` while neither the catalog nor the client template knows the item: the item is requested
+  and judged on the next call. Client verdicts are cached per item ID.
 - `ITEM_INFO_LOADED` (`Agio.Contracts.EVENTS`, payload `itemID`): emitted when the client reports an item that
   `ItemInfo.Request` asked for (`ITEM_DATA_LOAD_RESULT` with success), so a window that showed a placeholder reads the
   name, icon and quality again.
@@ -222,7 +235,7 @@ money, itemsValue, total, averageGoldPerHour }`.
   - Navigation: `Theme.Nav.Create(parent, sections, mode, activeId, onSelect)` draws the bottom tabs, side bar or icon rail
     chosen by `uiNavigation`; a live change re-lays out the open window through `Theme.Windows`.
   - Text: `Theme.Text` (`Create`, `Register`, `Apply`, `Measure`, `Fit`, `FitButton`, `OnFontsChanged`, `Refresh`, `SetOffset`,
-    `Upper`, `SetComposed`), also exposed as `Theme.CreateText`,
+    `Upper`, `SetComposed`, `FitCell`, `MutedCell`), also exposed as `Theme.CreateText`,
     `Theme.OnFontsChanged`, `Theme.MeasureText`, `Theme.FitText`, `Theme.FitButton`, `Theme.RefreshFonts`,
     `Theme.SetFontOffset`. `Text.Fit(fs, text, maxW)` cuts the text with `…` at whole UTF-8 characters and keeps client escape
     sequences whole. Always assign a font before `FontString:SetText` (VERIFIED-ON-FOREVER requirement).
@@ -242,6 +255,11 @@ money, itemsValue, total, averageGoldPerHour }`.
   - `Theme.Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)` (called by `Theme.Window.Create`):
     `SetResizable(true)`, `SetResizeBounds`, bottom-right drag handle (`StartSizing("BOTTOMRIGHT")`), persisted in
     `AgioDB.windowLayout[layoutKey]`.
+  - **Size badge while resizing.** While the handle drags, a small badge (the paint role `sizebadge`) sits 18 px from the
+    bottom-right corner of the window, inside it, and shows its size as `W × H` at 100 % scale. At a limit it adds
+    ` · mínimo` (en: ` · minimum`) when the width or the height is at its minimum, or ` · máximo` (en: ` · maximum`) at its
+    maximum (the minimum wins). The text changes only when the size or the limit changes. The badge is hidden when the drag
+    ends (mouse up or drag stop) and when the window is hidden mid-drag, which also ends the drag.
 
 ## Preferences (`Agio.ConfigSchema`, `Agio.Config`)
 
@@ -314,6 +332,23 @@ namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`;
 Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these tables; the prices still go through
 `Agio.PriceEngine` (see `docs/spec/02`).
 
+## Website price files (`Agio.WebPrices`)
+
+`Agio.WebPrices` (`addons/Agio/Core/WebPrices.lua`) receives the price files that a player downloads from the website into the
+optional folder `Agio_WebPrices` (not part of this repository or the release ZIP). `Agio_WebPrices` depends on `Agio`, lists
+every possible house file in its TOC (missing files on disk are normal and ignored by the client, since the player copies only
+their own house files), and calls `Agio.WebPrices.Add(tbl)` once per present house before login (normally the player's own
+faction house and the neutral house).
+
+- `Add(tbl) -> boolean`: validates the schema (`"agio.web_prices"`, `schema_version = 1`) and field types. A broken file or a
+  newer `schema_version` is ignored with one warning log and one short notice per session.
+- Scope filtering: accepted tables are kept pending until the player's region and ruleset are resolved, then only houses of that
+  region and ruleset are kept and the rest are dropped. When only files of other realms were loaded, one short notice per session
+  names `agioah.com`.
+- Nothing is copied to `SavedVariables` and nothing is decoded until read. Rows and daily history are read lazily through
+  `Agio.PackedRow` and the market provider's history decoder, and exposed only through `Agio.PriceEngine`.
+- Source label: es `"Descarga web"`, en `"Web download"` (`Agio.WebPrices.SourceLabel()`).
+
 ## SavedVariables (stores)
 
 1. `AgioDB` - Hot settings, window layouts, shopping lists, mail history and alt rules, accounting ledger, the latest price of every item the core has seen (`latestPrices`, see `docs/spec/02`), the last known prices of the other houses (`houseLatest`) the list of history requests for Agio Sync (`historyWanted`), and the price download preference that Agio Sync reads (`priceDownload`, see `docs/spec/02`). The farm addon keeps its loot session and its archive in `AgioFarmDB` (see `docs/spec/09-FARM.md`).
@@ -330,6 +365,12 @@ Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these
 
 - A small control that only shows a glyph (hide, remove, block, ignore, favorite star) is **the icon alone**: no button frame, no background, no border, no text. The icon is dimmed at rest, full brightness on hover, and carries a translated tooltip that names the action.
 - Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
+- **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
+  no width yet takes the text whole), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
+  each render. Every grid of the windows uses these two: no window keeps its own copy.
+- **Check boxes.** Every check box is the prototype's `.ck`: `Agio.Theme.Choice.CreateCheck(parent, { size, checked, enabled, onChange })`,
+  a square (16 px by default; a place that is tight asks for its own size, such as 14 px in Professions > Alts), with a line border,
+  the field background when off, the accent fill and the check mark on the accent colour when on, painted with the role `check`.
 - `Agio.Json` (`Agio/Core/Json.lua`): `Encode(value, { pretty })` (sorted keys; an empty table is `[]`) and
   `Decode(text)` (returns `nil, "reason at byte N"` on error, `Agio.Json.Null` for null, depth limit 64). No `loadstring`.
 - `Agio.Kit.Icons.blocked` (the prototype's `eyeoff` glyph, `Media/Icons/eyeoff.png`) is the single icon of every hide, remove, block and ignore action. `Agio.Kit.Icons.person_blocked` resolves to the same glyph; it names the blocking or hiding of people, such as the mailbox contacts. `Agio.Kit.CreateIgnoreButton(parent, size, tooltip, onClick, opts)` builds that control and is the only way to make one; `opts` tunes it per place (`iconSize`: glyph side inside the click area, `restAlpha`, `hoverAlpha`, `glow`). On hover the icon goes whiter than its plain white: an additive copy of the glyph is laid over it (`glow` 0.6 by default). Item lists use a discreet glyph (`iconSize` 10, `restAlpha` 0.3) so it never outshouts the row text. The favorite star is the same kind of control: just the star, filled when the item is a favorite.
@@ -341,9 +382,123 @@ Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these
 - A window's footer bar is always inside the window. Its controls (the Auction House Full Scan button, loading bar and gold text) stay inside, next to the tabs or the bottom edge in side/rail mode.
 - Controls that belong to the active view (a view selector, a period filter, a search box) live with that view, at the top of its content, never on the navigation bar.
 - Mode buttons that only change how one list is filtered or shown inside a view (Categorías | Más vendidos, i.e. Categories | Top sellers, in the Buy list) are not window tabs and stay where their list is.
-- Window sections: Auction House (Comprar | Vender | Sniper | Mis Subastas); Accounting window (Visión general | Movimientos | Objetos, and Farm while the Agio_Farm addon is loaded); Mail (Buzón | Envío masivo | Contactos | Alts); Professions (Ganancia | Fabricación | Materiales | Alts); Deals (Componentes | Equipamiento | Otros). The configuration window has no tabs. Their navigation follows `uiNavigation` (bottom tabs, side bar or icon rail).
+- Window sections: Auction House (Comprar | Vender | Sniper | Mis Subastas); Accounting window (Visión general | Movimientos | Objetos, and Farm while the Agio_Farm addon is loaded); Mail (Buzón | Envío masivo | Contactos | Alts); Professions (Ganancia | Fabricación | Materiales | Cooldowns | Sin conocer); Deals (Componentes | Equipamiento | Otros). The configuration window has no tabs. Their navigation follows `uiNavigation` (bottom tabs, side bar or icon rail).
 - Not sections: the Buy list modes (Categorías | Más vendidos; Categories | Top sellers), the Mis Subastas filter (Todas | Activas | Vendidas; All | Active | Sold), the Dashboard period filter and the side list of configuration modules.
 - A bottom tab or footer button with `_twPinnedWidth` keeps that width: Blizzard's own select or resize never changes it (the tab refit runs after the select).
+
+## Guided tour (`Agio.Tour`, `UI/Tour.lua`)
+
+A guided tour explains the main zones of one window section, top to bottom as the eye reads it: what the zone is for and
+what the player gets from it. There is **one** tour per section: the first time the section is shown and the "?" button run
+the same steps. It is built on the theme (`Agio.Theme`, section 10 of `07-THEME-AND-PRESENTATION.md`, "Guided tour look").
+The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong to the module that owns the window, in
+`UI/Tours/<Name>.lua` (texts in the `Agio.Strings` namespace `tour_<name>`, es and en, in the same change).
+
+### Public API
+
+- `Agio.Tour.Register(def)`: declares the tour of one section. `def.window` is the window's theme key (`Theme.Window.Create`
+  `key`), `def.section` the section id the window uses or `"_"` for a window without sections, `def.strings` the namespace
+  of the texts, `def.steps` the ordered steps.
+- `Agio.Tour.Get(window, section)`: the tour of a section, or the window's `"_"` tour, or nil.
+- `Agio.Tour.AddHold(fn)`: a module adds a check that keeps a tour from starting by itself while `fn()` returns true (see
+  "Automatic start"). Modules register their own holds (for example a Full Scan or a purchase confirmation).
+- `Agio.Tour.Start(window, cause)`: starts the tour of the window's current section. `cause` is `"auto"` (the first time,
+  the blocks below apply) or `"button"` (the "?" button). Returns `true` when it started. It refuses in combat, when the
+  window is not shown or has no tour, and while a modal dialog or menu is open.
+- `Agio.Tour.IsPending(window)`: true when the current section has a tour that the player has not finished and that is not
+  running now (the "?" blinks).
+- `Agio.Tour.HasTour(window)`: true when the window has a tour for its current section (the "?" is shown only then).
+- `Agio.Tour.Attach(frame, key)`: called by `Theme.Window.Create` for every window frame. It is the only hook a window needs.
+
+### Steps
+
+- A step is `{ at = fn(window), title = key, text = key, reveal = fn(window)|nil, mouse = string|nil }`. `mouse`
+  (`"left"`, `"middle"`, `"right"`, `"drag"`) is given only for a real mouse action of the zone; the card then draws a small
+  mouse with that button lit.
+- A tour has 4 to 6 steps per section (3 to 4 in small windows and in the configuration pages): the main things only. Small
+  neighbours share one step; what any player guesses and the rare options are left out. Texts are one sentence, at most
+  110 characters in each language, and start with what the player gets.
+- `at` runs when the step is shown, never at load. It reads the live frames, creates nothing and returns the frame to light,
+  a list of frames (their joined box), or nil when the zone is not there (hidden, module off, Agio Sync missing, one tab only).
+- A step whose zone is nil or not visible is **skipped and not counted**: the counter ("2 de 7") counts the visible steps.
+- `reveal` scrolls the zone into view with the window's own scroll function, before `at` is read again. It changes nothing else.
+- `at` and `reveal` run through `Agio.SafeCall`: an error skips the step and writes a log entry.
+- A step never clicks, selects, searches, buys, writes a preference or changes a list.
+  - **Exception (Buy tour preview, owner request):** in the Auction House's `buy` and `buy_browse` tours, `reveal` may select
+    the first visible item when none is selected, and in the live `buy` tour (never in `buy_browse`) when nothing is known it
+    may pick the first category through the normal request gate (up to three categories if earlier ones answer empty, never
+    while a purchase, posting, cancel, Full Scan or Sniper runs), wait for the browse index event and for rows and offers, and
+    mark the first offer on the middle-click step through the real middle-click path when the player has no mark. While
+    waiting or after a timeout, steps that need an item explain it in words instead of lighting an empty place. In
+    `buy_browse` with no data, zero queries are sent and the tour shows only the steps that make sense plus a Full Scan
+    hint. It never buys, confirms or posts, never writes a preference, never replaces the player's selection or mark (any
+    player action cancels the probe), and on `onEnd` it clears its mark and restores the quantity while keeping the category
+    it opened.
+
+### Automatic start (the first time)
+
+- A tour starts by itself the first time its section is shown: about 0.3 s after the window's opening fade. The same happens
+  the first time the player enters each other section of the window.
+- **One automatic tour per opening.** A second new section entered in the same opening starts its tour only when the player
+  did not leave the previous one and at least 1.5 s have passed since the last mouse press, so it never interrupts an
+  action. After the player leaves a tour in an opening, no more automatic tours start in that opening.
+- Saved per account as state, not as a preference, in the current shape only (no migration):
+  - `tourSeen[window][section] = true`: the section's tour reached its last step (**Listo** / Done). Only that section is marked.
+  - `tourSilenced[window] = true`: **Salir** / Leave, **Escape**, or closing the window while its tour runs silences the whole
+    window. Its later sections do not start by themselves; the "?" button still runs them.
+- A tour never starts by itself while any of these holds. When the block ends (combat ends, the welcome closes, the dialog or
+  menu closes, or the running tour ends) and the window is still open and unseen, it starts then once with the usual delay,
+  never in combat and never over another guide:
+  - combat;
+  - the welcome is open, or the account has no finished welcome (`welcomeStatus` missing);
+  - another tour runs, or a modal dialog or menu is open;
+  - a Full Scan or a purchase confirmation runs (through `AddHold`);
+  - Agio_QA is open, or the animations are suppressed (`Agio.Motion.SetSuppressed`, the offline viewer and QA);
+  - the window was opened by another one (a window docked with `Theme.Window.KeepTogether`, such as the lists window): it waits
+    until the player clicks inside it, then starts.
+- Nothing is marked when a tour does not start.
+
+### Running a tour
+
+- **Siguiente** / Next moves on; **Atrás** / Back returns; **Listo** / Done on the last step ends and marks the section.
+- A **left click on the dimmed area** moves on. On the last step it does not pass the end: the main button pulses instead.
+  The lit zone itself takes no clicks.
+- **Left** and **Right** move, **Enter** moves on, **Escape** leaves the tour and silences the window; the window stays open.
+  Other keys propagate to the game.
+- Combat starts end the tour at once without silencing it.
+- A section change ends the tour of the old section without marking anything. The first-time rule of the new section then applies.
+- The tour follows its window: moved, resized, relayout, text size, language, skin and navigation change repaint and re-measure
+  it. A change of the window's shown section, or the window closing, ends the tour (closing silences it, see above).
+- The tour is drawn by frames that the client has (see the look in `07-THEME-AND-PRESENTATION.md`); the frames are built on the
+  first tour and reused. Nothing runs per frame when idle: no `OnUpdate` outside an animation, and opening a window costs one
+  table lookup when it has no tour.
+
+### Title bar "?" button
+
+- Shown in the title bar directly left of the native button (left of the close button when there is none), only when the window has a
+  tour for its current section, never in the welcome. Its tooltip is "Guía de esta ventana" / "Guide to this window". Clicking
+  it runs `Agio.Tour.Start(window, "button")`, the same steps as the first time. When it is shown, the `titleExtra` controls move left by its width so they
+  never overlap; the native and close buttons keep their places.
+- It blinks while the section's tour is not finished (`Agio.Tour.IsPending`), also after the player left it, and stops at the
+  last step's "Listo" / "Done". It does not blink while the tour runs. The automatic start does not change.
+- A tour registered with `noButton = true` has no "?": the buy lists window, whose zone the Auction House's tour explains.
+  Its automatic first tour does not change.
+
+### Logs
+
+- `tour.start` (info, `cause` `auto` or `button`, window, section); `tour.step` (debug, step, of); `tour.end` (info, `reason`:
+  `done`, `leave`, `escape`, `close`, `combat`, `section`, `empty`, `restart`, and the duration); `tour.deferred` (debug, the
+  reason an automatic start did not run); `tour.skipped_step` (debug, the step and the reason: `at` error, `reveal` error or
+  no zone).
+- No log line carries a secret or personal data.
+
+### Tests
+
+- `tests/tour_engine.lua` covers every rule above (run by `tests/run.lua`); every `tests/tour_<name>.lua` of a module's tour
+  is loaded by `tests/run.lua` too.
+- `scripts/ui_smoke.lua`: for each window, every registered tour is run from its first to its last step with the "?" button,
+  in es and en, with the maximum text size; each card is on screen, no text is cut and at least one step resolves. The
+  present smoke scenes never start a tour by themselves.
 
 ## Auction posting (Agio.AH.Api, Agio.AH.Post)
 

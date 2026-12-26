@@ -399,13 +399,13 @@ Test("Dialog text area: the text opens with the focus in it, or selected at once
 	end)
 end)
 
-Test("Dialog text area: a dialog with a 220 px area and its buttons is 350 px high, so it fits a 768 px screen", function()
+Test("Dialog text area: a dialog with a 220 px area and its buttons is 326 px high, with no empty band above the buttons, so it fits a 768 px screen", function()
 	WithStub(function()
 		local dlg = Dialog.Show({
 			title = "Importar skin", text = { value = "", height = 220, focus = true }, cancel = "Cancelar",
 			ok = false, actions = { { text = "Importar", variant = "primary", close = false } },
 		})
-		AssertEq(dlg.box:GetHeight(), 350, "title, area, buttons and margins")
+		AssertEq(dlg.box:GetHeight(), 326, "title, area, buttons and margins")
 		AssertTrue(dlg.box:GetHeight() <= 768, "the dialog fits the smallest screen height (768 px)")
 	end)
 end)

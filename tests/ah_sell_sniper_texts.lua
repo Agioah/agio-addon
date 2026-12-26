@@ -48,7 +48,7 @@ return function(Test, AssertEq, AssertTrue)
 		{ key = "sniper_stale_tag", es = "[stale]", en = "[stale]" },
 		{ key = "sniper_toast_over_threshold", es = "El precio ya no está bajo el umbral del Sniper.", en = "The price is no longer under the Sniper threshold." },
 		{ key = "sniper_toast_below_profit", es = "La subasta ya no deja ganancia.", en = "The lot no longer leaves a profit." },
-		{ key = "sniper_toast_no_market", es = "Sin precio de mercado no se puede validar la ganga.", en = "Without a market price the deal cannot be validated." },
+		{ key = "sniper_toast_no_market", es = "Sin precio de mercado no se puede validar el deal.", en = "Without a market price the deal cannot be validated." },
 		{ key = "sniper_toast_invalid_lot", es = "Este lote ya no es válido; espera al siguiente escaneo.", en = "This lot is no longer valid; wait for the next scan." },
 		{ key = "sniper_toast_ah_closed", es = "Abre la Casa de Subastas para usar el Sniper.", en = "Open the Auction House to use the Sniper." },
 		{ key = "sniper_toast_unavailable", es = "El Sniper no está disponible en este cliente.", en = "The Sniper is not available on this client." },
@@ -484,6 +484,7 @@ return function(Test, AssertEq, AssertTrue)
 				}
 			end,
 			GetBisLevelingItemIdsForClasses = function() return { 101, 102 } end,
+			HasBisSyncList = function() return true end,
 		}
 		Agio.AH.Query.GetCategories = function()
 			return {
@@ -566,7 +567,7 @@ return function(Test, AssertEq, AssertTrue)
 		return view
 	end
 
-	Test("Sniper chip: BiS Leveling without its list shows its SYNC badge beside the chip, the chip label stays plain", function()
+	Test("Sniper chip: without Agio Sync the BiS chip reads BiS nivel 55-60 and shows no SYNC badge", function()
 		local prevCats = Agio.AH.Query.GetCategories
 		local prevDB, prevTWDB, prevCreate = Agio.db, _G.AgioDB, _G.CreateFrame
 		Agio.AH.Query.GetCategories = function()
@@ -579,22 +580,18 @@ return function(Test, AssertEq, AssertTrue)
 			WithLocale("esES", function()
 				WithLabelRecord(function(made)
 					BuildSniperWithoutSync()
-					local plain, shownBadges, badgeInChip = 0, 0, 0
+					local plain, shownBadges = 0, 0
 					for i = 1, #made do
 						local m = made[i]
-						if m.role == "text" and m.widget:GetText() == "BiS Leveling" then
+						if m.role == "text" and m.widget:GetText() == "BiS nivel 55-60" then
 							plain = plain + 1
 						end
 						if m.role == "badge" and m.widget:GetText() == "SYNC" and m.parent._shown then
 							shownBadges = shownBadges + 1
 						end
-						if m.widget:GetText() == "BiS Leveling [SYNC]" then
-							badgeInChip = badgeInChip + 1
-						end
 					end
-					AssertEq(plain, 1, "the chip reads BiS Leveling")
-					AssertEq(badgeInChip, 0, "the SYNC text is not part of the chip label")
-					AssertEq(shownBadges, 1, "exactly one SYNC badge is shown, beside the BiS chip")
+					AssertEq(plain, 1, "the chip reads BiS nivel 55-60 (the shipped list), usable without Agio Sync")
+					AssertEq(shownBadges, 0, "no SYNC badge: the category does not need Agio Sync")
 				end)
 			end)
 		end)
@@ -605,17 +602,9 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Sniper chip: a text size change measures the SYNC badge again, beside its chip", function()
+	Test("Sniper chip: a text size change keeps the BiS chip without a SYNC badge", function()
 		local prevCats = Agio.AH.Query.GetCategories
 		local prevDB, prevTWDB, prevCreate = Agio.db, _G.AgioDB, _G.CreateFrame
-		local realMeasure = Agio.Theme.MeasureText
-		local measured = 30
-		Agio.Theme.MeasureText = function(fs, fallback)
-			if fs and fs._text == "SYNC" then
-				return measured
-			end
-			return realMeasure(fs, fallback)
-		end
 		Agio.AH.Query.GetCategories = function()
 			return { { id = "1", name = "Armas", filters = {}, subCategories = { { id = "1:1", name = "Espadas", filters = {} } } } }
 		end
@@ -626,23 +615,18 @@ return function(Test, AssertEq, AssertTrue)
 			WithLocale("esES", function()
 				WithLabelRecord(function(made)
 					BuildSniperWithoutSync()
-					local badge = nil
+					Agio.Theme.Text.RunLayouts()
+					local shownBadges = 0
 					for i = 1, #made do
 						local m = made[i]
 						if m.role == "badge" and m.widget:GetText() == "SYNC" and m.parent._shown then
-							badge = m.parent
+							shownBadges = shownBadges + 1
 						end
 					end
-					AssertTrue(badge ~= nil, "the SYNC badge of BiS Leveling is shown")
-					AssertEq(badge._w, 30 + 14, "the badge is its text with 7 px on each side")
-
-					measured = 44
-					Agio.Theme.Text.RunLayouts()
-					AssertEq(badge._w, 44 + 14, "after a text size change the badge is measured again")
+					AssertEq(shownBadges, 0, "after a text size change there is still no SYNC badge")
 				end)
 			end)
 		end)
-		Agio.Theme.MeasureText = realMeasure
 		Agio.AH.Query.GetCategories = prevCats
 		Agio.db, _G.AgioDB, _G.CreateFrame = prevDB, prevTWDB, prevCreate
 		if not ok then

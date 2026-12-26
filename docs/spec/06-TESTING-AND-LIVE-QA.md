@@ -27,6 +27,7 @@
      namespace field, the own house from the active pricebook, and the houses addon loaded once on demand.
    - Prices by house (`tests/house_prices.lua`, `tests/ah_house_row.lua`): the last known price of another house and its routing, the houses file and its scope check, `GetHousePrices` and `GetHouseStats`, and the side panel's age line, neutral figures and mode.
    - Buy flow (`tests/ah_buy_mode_parity.lua`, `tests/ah_buy_stacks.lua`): Ask Mode and Quick run the same purchase and differ only in the confirmation; the `Stack` unit.
+   - Buy end to end (`tests/ah_buy_end_to_end.lua`): the real Buy view, `Purchase.Execute`, the query and the buy service, with only the client faked; non-stackable and unknown-size rows, the quantity kept after a purchase, the pills per item kind, and the single-auction middle-click batch, in Ask Mode and Quick.
    - Buy quantity units (`tests/ah_buy_max.lua`): the `Cantidad | Max | Stack` pills and the `ahQtyUnit` values (any other saved value reads as units); Max buys every unit from the cheapest offer up to the clicked row through the same flow, with its real count in the confirmation; a non-stackable item and an item auction show no pills and no field, and their `Comprar` buys exactly the clicked row.
    - Quick buy list window (`tests/quick_buy_list_layout.lua`): the header (the name as plain text, the Lists dropdown and its popup of every list, the choice of a row), the refresh icon and its progress in the search row, docking and resize, sorting, search, the new-list, rename and delete strips, the body (the list's own items without a title row, above the groups; an empty list), drops onto groups, the name and the popup rows, the import/export/edit text box (mouse, focus at the padding, caret scrolling), and the collapse-all control.
    - Professions cut (`tests/prof_cut_auto.lua`): Auto by default, manual 5 / 10 / 15 overrides, and the neutral net tooltip line.
@@ -69,7 +70,7 @@
      cooldown and follow checkbox; `Shift+Clic` / `Buscar mats` (Shift+Click / Search mats) searches the reagents in the
      Auction House (also with the AH closed, parked until it opens).
    - Hover items in bags/chat to verify `Agio_Tooltips` renders cleanly inside `PrettyTooltip v1.4.2`.
-   - In a development build, the configuration window's development section (log tools and the debug toggle) to verify the structured log viewer.
+   - The configuration window's Data page, LOG section: the debug toggle (in every build, off by default) and, in a development build, the log viewer rows to verify the structured log. With the toggle on, the Auction House timing lines appear in the log (see `03-AH-UI-AND-FLIP-RADAR.md`).
 
 ## Dev-only QA tester (`Agio_QA`, development builds)
 

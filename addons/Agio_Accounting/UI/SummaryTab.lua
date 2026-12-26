@@ -477,6 +477,9 @@ function Summary.Create(host, ctx)
 			})
 	end
 
+	-- The zones the guided tour lights (Agio.Tour): the four cards, the gold chart panel and "Lo que más deja".
+	view.tourParts = { kpis = cards, chart = chartPanel, top = topPanel }
+
 	--- The count of the window's subtitle: the movements of the period.
 	---@return string|nil
 	function view.Subtitle()

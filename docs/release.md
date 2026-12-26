@@ -12,6 +12,7 @@ The version is the `## Version` line of the TOC files, the same in every module:
 4. `release.yml` starts by itself:
    - it runs every check, builds the ZIP and signs where it was built (GitHub attestation);
    - it waits for the owner's approval in the `production` environment;
+     while it waits, the owner tests in the game the very ZIP of that run (its `package` artifact), and approves it only then;
    - it uploads the ZIP to CurseForge with the notes of the version, and publishes the same file as a GitHub release.
 5. CurseForge reviews the file before players see it.
 
@@ -35,7 +36,7 @@ The project of CurseForge is the `## X-Curse-Project-ID` line of `addons/Agio/Ag
 ## Check a downloaded file
 
 ```sh
-gh attestation verify Agio-0.18.0-beta2.zip --repo Agioah/agio-addon
+gh attestation verify Agio-0.18.0.zip --repo Agioah/agio-addon
 ```
 
 ## Who can change what

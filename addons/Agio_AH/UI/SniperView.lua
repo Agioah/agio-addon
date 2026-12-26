@@ -14,26 +14,38 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Pulsa «Iniciar Sniper» para buscar ofertas por debajo del mercado",
 			en = "Press «Start Sniper» to look for offers below the market",
 		},
+		sniper_empty_first = { es = "Haz un Full Scan para empezar.", en = "Run a Full Scan to get started." },
+		sniper_data_few = {
+			es = "Los datos son imprecisos sin varios días de historial.",
+			en = "The data is imprecise without several days of history.",
+		},
 		sniper_profit_header = { es = "GANANCIA", en = "PROFIT" },
+		sniper_tip_item_name = { es = "Objeto", en = "Item" },
+		sniper_tip_item_help = { es = "El objeto de la oferta, o la subasta si es un objeto único.", en = "The item of the offer, or the auction when it is a single item." },
+		sniper_tip_mkt_name = { es = "% del mercado", en = "% of the market" },
+		sniper_tip_mkt_help = { es = "El precio de la oferta frente al precio de mercado: cuanto menor, más barata.", en = "The offer price against the market price: the lower, the cheaper." },
+		sniper_tip_price_name = { es = "Precio", en = "Price" },
+		sniper_tip_price_help = { es = "El precio por unidad de la oferta.", en = "The price per unit of the offer." },
+		sniper_tip_profit_name = { es = "Ganancia", en = "Profit" },
+		sniper_tip_profit_help = { es = "Lo que queda al revender a precio de mercado, descontada la comisión de la casa de subastas.", en = "What is left when reselling at the market price, after the auction house cut." },
 		sniper_title = { es = "Sniper", en = "Sniper" },
-		sniper_sub = { es = "%d gangas en %d objetos", en = "%d deals in %d items" },
+		sniper_sub = { es = "%d deals en %d objetos", en = "%d deals in %d items" },
 		sniper_sum_title = { es = "Resumen", en = "Summary" },
-		sniper_sum_found = { es = "Gangas", en = "Deals" },
+		sniper_sum_found = { es = "Deals", en = "Deals" },
 		sniper_sum_items = { es = "Objetos", en = "Items" },
 		sniper_sum_checked = { es = "Lotes revisados", en = "Lots checked" },
 		sniper_sum_checked_value = { es = "%d de %d", en = "%d of %d" },
 		sniper_sum_profit = { es = "Ganancia potencial", en = "Potential profit" },
-		sniper_best_title = { es = "Mejor ganga", en = "Best deal" },
+		sniper_best_title = { es = "Mejor deal", en = "Best deal" },
 		sniper_best_price = { es = "Precio", en = "Price" },
 		sniper_best_pct = { es = "% del mercado", en = "% of market" },
 		sniper_best_profit = { es = "Ganancia", en = "Profit" },
 		sniper_best_empty = {
-			es = "Aquí verás la mejor ganga: el lote más barato frente a su precio de mercado",
+			es = "Aquí verás el mejor deal: el lote más barato frente a su precio de mercado",
 			en = "The best deal shows here: the cheapest lot against its market price",
 		},
 		sniper_col_item = { es = "OBJETO / SUBASTA", en = "ITEM / AUCTION" },
 		sniper_col_mkt = { es = "% MKT", en = "% MKT" },
-		sniper_sync_badge = { es = "SYNC", en = "SYNC" },
 		sniper_col_price = { es = "PRECIO", en = "PRICE" },
 		sniper_pct_label = { es = "% Mercado máx.", en = "Max % of market" },
 		sniper_crowd_label = { es = "Oferta máx.", en = "Max offers" },
@@ -67,7 +79,7 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "The lot no longer leaves a profit.",
 		},
 		sniper_toast_no_market = {
-			es = "Sin precio de mercado no se puede validar la ganga.",
+			es = "Sin precio de mercado no se puede validar el deal.",
 			en = "Without a market price the deal cannot be validated.",
 		},
 		sniper_toast_invalid_lot = {
@@ -88,6 +100,11 @@ end
 local SniperView = {}
 Agio.UI.SniperView = SniperView
 
+-- The guided tour's zones of the built view (set by Create; read through SniperView.TourZone when a step is shown). Nil before
+-- the view is built.
+local tourZones = nil
+local tourReveal = nil
+
 local MAX_PCT_STEPS = { 50, 60, 70, 80, 85, 90 }
 -- Non-stackable groups: more than N lots within 5 percentage points of the best price hides the whole item. 0 = off.
 local CROWD_STEPS = { 0, 3, 5, 10 }
@@ -104,9 +121,7 @@ local CHIP_GAP = 6 -- .sn-subs gap
 local SUBS_INDENT = 12 -- .sn-subs padding-left
 local CAT_LINE_H = 28 -- .sn-h: a chip and its 28 px chevron button
 local CAT_GAP = 8 -- .sn-cats gap
-local SYNC_PAD = 14 -- the SYNC badge's padding: 7 px on each side of its text (.badge)
-local SYNC_H = 17 -- the SYNC badge's height (.badge)
-local SYNC_GAP = 6 -- the gap between a chip, its SYNC badge and its chevron (.sn-h gap)
+local CHEV_GAP = 6 -- the gap between a category chip and its chevron (.sn-h gap)
 local PCT_COL_W = 56 -- the % MKT column: its label (39 px at the prototype's 11 px) with the cell padding at each side, at least
 local CFG_CARD_H = 182 -- the threshold card: two selects, the buttons, the status line, the progress track
 local SELECT_W = 110 -- the threshold selects (.sel, the prototype's w 110): the label column keeps the rest of the card's width
@@ -124,7 +139,6 @@ local ASIDE = {
 	ITEM_TOP = 193.8,
 	ITEM_ICON = 40,
 	BEST_ROWS_TOP = 249,
-	EMPTY_TOP = 186.4,
 	EMPTY_ICON = 28,
 	EMPTY_TEXT_GAP = 11, -- .empty gap (8 px) and the half leading of its first line
 	EMPTY_TEXT_SPACING = 5, -- 13 px text on 18.2 px lines
@@ -259,18 +273,29 @@ local function CreateAside(aside)
 		bestRows[i] = Row(key, ASIDE.BEST_ROWS_TOP + (i - 1) * ASIDE.ROW_STEP)
 	end
 
-	local emptyIcon = aside:CreateTexture(nil, "ARTWORK")
+	-- The empty block fills the best deal block below its caption; its icon and text are centred in that box by anchors.
+	local emptyBox = CreateFrame("Frame", nil, aside)
+	emptyBox:SetPoint("TOPLEFT", aside, "TOPLEFT", 0, -(ASIDE.BEST_TOP + ASIDE.CAPTION_H))
+	emptyBox:SetPoint("BOTTOMRIGHT", aside, "BOTTOMRIGHT", 0, 0)
+	local emptyGroup = CreateFrame("Frame", nil, emptyBox)
+	emptyGroup:SetPoint("CENTER", emptyBox, "CENTER", 0, 0)
+	local emptyIcon = emptyGroup:CreateTexture(nil, "ARTWORK")
 	emptyIcon:SetSize(ASIDE.EMPTY_ICON, ASIDE.EMPTY_ICON)
-	emptyIcon:SetPoint("TOP", aside, "TOP", 0, -ASIDE.EMPTY_TOP)
+	emptyIcon:SetPoint("TOP", emptyGroup, "TOP", 0, 0)
 	Theme.Icon(emptyIcon, "search", "muted")
-	local emptyText = Theme.CreateText(aside, "body", "muted")
-	local textTop = ASIDE.EMPTY_TOP + ASIDE.EMPTY_ICON + ASIDE.EMPTY_TEXT_GAP
-	emptyText:SetPoint("TOPLEFT", aside, "TOPLEFT", ASIDE.EMPTY_PAD_X, -textTop)
-	emptyText:SetPoint("TOPRIGHT", aside, "TOPRIGHT", -ASIDE.EMPTY_PAD_X, -textTop)
+	local emptyText = Theme.CreateText(emptyGroup, "body", "muted")
+	emptyText:SetPoint("TOP", emptyIcon, "BOTTOM", 0, -ASIDE.EMPTY_TEXT_GAP)
 	emptyText:SetJustifyH("CENTER")
 	emptyText:SetWordWrap(true)
 	emptyText:SetSpacing(ASIDE.EMPTY_TEXT_SPACING)
 	emptyText:SetText(Text("sniper_best_empty"))
+	-- The text wraps in the box width less its side padding; the group is as tall as the icon and the wrapped text.
+	local function LayoutEmpty()
+		local w = math.max(0, (emptyBox:GetWidth() or 0) - 2 * ASIDE.EMPTY_PAD_X)
+		emptyText:SetWidth(w)
+		emptyGroup:SetSize(w, ASIDE.EMPTY_ICON + ASIDE.EMPTY_TEXT_GAP + math.ceil(emptyText:GetStringHeight() or 0))
+	end
+	emptyBox:SetScript("OnSizeChanged", LayoutEmpty)
 
 	return function(groups, checked, queued)
 		local lots, profit = 0, 0
@@ -323,13 +348,12 @@ end
 ---@field GetSelectedItem fun(self: AHSniperView): table|nil
 ---@field SelectItemForTests fun(self: AHSniperView, group: table|nil)
 ---@field SetBisExpandedForTests fun(self: AHSniperView, expanded: boolean)
+---@field SetGroupExpandedForTests fun(self: AHSniperView, groupKey: string, expanded: boolean)
 ---@field SetCategoryExpandedForTests fun(self: AHSniperView, catId: string|nil, expanded: boolean)
 
 --- A chip of the category list (pooled): a category, a BiS class or a subcategory.
 ---@class AHSniperChip: Button
 ---@field _label FontString
----@field _badge Frame the SYNC badge of the BiS Leveling chip, to its right (shown only on that chip)
----@field _badgeLabel FontString the text of the SYNC badge
 
 --- A result row of the Sniper's lot list (pooled): a group of lots or one of its child lots.
 ---@class AHSniperListRow: Button
@@ -432,6 +456,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		label:SetJustifyH("LEFT")
 		label:SetWordWrap(true)
 		label:SetText(Text(labelKey))
+		return label
 	end
 
 	-- The options of the market threshold, each in the colour of its market tone (the scale of PctToken), and of the crowd limit.
@@ -465,8 +490,8 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		fixedWidth = true,
 		labelOf = FormatCrowdStep,
 	})
-	ThresholdRow(1, "sniper_pct_label", pctSel)
-	ThresholdRow(2, "sniper_crowd_label", crowdSel)
+	local pctLabel = ThresholdRow(1, "sniper_pct_label", pctSel)
+	local crowdLabel = ThresholdRow(2, "sniper_crowd_label", crowdSel)
 
 	local buttonsTop = CARD_PAD_Y + 2 * (CTRL_H + CARD_ROW_GAP)
 	local startBtn = Theme.Button.Create(cfgCard, { text = Text("sniper_start"), variant = "primary", icon = "play", width = 116, height = CTRL_H })
@@ -543,10 +568,6 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	local measureFS = catsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	Theme.Text.Apply(measureFS, "text", 12)
 	measureFS:Hide()
-	-- Measures the SYNC badge's text (the badge role's size).
-	local syncMeasureFS = catsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	Theme.Text.Apply(syncMeasureFS, "badge", 10)
-	syncMeasureFS:Hide()
 
 	local catsScrollBar = Agio.UI and Agio.UI.CreateSlimScrollBar and Agio.UI.CreateSlimScrollBar(catsBox, {
 		width = 5,
@@ -604,12 +625,43 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	local hProfit = Theme.CreateText(resultHdrView, "colhead", 10)
 	hProfit:SetText(Text("sniper_profit_header"))
 
+	-- Each header label has a hover zone with its column tooltip (the full name and what it means, Kit.InstallColumnTip). The
+	-- zones are placed with their labels in the layout, so they scroll with the columns they name.
+	local function HeaderZone(parent, tipKey)
+		local zone = CreateFrame("Frame", nil, parent)
+		Agio.Kit.InstallColumnTip(zone, function()
+			return Agio.Kit.ColumnTipText(Text(tipKey .. "_name"), Text(tipKey .. "_help"))
+		end)
+		return zone
+	end
+	local zObj = HeaderZone(colHdr, "sniper_tip_item")
+	local zHdrs = {
+		HeaderZone(resultHdrView, "sniper_tip_mkt"),
+		HeaderZone(resultHdrView, "sniper_tip_price"),
+		HeaderZone(resultHdrView, "sniper_tip_profit"),
+	}
+
 	-- The header slot of the Buy column has no text; it scrolls with the other header labels.
 	local hBuy = Theme.CreateText(resultHdrView, "colhead", 10)
 
+	-- The data notice (Sniper texts, SniperEngine.GetDataNotice "few"): a muted line between the header and the lots, shown
+	-- while the open house has one or two Full Scan days and no market data. The lots start below it, and its height is
+	-- measured at each layout, so it never overlaps the lots at the maximum text size.
+	local NOTICE_PAD = 6
+	local noticeTxt = Theme.CreateText(center, "muted", 11)
+	noticeTxt:SetPoint("TOPLEFT", center, "TOPLEFT", CELL_PAD, -(HEAD_H + NOTICE_PAD))
+	noticeTxt:SetJustifyH("LEFT")
+	noticeTxt:SetWordWrap(true)
+	noticeTxt:Hide()
+	local noticeH = 0
+
 	local listBox = CreateFrame("Frame", nil, center)
-	listBox:SetPoint("TOPLEFT", 0, -HEAD_H)
-	listBox:SetPoint("BOTTOMRIGHT", 0, 0)
+	local function AnchorListBox()
+		listBox:ClearAllPoints()
+		listBox:SetPoint("TOPLEFT", 0, -(HEAD_H + noticeH))
+		listBox:SetPoint("BOTTOMRIGHT", 0, 0)
+	end
+	AnchorListBox()
 	listBox:SetClipsChildren(true)
 	listBox:EnableMouseWheel(true)
 
@@ -700,6 +752,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		hObj:SetWidth(nameW)
 		hObj:SetWordWrap(false)
 		hObj:SetJustifyH("LEFT")
+		zObj:ClearAllPoints()
+		zObj:SetPoint("LEFT", colHdr, "LEFT", CELL_PAD, 0)
+		zObj:SetSize(nameW, HEAD_H)
 		local hdrs = { hPct, hPrice, hProfit }
 		for i = 1, #hdrs do
 			hdrs[i]:ClearAllPoints()
@@ -707,6 +762,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			hdrs[i]:SetWidth(widths[i] - CELL_PAD)
 			hdrs[i]:SetWordWrap(false)
 			hdrs[i]:SetJustifyH(numAlign)
+			zHdrs[i]:ClearAllPoints()
+			zHdrs[i]:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, resultHScroll), 0)
+			zHdrs[i]:SetSize(widths[i] - CELL_PAD, HEAD_H)
 		end
 		hBuy:ClearAllPoints()
 		hBuy:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(buyX, viewLeft, resultHScroll), 0)
@@ -791,16 +849,6 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			chip._label:SetPoint("CENTER", chip, "CENTER", 0, 0)
 			chip._label:SetJustifyH("CENTER")
 			chip._label:SetWordWrap(false)
-			-- The SYNC badge of BiS Leveling: its own pill beside the chip (the prototype's .badge.sync), not part of its label.
-			chip._badge = CreateFrame("Frame", nil, chip)
-			chip._badge:SetHeight(SYNC_H)
-			chip._badge:SetPoint("LEFT", chip, "RIGHT", SYNC_GAP, 0)
-			Theme.Paint(chip._badge, "badge.sync", {})
-			chip._badgeLabel = Theme.CreateText(chip._badge, "badge", 10)
-			chip._badgeLabel:SetPoint("CENTER", chip._badge, "CENTER", 0, 0)
-			chip._badgeLabel:SetJustifyH("CENTER")
-			chip._badgeLabel:SetWordWrap(false)
-			chip._badge:Hide()
 			chipPool[chipUsed] = chip
 		end
 		return chip
@@ -842,13 +890,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				hasChildren = hasChildren, open = open and true or false, isBis = isBis }
 			measureFS:SetText(label)
 			line.chipW = math.max(28, (Theme.MeasureText(measureFS) or 40) + CHIP_PAD)
-			-- A category without its list shows the SYNC badge beside its chip; its chevron comes after the badge.
-			line.badgeW = 0
-			if cat.missingList then
-				syncMeasureFS:SetText(Text("sniper_sync_badge"))
-				line.badgeW = (Theme.MeasureText(syncMeasureFS) or 24) + SYNC_PAD
-			end
-			line.chevX = line.chipW + SYNC_GAP + (line.badgeW > 0 and (line.badgeW + SYNC_GAP) or 0)
+			line.chevX = line.chipW + CHEV_GAP
 			lines[#lines + 1] = line
 			y = y + CAT_LINE_H
 			if open then
@@ -936,21 +978,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 					Theme.Paint(chip, "chip", { active = line.on })
 					Theme.Text.Apply(chip._label, line.on and "text" or "dim", 12)
 					chip._label:SetText(line.label)
-					chip._badge:SetShown(cat.missingList == true)
-					if cat.missingList then
-						-- The chip stays enabled without Agio Sync: the badge says that the category is better with it.
-						chip._badge:SetWidth(line.badgeW)
-						local info = Theme.Token("info")
-						chip._badgeLabel:SetText(Text("sniper_sync_badge"))
-						chip._badgeLabel:SetTextColor(info[1], info[2], info[3], 1)
-					end
 					chip:SetScript("OnClick", function()
-						if cat.missingList then
-							if Agio.Sync and type(Agio.Sync.ShowMissingPopup) == "function" then
-								Agio.Sync.ShowMissingPopup("bis_leveling")
-							end
-							return
-						end
 						local catsNow, classes = GetCategoryList(), ScanClasses()
 						if line.hasChildren and type(cat.classes) == "table" and #cat.classes > 0 then
 							ChangeSelection(function(sel) return Rules.SetAllBisClasses(sel, classes, not line.on) end)
@@ -1109,6 +1137,42 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		return row
 	end
 
+	-- The text of the empty lots list: the Full Scan hint while the open house has no scan day and no market data.
+	local function EmptyText()
+		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "first" then
+			return Text("sniper_empty_first")
+		end
+		return Text("sniper_empty")
+	end
+
+	-- Shows the notice line when the open house has one or two scan days (and no market data), and lays the lots out below it.
+	local function LayoutNotice()
+		local h = 0
+		if noticeTxt:IsShown() then
+			local w = center:GetWidth() or 0
+			if w > 2 * CELL_PAD then
+				noticeTxt:SetWidth(w - 2 * CELL_PAD)
+			end
+			h = math.ceil(noticeTxt:GetStringHeight() or 0) + 2 * NOTICE_PAD
+		end
+		if h ~= noticeH then
+			noticeH = h
+			AnchorListBox()
+		end
+	end
+	local function ApplyNotice()
+		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "few" then
+			noticeTxt:SetText(Text("sniper_data_few"))
+			noticeTxt:Show()
+		else
+			noticeTxt:Hide()
+		end
+		LayoutNotice()
+	end
+	center:HookScript("OnSizeChanged", function()
+		LayoutNotice()
+	end)
+
 	RenderResults = function()
 		local groups = (Engine and Engine.GetGroups and Engine.GetGroups()) or {}
 		local lots = 0
@@ -1116,6 +1180,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			lots = lots + #(groups[i].auctions or {})
 		end
 		subText:SetText(Text("sniper_sub", lots, #groups))
+		ApplyNotice()
 		RefreshAside(groups)
 		flatEntries = {}
 		for i = 1, #groups do
@@ -1148,7 +1213,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		end
 
 		if total == 0 then
-			emptyState:Set(Text("sniper_empty"), "info")
+			emptyState:Set(EmptyText(), "info")
 			return
 		end
 		emptyState:Set(nil)
@@ -1289,7 +1354,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		if RenderResults then RenderResults() end
 		if RenderCategories then RenderCategories() end
 	end)
-	-- A text size change re-measures the category chips (the SYNC badge sits beside its chip) and the result columns.
+	-- A text size change re-measures the category chips and the result columns.
 	Theme.OnFontsChanged(function()
 		if RenderCategories then RenderCategories() end
 		if RenderResults then RenderResults() end
@@ -1326,6 +1391,10 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			if key == "sniperMaxPct" or key == "sniperMaxCrowdLots" then
 				SyncControls()
 			end
+		end)
+		-- A Full Scan that ends adds a scan day: the data notice and the empty text follow it at once.
+		Agio.Events.On("FULL_SCAN_FINISHED", function()
+			if RenderResults then RenderResults() end
 		end)
 	end
 
@@ -1462,6 +1531,12 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		RenderResults()
 	end
 
+	-- Offline tests: expands or collapses one lot group (by its key) without a click on its row.
+	function root:SetGroupExpandedForTests(groupKey, expanded)
+		expandedGroups[groupKey] = expanded and true or nil
+		RenderResults()
+	end
+
 	-- Offline tests: expands or collapses the BiS class list without a click on its row.
 	function root:SetBisExpandedForTests(expanded)
 		bisExpanded = expanded == true
@@ -1481,7 +1556,59 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		RenderCategories()
 	end
 
+	-- The guided tour's zones (UI/Tours/Sniper.lua): a frame, or a list of frames of which the shown ones make the zone.
+	tourZones = {
+		start = { startBtn, clearBtn, statusTxt, progTrack },
+		limits = { pctLabel, pctSel, crowdLabel, crowdSel },
+		categories = catsCard,
+		results = { colHdr, listBox },
+		summary = aside,
+		-- The % column header, and the data notices or the empty list that sit over the lots.
+		reference = { zHdrs[1], noticeTxt, emptyState.frame },
+	}
+	tourReveal = {
+		-- The % column is the first of the scrolling columns: it comes back into view.
+		reference = function()
+			if resultHBar then
+				resultHBar:SetOffset(0)
+			end
+		end,
+	}
+
 	return root
+end
+
+--- Guided tour: the live frames of one zone of the view, read when a step is shown. A frame, or the list of the zone's frames that
+--- are shown; nil when the zone is not there (the view is not built yet, or nothing of the zone is shown).
+---@param name string
+---@return table|nil
+function SniperView.TourZone(name)
+	local zone = tourZones and tourZones[name] or nil
+	if type(zone) == "function" then
+		zone = zone()
+	end
+	if zone == nil then
+		return nil
+	end
+	if zone.IsShown then
+		return zone:IsShown() and zone or nil
+	end
+	local shown = {}
+	for i = 1, #zone do
+		if zone[i]:IsShown() then
+			shown[#shown + 1] = zone[i]
+		end
+	end
+	return #shown > 0 and shown or nil
+end
+
+--- Guided tour: brings a zone into view with the view's own horizontal scroll. It changes nothing else.
+---@param name string
+function SniperView.TourReveal(name)
+	local reveal = tourReveal and tourReveal[name] or nil
+	if reveal then
+		reveal()
+	end
 end
 
 return SniperView

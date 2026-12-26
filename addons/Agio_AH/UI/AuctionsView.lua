@@ -5,6 +5,15 @@ local GridHScroll = Agio.UI.GridHScroll
 local AuctionsView = {}
 Agio.UI.AuctionsView = AuctionsView
 
+-- The zones the guided tour lights (UI/Tours/Auctions.lua), of the view built last: one My Auctions view per window.
+local lastTourParts = nil
+
+--- The zones of the view built last for the guided tour, or nil before it is built.
+---@return table|nil
+function AuctionsView.GetTourParts()
+	return lastTourParts
+end
+
 local ROW_HEIGHT = 26
 -- Left edge of the pinned item name, and its minimum width when the columns scroll.
 local ITEM_LEFT = 34
@@ -46,8 +55,8 @@ if Agio.Strings and Agio.Strings.Register then
 		scan_start = { es = "Undercuts", en = "Undercuts" },
 		scan_stop = { es = "Detener", en = "Stop" },
 		scan_done = {
-			es = "Escaneo terminado: %d escaneados, %d sin datos. Revisa los undercuts en rojo.",
-			en = "Scan finished: %d scanned, %d without data. Check the undercuts in red.",
+			es = "Escaneo terminado: %d escaneados, %d sin datos.",
+			en = "Scan finished: %d scanned, %d without data.",
 		},
 		status_undercut = { es = "Undercut", en = "Undercut" },
 		status_cheapest = { es = "Más barato", en = "Cheapest" },
@@ -1125,6 +1134,25 @@ function AuctionsView.Create(parent)
 		RequestOwned("refresh")
 		Render()
 	end
+
+	-- The zones the guided tour lights. `firstCancel` looks the Cancel button of the first active row up when a step
+	-- shows (the rows are pooled), so no button is kept here.
+	lastTourParts = {
+		totals = subRow,
+		filters = filterControl and filterControl.frame or nil,
+		undercut = scanBtn,
+		list = { hdr, listBox },
+		empty = emptyState.frame,
+		firstCancel = function()
+			for i = 1, #rows do
+				local row = rows[i]
+				if row:IsShown() and row._cancel and row._cancel:IsShown() then
+					return row._cancel
+				end
+			end
+			return nil
+		end,
+	}
 
 	return root
 end

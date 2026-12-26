@@ -304,19 +304,113 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
     line2:SetColorTexture(r, g, b, 0.9)
   end)
   grip:SetScript("OnLeave", Rest)
+
+  -- The size badge of a live resize (the prototype's .rzsz). It is built on the first drag, shown while the grip drags and
+  -- hidden when the drag ends. Its text is set only when the size or the limit changes: the OnUpdate of the drag formats
+  -- nothing else.
+  ---@type Frame|nil
+  local sizeBadge = nil
+  ---@type FontString|nil
+  local sizeText = nil
+  local sizingNow = false
+  local lastW, lastH, lastLimit = nil, nil, nil
+  -- 0: inside the bounds, 1: at the minimum (it wins over the maximum, as the prototype's badge), 2: at the maximum.
+  local function LimitOf(w, h, b)
+    if w <= b[1] or h <= b[2] then
+      return 1
+    end
+    if w >= b[3] or h >= b[4] then
+      return 2
+    end
+    return 0
+  end
+  local function FitSizeBadge()
+    if not sizeBadge or not sizeText then
+      return
+    end
+    sizeBadge:SetSize((Theme.MeasureText(sizeText, 60) or 60) + 16, math.ceil(sizeText:GetStringHeight() or 12) + 6)
+  end
+  -- The text of the badge for the last size and limit read (run again when the language changes).
+  local function SizeBadgeText()
+    local suffix = ""
+    if lastLimit == 1 then
+      suffix = Agio.Strings.T("theme", "resize_limit_min")
+    elseif lastLimit == 2 then
+      suffix = Agio.Strings.T("theme", "resize_limit_max")
+    end
+    return string.format(Agio.Strings.T("theme", "resize_size"), lastW or 0, lastH or 0) .. suffix
+  end
+  local function UpdateSizeBadge()
+    local b = frame._agioResizeBounds
+    if not b or not sizeText then
+      return
+    end
+    local w = math.floor(frame:GetWidth() + 0.5)
+    local h = math.floor(frame:GetHeight() + 0.5)
+    local limit = LimitOf(w, h, b)
+    if w == lastW and h == lastH and limit == lastLimit then
+      return
+    end
+    lastW, lastH, lastLimit = w, h, limit
+    Theme.Text.SetComposed(sizeText, SizeBadgeText)
+    FitSizeBadge()
+  end
+  --- Builds the badge once; returns it with its text.
+  local function EnsureSizeBadge()
+    if sizeBadge and sizeText then
+      return sizeBadge, sizeText
+    end
+    local badge = CreateFrame("Frame", nil, frame)
+    sizeBadge = badge
+    badge:SetFrameLevel((frame:GetFrameLevel() or 0) + 40)
+    badge:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -18, 18)
+    Theme.Paint(badge, "sizebadge")
+    local text = Theme.CreateText(badge, "text", 11)
+    sizeText = text
+    text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    text:SetJustifyH("CENTER")
+    badge:Hide()
+    return badge, text
+  end
+  local function StartSizeBadge()
+    local badge = EnsureSizeBadge()
+    sizingNow = true
+    lastW, lastH, lastLimit = nil, nil, nil
+    UpdateSizeBadge()
+    badge:Show()
+    grip:SetScript("OnUpdate", UpdateSizeBadge)
+  end
+  local function StopSizeBadge()
+    grip:SetScript("OnUpdate", nil)
+    sizingNow = false
+    if sizeBadge then
+      sizeBadge:Hide()
+    end
+  end
+
   grip:SetScript("OnMouseDown", function(_, btn)
     if btn == "LeftButton" then
       frame:StartSizing("BOTTOMRIGHT")
+      StartSizeBadge()
     end
   end)
   grip:SetScript("OnMouseUp", function()
     frame:StopMovingOrSizing()
+    StopSizeBadge()
     ;(frame._persistLayout or Persist)()
   end)
 
   frame:HookScript("OnDragStop", function()
+    StopSizeBadge()
     local persist = frame._persistLayout or Persist
     persist()
+  end)
+  -- A window hidden in the middle of a resize ends the drag and its badge (the client does not end it by itself).
+  frame:HookScript("OnHide", function()
+    if sizingNow then
+      frame:StopMovingOrSizing()
+      StopSizeBadge()
+    end
   end)
   frame._persistLayout = Persist
   frame._grip = grip
@@ -488,6 +582,9 @@ if Agio.Strings and Agio.Strings.Register then
       es = "Las ventanas de Agio no se abren en combate.",
       en = "Agio windows do not open in combat.",
     },
+    resize_size = { es = "%d × %d", en = "%d × %d" },
+    resize_limit_min = { es = " · mínimo", en = " · minimum" },
+    resize_limit_max = { es = " · máximo", en = " · maximum" },
   })
 end
 
@@ -622,6 +719,15 @@ end
 
 -- Pairs of windows that rise together: { leader, follower } (the Auction House and the buy list docked to it).
 local together = {}
+-- The followers of those pairs: a window that another one opened (its guided tour waits for a click inside it).
+local followers = setmetatable({}, { __mode = "k" })
+
+--- True when the window is docked to another one as its follower (Window.KeepTogether).
+---@param frame Frame
+---@return boolean
+function Window.IsFollower(frame)
+  return followers[frame] == true
+end
 local togetherWatcher = nil
 
 -- True when another shown window lies between the two in the same strata.
@@ -667,6 +773,7 @@ function Window.KeepTogether(leader, follower)
     end
   end
   together[#together + 1] = { leader, follower }
+  followers[follower] = true
   leader:HookScript("OnShow", Regroup)
   follower:HookScript("OnShow", Regroup)
   if togetherWatcher then
@@ -679,6 +786,94 @@ function Window.KeepTogether(leader, follower)
       Agio.SafeCall("theme", "window.regroup", Regroup)
     end)
   end)
+end
+
+---@class AgioHelpButton : Button
+---@field _hover boolean
+---@field Restyle fun(self: AgioHelpButton)
+---@field SyncPulse fun(self: AgioHelpButton)
+---@field SetPending fun(self: AgioHelpButton, pending: boolean)
+---@field _pending boolean
+
+local HELP_PULSE_MIN = 0.25
+local HELP_PULSE_MAX = 1.0
+local HELP_PULSE_DUR = 1.0
+
+--- The "?" of a guided tour in the title bar: the native button's size and family (28 px, the icon-button look), the glyph
+--- is the registry's help icon (design/icons/help.svg). Its click runs the tour again.
+---@param parent Frame
+---@param onClick fun()
+---@return AgioHelpButton
+local function CreateHelpButton(parent, onClick)
+  local btn = _G.CreateFrame("Button", nil, parent) --[[@as AgioHelpButton]]
+  btn:SetSize(28, 28)
+  btn:SetFrameLevel((parent.GetFrameLevel and parent:GetFrameLevel() or 0) + 2)
+  local glyph = btn:CreateTexture(nil, "ARTWORK")
+  glyph:SetSize(16, 16)
+  glyph:SetPoint("CENTER", btn, "CENTER", 0, 0)
+  btn._hover = false
+  btn._pending = false
+  function btn:Restyle()
+    Theme.Paint(self, "iconbutton", { hover = self._hover })
+    Theme.Icon(glyph, "help", self._pending and "acc" or self._hover and "text" or "dim")
+  end
+  --- Single place that drives the "?" blink and accent glow. Re-checks visibility and animation state every time so a
+  --- group stopped by hiding a parent frame restarts cleanly on show, section change or after a tour ends.
+  function btn:SyncPulse()
+    self:Restyle()
+    if not self._pending then
+      if Agio.Motion and Agio.Motion.SetPulse then
+        Agio.Motion.SetPulse(self, false)
+      end
+      if Agio.Motion and Agio.Motion.Stop then
+        Agio.Motion.Stop(self)
+      end
+      self:SetAlpha(1)
+      return
+    end
+    local animOn = Agio.Motion and Agio.Motion.AnimationsEnabled and Agio.Motion.AnimationsEnabled()
+    if not animOn then
+      if Agio.Motion and Agio.Motion.SetPulse then
+        Agio.Motion.SetPulse(self, false)
+      end
+      if Agio.Motion and Agio.Motion.Stop then
+        Agio.Motion.Stop(self)
+      end
+      self:SetAlpha(1)
+      return
+    end
+    if self.IsShown and not self:IsShown() then
+      return
+    end
+    if Agio.Motion and Agio.Motion.Pulse then
+      Agio.Motion.Pulse(self, HELP_PULSE_MIN, HELP_PULSE_MAX, HELP_PULSE_DUR)
+    end
+    if Agio.Motion and Agio.Motion.SetPulse then
+      Agio.Motion.SetPulse(self, true)
+    end
+  end
+  --- A tour the player has not finished: the "?" takes the accent and blinks clearly (steady with animations off).
+  function btn:SetPending(pending)
+    self._pending = pending == true
+    self:SyncPulse()
+  end
+  -- A hidden frame stops its animation groups in the client: start the blink and glow again when shown.
+  btn:SetScript("OnShow", function(self)
+    self:SyncPulse()
+  end)
+  btn:SetScript("OnEnter", function(self)
+    self._hover = true
+    self:Restyle()
+    Theme.Tooltip.Show(self, Agio.Strings.T("tour", "guide_tip"))
+  end)
+  btn:SetScript("OnLeave", function(self)
+    self._hover = false
+    self:Restyle()
+    Theme.Tooltip.Hide()
+  end)
+  btn:SetScript("OnClick", Agio.Guard("tour", "help.click", onClick))
+  btn:Restyle()
+  return btn
 end
 
 ---@param def table
@@ -733,6 +928,8 @@ function Window.Create(def)
   else
     f:SetPoint("CENTER")
   end
+  -- CreateFrame returns a shown frame: hide it before attaching hooks so the caller's first Show() fires OnShow once.
+  f:Hide()
 
   local fixed = (minW == maxW and minH == maxH)
   f._agioWindowKey = key
@@ -749,19 +946,25 @@ function Window.Create(def)
   end
 
   -- Opening: the window fades in on show. A Show() on a window that is already shown (during its close fade) cancels the close.
+  local function FadeOpen(self)
+    if MotionOn() then
+      Agio.Motion.Reveal(self, OPEN_FADE)
+    end
+  end
   f:HookScript("OnShow", function(self)
     if self.Raise then
       self:Raise()
     end
-    if MotionOn() then
-      Agio.Motion.Reveal(self, OPEN_FADE)
+    if Theme.Text and Theme.Text.OnContainerShown then
+      Theme.Text.OnContainerShown(self)
     end
+    FadeOpen(self)
   end)
   local rawShow = f.Show
   function f:Show(...)
     CancelClose(self)
     rawShow(self, ...)
-    -- A window that opens is on top of the others. OnShow does not run for a frame that is already shown (a new frame is).
+    -- A window that opens is on top of the others.
     if self.Raise then
       self:Raise()
     end
@@ -824,10 +1027,36 @@ function Window.Create(def)
     f.nativeButton = natBtn
   end
 
+  -- The "?" of the guided tour: left of the native button (left of the close button when there is none). It is shown only
+  -- while the window has a tour for its current section (UpdateHelp).
+  local helpBtn = CreateHelpButton(tb, function()
+    if Agio.Tour and Agio.Tour.Start then
+      Agio.Tour.Start(f, "button")
+    end
+  end)
+  helpBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + (hasNative and 68 or 38)), 0)
+  helpBtn:Hide()
+  f.helpButton = helpBtn
+  local extraBase = hasNative and -72 or -42
+  local function UpdateHelp()
+    local on = Agio.Tour ~= nil and Agio.Tour.HasTour ~= nil and Agio.Tour.HasTour(f)
+    helpBtn:SetShown(on == true)
+    helpBtn:SetPending(on == true and Agio.Tour.IsPending ~= nil and Agio.Tour.IsPending(f))
+    if f.titleExtra then
+      -- The "?" takes 30 px more (28 px and a 2 px gap); the extra controls move left so they never overlap it.
+      f.titleExtra:ClearAllPoints()
+      f.titleExtra:SetPoint("RIGHT", tb, "RIGHT", extraBase - (on and 30 or 0), 0)
+    end
+  end
+
+  function f:UpdateHelpButton()
+    UpdateHelp()
+  end
+
   -- Extra title bar controls
   if def.titleExtra ~= nil then
     local extra = _G.CreateFrame("Frame", nil, tb)
-    extra:SetPoint("RIGHT", tb, "RIGHT", hasNative and -72 or -42, 0)
+    extra:SetPoint("RIGHT", tb, "RIGHT", extraBase, 0)
     extra:SetHeight(28)
     f.titleExtra = extra
     if type(def.titleExtra) == "function" then
@@ -841,6 +1070,7 @@ function Window.Create(def)
 
   -- Navigation
   local sections = def.sections or {}
+  f._agioSections = sections
   local hasNav = (def.nav ~= false) and (#sections >= 2)
   local activeSection = sections[1] and sections[1].id or nil
   f._activeSection = activeSection
@@ -1005,6 +1235,7 @@ function Window.Create(def)
   end
 
   function f:RelayoutShell()
+    UpdateHelp()
     local tbh = tonumber(def.titlebarHeight) or Theme.Num("tbh")
     local barH = tbh > 0 and tbh or 32
     -- The bar starts inside the window's 1 px edge, as in the prototype (.win border).
@@ -1136,6 +1367,11 @@ function Window.Create(def)
   end
   if not fixed then
     Window.MakeResizable(f, def.layoutKey or key, minW, minH, maxW, maxH)
+  end
+
+  -- The guided tour hooks the window's show, hide, size, relayout and section (UI/Tour.lua).
+  if Agio.Tour and Agio.Tour.Attach then
+    Agio.Tour.Attach(f, key)
   end
 
   return f

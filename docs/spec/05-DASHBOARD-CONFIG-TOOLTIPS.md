@@ -22,10 +22,10 @@ skin, accent or class colour at once, and it is right at login.
 - **Entries**, in this order:
   1. **Buscar objeto** / Find item (core, `item_finder`): opens the item finder, see `docs/spec/11-ITEM-FINDER.md`. Always offered.
   2. The entries of the modules, sorted by `order` (registration order on equal orders):
-     - **Ver subasta** / Browse Auction House (`Agio_AH`, order 10): tag **SYNC** (green). Offered only while Agio Sync is present.
-       Opens the browse mode, see `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`.
+     - **Ver subasta** / Browse Auction House (`Agio_AH`, order 10): tag **SYNC** (green). Offered without Agio Sync too; the tag says
+       that the browse has more prices with it. Opens the browse mode, see `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`.
      - **Contabilidad** / Accounting (`Agio_Accounting`, order 20): opens the Dashboard.
-     - **Deals** (`Agio_Deals`, order 30): tag **SYNC**. Offered only while Agio Sync is present.
+     - **Deals** (`Agio_Deals`, order 30): tag **SYNC** (green). Offered without Agio Sync too.
      - **Farm** (`Agio_Farm`, order 40): tag **ACTIVA** (green) while the session runs, **PAUSA** (warning colour) while it is
        paused, no tag otherwise. Opens the farm widget.
      - **Profesiones** / Professions (`Agio_Professions`, order 50): opens the profit advisor.
@@ -37,8 +37,7 @@ skin, accent or class colour at once, and it is right at login.
   section 9).
 - **Registration.** A module adds its entry with `Agio.Modules.RegisterMinimapMenuEntry(spec)` (`Agio/Core/Modules.lua`). The spec
   has `key`, `ns`, `labelKey`, `icon`, `onClick` and, optionally, `order`, `tagKey` or `tag` (a function returning `{ key, tone }`,
-  read at each open; tone `green` or `warn`), `hintKey` or `hint`, `visible` and `syncGated`. A `syncGated` entry is not offered
-  while Agio Sync is absent. A refused spec is logged (`menu.invalid`, `menu.duplicate`) and registers nothing.
+  read at each open; tone `green` or `warn`), `hintKey` or `hint` and `visible`. A refused spec is logged (`menu.invalid`, `menu.duplicate`) and registers nothing.
 
 ## Dashboard and configuration (core `Agio`): accounting only
 
@@ -94,8 +93,10 @@ skin, accent or class colour at once, and it is right at login.
 
 ### Movimientos (moves)
 
-- Filter chips with the count of each: `Todo`, `Ventas`, `Compras`, `Correo`, `Gastos`, `Vencidas` (en `All`, `Sales`,
-  `Purchases`, `Mail`, `Expenses`, `Expired`). The chip counts follow the period and the character filter.
+- One **Filtros** (en: Filters) button over the search, with one group, **Tipo** (en: Type). Its menu lists the categories
+  `Todo`, `Ventas`, `Compras`, `Correo`, `Gastos` and `Vencidas` (en `All`, `Sales`, `Purchases`, `Mail`, `Expenses`, `Expired`),
+  each with its count in brackets (for example `Ventas (12)`). The counts follow the period and the character filter. The button's
+  badge shows while the category is not `Todo`.
 - **Search** (`Widgets.SearchBox`, placeholder `Buscar (separa con ;)`): every `;`-separated term must match the item name
   (`Agio.ItemMatch.Matches`).
 - **Table**, newest first: `Hora`, `Tipo` (`Venta`, `Compra`, `Correo`, `Gasto`, `Vencida`, `Otro`), `Objeto` (icon and name),
@@ -104,6 +105,9 @@ skin, accent or class colour at once, and it is right at login.
 - **Aside**: the selected movement's item with its period figures (`Vendidos`, `Precio prom. venta`, `Comprados`,
   `Precio prom. compra`, `Ganancia`, `Vencidas`), a sparkline of its sale prices, and the two actions below. A movement
   that is not of an item (gold only) shows `Este movimiento no es de un objeto`.
+- **Header tooltips.** Hovering a column header shows its full name and what it means, as `<name>: <meaning>`. The texts are
+  the table's own: `Hora`/`Time`, `Tipo`/`Type`, `Objeto`/`Item`, `Cantidad`/`Quantity`, `Precio unitario`/`Unit price`, `Total`
+  and `Personaje`/`Character`, each with its meaning in es and en.
 
 ### Objetos (items)
 
@@ -127,6 +131,8 @@ skin, accent or class colour at once, and it is right at login.
   - `Buscar en la Subasta` (`Search in the Auction House`): opens the Auction House buy list for the item when the house
     is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast says to open it first.
   - `Ver sus movimientos` (`See its movements`): opens Movimientos with the item name in the search.
+- **Header tooltips.** Hovering a column header shows its full name and what it means, as `<name>: <meaning>`: the same texts
+  the Configuración > Contabilidad > Columnas list shows for that column.
 - The `Columnas` section of the Accounting configuration page edits the same grid `acc` (visibility, order and alignment);
   a change updates the open Objetos table live through `CONFIG_CHANGED`.
 
@@ -217,8 +223,8 @@ skin, accent or class colour at once, and it is right at login.
   - **GENERAL** (`cfg_grp_general`): **Appearance** (`ui`), **Alerts** (`toasts`, es: Avisos) and **Quality of life** (`game`).
     Always listed, with no power switch.
   - **MODULES** (`cfg_grp_modules`): one entry per module page, in the order of its `X-Agio-Order` TOC field: **Auction House**
-    (`ah`, 10), **Tooltips** (20), **Mailbox** (30), **Professions** (40), **Accounting** (50), **Deals** (60, listed only while
-    Agio Sync is present, with a `Sync` badge) and **Farm** (70). A module that is installed but off keeps its entry, with its
+    (`ah`, 10), **Tooltips** (20), **Mailbox** (30), **Professions** (40), **Accounting** (50), **Deals** (60, with a blue `Sync`
+    badge: its TOC sets `X-Agio-UsesSync`; it is listed with or without Agio Sync) and **Farm** (70). A module that is installed but off keeps its entry, with its
     power switch only; a module that is not installed has no entry.
   - Pinned at the foot: **Data** (`data`) and **About Agio** (`about`).
   - Each module entry has a power switch at its right (see "Module switches").
@@ -281,7 +287,9 @@ skin, accent or class colour at once, and it is right at login.
 - A module page (Auction House, Tooltips, Mailbox, Professions, Deals, Farm) has a power switch in its header (and in the
   sidebar). It immediately disables or enables the **addon** in the WoW addon list without a confirmation modal and never calls
   `ReloadUI` automatically; instead, the footer **Reload UI** button appears and pulses until the player reloads (or reverts all
-  module switches back to their initial state).
+  module switches back to their initial state). The button asks for the reload through `Agio.RequestReload("config.reload")` (see
+  `docs/spec/01`) and, when `ReloadUI` is missing, shows the notice "ReloadUI not available" (`cfg_reload_unavailable`). A reload
+  the client refuses shows the core's refusal toast (`/reload` in the chat).
 - The page of a module that is off shows the banner "The <module> module is disabled." with an **Enable module** button; its
   rows are not built. The **Appearance**, **Alerts**, **Quality of life**, **Data** and **About** pages have no switch.
 - **Accounting** uses the same addon switch as the other modules (`Agio_Accounting`): the Dashboard and its configuration
@@ -292,18 +300,21 @@ skin, accent or class colour at once, and it is right at login.
 
 One section, **STYLE** (`cfg_sec_style`), with these rows:
 
-- **Look** (`uiVariation`, `uiAccent`, `uiNavigation`): the look picker shared with the Welcome (`Theme.LookPicker`). On the left,
-  the five variations as a list with colour swatches, the two accents as round swatches (**Default accent** by default, which
-  uses the variation's own accent, and **Class colour**), and the navigation as three tiles with a sketch (**Bottom tabs**,
-  **Sidebar**, **Icon rail**). On the right, one large preview drawn from
-  the theme tokens of the look on screen, with a caption that names the variation, the accent and the navigation. Each choice
-  applies at once; Cancel restores the saved look.
+- **Look** (`uiVariation`, `uiAccent`, `uiNavigation`): the look picker shared with the Welcome (`Theme.LookPicker`, the "Puntos"
+  picker). At the top, a small auction window preview with the colour and the navigation on screen; then one round dot per
+  colour of the active skin (its name is shown when the pointer is over it), and the three skins (shapes) as a segmented
+  control: `sobria`, `recta` and `redondeada`. The player's imported skins are listed with them (see
+  `docs/spec/07-THEME-AND-PRESENTATION.md`, section 3.2). The two accents as round swatches (**Default accent** by default, which
+  uses the colour's own accent, and **Class colour**), and the navigation as three tiles with a sketch (**Bottom tabs**,
+  **Sidebar**, **Icon rail**). Each choice applies at once; Cancel restores the saved look.
 - **Language** (`uiLanguage`): one segmented control, **Automatic (game language)** (default), **Español** or **English**. Automatic
   follows the game client. A manual choice overrides it, and the texts on screen change at once.
 - **Text size** (`uiFontOffset`, 0 to 4, shown as `+0` to `+4`): scales the text of every Agio window.
 - **Minimap button** (`minimapHide`, row "Minimap button"): shows or hides `AgioMinimapButton` (its clicks are in "Minimap button and menu").
-- **Animations** (`uiAnimationsEnabled`, default on): switches the window motion and the loot alert animation off when off
-  (`Agio.Motion`, see `docs/spec/09-FARM.md`).
+- **Animations** (`uiAnimationsEnabled`, default on): when off, every motion of the interface is shown at its final state at once:
+  the window fade on open (0.2 s) and on close (0.14 s), the fade of a section when its tab opens (0.22 s), the reveal of a price
+  chart (the lines in 1.0 s, the area in 0.9 s), the minimap menu's fade and slide, and the most valuable line of the farm widget
+  (`Agio.Motion`, `Agio.Kit`, `docs/spec/09-FARM.md`). The loot alert sound is not an animation and is not switched by it.
 
 **Reset this page** on Appearance also resets the toast settings (the switches of the Alerts page) and the toast position.
 The position is reset at once, as it is not part of Save and Cancel.
@@ -350,9 +361,46 @@ The rules for which toasts appear are in "Messages" below.
   stay readable. A preview box below it (leaf icon, "Farm window", es: "Ventana de Farm") takes the chosen opacity live.
 - Each control writes its own key through `Agio.Config.Set`, and nothing else.
 
+### Mailbox page (`mail`, `Agio/UI/Config/ConfigMail.lua`)
+
+Sidebar item **Mailbox** (`cfg_mod_mail`), a module page: its header switch is the addon switch of `Agio_Mail`. Its sections, in order:
+
+- **MAILBOX - SETTINGS** (es: BUZÓN - CONFIGURACIÓN): the switch **Fetch the rest of the mail by itself** (`mailAutoRefreshOver50`),
+  unchanged.
+- **ALTS** (es: ALTS):
+  - **Market alt** (es: Alt de mercado): one choice, **None** (es: Ninguno) or an account character that can receive mail
+    (`Alts.AltReachable`: not the connected character, and the same realm and faction). It is stored with the Mailbox alt
+    rules (`Alts.SetMarketAlt`). If the stored market alt cannot receive mail now, it stays the current value, shown by its
+    name and not selectable. Help: "Recibe lo que ninguna regla envía a otro alt."
+  - **What it receives** (es: Qué recibe): **Only components** (es: Solo componentes) or **Everything that can be sold** (es:
+    Todo lo que se pueda vender), the market scope (`Alts.SetMarketScope`). It is disabled while there is no market alt.
+    Help: "Las reglas de cada alt se editan en Buzón, en la pestaña Alts."
+- **IGNORED SUGGESTIONS (n)** (es: SUGERENCIAS IGNORADAS (n)): one row per suggestion the player ignored, for each alt. The
+  label is the item name, or the category name; the help line is "Objeto para <alt>" (es) / "Item for <alt>" (en) or "Categoría
+  para <alt>" / "Category for <alt>"; the button is **Restore** (es: Restaurar). The rows are sorted by alt, then by kind, then
+  by item or category. With none: "No has ignorado ninguna sugerencia." (en: "You have not ignored any suggestion."). There is no
+  restore-all, and a restore shows no toast.
+- **SAVED DATA** (es: DATOS GUARDADOS):
+  - **7-day history (n)** (es: Historial de 7 días (n)): the letters of all the player's characters that are still inside the
+    7 days. Help: "Las cartas de jugadores que ya vaciaste, de todos tus personajes." **Clear** (es: Borrar, danger button),
+    disabled at 0. It asks first in the window, with the title **Clear history** (es: Borrar historial) and the text "The
+    mailbox history of all your characters will be deleted." (es: "Se borrará el historial del buzón de todos tus personajes.").
+  - **Recent recipients (n)** (es: Destinatarios recientes (n)): the names Agio suggests when a recipient is typed. Help: "Los
+    nombres que Agio sugiere cuando escribes un destinatario." **Clear** (es: Borrar, danger button), disabled at 0. It asks
+    first in the window, with the title **Clear recipients** (es: Borrar destinatarios) and the text "The recent recipients
+    will be deleted." (es: "Se borrarán los destinatarios recientes.").
+
+The account characters list and the friends cache are not on this page any more. Their saved data is not deleted, and
+`Agio.Characters` is not changed.
+
+- A change on this page shows in an open Mailbox window at once. A change in the Mailbox window shows on this page the next
+  time it is drawn.
+- With `Agio_Mail` not loaded, the ALTS, ignored suggestions and history rows are not built. The page does not fail.
+- Logs: `mail.history.clear` and `mail.recents.clear` (info, the count only; no names).
+
 ### Deals page (`deals`, `Agio_Deals/UI/ConfigDealsPage.lua`)
 
-- Sidebar item **Deals**, listed only while `Agio_Deals` is loaded and Agio Sync is present. Its header switch is the addon
+- Sidebar item **Deals**, listed while `Agio_Deals` is loaded, with or without Agio Sync. Its header switch is the addon
   switch. One column of sections:
   - **AGIO SYNC**: the status line of Agio Sync (the same reader as the provider line of the Data page).
   - **DIRECTIONS** (`dealsDirections`): one switch per direction, both on by default; at least one stays on. Without a known faction
@@ -377,11 +425,14 @@ The rules for which toasts appear are in "Messages" below.
 
 Sidebar item **Data** (`cfg_mod_data`), pinned at the foot of the sidebar. Its sections, in order:
 
-- **LOG (DEVELOPMENT)** (es: REGISTRO (DESARROLLO)): only in a development build (`Agio.DEV_MODE`). **Debug mode** (`debugLogEnabled`,
-  hint "Only in the development build.", es: Solo en la versión de desarrollo.) and the row **Log** (es: Registro) with
-  **Open log** (es: Abrir registro; it becomes **Close log**, es: Cerrar registro) and **Clear log** (es: Limpiar registro). Open
-  shows the last 120 entries of the log in a read-only box under the row, inline in this page (there is no separate window); Clear
-  empties the log and refreshes an open box. A player build has none of these rows.
+- **LOG** (es: REGISTRO), in every build. **Debug mode** (`debugLogEnabled`, es: Modo depuración; off by default) is a toggle in every
+  build with the hint "Measures the Auction House and saves more detail in the log. Keep it off for normal play." (es: "Mide la subasta
+  y guarda más detalle en el registro. Déjalo apagado para jugar normal."). It follows the window's Save and Cancel and applies at once,
+  with no reload. Turning it on starts the Auction House measures and the debug detail of the log (see `01-CORE-API.md`, Logging).
+  The log viewer rows only exist in a development build (`Agio.DEV_MODE`): **Log** (es: Registro) with **Open log** (es: Abrir registro;
+  it becomes **Close log**, es: Cerrar registro) and **Clear log** (es: Limpiar registro). Open shows the last 120 entries of the log in
+  a read-only box under the row, inline in this page (there is no separate window); Clear empties the log and refreshes an open box.
+  A player build has the debug toggle and not the log viewer rows.
 - **INVENTORY** (es: INVENTARIO): the chips of **When counting what you have, include** (`inventorySources`), one per owned-stock
   source: **Bags**, **Bank**, **Mailbox** and **Auctions** (es: Bolsas, Banco, Buzón, Subasta). All on by default. This is a
   core preference, so it works without the Accounting module (see `docs/spec/01-CORE-API.md`, section 5).
@@ -399,13 +450,17 @@ Sidebar item **Data** (`cfg_mod_data`), pinned at the foot of the sidebar. Its s
 - **PRICE DOWNLOAD** (es: DESCARGA DE PRECIOS), only while Agio Sync is present (`Agio.Sync.IsPresent()`, read when the page is
   built): the three choices of the `priceDownload` preference (`docs/spec/02-HISTORY365-MARKET-PROVIDER.md`, section "Price
   download preference"). **Price history** (es: Historial de precios) is a choice of None, 1D, 7D, 14D, 30D, 60D and 90D
-  (`historyRange`, default 30D). **History of** (es: Historial de) is Your items or All items (`historyItems`, default Your
+  (`historyRange`, default 7D). **History of** (es: Historial de) is Your items or All items (`historyItems`, default Your
   items). **Auction houses** (es: Casas de subastas): your own faction, shown checked and disabled (always on), Blackwater
-  (`houses.neutral`, default on) and The other faction (`houses.other`, default off). The price history row carries the
+  (`houses.neutral`, default off) and The other faction (`houses.other`, default off). The price history row carries the
   approximate memory of the current choice in its two parts, `PriceDownload.EstimateRoundedParts`: "Current prices ~30 MB ·
   History ~1 MB" (es: Precios actuales ~30 MB · Historial ~1 MB), and "History <1 MB" when the history is below 1 MB. The last line says that the choice
   applies after `/reload` and the next Agio Sync update. Each control writes the whole table with `Agio.Config.Set`.
 - **MARKET DATA** (es: DATOS DE MERCADO): the read-only status block below.
+- **Not shown (owner decision):** Agio does not tell the player how the data it needs is loaded. Item data (name, icon, quality,
+  stack size) is requested from the game when an item needs it, with no full download, so no page and no toast shows a progress,
+  a count of stored or missing items, or controls to fill, stop or clear them. The counts of prices the player has read are not
+  shown either.
 
 ### Data page: market data status (read only)
 
@@ -449,7 +504,13 @@ is greyed. Its rows:
     addons that are installed and enabled, by name (Auctionator, Auctioneer, TradeSkillMaster, Postal); and Agio's own last
     three errors from the session log (time, message, two stack lines). The errors are Agio's `error` entries, which come from
     `Agio.Log`, `Agio.SafeCall` and `Agio.Guard` (see "Uncaught errors" below). Nothing else is listed: no `data` table of an
-    entry, so no gold, copper, owner or item value.
+    entry, so no gold, copper, owner or item value. Two timing lines come after the addons, when there is one and debug mode is on
+    (`Agio.LogDebugOn`; with debug mode off a timing is neither measured nor kept, so neither line appears): the last
+    opening of the Auction House (`cfg_rep_opening`: the total of Agio's steps, the steps, the slowest frame and its moment)
+    and the slowest selection of the session (`cfg_rep_selection`: its ranked milliseconds, the click ms of Agio, the answer ms
+    (the time Agio spends on the server's answer after the click), the slowest frame and its moment, the route (Buy, Ver subasta
+    or Buy lists), the memory freed in the worst step and the steps). Both come from `OpenTiming` (see "Auction House timing"
+    in `03-AH-UI-AND-FLIP-RADAR.md`); neither has an item or a player name.
   - **Web** (es: Web, `cfg_about_web`): **Copy** (es: Copiar) opens the shared dialog with `agioah.com` selected for copying.
   - **Privacy**: every message and stack line is sanitized by `Agio.ErrorReport.Sanitize`. It keeps the visible name of an
     item link, drops colour codes and money textures, cuts everything before `Interface\AddOns` (other drive paths become
@@ -491,7 +552,7 @@ want to see, drag them or use the arrows to order them. Choose the alignment of 
 ver, arrástralas o usa las flechas para ordenarlas. Elige la alineación de cada una.).
 
 - **Lines:** the fixed first column is locked at the top, with "Always first" (es: Siempre va primero). Each movable column has
-  one line: a grip, a round checkbox, its full name over its meaning, its short header as a tag, the alignment control
+  one line: a grip, a square check box, its full name over its meaning, its short header as a tag, the alignment control
   **Izq. | Centro | Der.** (es: Izq. | Centro | Der.; English: Left | Center | Right) and the up and down arrows. A hidden
   column's line is dimmed. At least one movable column stays visible (`cfg_cols_keep_one`).
 - **Order:** drag a line (press on it and move the cursor to another line); an insert line marks the place under the cursor, and a
@@ -515,7 +576,7 @@ One column of four sections:
 - **Buy** (es: Comprar):
   - **Before buying** (`cfg_ah_confirm`): **Ask** (`"ask"`, `ahAskMode`: every purchase asks in the confirm modal first) or **Quick**
     (`"goblin"`, `ahGoblinMode`: no windows; a double click on Buy confirms, the second click being Confirm, when buying materials or
-    going over the safe buy). Quick also turns on wheel mode, where a middle click loads the profitable offers. The two options are
+    going over the safe buy). The middle click works the same in both modes (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`). The two options are
     one or the other: `ahGoblinMode` and `ahAskMode` are never both `true` and never both `false`. The control writes
     `ahGoblinMode` or `ahAskMode` through `Agio.Config.Set`, which keeps the pair exclusive (both on keeps Quick; both off turns Ask
     on, `ConfigSchema.EXCLUSIVE_GROUPS`). A saved database is normalised at load the same way.
@@ -558,6 +619,7 @@ The Buy header's **Quantity | Max | Stack** selector (`ahQtyUnit`) is not on thi
 - **Toasts (`Agio.Kit.Notify`) are the default.** Routine notices, warnings and errors of the Auction
   House (blocked quantity, unavailable offer, Sniper/Sell hints, Full Scan availability, aborted buy)
   never cover the window: they are compact toasts with the real kind (`info`/`success`/`warn`/`error`).
+- **A notice is short:** what happened and, if needed, what to do, in 64 characters at most in es and en (without the values).
 - **The compact modal (`Agio.Kit.ShowModal` / `Agio.Kit.Alert`) is reserved for explicit confirmations:**
   the purchase confirmation in Ask Mode, the safe-buy ceiling and publishing when the NPC pays more.
 - **Price change is a toast; the list is not refreshed by itself.** When a purchase is aborted because the price/list changed, the player gets a short toast (`El precio cambió.` in es, "The price changed." in en: the fact only). The Auction House does not query the list again on its own, except for the one reload after a confirmed purchase (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Navigation): the `Actualizar ofertas` button above the offers blinks in the skin's red until the player refreshes and the results of the selected item arrive (or the window closes). No modal and no `/reload` instruction.
@@ -567,6 +629,8 @@ The Buy header's **Quantity | Max | Stack** selector (`ahQtyUnit`) is not on thi
   (`notify.suppressed`, `notify.suppressed_kind`). Every switch is a boolean preference, default `true`, defined once in
   `Agio/Core/ConfigSchema.lua` and edited only in the configuration window; it applies live (no reload). The "Test toast" button
   is not a preference.
+- **Up to three on screen.** At most three toasts are visible at once (`MAX_VISIBLE_TOASTS` in `Kit.lua`). A fourth one waits in
+  a first-in, first-out queue and shows when a visible one leaves the screen.
 
 - **A modal is a window.** Its title bar holds the title and the close, in every skin (`docs/spec/07-THEME-AND-PRESENTATION.md`, section 9);
   closing it is a cancel. The posting confirmation has no modal: the Sell tab's `Publicar` button reads `Confirmar` (see
@@ -627,7 +691,7 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
   "Completada el dd/mm", "Omitida el dd/mm" or "Pendiente" beside that button. **Listo** saves
   `welcomeStatus = { state = "done", at }`; **Omitir** and the close button save `{ state = "skipped", at }`.
 - **Draft.** Opening the window copies the saved choices into a draft (the modules, the price history preset, the retention, the
-  auction house purchase mode and safe maximum, and the tooltip lines). The draft is written at the last step only (`CommitDraft`).
+  auction house purchase mode and safe maximum, the tooltip lines and the shopping lists). The draft is written at the last step only (`CommitDraft`).
   The look is the one exception: the variation, the accent and the navigation are applied at once, as a preview, through
   `Agio.Config.Set`. **Omitir** and the close button put the accent and the navigation back to the values the window opened with, and save the skip. The variation stays as chosen, as in the prototype.
 - **Steps.** The ids are `intro`, `modules`, `style`, `prices`, `retention`, `ah`, `lists`, `tooltips` and `done`. The counter
@@ -635,8 +699,8 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
   1. **Welcome** (`intro`): a greeting with the player's name, and three cards: prices everywhere, a simpler auction house, and
      mail and professions.
   2. **What you want to use** (`modules`): one card per installed module (the catalog's: Auction House, Mailbox, Tooltip prices,
-     Professions, Farm, Accounting, History, Deals), with its check and its one-line description. Deals needs Agio Sync:
-     without it the card says so, reads as off and cannot be switched on.
+     Professions, Farm, Accounting, History, Deals), with its check and its one-line description. No card needs Agio Sync
+     to be chosen.
   3. **Your look** (`style`): the look picker shared with Configuración > Apariencia (`Theme.LookPicker`): the variations as a list
      with colour swatches, the two accents as round swatches (default and class colour), the navigation as three tiles with a sketch, and one large preview on the
      right, with a caption that names the variation, the accent and the navigation.
@@ -649,13 +713,34 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      instant card's text ends with "there is no undo.", drawn in the skin's red. A sample offer (13 gold against a usual price of 10
      gold) shows **High price** or **Good price** against the safe maximum. The stepper **Warn me when the price is too high**
      (`safeBuyMaxPctMarket`, 50% to 300% in steps of 5%, default 120%) sits under it.
-  7. **Shopping lists** (`lists`): one card for the prebuilt list of the addon, the raid consumables (recommended, on by
-     default), with its item count and a check. The panel on the right, **What it has (n)** (es: Qué trae), lists the items of
-     that list with their icon and name, in the item's quality colour, in one scrolling column down to the footer. Hovering an
-     item shows its game tooltip. The panel is dimmed while the list is not ticked. Names come from the game's item data as
-     they arrive. A line under the card points to agioah.com for the other lists (the switch
-     `SHOW_MORE_LISTS_LINK` in `Agio/UI/Welcome.lua` turns it off). The other five
-     prebuilt lists are on the website only; a list a player loaded from one of them stays as an ordinary list.
+  7. **Shopping lists** (`lists`): two cards on the left, and the panel **What it has (n)** (es: Qué trae) on the right.
+     - **Raid consumables** (`raid_consumes`, with the Recommended badge): one card, with its item count and a check. It is
+       ticked on a first run.
+     - **Cheap dungeons**: one card with five role chips (toggles, Theme.Button chips with `role = "chip"`): **Healer**
+       (`dungeon_healer`), **Tank** (`dungeon_tank`), **Caster DPS** (`dungeon_caster`), **Ranged DPS** (`dungeon_ranged`) and
+       **Melee DPS** (`dungeon_melee`). Several chips may be on; none is on at the start. Each chip is one list of its own.
+       The card says how many lists are picked ("Lists picked: n" / "Listas elegidas: n") and a line under it says "Pick one
+       or more roles." / "Elige uno o varios roles.". The chips wrap to a second line when they do not fit the card at the
+       largest text size. The card is selected while one or more of its lists is picked.
+     - The panel lists the items of the list the player clicked last (a card or a chip); at the start it is the raid
+       consumables. It shows one scrolling column or two down to the footer, each item with its icon and name in the item's
+       quality colour; hovering an item shows its game tooltip. The panel is dimmed while that list is not ticked. Names come
+       from the game's item data as they arrive.
+     - A list holds items only: an item id, with no quantity and no price. No price and no quantity appear in the data, in the
+       step or in a tooltip of it.
+     - Opening: on a first run the defaults above are ticked. On any other opening (`/agio welcome`, the About page button)
+       each list is ticked when it exists now and the player has not deleted it. A list the player deleted (tombstone) is not
+       ticked, and finishing the welcome does not create it again; the player ticks it to bring it back. Finishing creates a
+       ticked list, or merges its new items into the list that exists (`Agio.PrebuiltLists.ApplySelection`).
+     - Names in both languages (`names`), so each list's name in the shopping lists window follows the language of Agio at
+       once: "Consumibles de raid" / "Raid consumables", and
+       "Mazmorra: sanador" / "Dungeon: healer", "Mazmorra: tanque" / "Dungeon: tank", "Mazmorra: DPS mágico" / "Dungeon:
+       caster DPS", "Mazmorra: DPS a distancia" / "Dungeon: ranged DPS", "Mazmorra: DPS cuerpo a cuerpo" / "Dungeon: melee
+       DPS". A list created before keeps the name it was given (`docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, Names that follow the
+       language).
+     - A line under the cards points to agioah.com for the other lists (the switch `SHOW_MORE_LISTS_LINK` in
+       `Agio/UI/Welcome.lua` turns it off). A list a player loaded from a key the addon no longer ships stays as an ordinary
+       list: it keeps its name, its items and its place, and it can be renamed and deleted.
   8. **Tooltip prices** (`tooltips`): six selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
      `tooltipShowStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
      tooltip of a sample item with the checked lines, or "No lines: just the name." when none is checked.
@@ -663,8 +748,12 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      Agio Sync**. A notice says that the interface reloads when the player starts.
 - **Reload.** A module switch takes effect after a reload; the look applies at once. `ModulesChanged` compares the draft's modules
   with the state taken when the session first ran. On the last step the main button reads **Reload and start** while a reload is
-  pending: it saves, then reloads the interface, which is refused in combat with a warn toast and saves nothing. Otherwise it reads
-  **Start playing** and only saves and closes.
+  pending. Its click (and Enter, which runs the same action) first decides, with reads only and nothing written, whether a reload
+  is pending and whether combat refuses it: in combat it shows the warn toast and saves nothing. Otherwise it asks the core for the
+  reload first thing in the click (`Agio.RequestReload`, see `docs/spec/01`), and the save, the status, the close and the success
+  toast are its work: they are saved even though the interface reloads when the click ends. A reload that the client refuses keeps
+  the saved choices and shows the core's refusal toast. Without a pending reload the button reads **Start playing**, asks for no
+  reload and only saves and closes.
 - **Footer.** **Omitir** closes the window as a skip (with the info toast "Welcome skipped. Everything stays as it was." in the
   player's language) and is hidden on the last step. **Atrás** is shown from step 2. The main button reads **Start** on the first
   step and **Next** between the others. Enter runs the main button; Escape closes the window, as it does every standalone window.
@@ -677,6 +766,9 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
   the close button (the status saved, the accent and the navigation put back, the variation kept), the eight steps in order, the draft saved on finish and not before, the
   defaults of a fresh draft (Light), the reload only for a changed module, and the high-price check of the sample offer.
   `tests/look_picker.lua` covers the picker's choices, its clicks and the preview.
+
+- **Guided tours.** The welcome never shows a "?" button and never starts a window tour by itself. A tour waits until the
+  welcome is finished (or skipped) and closed; see "Guided tour" in `01-CORE-API.md`.
 
 ## Tooltips (`Agio_Tooltips`)
 

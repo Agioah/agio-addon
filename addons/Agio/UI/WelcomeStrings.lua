@@ -161,6 +161,23 @@ Agio.Strings.Register("welcome", {
 		es = "Frascos, elixires, pociones, comida y piedras de afilar.",
 		en = "Flasks, elixirs, potions, food and sharpening stones.",
 	},
+	s_lists_dungeon_title = { es = "Mazmorras baratas", en = "Cheap dungeons" },
+	s_lists_dungeon_desc = {
+		es = "Consumibles baratos para mazmorras, una lista por rol.",
+		en = "Cheap consumables for dungeons, one list per role.",
+	},
+	s_lists_dungeon_picked = { es = "Listas elegidas: %d", en = "Lists picked: %d" },
+	s_lists_roles_hint = { es = "Elige uno o varios roles.", en = "Pick one or more roles." },
+	preset_list_dungeon_healer_role = { es = "Sanador", en = "Healer" },
+	preset_list_dungeon_tank_role = { es = "Tanque", en = "Tank" },
+	preset_list_dungeon_caster_role = { es = "DPS mágico", en = "Caster DPS" },
+	preset_list_dungeon_ranged_role = { es = "DPS a distancia", en = "Ranged DPS" },
+	preset_list_dungeon_melee_role = { es = "DPS cuerpo a cuerpo", en = "Melee DPS" },
+	preset_list_dungeon_healer_name = { es = "Mazmorra: sanador", en = "Dungeon: healer" },
+	preset_list_dungeon_tank_name = { es = "Mazmorra: tanque", en = "Dungeon: tank" },
+	preset_list_dungeon_caster_name = { es = "Mazmorra: DPS mágico", en = "Dungeon: caster DPS" },
+	preset_list_dungeon_ranged_name = { es = "Mazmorra: DPS a distancia", en = "Dungeon: ranged DPS" },
+	preset_list_dungeon_melee_name = { es = "Mazmorra: DPS cuerpo a cuerpo", en = "Dungeon: melee DPS" },
 
 	-- Step 8: done
 	s6_kicker = { es = "LISTO", en = "DONE" },
@@ -176,8 +193,8 @@ Agio.Strings.Register("welcome", {
 	},
 	s6_card2_title = { es = "Precios más completos con Agio Sync", en = "Fuller prices with Agio Sync" },
 	s6_card2_text = {
-		es = "Agio Sync es una app opcional para tu computador que trae el historial de precios. Con ella se activan Deals, el escaneo BiS y más datos en el tooltip.",
-		en = "Agio Sync is an optional app for your computer that brings the price history. With it you get Deals, the BiS scan and more data in the tooltip.",
+		es = "Agio Sync es una app opcional para tu computador que trae el historial de precios. Con ella, Deals tiene precios sin que escanees, y hay más datos en el tooltip y en el escaneo BiS.",
+		en = "Agio Sync is an optional app for your computer that brings the price history. With it, Deals has prices without scanning, and there is more data in the tooltip and in the BiS scan.",
 	},
 	s6_reload_notice = {
 		es = "Al empezar recargamos la interfaz para aplicar los módulos.",

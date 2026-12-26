@@ -5,6 +5,7 @@
 -- its own class (TWAHApi, TWEnums, ...) is `table` here: the code class owns its fields. Type a field when its code is changed.
 
 ---@class AgioNS
+---@field Tour AgioTour
 ---@field Accounting AgioAccounting
 ---@field AccountingWindow AgioAccountingWindow
 ---@field AccountingItems AgioAccountingItems
@@ -50,10 +51,10 @@
 ---@field HandleSlashCommand unknown
 ---@field History365 AgioHistory365
 ---@field HistoryCodec AgioHistoryCodec
----@field historyDB AgioHistoryStoreData
 ---@field HistoryStore AgioHistoryStore
 ---@field HistoryWanted AgioHistoryWanted
 ---@field HouseLatest AgioHouseLatest
+---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
 ---@field InventoryStatus AgioInventoryStatus
@@ -69,6 +70,7 @@
 ---@field Kit AgioKit
 ---@field LocalTime AgioLocalTime
 ---@field Log fun(level: string, mod: string, evt: string, msg: string, data?: table, duration?: number, op?: string)
+---@field LogDebugOn fun(): boolean
 ---@field LOG_DAY_MAX unknown
 ---@field LOG_DAYS_KEPT unknown
 ---@field LOG_RING_MAX unknown
@@ -80,6 +82,7 @@
 ---@field MarketProvider AgioMarketProvider
 ---@field PackedRow AgioPackedRow
 ---@field Pricebook AgioPricebook
+---@field WebPrices AgioWebPrices
 ---@field moduleRegistry AgioModuleRegistry
 ---@field ErrorReport AgioErrorReport
 ---@field Guard fun(mod: string, evt: string, fn: function|nil): function|nil
@@ -91,6 +94,7 @@
 ---@field Money AgioMoney
 ---@field Motion AgioMotion
 ---@field NativePanels AgioNativePanels
+---@field NativeReturn AgioNativeReturn
 ---@field NewOp function
 ---@field OnReady function
 ---@field PlayerSkills AgioPlayerSkills
@@ -98,6 +102,7 @@
 ---@field Prewarm AgioPrewarm
 ---@field PriceDownload AgioPriceDownload
 ---@field PriceEngine AgioPriceEngine
+---@field BisShort AgioBisShort
 ---@field PriceFeed AgioPriceFeed
 ---@field PriceLatest AgioPriceLatest
 ---@field PriciestAnim AgioPriciestAnim
@@ -107,6 +112,10 @@
 ---@field QA AgioQA
 ---@field QA_CaptureRedesignMatrix function
 ---@field RegisterSlashCommand function
+---@field IsReloadRefusal fun(addonName: any, funcName: any): boolean
+---@field RequestReload fun(reason: string, work: function|nil): boolean
+---@field reloadState table
+---@field reloadListenersAttached boolean
 ---@field SafeCall fun(mod: string, evt: string, fn: function, ...: unknown): boolean, ...
 ---@field SniperSelection AgioSniperSelection
 ---@field Sounds AgioSounds
@@ -332,8 +341,6 @@ Agio = nil
 ---@field point unknown
 ---@field relPoint unknown
 ---@field ResetTooltipLines function
----@field RestoreAllHiddenSellItems function
----@field RestoreAllTopSellers function
 ---@field RestoreModuleSchemasForTests function
 ---@field SaveLayout function
 ---@field Set fun(key: string, value: unknown)
@@ -416,6 +423,7 @@ Agio = nil
 ---@field INVENTORY_CHANGED unknown
 ---@field ITEM_INFO_LOADED unknown
 ---@field LANGUAGE_CHANGED unknown
+---@field MAIL_SETTINGS_CHANGED string
 ---@field LOOT_RECORDED unknown
 ---@field MAIL_CLIENT_CALL_BEGIN unknown
 ---@field MAIL_CLIENT_CALL_END unknown
@@ -429,6 +437,8 @@ Agio = nil
 ---@field seq unknown
 
 ---@class AgioDb
+---@field tourSeen table|nil the guided tour's seen marks: window key -> section -> true
+---@field tourSilenced table|nil the guided tour's silenced windows: window key -> true
 ---@field accountCharacters table
 ---@field accounting unknown
 ---@field expiredMails table
@@ -498,6 +508,10 @@ Agio = nil
 ---@class AgioRecipeItems
 ---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
 
+---@class AgioBisShort
+---@field classes { id: integer, token: string }[] the nine classes, in the order of the game's ids
+---@field class_item_ids table<string, integer[]> class token -> the sorted item ids of the class
+
 ---@class AgioDisenchantYields
 ---@field bands unknown
 ---@field build unknown
@@ -540,7 +554,28 @@ Agio = nil
 ---@class AgioFarmSessionGetSnapshot
 ---@field itemKey unknown
 
+---@class AgioTour guided tour engine (UI/Tour.lua): docs/spec/01-CORE-API.md, "Guided tour"
+---@field Register fun(def: table)
+---@field Get fun(window: string, section: string|nil): table|nil
+---@field AddHold fun(fn: fun(): boolean)
+---@field HasTour fun(window: table): boolean
+---@field IsPending fun(window: table): boolean
+---@field Start fun(window: table, cause: string): boolean
+---@field Attach fun(frame: table, key: string)
+---@field Refresh fun(window: table)
+---@field NotifySection fun(window: table)
+---@field ShareState fun(key: string, stateKey: string)
+---@field TryAuto fun(window: table)
+---@field OnBlockEnded fun()
+---@field Next fun()
+---@field Back fun()
+---@field Leave fun()
+---@field OnDimClick fun()
+---@field OnKey fun(key: string)
+---@field ForTests table
+
 ---@class AgioFarmWidget
+---@field TourZones table<string, fun(window: table): table|table[]|nil> the frames each tour step lights, by step id
 ---@field AlertToast function
 ---@field FrameForTests fun(): Frame|nil
 ---@field IsShown function
@@ -579,6 +614,7 @@ Agio = nil
 
 ---@class AgioHistory365
 ---@field EnsureDB function
+---@field IsBound fun(): boolean
 ---@field FlushHourly function
 ---@field GetSeries function
 ---@field MarkViewed function
@@ -607,6 +643,7 @@ Agio = nil
 ---@field viewed table?
 
 ---@class AgioHistoryStore
+---@field ADDON_NAME string
 ---@field BuildRelevance function
 ---@field CHANGED_EVENT unknown
 ---@field Ensure function
@@ -625,6 +662,7 @@ Agio = nil
 ---@field ViewDaySet function
 
 ---@class AgioHouseLatest
+---@field BucketName fun(houseKey: string): string|nil
 ---@field ExportActiveRows function
 ---@field Get function
 ---@field GetAbsentAt function
@@ -635,6 +673,13 @@ Agio = nil
 ---@field RecordFor function
 ---@field RouteAbsent function
 ---@field RouteReading function
+
+---@class AgioUsualPrice
+---@field ResetForTests function
+---@field Get fun(houseKey: string, itemKey: any): number|nil, integer
+---@field MarkScanDay fun(houseKey: string, atSec: number|nil): boolean
+---@field RecordFor fun(houseKey: string, itemKey: any, copper: number, atSec: number|nil): boolean
+---@field ScanDays fun(houseKey: string): integer
 
 ---@class AgioPriceFeed
 ---@field ClearLive fun(reason: string)
@@ -699,10 +744,8 @@ Agio = nil
 ---@field sig unknown
 
 ---@class AgioItemIds
----@field accountBound unknown
----@field Decode function
----@field noDisenchant unknown
----@field order unknown
+---@field build string
+---@field noDisenchant table<integer, boolean>
 
 ---@class AgioItemInfo
 ---@field ToID fun(source: any): number|nil
@@ -846,6 +889,8 @@ Agio = nil
 ---@field GetActiveSeriesId function
 ---@field GetAllItemKeys function
 ---@field GetItemPrices AgioMarketProviderGetItemPrices
+---@field HasWebHistory fun(): boolean
+---@field HasWebHouse fun(houseKey: string|nil): boolean
 ---@field SeriesIdOf function
 ---@field typical unknown
 
@@ -938,6 +983,12 @@ Agio = nil
 ---@class AgioNativePanels
 ---@field Park function
 ---@field Unpark function
+---@field IsParked fun(frameOrName: table|string): boolean
+---@field OnChanged fun(fn: fun())
+
+---@class AgioNativeReturn
+---@field Attach fun(def: table): table|nil
+---@field Refresh fun()
 
 ---@class AgioPlayerSkills
 ---@field Professions function
@@ -945,9 +996,26 @@ Agio = nil
 
 ---@class AgioOpenTiming
 ---@field WATCH_SEC number
----@field Begin fun()
+---@field SLOW_FRAME_MS number
+---@field STEPS_WARN_MS number
+---@field FRAME_WARN_MS number
+---@field Begin fun(route: string|nil)
 ---@field Mark fun(name: string)
----@field CountFrame fun(elapsed: number, watched: number): boolean
+---@field Finish fun()
+---@field BeginSelection fun(route: string): boolean
+---@field MarkSelection fun(step: integer)
+---@field FinishSelection fun(): number|nil
+---@field SelectionStepsText fun(): string
+---@field Slowest fun(): table|nil
+---@field SELECTION_STEPS string[]
+---@field SELECT_WARN_MS number
+---@field SELECT_LOG_GAP_SEC number
+---@field SELECT_WATCH_SEC number
+---@field ANSWER_EVENTS table<string, boolean>
+---@field AnswerBegin fun(eventName: string): number|nil
+---@field AnswerEnd fun(startMs: number|nil)
+---@field CountFrame fun(elapsed: number, watched: number, dropKB: number|nil): boolean
+---@field Log fun(measure: table|nil)
 ---@field Watch fun()
 ---@field StepsText fun(measure: table|nil): string
 ---@field Last fun(): table|nil
@@ -968,7 +1036,28 @@ Agio = nil
 ---@field ResetForTests fun()
 ---@field Set fun(kind: string, tbl: any): boolean
 
+---@class AgioWebPrices
+---@field SCHEMA string
+---@field SCHEMA_VERSION integer
+---@field Add fun(tbl: any): boolean
+---@field ApplyScope fun(region: string|nil, ruleset: string|nil)
+---@field GetHouse fun(faction: string|nil): table|nil
+---@field HasHouse fun(faction: string|nil): boolean
+---@field HasAnyHouse fun(): boolean
+---@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field GetItemIds fun(faction: string|nil): integer[]
+---@field GetAsOfHour fun(faction: string|nil): number|nil
+---@field GetAsOfDay fun(faction: string|nil): number|nil
+---@field GetHistoryRaw fun(faction: string|nil, itemId: number|nil): string|nil
+---@field HasHistory fun(faction: string|nil): boolean
+---@field SourceLabel fun(): string
+---@field ResetForTests fun()
+
 ---@class AgioPriceEngine
+---@field GetMarketValue function
+---@field GetScanDays function
+---@field GetUsualPrice function
+---@field HasMarketData function
 ---@field BuildHourlySeries function
 ---@field buy unknown
 ---@field EnsureHistory function
@@ -978,6 +1067,7 @@ Agio = nil
 ---@field GetBisLevelingClasses function
 ---@field GetBisLevelingItemIds function
 ---@field GetBisLevelingItemIdsForClasses function
+---@field HasBisSyncList fun(): boolean
 ---@field GetCostValue function
 ---@field GetDemand function
 ---@field GetHouseItemKeys function
@@ -994,6 +1084,8 @@ Agio = nil
 ---@field GetTopSellers function
 ---@field GetVendorInfo AgioPriceEngineGetVendorInfo
 ---@field HasPricebookHistory function
+---@field SourceLabel fun(source: string|nil): string|nil
+---@field HasSalesData fun(onReady: fun()|nil): boolean|nil
 ---@field IsHistoryAllItems function
 ---@field ProviderAgeDays fun(): number|nil
 ---@field sell unknown
@@ -1105,6 +1197,7 @@ Agio = nil
 ---@field Place fun(host: Frame, title: FontString, sub: FontString|Frame, x: number)
 
 ---@class AgioThemeText
+---@field OnContainerShown fun(container: Frame|nil)
 ---@field Caps fun(text: string): string
 ---@field MiddleY fun(role: string): number
 ---@field Apply function
@@ -1181,7 +1274,6 @@ Agio = nil
 ---@class AgioSync
 ---@field IsPresent function
 ---@field OnFeatureChange function
----@field ShowMissingPopup fun(featureKey: string|nil): boolean
 ---@field State function
 
 ---@class AgioTheme
@@ -1203,7 +1295,12 @@ Agio = nil
 ---@field Fields table
 ---@field FitButton function
 ---@field FitText function
+---@field FitCell fun(fs: FontString, text: string)
+---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
+---@field FontFilesOf fun(family: string|nil): string[]
+---@field FontMetaOf fun(role: string|nil): string, number, number
+---@field _RepaintTransparency fun(skipIfUnchanged?: boolean): boolean
 ---@field Gradient fun(token: string): table|nil
 ---@field Generation fun(): number
 ---@field Get fun(token: string, alpha?: number): number, number, number, number

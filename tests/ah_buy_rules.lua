@@ -135,13 +135,14 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(zeroReason, "empty", "0 is reported as empty")
 	end)
 
-	Test("Buy tab: the Cantidad field starts empty on every item, is reset after a completed purchase, and is never restored across items", function()
+	Test("Buy tab: the Cantidad field starts empty on every item, keeps its number after a completed purchase, and is never restored across items", function()
 		local h = assert(io.open("Agio_AH/UI/BuyView.lua", "rb")); local view = (h:read("*a"):gsub("\r\n", "\n")); h:close()
 		AssertEq(view:find("qtyByItem", 1, true), nil, "no per-item quantity memory is kept (qtyByItem removed, ah-quantity-max-default)")
 		AssertTrue(view:find('quickQtyBox:SetValue(StacksMode() and 1 or 0)', 1, true) ~= nil, "switching item empties the field or defaults to 1 in stacks mode")
 		AssertEq(view:find('quickQtyBox:SetText(item and (qtyByItem[item.key]', 1, true), nil, "no typed value is restored for another item")
 		local after = view:match("local function AfterPurchaseDone%(%)(.-)\n\tend")
-		AssertTrue(after ~= nil and after:find("ResetAmountToDefault()", 1, true) ~= nil, "a completed purchase resets the field to empty")
+		AssertTrue(after ~= nil and after:find("ClearHighlights()", 1, true) ~= nil, "a completed purchase drops the highlights and the batch")
+		AssertEq(after and after:find("ResetAmountToDefault()", 1, true), nil, "a completed purchase keeps the field's number (owner rule): it is never reset")
 		AssertTrue(view:find("toast_partial", 1, true) ~= nil, "a partial purchase says how many units it bought")
 		AssertEq(view:find("toast_qty_required", 1, true), nil, "the old empty-buys-nothing toast is gone")
 		AssertEq(BV.Text("qty_placeholder"), "Cant.", "the placeholder is the neutral Cant.")
@@ -268,19 +269,18 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 	-- Click actions: the middle click is a true no-op when disabled (Buy and Sell rows share it)
 	-- ---------------------------------------------------------------------------
-	Test("Buy modules: row clicks: left selects, middle marks the radar only in Goblin Mode", function()
+	Test("Buy modules: row clicks: left selects, middle marks the radar in both modes", function()
 		AssertEq(Grid.RowClickAction("LeftButton", true), RowAction.SELECT, "left click selects (goblin)")
 		AssertEq(Grid.RowClickAction("LeftButton", false), RowAction.SELECT, "left click selects (normal)")
 		AssertEq(Grid.RowClickAction("MiddleButton", true), RowAction.RADAR, "Goblin Mode: middle marks the radar")
 		AssertEq(Grid.RowClickAction("MiddleButtonUp", true), RowAction.RADAR, "Goblin Mode: middle up marks the radar")
-		AssertEq(Grid.RowClickAction("MiddleButton", false), RowAction.NONE, "Ask Mode: middle does nothing")
-		AssertEq(Grid.RowClickAction("MiddleButtonUp", nil), RowAction.NONE, "missing mode is Ask Mode")
+		AssertEq(Grid.RowClickAction("MiddleButton", false), RowAction.RADAR, "Ask Mode: middle marks the radar too")
+		AssertEq(Grid.RowClickAction("MiddleButtonUp", nil), RowAction.RADAR, "the mode does not matter")
 	end)
 
 	Test("Sell tab: the row click compares the action with the enum values, not with lowercase strings", function()
 		local h = assert(io.open("Agio_AH/UI/SellView.lua", "rb")); local view = (h:read("*a"):gsub("\r\n", "\n")); h:close()
 		AssertEq(view:find("Agio.Enums.RowClickAction.RADAR", 1, true) ~= nil, true, "the Sell row marks the radar through the enum")
-		AssertEq(view:find("Agio.Enums.RowClickAction.NONE", 1, true) ~= nil, true, "the Sell row ignores the middle click through the enum")
 		AssertEq(view:find("action == \"radar\"", 1, true), nil, "no lowercase radar comparison")
 		AssertEq(view:find("action == \"none\"", 1, true), nil, "no lowercase none comparison")
 	end)
@@ -482,19 +482,18 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 	-- Click actions: the middle click is a true no-op when disabled (Buy and Sell rows share it)
 	-- ---------------------------------------------------------------------------
-	Test("Buy modules: row clicks: left selects, middle marks the radar only in Goblin Mode", function()
+	Test("Buy modules: row clicks: left selects, middle marks the radar in both modes", function()
 		AssertEq(Grid.RowClickAction("LeftButton", true), RowAction.SELECT, "left click selects (goblin)")
 		AssertEq(Grid.RowClickAction("LeftButton", false), RowAction.SELECT, "left click selects (normal)")
 		AssertEq(Grid.RowClickAction("MiddleButton", true), RowAction.RADAR, "Goblin Mode: middle marks the radar")
 		AssertEq(Grid.RowClickAction("MiddleButtonUp", true), RowAction.RADAR, "Goblin Mode: middle up marks the radar")
-		AssertEq(Grid.RowClickAction("MiddleButton", false), RowAction.NONE, "Ask Mode: middle does nothing")
-		AssertEq(Grid.RowClickAction("MiddleButtonUp", nil), RowAction.NONE, "missing mode is Ask Mode")
+		AssertEq(Grid.RowClickAction("MiddleButton", false), RowAction.RADAR, "Ask Mode: middle marks the radar too")
+		AssertEq(Grid.RowClickAction("MiddleButtonUp", nil), RowAction.RADAR, "the mode does not matter")
 	end)
 
 	Test("Sell tab: the row click compares the action with the enum values, not with lowercase strings", function()
 		local h = assert(io.open("Agio_AH/UI/SellView.lua", "rb")); local view = (h:read("*a"):gsub("\r\n", "\n")); h:close()
 		AssertEq(view:find("Agio.Enums.RowClickAction.RADAR", 1, true) ~= nil, true, "the Sell row marks the radar through the enum")
-		AssertEq(view:find("Agio.Enums.RowClickAction.NONE", 1, true) ~= nil, true, "the Sell row ignores the middle click through the enum")
 		AssertEq(view:find("action == \"radar\"", 1, true), nil, "no lowercase radar comparison")
 		AssertEq(view:find("action == \"none\"", 1, true), nil, "no lowercase none comparison")
 	end)
@@ -830,7 +829,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local pct = math.floor(Lot.WALLET_SPEND_WARN_RATIO * 100 + 0.5)
 		AssertEq(pct, 25, "the ratio is 25 %")
-		for _, key in ipairs({ "wallet_warning", "toast_no_auction_id", "toast_no_auction_id_title" }) do
+		for _, key in ipairs({ "wallet_warning", "toast_no_auction_id" }) do
 			AssertTrue(type(BV.TEXT[key].es) == "string" and BV.TEXT[key].es ~= "", key .. " has es")
 			AssertTrue(type(BV.TEXT[key].en) == "string" and BV.TEXT[key].en ~= "", key .. " has en")
 		end
@@ -3002,8 +3001,9 @@ return function(Test, AssertEq, AssertTrue)
 					AssertTrue(Chars(Agio.Kit.StripRichText(line)) <= 160, locale .. " " .. id .. ": the line fits the 160 cap")
 				end
 			end
-			AssertTrue(wallet.prompt.message:find(" × ", 1, true) ~= nil and wallet.prompt.message:find(" = ", 1, true) ~= nil,
-				locale .. ": the estimate line is qty x unit = total")
+			AssertEq(wallet.prompt.title, BV.Text("ask_wallet_title", 62), locale .. ": the title names the share of the gold")
+			AssertEq(ceiling.prompt.title, BV.Text("ask_market_title", 150), locale .. ": the title names the price over the market")
+			AssertEq(ceiling.prompt.message, BV.Text("ask_question", "Lino", 250, Agio.Money.Format(1234567)), locale .. ": the message is the question alone")
 		end
 		_G.GetLocale = prevLocale
 	end)
@@ -3473,12 +3473,12 @@ return function(Test, AssertEq, AssertTrue)
 	Test("toast_partial: the final es and en texts take (obtained, requested)", function()
 		local prevLocale = _G.GetLocale
 		_G.GetLocale = function() return "esES" end
-		AssertEq(BV.Text("toast_partial", 5, 11), "Solo hay 5 de las 11 unidades pedidas: no hay más en venta.", "es text")
+		AssertEq(BV.Text("toast_partial", 5, 11), "Solo hay 5 de 11 unidades en venta.", "es text")
 		_G.GetLocale = function() return "enUS" end
-		AssertEq(BV.Text("toast_partial", 5, 11), "Only 5 of the 11 units requested are available: no more are on sale.", "en text")
+		AssertEq(BV.Text("toast_partial", 5, 11), "Only 5 of 11 units are on sale.", "en text")
 		_G.GetLocale = prevLocale
-		AssertEq(BV.TEXT.toast_partial.es, "Solo hay %d de las %d unidades pedidas: no hay más en venta.", "the es key")
-		AssertEq(BV.TEXT.toast_partial.en, "Only %d of the %d units requested are available: no more are on sale.", "the en key")
+		AssertEq(BV.TEXT.toast_partial.es, "Solo hay %d de %d unidades en venta.", "the es key")
+		AssertEq(BV.TEXT.toast_partial.en, "Only %d of %d units are on sale.", "the en key")
 	end)
 
 	Test("Item auction: it is one whole stack, never split by a number and not shown with a Cantidad box", function()
@@ -3721,7 +3721,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Replaces the core ranking of Top sellers for fn: one row per id, in the order given.
 	local function WithTopSellers(ids, fn)
 		local PE = Agio.PriceEngine
-		local prev = PE.GetTopSellers
+		local prev, prevHas = PE.GetTopSellers, PE.HasSalesData
 		PE.GetTopSellers = function()
 			local out = {}
 			for i = 1, #ids do
@@ -3729,8 +3729,10 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return out
 		end
+		-- The tab is offered only with sales data: the ranking given here has some.
+		PE.HasSalesData = function() return #ids > 0 end
 		local ok, err = pcall(fn)
-		PE.GetTopSellers = prev
+		PE.GetTopSellers, PE.HasSalesData = prev, prevHas
 		if not ok then error(err, 0) end
 	end
 
@@ -3856,6 +3858,11 @@ return function(Test, AssertEq, AssertTrue)
 	end))
 
 	Test("D16 buyListTab: the last chosen tab is saved and restored; an unknown value reads as cats; ratios survive", Undoable(function()
+		-- The tab is offered only with sales data: this test has some.
+		local PEsales = Agio.PriceEngine
+		local realHasSales = PEsales.HasSalesData
+		PEsales.HasSalesData = function() return true end
+		OnUndo(function() PEsales.HasSalesData = realHasSales end)
 		local prevLayout = Agio.db.windowLayout and Agio.db.windowLayout.ah
 		local saved = {}
 		if type(prevLayout) == "table" then

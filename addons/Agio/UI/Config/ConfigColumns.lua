@@ -52,7 +52,7 @@ end
 ---@class AgioColumnLine: Frame
 ---@field _pos integer the line's position in the order
 ---@field _key string|nil the column key the line stands for
----@field _chk Button the line's round check
+---@field _chk Button the line's check box
 ---@field _name FontString
 ---@field _desc FontString the column's meaning, under its name
 ---@field _hasMeaning boolean|nil the line has a meaning to show

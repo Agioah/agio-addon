@@ -115,16 +115,12 @@ function OfferGrid.BindBuyButton(btn, offerKey, purchasable)
 	OfferGrid.RenderBuyButton(btn, Coordinator.GetButtonState(offerKey), live)
 end
 
---- Action of a click on a Sell competition row. Primary click selects; middle click marks the Flip Radar on that tab,
---- and only while Goblin Mode is on. Normal mode never reacts to the middle click.
+--- Action of a click on a Sell competition row. Primary click selects; middle click marks the Flip Radar on that tab
+--- (the target of the profit column), in both modes. It never buys.
 ---@param button string "LeftButton" | "MiddleButton" (or the Up variants)
----@param goblinMode any ahGoblinMode (read live)
 ---@return TWRowClickAction
-function OfferGrid.RowClickAction(button, goblinMode)
+function OfferGrid.RowClickAction(button)
 	if button == "MiddleButton" or button == "MiddleButtonUp" then
-		if goblinMode ~= true then
-			return Enums.RowClickAction.NONE
-		end
 		return Enums.RowClickAction.RADAR
 	end
 	return Enums.RowClickAction.SELECT
@@ -241,6 +237,13 @@ function OfferGrid.CreateListEmpty(box)
 		body:SetSize(w, EMPTY_ICON + EMPTY_GAP + math.ceil(label:GetStringHeight() or 0))
 	end
 	frame:SetScript("OnSizeChanged", Layout)
+	if Theme.Text and Theme.Text.OnFontsChanged then
+		Theme.Text.OnFontsChanged(function()
+			if frame:IsShown() then
+				Layout()
+			end
+		end)
+	end
 	frame:Hide()
 	local empty = { frame = frame }
 	function empty:Set(text, iconName)
@@ -256,12 +259,12 @@ function OfferGrid.CreateListEmpty(box)
 	return empty
 end
 
--- Advisor bar palette: emerald for a normal Goblin batch, red when the wallet-share warning applies.
+-- Advisor bar palette: emerald for a normal Goblin batch, red when a warning applies.
 local ADVISOR_BAR_OK = { bg = { 0.047, 0.824, 0.616, 0.13 }, edge = { 0.047, 0.824, 0.616, 0.85 } }
 local ADVISOR_BAR_WARN = { bg = { 1.0, 0.302, 0.302, 0.13 }, edge = { 1.0, 0.302, 0.302, 0.85 } }
 
---- Colours of the advisor bar above the offers grid: `bg` and `edge` as rgba tuples. The bar turns red when the batch
---- costs more than 25 % of the player's money, so the warning is visible without reading the line.
+--- Colours of the advisor bar above the offers grid: `bg` and `edge` as rgba tuples. The bar turns red when the price is
+--- over the player's limit or the spend is more than 25 % of the player's money, so the warning is visible without reading the line.
 ---@param warn boolean|nil
 ---@return table bg
 ---@return table edge

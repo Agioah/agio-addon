@@ -16,6 +16,7 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Mostrar la casa de subastas de WoW: Agio se oculta",
 			en = "Show the WoW Auction House: hiding Agio",
 		},
+		ah_return_tip = { es = "Volver a Agio", en = "Back to Agio" },
 		menu_browse = { es = "Ver subasta", en = "Browse Auction House" },
 		menu_tag_sync = { es = "SYNC", en = "SYNC" },
 		ah_loading = { es = "Cargando...", en = "Loading..." },
@@ -50,6 +51,11 @@ end
 ---@field footerBar Frame the footer strip (the bottom tabs or the gold strip)
 ---@field _persistLayout function|nil the window's own layout save (the drag stop saves it)
 ---@field _updateGold fun()|nil refreshes the gold text of the bottom strip
+---@field _activeSection string|nil
+---@field _agioSections table[]|nil
+---@field helpButton Button|nil
+---@field tourParts table the frames of the guided tour's zones (UI/Tours): fullScan, status, source, lists, buy, side
+---@field tourSection fun(): string|nil the tour section of the window now ("buy_browse" in browse mode, else nil: the tab's section)
 ---@field _loadingBar Frame the test hook of the Auction House loading bar
 ---@field _fullScanBtn Button the test hook of the Full Scan button
 ---@field _viewOf fun(key: string): Frame|nil the test hook of a tab's view
@@ -556,6 +562,7 @@ local function BuildFrame()
 		end
 		local tabChanged = key ~= activeTab
 		activeTab = key
+		f._activeSection = key
 		if staleTab and key == staleTab and not listStaleOn and Agio.AH.Buy.IsListStale() then
 			listStaleOn = true
 			ShowStaleLook("tab_returned")
@@ -609,6 +616,12 @@ local function BuildFrame()
 		elseif key == "auctions" and auctionsView then
 			auctionsView:Refresh()
 		end
+		if f.RelayoutShell then
+			f:RelayoutShell()
+		end
+		if Agio.Tour and Agio.Tour.NotifySection then
+			Agio.Tour.NotifySection(f)
+		end
 	end
 
 	local tabDefs = {
@@ -616,6 +629,13 @@ local function BuildFrame()
 		{ key = "sell", labelKey = "ah_tab_sell", icon = "tag", group = "ah_group_trade" },
 		{ key = "sniper", labelKey = "ah_tab_sniper", icon = "target", group = "ah_group_tools" },
 		{ key = "auctions", labelKey = "ah_tab_auctions", railKey = "ah_tab_auctions_rail", icon = "gavel", group = "ah_group_tools" },
+	}
+	f._activeSection = activeTab
+	f._agioSections = {
+		{ id = "buy", icon = "cart" },
+		{ id = "sell", icon = "tag" },
+		{ id = "sniper", icon = "target" },
+		{ id = "auctions", icon = "gavel" },
 	}
 	local prevTab = nil
 	for i = 1, #tabDefs do
@@ -875,6 +895,24 @@ local function BuildFrame()
 
 	f._loadingBar = ahLoadingBar -- the test hook of the bar (tests/full_scan_window.lua)
 	f._fullScanBtn = fullScanBtn -- the test hook of the Full Scan button (tests/full_scan_window.lua)
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua), read only: the footer's Full Scan and its status (shown in every
+	-- section, hidden in browse mode), the browse source line, the lists window's title bar (a function: the window is built on
+	-- its first show) and the views' own parts. A tour lights a zone and never changes it.
+	f.tourParts = {
+		fullScan = fullScanBtn,
+		status = ahLoadingBar,
+		source = function() return sourceLine end,
+		lists = function()
+			local lists = rawget(_G, "AgioQuickBuyListFrame") -- the lists window's frame (QuickBuyList, K.FRAME_NAME)
+			return lists and lists.titleBar or nil
+		end,
+		buy = buyView.tourParts,
+		side = sideChart.tourParts,
+	}
+	-- The guided tour of the browse mode is its own (section "buy_browse"); the normal mode uses the section "buy".
+	f.tourSection = function()
+		return InBrowse() and "buy_browse" or nil
+	end
 	-- The test hook of the QA tester: the view of a tab ("buy", "sell", "sniper"), nil while that tab is not built yet.
 	f._viewOf = function(key)
 		if key == "buy" then return buyView end
@@ -888,14 +926,14 @@ local function BuildFrame()
 	-- False when this window is not on screen.
 	---@param itemID number
 	---@return boolean loaded
-	AHFrame.ShowBuyItem = function(itemID)
+	AHFrame.ShowBuyItem = function(itemID, source)
 		if not f:IsShown() then
 			return false
 		end
 		if activeTab ~= "buy" then
 			SelectTab("buy")
 		end
-		return buyView:SelectItemById(itemID)
+		return buyView:SelectItemById(itemID, source)
 	end
 
 	-- Runs a text search in the Buy tab (the generic auction API). False when the window is not on screen.
@@ -1205,14 +1243,16 @@ local function BuildFrame()
 		end)
 	end
 
-	f:SetScript("OnShow", function()
+	f:HookScript("OnShow", function()
 		-- The window opens with the size and place of its mode, whatever the layout it was last laid out for.
 		SyncLayout()
 		f._updateGold()
 		SyncFullScanButton()
+		Agio.OpenTiming.Mark("window.layout")
 		SelectTab(activeTab)
+		Agio.OpenTiming.Mark("window.tab")
 	end)
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		-- A window hidden under the pointer takes the Full Scan tooltip with it.
 		if fullScanHovered then
 			fullScanHovered = false
@@ -1333,7 +1373,9 @@ local function BuildFrame()
 			SyncNavVisibility()
 		end
 		-- The price panel and the columns follow the mode first: the lists drawn next read their widths.
+		Agio.OpenTiming.Mark("mode.layout")
 		sideChart:SetBrowseLayout(browse)
+		Agio.OpenTiming.Mark("mode.side")
 		ApplyColumnLayout()
 		ApplySplitterVisibility()
 		buyView:ApplyBrowseMode(browse)
@@ -1341,7 +1383,14 @@ local function BuildFrame()
 			Agio.UI.QuickBuyList.ApplyBrowseMode()
 		end
 		RefreshSourceLine()
+		Agio.OpenTiming.Mark("mode.rest")
 		RenderBar()
+		if f.RelayoutShell then
+			f:RelayoutShell()
+		end
+		if Agio.Tour and Agio.Tour.NotifySection then
+			Agio.Tour.NotifySection(f)
+		end
 	end
 	AHFrame.ApplyMode = ApplyMode
 	-- Draws the active tab again (the lists of the mode just changed).
@@ -1434,6 +1483,59 @@ end
 -- Test hook: builds the window now (the game builds it on the first AUCTION_HOUSE_SHOW).
 AHFrame.BuildForTests = BuildFrame
 
+-- Back to Agio: the icon on the game's own Auction House window (Agio.NativeReturn, docs/spec/03). A click parks that
+-- window again and shows Agio's window; the house session stays open (no close, no query).
+-- Shows Agio's house window. It is the one function that the opening of the Auction House (AUCTION_HOUSE_SHOW) and the
+-- return icon (the click of "Volver a Agio") both use: Blizzard's window is parked (the house session stays open: no close,
+-- no query), Agio's window is shown (its OnShow lays out the tabs again) and the buy lists window opens beside it in the
+-- state it had (minimised or open, the saved layout). The lists open after Agio's window: with no house window on screen
+-- they would ask for browse mode. `timing` (optional) marks the steps of the opening.
+local function ShowHouseWindow(timing)
+	local f = mainFrame
+	if not f then
+		return false
+	end
+	Agio.AH.Api.HideBlizzardFrame()
+	if timing then
+		timing.Mark("native")
+	end
+	f:Show()
+	if timing then
+		timing.Mark("window")
+	end
+	if Agio.UI.QuickBuyList then
+		Agio.UI.QuickBuyList.Show()
+	end
+	if timing then
+		timing.Mark("lists")
+	end
+	return true
+end
+
+-- The click of "Volver a Agio" on the game's Auction House window: Agio's window comes back, the house stays open.
+local function ReturnToAgio()
+	userSwitchedToBlizz = false
+	ShowHouseWindow(nil)
+	Agio.Log("info", "ah", "frame.native.return", "Back to Agio: Agio's window and its buy lists shown again, the house stays open")
+end
+AHFrame.ReturnToAgio = ReturnToAgio
+
+local function AttachReturnIcon()
+	if not Agio.NativeReturn then
+		return
+	end
+	Agio.SafeCall("ah", "blizzard.return", function()
+		Agio.NativeReturn.Attach({
+			key = "ah",
+			window = _G.AuctionHouseFrame,
+			tooltip = function() return Agio.Strings.T("ah", "ah_return_tip") end,
+			isOn = function() return Agio.Modules.Enabled("Agio_AH") end,
+			isParked = function() return Agio.NativePanels.IsParked(_G.AuctionHouseFrame) end,
+			onClick = ReturnToAgio,
+		})
+	end)
+end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	-- Same behaviour as the game: when the player walks away from the auctioneer the client
 	-- closes AuctionHouseFrame. It is only alpha-hidden by us, so hooking its OnHide mirrors
@@ -1469,7 +1571,10 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		Timing.Mark("others")
 		userSwitchedToBlizz = false
 		local f = BuildFrame()
-		if not f then return end
+		if not f then
+			Timing.Finish()
+			return
+		end
 		Timing.Mark("build")
 		-- An auction house opened while the window browses: the window switches to the normal mode. The controls are drawn
 		-- again first, as the window's OnShow does not run again while it is shown.
@@ -1481,17 +1586,13 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			if f:IsShown() then
 				AHFrame.RefreshTab()
 			end
+			Timing.Mark("switch")
 		end
 		Agio.SafeCall("ah", "blizzard.hook", HookBlizzardAHClose)
-		Agio.AH.Api.HideBlizzardFrame()
-		Timing.Mark("native")
-		f:Show()
-		Timing.Mark("window")
-		-- The buy lists window opens with the Auction House, docked beside it, on every opening.
-		if Agio.UI.QuickBuyList then
-			Agio.UI.QuickBuyList.Show()
-		end
-		Timing.Mark("lists")
+		AttachReturnIcon()
+		-- The window and its buy lists open through the one function the return icon also uses (ShowHouseWindow); the
+		-- buy lists window opens with the Auction House, docked beside it, on every opening.
+		ShowHouseWindow(Timing)
 		-- The price history (the past series and the scans) loads with the first opening of the Auction House.
 		Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
 		Timing.Mark("history")
@@ -1502,8 +1603,8 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows)
 		end
 		Timing.Mark("ranking")
-		Timing.Watch()
-		Agio.Log("info", "ah", "ahframe.show", "AH frame shown", { firstBuild = wasFirstBuild }, math.floor((NowMs() - showStartMs) + 0.5))
+		Timing.Finish()
+		Agio.Log("debug", "ah", "ahframe.show", "AH frame shown", { firstBuild = wasFirstBuild }, math.floor((NowMs() - showStartMs) + 0.5))
 	end)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
 		userSwitchedToBlizz = false
@@ -1648,8 +1749,13 @@ function AHFrame.OpenBrowse()
 		Agio.Kit.Notify(Agio.Strings.T("ah", "browse_refused_ah_open"), "info")
 		return false
 	end
+	-- The opening is measured from here: each step below ends with a mark, and the measure is logged once the frames settle.
+	local Timing = Agio.OpenTiming
+	Timing.Begin("browse")
 	local f = BuildFrame()
+	Timing.Mark("build")
 	if not f then
+		Timing.Finish()
 		return false
 	end
 	-- The index is kept for the session: a new browse session does not read the items again. Only another realm drops it.
@@ -1658,27 +1764,20 @@ function AHFrame.OpenBrowse()
 	local wasShown = f:IsShown()
 	Agio.AH.SetBrowse(true)
 	browseOpenedAt = NowMs()
-	-- The longest step of the opening (the log reports it): the window's own steps, each on its frame.
-	local longest = { name = "none", ms = 0 }
-	local function Step(name, fn)
-		local s = NowMs()
-		fn()
-		local ms = NowMs() - s
-		if ms > longest.ms then
-			longest = { name = name, ms = ms }
-		end
+	Timing.Mark("prepare")
+	AHFrame.ApplyMode()
+	-- The window: its OnShow marks its layout and its tab; a window that was shown already refreshes its tab here.
+	f:Show()
+	Timing.Mark("window")
+	if wasShown then
+		AHFrame.RefreshTab()
+		Timing.Mark("tab")
 	end
-	Step("mode", function() AHFrame.ApplyMode() end)
-	Step("show", function()
-		f:Show()
-		if wasShown then
-			AHFrame.RefreshTab()
-		end
-	end)
 	-- The buy lists window opens with the browse window, docked beside it as with the Auction House, and stays open until it closes.
 	if Agio.UI.QuickBuyList then
-		Step("buylists", function() Agio.UI.QuickBuyList.Show() end)
+		Agio.UI.QuickBuyList.Show()
 	end
+	Timing.Mark("lists")
 	-- An index built already (the prewarm at login, or the last session) is listed at once; a missing one is built in frames,
 	-- and the window waits for it (BROWSE_INDEX_CHANGED lists it when it is ready). Its items learned since join it.
 	local index = BrowseIndex.Peek()
@@ -1691,6 +1790,7 @@ function AHFrame.OpenBrowse()
 			end
 		end, { browse = true })
 	end
+	Timing.Mark("index")
 	-- The price history loads after the window is shown: the chart of a selected item reads it, and it waits for no frame here.
 	local function LoadHistory()
 		if Agio.AH.IsBrowse() then
@@ -1702,14 +1802,15 @@ function AHFrame.OpenBrowse()
 	else
 		LoadHistory()
 	end
-	Agio.Log("info", "ah", "browse.open", "Browse Auction House opened: no auction house is open", {
+	Timing.Mark("history")
+	Timing.Finish()
+	-- The timing line of the opening is the one a player gets; this line is for development.
+	Agio.Log("debug", "ah", "browse.open", "Browse Auction House opened: no auction house is open", {
 		items = index and index.count or 0,
 		named = index and index.named or 0,
 		missing = index and #index.missing or 0,
 		ready = index ~= nil,
 		indexMs = index and index.buildMs or 0,
-		longestStep = longest.name,
-		longestStepMs = math.floor(longest.ms + 0.5),
 		indexLongestSliceMs = math.floor(BrowseIndex.LongestSliceMs() + 0.5),
 		house = Agio.AH.PlayerHouseKey() or "unknown",
 	}, math.floor(NowMs() - t0 + 0.5))

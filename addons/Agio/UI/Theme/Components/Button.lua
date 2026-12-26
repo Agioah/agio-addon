@@ -23,12 +23,15 @@ Theme.Button = Button
 ---@field _hover boolean|nil
 ---@field _active boolean|nil
 ---@field _minWidth number
+---@field _twFitWidth number|nil the last width FitButton gave; a layout width set later is kept on replay
 ---@field _icon Texture|nil the icon texture, created by the first SetIcon
 ---@field _iconName string|nil the prototype icon name (Theme.Icons)
 ---@field _iconSize number|nil the icon's side in px
+---@field _iconHidden boolean|nil true when the icon is temporarily hidden (e.g. compact layout)
 ---@field Restyle fun(self: AgioThemeComponentButton)
 ---@field Fit fun(self: AgioThemeComponentButton)
 ---@field SetIcon fun(self: AgioThemeComponentButton, name: string)
+---@field SetIconShown fun(self: AgioThemeComponentButton, shown: boolean)
 
 -- Prototype `.bt`: a regular-weight label (body), the primary button semibold (button_on). `.bt.sm` is 12 px.
 local function FontRoleOf(variant)
@@ -95,6 +98,7 @@ local fitted = setmetatable({}, { __mode = "k" })
 local fitHooked = false
 
 local ICON_GAP = 6 -- prototype `.bt` gap between an icon and its label
+local FIT_WIDTH_TOLERANCE = 0.01 -- float noise allowed when comparing the present width with the fitted one
 
 --- Places the icon and the label of a button with an icon: the pair is centred in the width `w` (icon, gap, label).
 ---@param btn AgioThemeComponentButton
@@ -103,6 +107,14 @@ local function LayoutContent(btn, w)
   if type(btn._icon) ~= "table" then
     return
   end
+  if btn._iconHidden then
+    if btn._icon.Hide then btn._icon:Hide() end
+    btn._label:ClearAllPoints()
+    btn._label:SetPoint("CENTER", btn, "CENTER", 0, Theme.Text.MiddleY(FontRoleOf(btn._variant)))
+    btn._label:SetJustifyH("CENTER")
+    return
+  end
+  if btn._icon.Show then btn._icon:Show() end
   local textW = Theme.MeasureText(btn._label, 0) or 0
   local x = math.max(0, ((w or 0) - ((tonumber(btn._iconSize) or 0) + ICON_GAP + textW)) / 2)
   btn._icon:ClearAllPoints()
@@ -123,11 +135,25 @@ local function FitButton(btn)
     local textW = Theme.MeasureText(btn._label, 0) or 0
     -- The prototype's side padding (9 or 14 px) and its 1 px edge, on both sides. A tab has no edge.
     local pad = btn._variant == "small" and 20 or (btn._role == "tab" and 28 or 30)
-    local iconW = type(btn._icon) == "table" and ((tonumber(btn._iconSize) or 0) + ICON_GAP) or 0
+    local iconW = (type(btn._icon) == "table" and not btn._iconHidden) and ((tonumber(btn._iconSize) or 0) + ICON_GAP) or 0
     w = math.max(btn._minWidth or 56, textW + iconW + pad)
   end
+  btn._twFitWidth = w
   btn:SetWidth(w)
   LayoutContent(btn, w)
+end
+
+--- Refits a button after a text replay only when its present width is still the one FitButton gave last. A width a layout
+--- set afterwards is kept, and only the content is placed again in that width.
+---@param btn AgioThemeComponentButton
+local function RefitAfterReplay(btn)
+  local present = type(btn.GetWidth) == "function" and btn:GetWidth() or nil
+  local fittedWidth = btn._twFitWidth
+  if type(present) == "number" and type(fittedWidth) == "number" and math.abs(present - fittedWidth) > FIT_WIDTH_TOLERANCE then
+    LayoutContent(btn, present)
+  else
+    FitButton(btn)
+  end
 end
 
 --- Gives a button its icon (a prototype glyph by name, drawn before the label and tinted like it).
@@ -190,8 +216,13 @@ function Button.Create(parent, opts)
   -- Any label change (a component call or a window setting the text directly) refits the button.
   local setLabelText = btn._label.SetText
   function btn._label:SetText(value)
+    ---@cast self AgioThemeFontString
     setLabelText(self, value)
-    FitButton(btn)
+    if not self._twComposing then
+      FitButton(btn)
+    elseif self._twReplay then
+      RefitAfterReplay(btn)
+    end
   end
   TrackFit(btn)
   if opts.text ~= nil then
@@ -222,6 +253,17 @@ function Button.Create(parent, opts)
       return
     end
     AttachIcon(self, name, self._iconSize or (variant == "small" and 12 or 14))
+  end
+
+  --- Shows or hides the button's icon and re-centres the label accordingly.
+  ---@param shown boolean
+  function btn:SetIconShown(shown)
+    local hidden = not shown
+    if self._iconHidden == hidden then
+      return
+    end
+    self._iconHidden = hidden
+    LayoutContent(self, self:GetWidth() or 0)
   end
 
   local origEnable, origDisable = btn.Enable, btn.Disable

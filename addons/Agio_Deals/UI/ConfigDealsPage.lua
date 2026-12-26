@@ -31,7 +31,7 @@ Agio.Strings.Register("deals", {
 	cfg_deals_sync_running = { es = "Agio Sync está activo y tu app responde.", en = "Agio Sync is on and your app answers." },
 	cfg_deals_sync_off = { es = "App cerrada", en = "App closed" },
 	cfg_deals_sync_error = { es = "Error", en = "Error" },
-	cfg_deals_only_help = { es = "Oculta lo que casi nadie compra.", en = "Hides what almost nobody buys." },
+	cfg_deals_only_help = { es = "Oculta los objetos que no se venden.", en = "Hides the items that do not sell." },
 })
 
 local function T(key, ...)
@@ -118,14 +118,14 @@ function Page.Create(ctx)
 
 	-- The General sections, first on the page: the Agio Sync status, the directions, the open state and the filters.
 	local function GeneralSection(b, page)
-		b.Section(T("cfg_sec_deals_sync"))
+		b.Section(T("cfg_sec_deals_sync"), nil, "cfg_sec_deals_sync")
 		b.Status(T("cfg_deals_sync_label"), StatusBadge, { hintFn = StatusHint })
 
 		local ARB = Agio.Deals
 		local dirs = ArbModel().Directions()
 
 		-- 1. Directions: one switch per direction, labelled as the window labels it ("Blackwater > Horda", with the arrow texture).
-		b.Section(T("cfg_sec_deals_dirs"))
+		b.Section(T("cfg_sec_deals_dirs"), nil, "cfg_sec_deals_dirs")
 		if #dirs == 0 then
 			b.Note(T("cfg_deals_no_faction"))
 		end
@@ -146,7 +146,7 @@ function Page.Create(ctx)
 		end
 
 		-- 2. On open: the direction shown when the window opens (an off direction cannot be chosen), and the type.
-		b.Section(T("cfg_sec_deals_open"))
+		b.Section(T("cfg_sec_deals_open"), nil, "cfg_sec_deals_open")
 		if #dirs > 0 then
 			local values = {}
 			for i, dir in ipairs(dirs) do
@@ -173,7 +173,7 @@ function Page.Create(ctx)
 			function(v) Agio.Config.Set("dealsOpenKind", v) end)
 
 		-- 3. Filters: the window lists only the items that have sales in the destination house.
-		b.Section(T("cfg_sec_deals_filters"))
+		b.Section(T("cfg_sec_deals_filters"), nil, "cfg_sec_deals_filters")
 		b.Toggle(T("cfg_deals_only_sales"), "dealsOnlyWithSales",
 			function() return Agio.Config.Get("dealsOnlyWithSales") == true end,
 			function(v) Agio.Config.Set("dealsOnlyWithSales", v) end, { hint = T("cfg_deals_only_help") })
@@ -192,7 +192,7 @@ function Page.Create(ctx)
 
 	-- The block's height is the track's height of its row; a font change re-stacks the page ("deals").
 	local function ColumnsSection(b, page)
-		b.Section(CT("cfg_sec_columns"), true)
+		b.Section(CT("cfg_sec_columns"), true, "cfg_sec_columns")
 		b.Custom(function(api)
 			local entry
 			local spec = DealsGridSpec()

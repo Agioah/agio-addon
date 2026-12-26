@@ -57,17 +57,7 @@ local function FormatMoney(copper, signed)
 	return tostring(copper)
 end
 
---- A cell cut with an ellipsis to the width its column gives it (one line).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
 --- Paints a text in one of the theme's tokens (the accent of a tradeable recipe, the muted colour of the rest).
 ---@param fs FontString
@@ -806,6 +796,15 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 
 	return {
+		-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+		tourParts = {
+			search = searchBox,
+			filters = filters,
+			searchAll = searchAllBtn,
+			head = head,
+			rows = box,
+			empty = emptyText,
+		},
 		Refresh = Refresh,
 		Reprice = Reprice,
 		Cancel = Cancel,

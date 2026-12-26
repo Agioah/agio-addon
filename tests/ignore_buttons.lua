@@ -16,7 +16,6 @@ local CALL_SITES = {
 	"Agio_AH/UI/SellView.lua",
 	"Agio_AH/UI/BuyView.lua",
 	"Agio_AH/UI/BuyNavPanel.lua",
-	"Agio/UI/Config/ConfigMail.lua",
 }
 
 local function ListFiles(pathspecs)

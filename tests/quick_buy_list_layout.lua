@@ -1,6 +1,7 @@
 -- Offline tests of the buy lists window layout and actions (QuickBuyList.lua): always docked left or right to the Auction
--- House (gap 4 px, width 300-460, height = Auction House's height, closes with it), the title bar (active list with star for
--- Favorites, dock arrow, one Listas menu, close kept in browse mode), the one search with shared ItemMatch and suggestions
+-- House (gap 4 px, width 300-460, height = Auction House's height, closes only with it, no close button), minimised into
+-- a 44 px strip and back (rolled by QuickBuyDock.lua, remembered), dragged to the other side by the title bar or the strip,
+-- the title bar (active list with star for Favorites, minimise chevron, one Listas menu), the one search with shared ItemMatch and suggestions
 -- ("Añadir a <lista>", up to 5 not in root+groups, Enter adds the first, adding clears the search), the count/order bar on
 -- stored order by default, rows with icon/name/price/% and their hover ⋯ menu, synchronized highlight with the Buy tab,
 -- collapsible groups, unresolved rows/groups, the name/delete dialogs, Editar como texto (Copiar, Importar como nueva,
@@ -14,6 +15,7 @@ return function(Test, AssertEq, AssertTrue)
 	local Transfer = Agio.MODULES.BuyListsTransfer
 	local PriceRefresh = Agio.MODULES.PriceRefresh
 	local Quick = Agio.UI.QuickBuyList
+	local Dock = Agio.UI.QuickBuyDock
 
 	local function T(key, ...)
 		return Agio.Strings.T("quickbuy", key, ...)
@@ -261,6 +263,8 @@ return function(Test, AssertEq, AssertTrue)
 
 	local savedEnv = {}
 	local now = 1000
+	-- The cursor of the drag tests: GetCursorPosition returns it, in UI units at scale 1.
+	local cursorX, cursorY = 0, 0
 	local quickEnv = {}
 	-- The Buy tab's selected item id (nil when none), as AHFrame.GetBuyItemId reads it.
 	local buyItem = nil
@@ -297,7 +301,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		_G.UIParent = _G.UIParent or NewObj("Frame", nil, nil)
 		if not _G.UIParent.GetWidth then _G.UIParent.GetWidth = function() return 1920 end end
-		_G.GetCursorPosition = function() return 0, 0 end
+		_G.GetCursorPosition = function() return cursorX, cursorY end
 		_G.C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 		timers = {}
 		_G.__qbMouseOver = nil
@@ -439,6 +443,19 @@ return function(Test, AssertEq, AssertTrue)
 	local function Click(btn)
 		AssertTrue(btn ~= nil and btn._scripts.OnClick ~= nil, "the control has a click")
 		btn._scripts.OnClick(btn, "LeftButton")
+	end
+
+	--- A left-button drag on a grip (the title bar or the strip): press at (fromX, fromY), move to (toX, toY), release there.
+	local function DragCursor(grab, fromX, fromY, toX, toY)
+		cursorX, cursorY = fromX, fromY
+		Fire(grab, "OnMouseDown", "LeftButton")
+		cursorX, cursorY = toX, toY
+		Fire(grab, "OnUpdate")
+		Fire(grab, "OnMouseUp", "LeftButton")
+	end
+	--- A roll step of the window: the OnUpdate of its frame, with the seconds of the step.
+	local function Roll(w, seconds)
+		Fire(w.frame, "OnUpdate", seconds)
 	end
 
 	local function Win()
@@ -613,7 +630,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Docking, size, close and persistence
 	-- ---------------------------------------------------------------------------
 
-	Test("Buy list docking: always left or right of the AH, gap 4, width 300-460, height follows AH, closes with it", function()
+	Test("Buy list docking: always left or right of the AH, gap 4, width 300-460, height follows AH, closes with it, no close button", function()
 		Env(function()
 			local telas = Reset()
 			local ah = NewObj("Frame", "AH")
@@ -632,17 +649,17 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(frame._bounds[3], 460, "maximum width 460")
 			AssertEq(frame._bounds[2], 680, "minimum height is the AH height")
 			AssertEq(frame._bounds[4], 680, "maximum height is the AH height")
-			AssertTrue(w.closeButton:IsShown(), "the close button is visible")
-			-- The dock arrow switches the side and tells the player.
+			AssertEq(w.closeButton:IsShown(), false, "no close button: only the Auction House closes the window")
+			-- A drag by the title bar to the left half of the Auction House docks it there, with no toast.
 			WithToasts(function(toasts)
-				Click(w.dockBtn)
+				DragCursor(w.titleBar, 1100, 300, 500, 300)
 				w = Win()
 				AssertEq(w.dockSide, "left", "docked to the left now")
 				local p = PointOf(frame, "TOPRIGHT")
 				AssertEq(p.rel, ah, "anchored to the AH left edge")
 				AssertEq(p.x, -4, "4 px gap on the left")
-				AssertTrue(toasts[#toasts] and toasts[#toasts].text == T("dock_toast_left"), "toast names the left side")
-				AssertEq(w.dockBtn._tooltip, T("tip_dock_right"), "tooltip names the other side")
+				AssertEq(#toasts, 0, "no toast: the highlight shows the side")
+				AssertEq(w.minimiseBtn._tooltip, T("tip_minimise"), "the chevron's tooltip says it folds the window")
 				AssertEq(Agio.db.windowLayout.quickList.dockSide, "left", "the side is saved")
 			end)
 			-- Follows a resize of the AH and closes with it.
@@ -682,7 +699,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Buy list browse mode: close stays visible and refresh is refused with a toast", function()
+	Test("Buy list browse mode: no close button, and refresh is refused with a toast", function()
 		Env(function()
 			Reset()
 			Quick.Show()
@@ -693,13 +710,10 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(toasts[#toasts] ~= nil, "a toast explains the refusal")
 				AssertEq(toasts[#toasts].text, T("refresh_refused_browse"), "no auction house toast")
 			end)
-			AssertTrue(Win().closeButton:IsShown(), "the close button stays visible in browse mode")
-			-- The window fades out before it hides; without animations it hides at once.
-			Agio.Motion.SetSuppressed(true)
-			local ok, err = pcall(Click, Win().closeButton)
-			Agio.Motion.SetSuppressed(false)
-			AssertTrue(ok, tostring(err))
-			AssertEq(Quick.IsShown(), false, "the close button closes the window")
+			AssertEq(Win().closeButton:IsShown(), false, "no close button in browse mode either")
+			-- Only the Auction House window closing takes the list away (AHFrame calls CloseWithWindow).
+			Quick.CloseWithWindow()
+			AssertEq(Quick.IsShown(), false, "the Auction House window closing closes the list")
 		end)
 	end)
 
@@ -707,7 +721,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Title bar and Listas menu
 	-- ---------------------------------------------------------------------------
 
-	Test("Buy list title bar: active list with star for Favorites, dock arrow, one Listas menu and no footer controls", function()
+	Test("Buy list title bar: active list with star for Favorites, minimise chevron, one Listas menu and no footer controls", function()
 		Env(function()
 			Reset()
 			PickList(Model.FavoriteList())
@@ -1842,6 +1856,437 @@ return function(Test, AssertEq, AssertTrue)
 			TypeName("En combate", true)
 			_G.InCombatLockdown = realCombat
 			AssertEq(telas.groups[2].name, "En combate", "the group is created in combat")
+		end)
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- Minimise, the roll, the strip and the drag (QuickBuyDock.lua rolls and drags; this window decides and shows)
+	-- ---------------------------------------------------------------------------
+
+	local function AuctionHouse()
+		local ah = NewObj("Frame", "AH")
+		ah._w, ah._h, ah._l, ah._r, ah._t, ah._b = 1120, 680, 400, 1520, 800, 120
+		_G.AgioAHFrame = ah
+		return ah
+	end
+
+	Test("Buy list minimise: the chevron rolls the window into a 44 px strip with no rows; the state is saved and the next opening restores it at once", function()
+		Env(function()
+			local telas = Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			AssertTrue(#w.rows > 0, "the open window draws its rows")
+			AssertEq(w.minimised, false, "open by default")
+			Click(w.minimiseBtn)
+			w = Win()
+			AssertEq(w.minimised, true, "the state is minimised at once")
+			AssertEq(w.rolling, true, "the window rolls into the strip")
+			AssertEq(w.frame:GetWidth(), 340, "the width has not moved yet")
+			Roll(w, 0.1)
+			Roll(w, 0.1)
+			w = Win()
+			AssertEq(w.rolling, false, "the roll is over")
+			AssertEq(w.frame:GetWidth(), 44, "the window is the 44 px strip")
+			AssertEq(w.strip:IsShown(), true, "the strip shows")
+			AssertEq(w.titleBar:IsShown(), false, "the title bar is hidden in the strip")
+			AssertEq(w.box:IsShown(), false, "the body is hidden in the strip")
+			AssertEq(#w.rows, 0, "no row is drawn while minimised")
+			AssertEq(w.stripCount:GetText(), tostring(Model.CountOf(telas)), "the strip shows the item count of the active list")
+			AssertEq(w.stripText, nil, "the strip has no word: it has no text field for one")
+			local strip = w.strip
+			local shown = {}
+			for _, o in ipairs(created) do
+				if o._kind == "FontString" and o._parent == strip then
+					shown[#shown + 1] = o._text
+				end
+			end
+			AssertEq(#shown, 1, "the strip has one text, the count")
+			AssertEq(shown[1], tostring(Model.CountOf(telas)), "and it is the item count, with no word")
+			AssertEq(strip._tooltip, T("tip_show"), "the strip's tooltip says the click shows the lists")
+			local saved = Agio.db.windowLayout.quickList
+			AssertEq(saved.minimized, true, "the state is saved")
+			AssertEq(saved.w, 340, "the open width is kept, not the strip's")
+			CloseWindow()
+			-- The next opening: the strip at once, no roll, no rows.
+			Quick.Show()
+			w = Win()
+			AssertEq(w.frame:GetWidth(), 44, "shown again minimised, at once")
+			AssertEq(w.rolling, false, "no animation when the Auction House opens")
+			AssertEq(#w.rows, 0, "and no row is drawn")
+			-- A click on the strip opens it, with the roll.
+			Fire(w.strip, "OnMouseDown", "LeftButton")
+			Fire(w.strip, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.rolling, true, "a click on the strip rolls it open")
+			AssertEq(Agio.db.windowLayout.quickList.minimized, false, "and the state is saved as open")
+			Roll(w, 0.1)
+			Roll(w, 0.1)
+			w = Win()
+			AssertEq(w.frame:GetWidth(), 340, "open at its width")
+			AssertEq(w.strip:IsShown(), false, "the strip goes")
+			AssertEq(w.titleBar:IsShown(), true, "the title bar is back")
+			AssertTrue(#w.rows > 0, "the rows are drawn once it is open")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list minimise: the strip shows the count of the list that is active, and a list change updates it", function()
+		Env(function()
+			local telas = Reset()
+			AuctionHouse()
+			Quick.Show()
+			Click(Win().minimiseBtn)
+			Roll(Win(), 0.25)
+			local w = Win()
+			AssertEq(w.stripCount:GetText(), tostring(Model.CountOf(telas)), "the count of Telas")
+			Model.AddItem(telas, 2770)
+			Quick.SetActiveList(telas.id)
+			AssertEq(Win().stripCount:GetText(), tostring(Model.CountOf(telas)), "a new item is counted at once")
+			PickList(Model.GetLists()[3])
+			AssertEq(Win().stripCount:GetText(), tostring(Model.CountOf(Model.GetLists()[3])), "another list: its count")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list roll: a click during the roll turns it back from the width it has; no draw while it rolls, one at its end, no OnUpdate after", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.1)
+			local at = w.frame:GetWidth()
+			AssertTrue(at < 340 and at > 44, "halfway the roll is between the open width and the strip")
+			local drawn = w.counts.render
+			Fire(w.frame, "OnSizeChanged")
+			Roll(w, 0.02)
+			AssertEq(w.counts.render, drawn, "no draw while the window rolls, a size change included")
+			Click(w.minimiseBtn)
+			AssertEq(w.minimised, false, "the second click opens it again")
+			Roll(w, 0.1)
+			AssertTrue(w.frame:GetWidth() > at, "it rolls back up from the width it had")
+			Roll(w, 0.2)
+			AssertEq(w.frame:GetWidth(), 340, "it ends at the open width")
+			AssertEq(w.frame:GetScript("OnUpdate"), nil, "no OnUpdate is left")
+			AssertEq(w.counts.render - drawn, 1, "the end of the roll draws the body once")
+			RunTimers()
+			AssertEq(w.counts.render - drawn, 1, "the next frame draws nothing more")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list roll: a hide in the middle stops it with no OnUpdate left, and the next opening restores the saved state", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.1)
+			CloseWindow()
+			AssertEq(w.frame:GetScript("OnUpdate"), nil, "the hide removes the OnUpdate")
+			AssertEq(Quick.IsShown(), false, "the window is hidden")
+			Quick.Show()
+			w = Win()
+			AssertEq(w.minimised, true, "the saved state is minimised")
+			AssertEq(w.frame:GetWidth(), 44, "and it is restored at once, at the strip's width")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list one draw per opening holds: opened minimised it draws once and not on the next frame; the strip's roll draws once at its end", function()
+		Env(function()
+			local telas = Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			CloseWindow()
+			Agio.db.windowLayout.quickList = { activeList = telas.id, minimized = true, w = 340 }
+			local before = w.counts.render
+			Quick.Show()
+			AssertEq(w.counts.render - before, 1, "the opening, minimised, draws once")
+			RunTimers()
+			AssertEq(w.counts.render - before, 1, "and the next frame draws nothing")
+			CloseWindow()
+			Quick.Show()
+			w = Win()
+			Fire(w.strip, "OnMouseDown", "LeftButton")
+			Fire(w.strip, "OnMouseUp", "LeftButton")
+			local drawn = w.counts.render
+			Roll(w, 0.1)
+			Roll(w, 0.1)
+			AssertEq(w.counts.render - drawn, 1, "the roll's end draws the body once")
+			RunTimers()
+			AssertEq(w.counts.render - drawn, 1, "and the next frame draws nothing more")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list size: a strip keeps its 44 px through the bounds, and a resize of the open window is the width it reopens at", function()
+		Env(function()
+			Reset()
+			local ah = AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.25)
+			Quick.ApplyBrowseMode()
+			AssertEq(Win().frame:GetWidth(), 44, "the width bounds do not widen the strip")
+			CloseWindow()
+			Agio.db.windowLayout.quickList.minimized = false
+			Agio.db.windowLayout.quickList.w = 340
+			Quick.Show()
+			w = Win()
+			w.frame:SetWidth(400)
+			Fire(w.frame, "OnSizeChanged")
+			Fire(w.frame, "OnDragStop")
+			AssertEq(Agio.db.windowLayout.quickList.w, 400, "the resized open width is saved")
+			AssertEq(Agio.db.windowLayout.quickList.minimized, false, "and the window stays open")
+			local p = PointOf(w.frame, "TOPLEFT")
+			AssertTrue(p ~= nil and p.rel == ah, "anchored to the Auction House")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list drag: the title bar moves the window to the side of the Auction House under the cursor, shows it in the accent colour, and saves the side", function()
+		Env(function()
+			Reset()
+			local ah = AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			local before = { ah._l, ah._r, ah._t, ah._b }
+			-- Press on the right half, move to the left half: the highlight is on the left, and nothing is docked yet.
+			cursorX, cursorY = 1100, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 500, 300
+			Fire(w.titleBar, "OnUpdate")
+			local hl = w.dragger.Highlight()
+			AssertTrue(hl ~= nil and hl:IsShown(), "the highlight shows while dragging")
+			AssertEq(hl._points[1].point, "TOPRIGHT", "on the left of the Auction House")
+			AssertEq(hl._points[1].rel, ah, "anchored to it")
+			AssertEq(hl._points[1].x, -4, "with the 4 px gap")
+			AssertEq(hl._w, 340, "with the window's width")
+			local ar, ag, ab = Agio.Theme.Get("acc")
+			AssertEq(hl.tex._color[1], ar, "in the accent colour")
+			AssertEq(hl.tex._color[2], ag, "and not another one")
+			AssertEq(hl.tex._color[3], ab, "(blue)")
+			AssertEq(Win().dockSide, "right", "the window itself has not moved while the highlight shows")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "left", "released: docked to the left")
+			AssertEq(PointOf(w.frame, "TOPRIGHT").rel, ah, "anchored to the Auction House's left edge")
+			AssertEq(hl:IsShown(), false, "the highlight is gone")
+			AssertEq(Agio.db.windowLayout.quickList.dockSide, "left", "the side is remembered")
+			AssertEq(ah._l, before[1], "the Auction House did not move")
+			AssertEq(ah._t, before[3], "nor its top")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list drag: a press on the title bar with no move is no drag, and it docks nothing", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			DragCursor(w.titleBar, 1100, 300, 1102, 301)
+			w = Win()
+			AssertEq(w.dockSide, "right", "a click on the title bar keeps the side")
+			AssertEq(w.dragger.Highlight() == nil or w.dragger.Highlight():IsShown() == false, true, "no highlight")
+			AssertEq(Agio.db.windowLayout.quickList.dockSide, nil, "nothing is saved")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list drag: the minimised strip drags the window to the other side, and a drag never opens the strip", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.25)
+			w = Win()
+			AssertEq(w.minimised, true, "the strip is shown")
+			DragCursor(w.strip, 1100, 300, 500, 300)
+			w = Win()
+			AssertEq(w.dockSide, "left", "the strip's drag docks it to the left")
+			AssertEq(w.minimised, true, "the drag did not open the strip")
+			AssertEq(w.rolling, false, "no roll started")
+			AssertEq(Agio.db.windowLayout.quickList.dockSide, "left", "the side is saved")
+			-- A press and release on the strip without a move opens it.
+			DragCursor(w.strip, 500, 300, 501, 300)
+			AssertEq(Win().rolling, true, "a plain click on the strip opens it")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list drag: hiding the window in the middle of a drag docks nothing and hides the highlight", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			cursorX, cursorY = 1100, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 500, 300
+			Fire(w.titleBar, "OnUpdate")
+			local hl = w.dragger.Highlight()
+			AssertEq(hl:IsShown(), true, "the highlight shows")
+			CloseWindow()
+			AssertEq(hl:IsShown(), false, "the hide ends the highlight")
+			AssertEq(w.dragger.IsDragging(), false, "the drag is over")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			AssertEq(Win().dockSide, "right", "no side is docked")
+			AssertEq(Agio.db.windowLayout.quickList.dockSide, nil, "and none is saved")
+		end)
+	end)
+
+	Test("Buy list drag under a roll: a drag that holds the title bar when the roll ends minimised shows the strip only after the drop", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.1)
+			cursorX, cursorY = 1100, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 500, 300
+			Fire(w.titleBar, "OnUpdate")
+			Roll(w, 0.2)
+			w = Win()
+			AssertEq(w.rolling, false, "the roll ended under the drag")
+			AssertEq(w.frame:GetWidth(), 44, "at the strip's width")
+			AssertEq(w.titleBar:IsShown(), true, "the title bar is still there for the drag: its release comes to it")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "left", "the drop docks it to the left")
+			AssertEq(w.strip:IsShown(), true, "and then the strip shows")
+			AssertEq(w.titleBar:IsShown(), false, "with no title bar")
+			AssertEq(#w.rows, 0, "and no rows")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list drag under a roll: a press on the title bar released with no move still shows the strip", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			Click(w.minimiseBtn)
+			Roll(w, 0.1)
+			cursorX, cursorY = 1100, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			Roll(w, 0.2)
+			AssertEq(Win().titleBar:IsShown(), true, "the title bar holds the press while the roll ends")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "right", "no move: the side is kept")
+			AssertEq(w.minimised, true, "and the window stays minimised")
+			AssertEq(w.strip:IsShown(), true, "the strip shows once the press is over")
+			AssertEq(w.titleBar:IsShown(), false, "with no title bar")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list close: the window has no close button and no Escape; only the Auction House's hide or its event closes it", function()
+		Env(function()
+			Reset()
+			AuctionHouse()
+			Quick.Show()
+			local w = Win()
+			AssertEq(w.closeButton:IsShown(), false, "no close button")
+			AssertEq(w.frame._escape, nil, "nothing was registered for Escape")
+			Fire(w.titleBar, "OnKeyDown")
+			AssertEq(Quick.IsShown(), true, "a key press does not close it")
+			Fire(_G.AgioAHFrame, "OnHide")
+			AssertEq(Quick.IsShown(), false, "the Auction House hiding closes it")
+			Quick.Show()
+			Agio.Events.Emit("AH_CLOSED")
+			AssertEq(Quick.IsShown(), false, "and so does the Auction House closing")
+		end)
+	end)
+
+	Test("Buy list dock MakeRoom: dropping on a side with no room moves the Auction House just enough and docks there", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1920, 1080
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1000, 680
+			-- Simulate the real client updating GetLeft/GetRight when SetPoint anchors to UIParent BOTTOMLEFT.
+			local baseSetPoint = ah.SetPoint
+			ah.SetPoint = function(self, point, rel, relPoint, x, y)
+				baseSetPoint(self, point, rel, relPoint, x, y)
+				if point == "TOPLEFT" and rel == _G.UIParent and relPoint == "BOTTOMLEFT" then
+					self._l, self._r, self._t = x, x + (self._w or 0), y
+				end
+			end
+			-- Near the left edge: no room on the left for a 340 px list + 4 px gap (344 px).
+			ah._l, ah._r, ah._t = 50, 1050, 800
+			Quick.Show()
+			local w = Win()
+			cursorX, cursorY = 550, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 200, 300
+			Fire(w.titleBar, "OnUpdate")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "left", "docks on the left")
+			AssertEq(ah._points[1].point, "TOPLEFT", "AH moved with TOPLEFT anchor")
+			AssertEq(ah._points[1].x, 344, "AH moved right just enough for list + gap")
+			-- Near the right edge: no room on the right on a 1920 px screen.
+			ah._l, ah._r, ah._t = 880, 1880, 800
+			cursorX, cursorY = 1200, 300
+			Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			cursorX, cursorY = 1700, 300
+			Fire(w.titleBar, "OnUpdate")
+			Fire(w.titleBar, "OnMouseUp", "LeftButton")
+			w = Win()
+			AssertEq(w.dockSide, "right", "docks on the right")
+			AssertEq(ah._points[1].x, 1920 - 344 - 1000, "AH moved left just enough for list + gap")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list dock MakeRoom: house plus lists wider than the screen keeps its side and warns", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1920, 1080
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1800, 680
+			ah._l, ah._r, ah._t = 60, 1860, 800
+			local savedNotify = Agio.Kit.Notify
+			local notices = {}
+			Agio.Kit.Notify = function(text, kind)
+				notices[#notices + 1] = { text = text, kind = kind }
+			end
+			local ok, err = pcall(function()
+				Quick.Show()
+				local w = Win()
+				local before = w.dockSide
+				cursorX, cursorY = 900, 300
+				Fire(w.titleBar, "OnMouseDown", "LeftButton")
+				cursorX, cursorY = 200, 300
+				Fire(w.titleBar, "OnUpdate")
+				Fire(w.titleBar, "OnMouseUp", "LeftButton")
+				w = Win()
+				AssertEq(w.dockSide, before, "keeps its side when house + lists do not fit")
+				AssertEq(#notices, 1, "shows one warning toast")
+				AssertEq(notices[1].text, T("dock_no_room"), "with the dock_no_room text")
+				CloseWindow()
+			end)
+			Agio.Kit.Notify = savedNotify
+			if not ok then
+				error(err, 0)
+			end
 		end)
 	end)
 end

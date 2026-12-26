@@ -1156,44 +1156,44 @@ if Agio.Strings and Agio.Strings.Register then
 		title_input = { es = "Cantidad", en = "Quantity" },
 		ok = { es = "Aceptar", en = "OK" },
 		throttled = {
-			es = "La casa de subastas está ocupada con otra petición. Vuelve a intentarlo cuando termine.",
-			en = "The auction house is busy with another request. Try again when it finishes.",
+			es = "La subasta está ocupada. Inténtalo en un momento.",
+			en = "The auction house is busy. Try again in a moment.",
 		},
 		busy = {
-			es = "Hay una compra o publicación en curso. Espera a que termine.",
-			en = "A purchase or posting is still in progress. Wait for it to finish.",
+			es = "Espera a que termine la operación en curso.",
+			en = "Wait for the current operation to finish.",
 		},
 		busy_op = {
-			es = "Hay una operación en curso (%s). Espera a que termine.",
-			en = "An operation is still in progress (%s). Wait for it to finish.",
+			es = "Espera a que termine la %s en curso.",
+			en = "Wait for the current %s to finish.",
 		},
 		busy_kind_bid = { es = "compra", en = "purchase" },
 		busy_kind_commodity = { es = "compra", en = "purchase" },
 		busy_kind_post = { es = "publicación", en = "posting" },
 		busy_kind_cancel = { es = "cancelación", en = "cancellation" },
 		call_failed = {
-			es = "La subasta no aceptó la petición. Espera un momento y vuelve a intentarlo.",
-			en = "The auction house did not accept the request. Wait a moment and try again.",
+			es = "La subasta no aceptó la petición. Inténtalo de nuevo.",
+			en = "The auction house refused the request. Try again.",
 		},
 		aborted = {
-			es = "La compra se canceló: la subasta cambió o ya no tiene compra directa.",
-			en = "The purchase was cancelled: the auction changed or no longer has a buyout.",
+			es = "Compra cancelada: la subasta cambió.",
+			en = "Purchase cancelled: the auction changed.",
 		},
 		unconfirmed = {
-			es = "El servidor no confirmó la compra. No se sabe si se realizó: revisa la subasta antes de volver a comprar.",
-			en = "The server did not confirm the purchase. It is unknown whether it went through: check the auction before buying again.",
+			es = "Compra sin confirmar. Revísala antes de repetirla.",
+			en = "Purchase not confirmed. Check it before you repeat it.",
 		},
 		game_error = {
-			es = "La subasta rechazó la compra. Revisa la lista y vuelve a intentarlo.",
-			en = "The auction house refused the purchase. Check the list and try again.",
+			es = "La subasta rechazó la compra. Revisa la lista.",
+			en = "The auction house refused the purchase. Check the list.",
 		},
 		failed = {
 			es = "La compra falló.",
 			en = "The purchase failed.",
 		},
 		dropped = {
-			es = "WoW descartó la compra: la casa de subastas está saturada. Vuelve a intentarlo.",
-			en = "WoW dropped the purchase: the auction house is busy. Try again.",
+			es = "Subasta saturada: la compra no salió. Repítela.",
+			en = "Auction house busy: the purchase was dropped. Try again.",
 		},
 		buy_not_enough_gold = {
 			es = "No tienes suficiente oro",
@@ -1212,8 +1212,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "The price changed.",
 		},
 		quantity_changed = {
-			es = "La cantidad disponible cambió antes de confirmar. Pulsa R para actualizarla.",
-			en = "The available quantity changed before confirmation. Press R to refresh.",
+			es = "Cambió la cantidad disponible. Pulsa R.",
+			en = "The available quantity changed. Press R.",
 		},
 		unavailable = {
 			es = "La oferta ya no está disponible.",
@@ -1224,12 +1224,12 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "This action is not available in this client version.",
 		},
 		browsing = {
-			es = "Modo consulta: abre la Casa de Subastas para comprar, publicar o cancelar.",
-			en = "Browse mode: open the Auction House to buy, post, or cancel.",
+			es = "Modo consulta: abre la casa de subastas.",
+			en = "Browse mode: open the Auction House.",
 		},
 		index_desync = {
-			es = "La lista de la subasta cambió durante la compra. Pulsa R para actualizarla y vuelve a comprar.",
-			en = "The auction list changed during the purchase. Press R to refresh it and buy again.",
+			es = "La lista cambió. Pulsa R y vuelve a comprar.",
+			en = "The list changed. Press R and buy again.",
 		},
 		no_quote = {
 			es = "La cotización aún no está lista; vuelve a intentarlo.",
@@ -1244,44 +1244,44 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "No materials with an item ID to search.",
 		},
 		post_rejected = {
-			es = "No se pudo publicar %s: la subasta no aceptó la publicación. Espera un momento y vuelve a intentarlo.",
-			en = "Could not post %s: the auction house did not accept it. Wait a moment and try again.",
+			es = "No se pudo publicar %s. Inténtalo de nuevo.",
+			en = "Could not post %s. Try again.",
 		},
 		post_unconfirmed = {
-			es = "No se recibió confirmación al publicar %s, pero puede que sí se haya publicado. Revisa tus subastas antes de volver a intentarlo.",
-			en = "No confirmation was received when posting %s, but it may have been posted. Check your auctions before trying again.",
+			es = "%s: sin confirmar. Revisa tus subastas.",
+			en = "%s: not confirmed. Check your auctions.",
 		},
 		post_error = {
-			es = "La subasta rechazó la publicación. Revisa tus subastas antes de volver a publicar.",
-			en = "The auction house rejected the posting. Check your auctions before posting again.",
+			es = "Publicación rechazada. Revisa tus subastas.",
+			en = "Posting rejected. Check your auctions.",
 		},
 		post_slot_changed = {
-			es = "El objeto ya no está en esa posición de la bolsa; vuelve a seleccionarlo.",
-			en = "The item is no longer in that bag slot; select it again.",
+			es = "El objeto cambió de sitio. Selecciónalo otra vez.",
+			en = "The item moved. Select it again.",
 		},
 		post_fewer_units = {
-			es = "Ya no quedan suficientes unidades en la bolsa para publicar esa cantidad; vuelve a intentarlo.",
-			en = "There are no longer enough units in your bags to post that quantity; try again.",
+			es = "Ya no tienes tantas unidades en la bolsa.",
+			en = "You no longer have that many units in your bags.",
 		},
 		item_gone = {
 			es = "%s ya no está en las bolsas; no se publicó.",
 			en = "%s is no longer in your bags; nothing was posted.",
 		},
 		cancel_failed = {
-			es = "No se pudo cancelar la subasta. Espera un momento y vuelve a intentarlo.",
-			en = "The auction could not be cancelled. Wait a moment and try again.",
+			es = "No se pudo cancelar la subasta. Inténtalo de nuevo.",
+			en = "The auction could not be cancelled. Try again.",
 		},
 		offer_gone = {
 			es = "La oferta ya no está disponible.",
 			en = "The offer is no longer available.",
 		},
 		sniper_stopped_busy = {
-			es = "Se detuvo la búsqueda del Sniper: hay una compra o publicación en curso.",
-			en = "The Sniper search stopped: a purchase or posting is in progress.",
+			es = "Sniper detenido: hay una operación en curso.",
+			en = "Sniper stopped: an operation is in progress.",
 		},
 		sniper_stopped_throttled = {
-			es = "Se detuvo la búsqueda del Sniper: la casa de subastas está ocupada. Vuelve a iniciarlo cuando termine.",
-			en = "The Sniper search stopped: the auction house is busy. Start it again when it finishes.",
+			es = "Sniper detenido: la subasta está ocupada.",
+			en = "Sniper stopped: the auction house is busy.",
 		},
 		qty_required = {
 			es = "Indica la cantidad que quieres comprar.",
@@ -1296,8 +1296,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "No offers are available for that quantity.",
 		},
 		qty_not_aligned = {
-			es = "Esa cantidad no coincide con los lotes disponibles (algunos se venden completos). Prueba con otra cantidad.",
-			en = "That quantity does not match the available lots (some are sold as whole stacks). Try another quantity.",
+			es = "Esa cantidad no coincide con los lotes en venta.",
+			en = "That quantity does not match the lots on sale.",
 		},
 	})
 end
@@ -1659,7 +1659,7 @@ function Kit.FitButtonToLabels(btn, labels, minW)
 end
 
 -- ============================================================================
--- 5. CreateRoundCheck (16x16 centered circular checkbox)
+-- 5. The circle dot (CreateRoundDot)
 -- ============================================================================
 
 -- The circle is a generated white dot PNG tinted by Theme.Color: it needs no client mask texture, so it draws the same
@@ -1670,134 +1670,9 @@ local function SetCircleTexture(tex)
 	end
 end
 
----@param parent Frame
----@param opts table|nil { checked = boolean, enabled = boolean, size = number, onChange = fun(checked: boolean) }
----@return AgioKitCheck|nil
-function Kit.CreateRoundCheck(parent, opts)
-	if not parent or not _G.CreateFrame then
-		return nil
-	end
-	local cfg = type(opts) == "table" and opts or {}
-	local size = tonumber(cfg.size) or 16
-	local innerSize = math.max(8, size - 2)
-	local dotSize = math.max(6, math.floor(size * 0.5))
 
-	---@class AgioKitCheck: Button
-	---@field SetChecked fun(self: AgioKitCheck, checked: boolean)
-	---@field GetChecked fun(self: AgioKitCheck): boolean
-	local btn = CreateFrame("Button", nil, parent)
-	btn:SetSize(size, size)
-
-	local ring = btn:CreateTexture(nil, "BACKGROUND")
-	ring:SetSize(size, size)
-	ring:SetPoint("CENTER", btn, "CENTER", 0, 0)
-	SetCircleTexture(ring)
-
-	local fill = btn:CreateTexture(nil, "BORDER")
-	fill:SetSize(innerSize, innerSize)
-	fill:SetPoint("CENTER", btn, "CENTER", 0, 0)
-	SetCircleTexture(fill)
-
-	local dot = btn:CreateTexture(nil, "ARTWORK")
-	dot:SetSize(dotSize, dotSize)
-	dot:SetPoint("CENTER", btn, "CENTER", 0, 0)
-	SetCircleTexture(dot)
-
-	local st = {
-		checked = cfg.checked == true,
-		enabled = cfg.enabled ~= false,
-		hovered = false,
-		pressed = false,
-	}
-
-	local function Render()
-		local pal = GetPalette()
-		local acc = pal.accent or { 0.863, 0.655, 0.498, 1 }
-		local brd = pal.border or { 0.25, 0.25, 0.25, 1 }
-		local ins = pal.inset or { 0.05, 0.05, 0.05, 0.9 }
-		local alphaMul = st.enabled and 1.0 or 0.45
-
-		if st.checked then
-			Agio.Theme.Color(ring, "mark", acc[1], acc[2], acc[3], 0.95 * alphaMul)
-			Agio.Theme.Color(fill, "fill", ins[1], ins[2], ins[3], 0.95 * alphaMul)
-			Agio.Theme.Color(dot, "mark", acc[1], acc[2], acc[3], 1.0 * alphaMul)
-			dot:Show()
-		else
-			if st.hovered and st.enabled then
-				Agio.Theme.Color(ring, "mark", acc[1], acc[2], acc[3], 0.70)
-			else
-				Agio.Theme.Color(ring, "mark", brd[1], brd[2], brd[3], 0.95 * alphaMul)
-			end
-			Agio.Theme.Color(fill, "fill", ins[1], ins[2], ins[3], 0.92 * alphaMul)
-			dot:Hide()
-		end
-	end
-	-- The accent of the check is read at each paint: a palette change repaints it at once.
-	Agio.Theme.OnChange(Render)
-
-	local function Refresh()
-		Render()
-	end
-
-	---@param checked boolean
-	function btn:SetChecked(checked)
-		st.checked = checked == true
-		Refresh()
-	end
-
-	---@return boolean
-	function btn:GetChecked()
-		return st.checked == true
-	end
-
-	---@param enabled boolean
-	function btn:SetEnabled(enabled)
-		st.enabled = enabled ~= false
-		if self.EnableMouse then
-			self:EnableMouse(st.enabled)
-		end
-		Refresh()
-	end
-
-	btn:SetScript("OnEnter", function()
-		st.hovered = true
-		Refresh()
-	end)
-	btn:SetScript("OnLeave", function()
-		st.hovered = false
-		st.pressed = false
-		Refresh()
-	end)
-	btn:SetScript("OnMouseDown", function()
-		if not st.enabled then
-			return
-		end
-		st.pressed = true
-		Refresh()
-	end)
-	btn:SetScript("OnMouseUp", function()
-		st.pressed = false
-		Refresh()
-	end)
-	btn:SetScript("OnClick", function()
-		if not st.enabled then
-			return
-		end
-		st.pressed = false
-		st.checked = not st.checked
-		Refresh()
-		if type(cfg.onChange) == "function" then
-			Agio.SafeCall("kit", "roundCheck.onChange", cfg.onChange, st.checked)
-		end
-	end)
-
-	Refresh()
-	return btn
-end
-Agio.UI.CreateRoundCheck = Kit.CreateRoundCheck
-
---- A solid round dot of `size` px on `parent` (the round check's circle mask). The caller places it and tints it through
---- Agio.Theme.Color, so its colour is the skin's; the mask is the one of the round check.
+--- A solid round dot of `size` px on `parent` (a circle drawn from the dot texture). The caller places it and tints it through
+--- Agio.Theme.Color, so its colour is the skin's.
 ---@param parent Frame
 ---@param size number side of the dot in px
 ---@param layer string|nil draw layer (default ARTWORK)
@@ -1925,12 +1800,15 @@ function Kit.CreateSlider(parent, opts)
 	local width = tonumber(cfg.width) or 180
 	local height = tonumber(cfg.height) or 22
 
+	local DRAG_THROTTLE_SEC = 0.05
 	local st = {
 		min = tonumber(cfg.min) or 0,
 		max = tonumber(cfg.max) or 4,
 		step = math.max(1, math.floor(tonumber(cfg.step) or 1)),
 		value = tonumber(cfg.value) or tonumber(cfg.min) or 0,
 		dragging = false,
+		lastEmit = nil,
+		pendingChange = nil,
 	}
 
 	local function Snap(val)
@@ -2004,6 +1882,21 @@ function Kit.CreateSlider(parent, opts)
 	-- The accent of the fill and the thumb is read at each paint: a palette change repaints them at once.
 	Agio.Theme.OnChange(Render)
 
+	local function EmitChange(val)
+		st.pendingChange = nil
+		st.lastEmit = type(_G.GetTime) == "function" and _G.GetTime() or nil
+		if type(cfg.onChange) == "function" then
+			Agio.SafeCall("kit", "slider.onChange", cfg.onChange, val)
+		end
+	end
+
+	local function FlushPending()
+		if st.pendingChange ~= nil then
+			local pending = st.pendingChange
+			EmitChange(pending)
+		end
+	end
+
 	local function UpdateFromCursor()
 		local scale = track:GetEffectiveScale()
 		local left = track:GetLeft()
@@ -2017,8 +1910,11 @@ function Kit.CreateSlider(parent, opts)
 		if nextVal ~= st.value then
 			st.value = nextVal
 			Render()
-			if type(cfg.onChange) == "function" then
-				Agio.SafeCall("kit", "slider.onChange", cfg.onChange, st.value)
+			local now = type(_G.GetTime) == "function" and _G.GetTime() or nil
+			if st.dragging and now and st.lastEmit and (now - st.lastEmit) < DRAG_THROTTLE_SEC then
+				st.pendingChange = st.value
+			else
+				EmitChange(st.value)
 			end
 		end
 	end
@@ -2032,9 +1928,11 @@ function Kit.CreateSlider(parent, opts)
 	end)
 	track:SetScript("OnMouseUp", function()
 		st.dragging = false
+		FlushPending()
 	end)
 	track:SetScript("OnHide", function()
 		st.dragging = false
+		FlushPending()
 	end)
 	track:SetScript("OnUpdate", function()
 		if not st.dragging then
@@ -2042,6 +1940,7 @@ function Kit.CreateSlider(parent, opts)
 		end
 		if _G.IsMouseButtonDown and not _G.IsMouseButtonDown("LeftButton") then
 			st.dragging = false
+			FlushPending()
 			return
 		end
 		UpdateFromCursor()

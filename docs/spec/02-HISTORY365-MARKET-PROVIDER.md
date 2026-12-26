@@ -10,9 +10,10 @@ A value comes from exactly one of these sources:
 - **Last known price of another house**: the readings the player made while the neutral house was open
   (`Agio/Core/HouseLatest.lua`). See "Auction House prices by house" below.
 - **External provider**: the files that the Agio Sync app writes into the addon folders (see "Where the Agio Sync tables
-  are" below), read only through `Agio/Adapters/MarketProviderAdapter.lua`. The addon does not read the legacy external
-  AppData files or the `ExternalHistorySeed` file. Without pricebook data, the engine still works from local
-  scans and stored history.
+  are" below), read only through `Agio/Adapters/MarketProviderAdapter.lua`. Agio Sync always wins for an item it has a
+  price for. When it has none, the adapter falls back to the data of another desktop app and then to that
+  app's price API (see "Desktop-app data (fallback)" below). Without any of them, the engine still works from
+  local scans and stored history.
 
 ## Where the Agio Sync tables are
 
@@ -22,7 +23,7 @@ each folder hands its tables to the core through a registry:
 | Folder                            | Files                                                                  | When it is loaded                      |
 | --------------------------------- | ---------------------------------------------------------------------- | -------------------------------------- |
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
-| `Agio_History`                    | `pricebook_history.lua`                                                | on demand (`Agio.HistoryStore.Ensure`) |
+| `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
@@ -59,6 +60,83 @@ rows of each house of the houses file (`ns.PricebookHouses`, file `Agio_Houses/p
 The market provider reads every row through these functions: the pricebook row of an item (`ReadPricebookItem`), the
 house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and the newest hour of a table
 (`NewestHourOf`). The keys of the rows (the item ids) are read as before, whatever the form of the row.
+
+## Website price files (`Agio.WebPrices`)
+
+A player without Agio Sync can download price files from the website into the optional folder `Agio_WebPrices` (not in this
+repository and not in the release ZIP). Its TOC (`Agio_WebPrices.toc`) depends on `Agio` and lists a fixed set of all possible
+house files (`<region>-<ruleset>-<faction>.lua`); files listed in the TOC that are missing on disk are normal and ignored by the
+client, since the player copies only their own downloaded house files (normally their own faction house and the neutral house).
+Each present file calls `Agio.WebPrices.Add(tbl)` once per house before login.
+
+- **Format.** Each table uses `schema = "agio.web_prices"`, `schema_version = 1`, `region`, `ruleset`, `faction`, `as_of_hour`
+  (UTC unix hours), `columns`, `packed = true`, `items` (same packed row format as Agio Sync, read through `Agio.PackedRow`),
+  and optional `history` (same packed string format as Agio Sync, last 30 days daily only, no hourly points).
+- **Validation.** A broken table or a newer `schema_version` is ignored with one warning log and one short notice per session.
+- **Scope filtering.** Accepted tables wait in memory until the player's region, ruleset and faction are known; then only the
+  houses of the player's region and ruleset are kept and the others are dropped. If valid files were loaded but none match the
+  player's region and ruleset, one short notice per session names `agioah.com`.
+- **Storage and decoding.** Nothing is written to `SavedVariables` and nothing is decoded until an item, house or history
+  series is read.
+- **Precedence.**
+  1. **Agio Sync** always wins for any house it has.
+  2. **Website price files (`Agio.WebPrices`)** answer when Agio Sync has no data for that house. Against the other desktop
+     app's data, website price files take precedence when Agio Sync is absent for that house; the other desktop app's data
+     remains the fallback when neither Agio Sync nor a web file covers the item or house.
+  3. **Player's own scan vs. web file:** per item, the newest of the own scan and the web file wins (`asOfHour` / `asOfDay`);
+     two sources are never mixed in one item.
+  4. Without `Agio_WebPrices`, nothing changes.
+- **Age, freshness and label.** Web file rows carry `asOfHour` (from the row or the file's `as_of_hour`) and `asOfDay`, so age
+  and freshness behave like any other price. Source label: es `"Descarga web"`, en `"Web download"`.
+- **Deals.** With own + neutral web files and no Agio Sync, `Agio_Deals` runs normally and reports without error that the other
+  faction has no data.
+
+## Desktop-app data (fallback)
+
+The fallback is read by `MarketProviderAdapter.lua` and only for an item that Agio Sync does not price. It never replaces an
+Agio Sync price (see "Which row answers an item" below).
+
+- **Where it comes from.** The app's data file is read through the global load function that it
+  calls: Agio wraps the handler that was there before and forwards every call to it. A call is one block
+  (a tag, a scope and the block's text). The blocks arrive before the login and are kept unparsed until the character's house
+  is known (after the login, when the scopes are resolved). Then the blocks of this character's house and region are parsed
+  at the first read. The other faction's house of the same ruleset is kept and parsed the first time that house is read.
+- **Which blocks count.** The blocks of the character's house, whose scope is `<ruleset>-<faction>` (for example
+  `Normal-Horde`): the item prices (`AUCTIONDB_NON_COMMODITY_DATA`), the scan statistics (`AUCTIONDB_NON_COMMODITY_SCAN_STAT`)
+  and the historical averages (`AUCTIONDB_NON_COMMODITY_HISTORICAL`). The blocks of the region (scope `Forever-<region>`,
+  for example `Forever-US`) are read for the region's commodity prices (`AUCTIONDB_COMMODITY_DATA`) and the region's units sold
+  (`AUCTIONDB_REGION_SALE`). The region's average blocks are not kept. The file has no neutral house.
+- **Fields.** `minBuyout` is the lowest, `marketValue` the typical (`marketValueRecent` when the file has no market value),
+  `historical` the longTerm, `numAuctions` the listings. `regionSoldPerDay` is the units sold per day, stored by the app
+  times 1000: the file route divides it by 1000. A value of 0 or less is no value. A row whose item is not a plain item id (an
+  item level such as `i:<id>::i<level>`, or a variant such as `p:<id>:...`) is another item and is not read.
+- **Date.** Each block has the time it was downloaded (`downloadTime`, unix seconds). Every row read from these blocks is dated
+  with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks read
+  with a price, the region's sales block excluded. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows
+  of one house share one date.
+- **Price API route.** When the file has no lowest, typical or longTerm for the item, the public price API of the app's
+  addon is asked for its lowest, market and historical values. It runs only while that addon is loaded or when a price API that
+  is not Agio's own compatibility surface exists. Its demand
+  (`DBRegionSoldPerDay`) is the API's own value, never divided. Its rows carry no date.
+
+### Which row answers an item
+
+- A row of Agio Sync with a price (`lowest`, `typical` or `longTerm`) wins as a whole. No price of two sources is mixed in one
+  item.
+- Otherwise a desktop-app row with a price gives the prices, the dates and the listings, with `fromApp = true`. The Agio Sync
+  row's `salesPerDay` is kept when it has one (demand is not a price). The Agio Sync row is never changed.
+- Otherwise the Agio Sync row is returned when it has a `salesPerDay`, and the desktop-app row (demand only, or nothing) when
+  it does not.
+- The own house of the houses readers (`GetHouseItemPrices`) follows the same rule. When no desktop-app row has a price, it
+  also keeps an Agio Sync row that has only listings or only `salesPerDay`.
+
+### Age of a desktop-app row
+
+- A desktop-app row with a date is aged by that date: `asOfHour` when it has one, else `asOfDay`. Its age is the `typicalAgeDays`
+  and the `lowestAgeDays` of an item that comes from it, and the 3-day freshness rule of `GetPrice` applies to it, even when Agio
+  Sync is present. The age of Agio Sync is not used for such an item.
+- A row with no date (the price API route) keeps the age of the Agio Sync sync (`PriceEngine.ProviderAgeDays`).
+  Without Agio Sync that age is unknown, and the row counts as fresh while it is the only source of the item.
 
 ## Houses on demand and the own house from the active pricebook
 
@@ -102,6 +180,15 @@ provider; its single adapter-access function is `ProviderAdapter`.
   "Auction House prices by house".
 - `GetHouseStats(itemKey, houseKey) -> table|nil`: the market figures of one house from the houses file.
 - `GetHouseReference(itemKey, houseKey) -> copper|nil`: the reference price of one house from the houses file (`typical`, else `lowest`).
+- `GetMarketValue(itemKey, opts) -> copper|nil, ageDays`: the market value only (`typical`), never the lowest. `opts.house`
+  reads another house from its houses file; the own house or no house reads the faction's `GetPrice`. The Sniper's market reference
+  is this value, else `GetUsualPrice` (see "Usual price per house" below).
+- `GetUsualPrice(itemKey, { house }) -> copper|nil, days`: the usual price of an item in one house, the median of the lowest unit
+  buyout of the days of its last 14 with a complete Full Scan of that house. `days` is how many days it takes. nil without a day.
+- `GetScanDays(house) -> days`: how many of the last 14 days had a complete Full Scan of the house (0 to 14). Cheap: it reads
+  one short string.
+- `HasMarketData(house) -> boolean`: whether a real market source covers the house right now: the Agio Sync houses file (or its
+  pricebook, for the own house) or the desktop-app data of the house. The player's own scans never count.
 - `GetSeries(itemKey, range, nowDay, nowHour)`: the series of `History365` for the price charts, filled on missing
   hours/days from the published pricebook history when present. `range` is one of `1D`, `7D`, `14D`, `30D`, `60D`, `90D` (the
   year range `1A` does not exist in the price charts). `1D` and `7D` are built from the **hourly samples** by
@@ -118,24 +205,38 @@ provider; its single adapter-access function is `ProviderAdapter`.
   `"lowest"` -> Mínimo / Minimum). Widgets whose label says "market" show it only when the tag is `"typical"` (columns
   switch to "% MIN", the tooltip shows "Market —"); the Dashboard inventory value uses `GetReference` only and lists the
   unpriced items.
-- `ProviderAgeDays()`: days since the provider's last sync (`last_sync_unix` / `last_check_unix`, nil when unknown).
+- `ProviderAgeDays()`: days since Agio Sync's last sync (`last_sync_unix` / `last_check_unix`, nil when unknown). A desktop-app
+  row is not aged by it (see "Age of a desktop-app row").
 - `VendorVsAuction(itemKey, unitPrice, qty)`: NPC sale against an auction sale after the AH cut.
 
 ### `GetPrice` fields and provenance
 
-Each field comes from the first source that has it, in this order:
-
-- `lowest`: local day for today, then the provider, then the local record of the last 14 days, then `pricebook_history` (<= 14 days).
-- `typical`: the provider, then the local record of today, then the local record of the last 14 days, then `pricebook_history` (<= 14 days).
-- `longTerm`: the provider, then the local record of today, then the local record of the last 14 days.
-- `salesPerDay` / `demand`: the provider (`"provider"`).
+- `lowest` is the newest of its candidates, each with the time of its own value. On a tie the earlier candidate of this list wins:
+  1. the own house's lowest of `GetHouseQuote` (the player's last reading of the own house, else its daily record, else its
+     house row), when it comes from the provider or is at most 14 days old;
+  2. the provider row (Agio Sync or the desktop-app data): exact at its `asOfHour`, else at the start of its `asOfDay`, else at
+     the Agio Sync sync time when the row has no date;
+  3. the local daily record of the last 14 days, only while the own house is not known;
+  4. `pricebook_history` (<= 14 days), its hourly samples first.
+- `typical` is the first of:
+  1. the provider row's typical, while the provider is fresh (its age is unknown or at most 3 days);
+  2. the local record of today (`"stored"`, a provider snapshot the history kept);
+  3. the local record of the last 14 days (`"stored"`);
+  4. the provider row's typical, even when it is older than 3 days (`"provider"`);
+  5. `pricebook_history`'s typical (<= 14 days).
+- `longTerm` is the first of: the provider row's longTerm while the provider is fresh; the local record of today; the local
+  record of the last 14 days; the provider row's longTerm even when it is older than 3 days. There is no history source.
+- `salesPerDay` / `demand`: the provider row's `salesPerDay`, whatever its age (`"provider"`).
 
 Provenance fields:
 
 - `typicalSource`: `"provider"`, `"stored"` (a stored value from an older provider snapshot), `"pricebook_history"`, or nil.
 - `longTermSource`: `"provider"`, `"stored"`, or nil.
 - `demandSource`: `"provider"`, or nil.
-- `lowestAgeDays`, `typicalAgeDays`: whole days since the value's own sample (today = 0; provider = days since its sync).
+- `lowestAgeDays`: whole days since the lowest's own time (above; today = 0).
+- `typicalAgeDays`: whole days since the typical's own sample (today = 0). For an Agio Sync row it is the days since the Agio Sync
+  sync. For a desktop-app row it is the days since its own date (see "Age of a desktop-app row"), and the Agio Sync sync when the
+  row has no date.
 - `ageDays`: the age of the reference value, `typical` when it exists, otherwise `lowest`.
 - `quantity`, `listings`: units and listings counted by the latest local scan within 14 days (nil when none).
 - `source`: `"history_today"`, the provider's own source tag, `"history_14d"`, `"pricebook_history"`, `"vendor"` or `"none"`.
@@ -192,8 +293,8 @@ The houses are `horde` and `alliance` (the player's own faction house, the one o
 Read by the Deals window (`Agio_Deals`). Nothing is estimated and nothing is written.
 
 - **`GetHousesAvailability()`** returns `{ connected, houses, fileDay, fileAgeDays, fileAt, fileAgeSec, stale, syncRunning, lastSyncAt }`.
-  - `houses.<key>` is true when the file has items for that house. `connected` is `IsSyncFresh()` (the app synced within 14
-    days) and at least one house is present.
+  - `houses.<key>` is true when the file has items for that house. `connected` is `Agio.Sync.IsPresent()` (Agio Sync is
+    present: its last sync is at most 4 days old, see `Core/Sync.lua`) and at least one house is present.
   - `fileDay` is the newest `as_of_date` of the present houses; `fileAgeDays` is today minus `fileDay`.
   - `fileAt` is the newest snapshot of the present houses: the largest `asOfHour * 3600` of their rows when the file has the
     `asOfHour` column, else `fileDay * 86400`. `fileAgeSec` (now minus `fileAt`) is set only when `fileAt` is exact.
@@ -241,10 +342,47 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   `AgioDB.houseFullScan`.
 - The day of the last passive snapshot of each series is stored here too (`PriceLatest.PassiveDay`).
 
+### Usual price per house (`AgioHistoryUsual.usualLow`, `Agio_History/UsualPrice.lua`)
+
+- The usual price is the player's own estimate of the normal price of an item in a house, from the Full Scans only. It lives in
+  the load-on-demand addon `Agio_History`, in its own saved global `AgioHistoryUsual` (not in the history series
+  `AgioHistoryStore`). It loads with the Auction House, not at login. While the addon is not loaded `GetUsualPrice` returns nil
+  and `GetScanDays` returns 0. A Full Scan (of any house, the neutral one included) and the Sniper load the addon first
+  (`HistoryStore.Ensure`). Its saved global is bound at this addon's own `ADDON_LOADED`, as the history store is (see
+  History above): before it a read answers nothing and a write is not kept, with one `warn` (`house`, `usual.unbound`).
+- Only a **complete** Full Scan of a house writes it: the scan's write phase, for every scanned item, with that UTC day's
+  lowest unit buyout (`RecordScanRow` in `Data/AuctionScanner.lua`, in the same chunks as the rest of the scan). A
+  cancelled, timed-out, failed or empty-refused scan writes nothing. Browses, searches, item reads and the Sniper never write it.
+  A later complete scan of the same day replaces that day's value. Items are keyed `i:<id>`, as the scan keys them today.
+- Scope: `region.ruleset.house` as `HouseLatest` does (the neutral house and the two faction houses never mix).
+- Storage (packed, base-36 whole numbers, a UTC day key = `floor(unix / 86400)`):
+  - `AgioHistoryUsual.usualLow["<region>.<ruleset>.<house>"][itemKey] = "<day>:<copper>,<day>:<copper>,..."`, days ascending,
+    at most the 14 most recent days of the item.
+  - `AgioHistoryUsual.usualLowDays["<region>.<ruleset>.<house>"] = "<day>,<day>,..."`, the days with a complete scan of the
+    house, at most 14.
+- Reading: only the days of the last 14 (today minus 13 to today) count. `GetUsualPrice` is the median of their lowest prices
+  (the mean of the two middle values when the count is even, floored). `GetScanDays` counts the scan days of the same window.
+- An entry older than 14 days is ignored at read time and dropped by the first prune of its bucket in a session.
+- Size, measured on LuaJIT for 15,000 items x 14 days in one house: about 2.2 MB of saved text (about 134 bytes per item), and
+  about 2 ms per 200-item chunk of the write.
+
 ### History (`AgioHistoryStore`, addon `Agio_History`)
 
-- The history is a load-on-demand addon. `Agio.HistoryStore.Ensure(reason)` loads it the first time it is needed: when the
-  Auction House window opens, on the first AH browse, on the first price chart, and in the Accounting window.
+- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is loaded at login: the Auction House
+  post-login prewarm calls it with the reason `prewarm` (`AHFrame.lua`, `history` step), so the history is in memory before the
+  player opens a window. Later calls return at once once it is loaded. The load is logged as `load.start` (info, with its
+  reason). The other reasons are `ah.open` (the Auction House window opens), `ah.browse`, `dashboard.open` (the Dashboard
+  opens) and `chart.series` (a price chart asks for a series).
+- **When the store is bound.** The client runs the addon's files, then sets the saved global `AgioHistoryStore` (a fresh table
+  from the account's saved data, or nothing when the account has none), then fires `ADDON_LOADED` for `Agio_History`. The
+  store is bound at that `ADDON_LOADED`, once per session, and `Load` runs right after the bind (it rebuilds the core latest
+  map when the series changed and schedules the retention purge). Nothing binds, creates or keeps a reference to the global
+  before it: the files run without touching it, and every read goes to the global itself, never to a table cached earlier.
+  - Before the bind a read answers an empty store and a write is not kept. The first such call logs one `warn`
+    (`history`, `store.unbound`). No client path asks for the store before `ADDON_LOADED`.
+  - `Agio.HistoryStore.Ensure(reason)` returns true only when the store is bound; `PRICE_HISTORY_CHANGED` is emitted after the
+    load. A load that returns without a bound store is an `error` (`load.failed`, with `filesRun`) and the retry
+    waits a minute, as a failed load does.
 - **Relevance (`Agio.HistoryStore.IsRelevant`).** Only the items that matter to the player keep a history: owned stock, a
   ledger movement in the last 90 days, a favourite, a shopping list item, a sniper item, or an item viewed in the Auction
   House in the last 14 days (`History.MarkViewed`). Every other item has only its latest price.
@@ -318,15 +456,17 @@ file. Its names are a contract with Agio Sync:
 { version = 1, historyRange = "30D", historyItems = "own", houses = { neutral = true, other = false } }
 ```
 
-- `historyRange`: `none`, `1D`, `7D`, `14D`, `30D`, `60D` or `90D`. Default `30D`.
+- `historyRange`: `none`, `1D`, `7D`, `14D`, `30D`, `60D` or `90D`. Default `7D` (the Light preset).
 - `historyItems`: `own` (the items the relevance of `HistoryWanted` names: owned stock, sold, bought, favorites, lists, viewed)
   or `all`. Default `own`.
-- `houses.neutral` (Blackwater) and `houses.other` (the other faction's house): booleans. Default `true` and `false`. The
+- `houses.neutral` (Blackwater) and `houses.other` (the other faction's house): booleans. Default `false` and `false` (the Light
+  preset). The
   player's own faction house is always downloaded and is not in the table.
 - Validation (`PriceDownload.Sanitize`): an unknown value falls back to its default and is logged as `priceDownload.invalid`
   (warn); a missing field takes its default without a log.
 - Presets (the Welcome's choices): `light` (7D, own, Blackwater off, other faction off), `recommended` (30D, own, Blackwater on)
-  and `full` (90D, all, Blackwater on, other faction on). `light` is the default.
+  and `full` (90D, all, Blackwater on, other faction on). `light` is the default (`PriceDownload.Defaults`, the value of a fresh
+  profile and of an invalid field).
 - Memory estimate (approximate, from the in-game memory report). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
   `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 20 MB, Blackwater about 10 MB, the
   other faction about 18 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each
@@ -368,6 +508,7 @@ file. Its names are a contract with Agio Sync:
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
+- On `done`, the complete scan also writes the usual price of every item and the scan day of the house (see "Usual price per house").
 - On `done`, the scan's hourly samples are stored at once, the session's live minimums are dropped, and the Buy lists
   re-render from the stored latest prices without any list query; the selected item is searched once (see
   `03-AH-UI-AND-FLIP-RADAR.md`).
@@ -391,6 +532,9 @@ file. Its names are a contract with Agio Sync:
 
 ## Tests
 
+`tests/client_order.lua` runs the client's load order with the real files, in three luajit sessions per scenario (the files, the
+saved globals restored as fresh tables, `ADDON_LOADED`, the login, the logout that writes them). The `Agio_History` scenario
+writes and reads back the daily, hourly, viewed and usual prices across the sessions.
 `tests/price_local.lua` covers: the packed record (3 and 5 fields), the full-scan facts and the latest-wins rule, the scan
 through the real replicate handler, the no-provider and no-seed cases (nothing estimated), seed provenance, the
 14-day and `maxAgeDays` limits, provider provenance with per-field ages, `GetAvailability`, the cost and sell values,
@@ -399,3 +543,6 @@ and a source guard that keeps the provider name to the adapter access.
 the history, the houses file (`GetHouseItemPrices`, the scope check) and the readers `GetHousePrices` and `GetHouseStats`.
 `tests/packed_rows.lua` covers the packed rows (`Core/PackedRow.lua`: the empty and missing fields, the decimals, `Field`, the
 bounded cache), the same reads from table rows and from packed rows, and the packed `houseLatest` round trip.
+`tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
+faction's house, the item levels that are not read, the price API (demand not divided), the age of a desktop-app row in
+`GetPrice` with and without Agio Sync, and the choice between an Agio Sync row and a desktop-app row.

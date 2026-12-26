@@ -173,7 +173,6 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.Config.Init()
 		Agio.History365.ResetLRU()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 		Agio.MarketProvider.ResetForTests()
 		TestPricebookHistory.Clear(TestAddonNs)
 	end

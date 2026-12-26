@@ -38,7 +38,7 @@ Agio.Strings.Register("cfg", {
 	cfg_acc_col_avg_cost_help = { es = "Coste medio por unidad.", en = "Average cost per unit." },
 	cfg_acc_col_stock = { es = "PENDIENTE", en = "PENDING" },
 	cfg_acc_col_stock_name = { es = "Pendiente", en = "Pending" },
-	cfg_acc_col_stock_help = { es = "Ventas aún sin cobrar.", en = "Sales not yet collected." },
+	cfg_acc_col_stock_help = { es = "Objetos comprados que aún no has vendido.", en = "Items bought that you have not sold yet." },
 	cfg_acc_col_held = { es = "TIENES", en = "HELD" },
 	cfg_acc_col_held_name = { es = "Tienes", en = "Held" },
 	cfg_acc_col_held_help = { es = "Unidades que tienes ahora.", en = "Units you have now." },
@@ -64,7 +64,7 @@ function Page.Create(ctx)
 
 	-- The General content, first on the page: the window's position and size.
 	local function GeneralSection(b)
-		b.Section(CT("cfg_sec_window"))
+		b.Section(CT("cfg_sec_window"), nil, "cfg_sec_window")
 		b.Action(CT("cfg_acc_reset_win"), {
 			{ label = CT("cfg_reset"), fn = function()
 				if Agio.db and type(Agio.db.windowLayout) == "table" then
@@ -90,7 +90,7 @@ function Page.Create(ctx)
 
 	-- The block's height is the track's height of its row; a font change re-stacks the page ("accounting").
 	local function ColumnsSection(b, page)
-		b.Section(CT("cfg_sec_columns"), true)
+		b.Section(CT("cfg_sec_columns"), true, "cfg_sec_columns")
 		b.Custom(function(api)
 			local entry
 			local spec = AccountingGridSpec()

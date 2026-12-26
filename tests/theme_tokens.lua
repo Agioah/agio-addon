@@ -313,7 +313,8 @@ Test("Theme tokens: every generated icon path exists on disk", function()
 			fh:close()
 		end
 	end
-	AssertEq(count, 81, "seventy-seven prototype icons and four chevrons")
+	-- Seventy-seven prototype icons, four chevrons and the guided tour's help glyph (design/icons/help.svg).
+	AssertEq(count, 82, "prototype icons, chevrons and the help glyph")
 end)
 
 end

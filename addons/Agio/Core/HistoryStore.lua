@@ -51,10 +51,13 @@ function HistoryStore.HourKey(nowSec)
 	return math.floor(t / SECONDS_PER_HOUR)
 end
 
---- Whether the history addon is loaded in this session. The addon sets Agio.History365 when its files run.
+--- Whether the history addon is loaded in this session AND its store is bound: the addon sets Agio.History365 when its files
+--- run, but its saved data (and so the store) only at its ADDON_LOADED, which the client fires after the files (see
+--- Agio_History/History365.lua). Until then nothing of the store may be read or written.
 ---@return boolean
 function HistoryStore.IsLoaded()
-	return Agio.History365 ~= nil
+	local history = Agio.History365
+	return history ~= nil and type(history.IsBound) == "function" and history.IsBound() == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -221,12 +224,14 @@ end
 local RETRY_AFTER_FAILURE_MS = 60000
 local lastFailMs = nil
 
---- Loads the history addon when it is not loaded yet, and returns whether Agio.History365 is available afterwards. Logs the start, the end and the duration of a real
---- load, and an error when the addon does not load (never silent). After a failure the retry waits RETRY_AFTER_FAILURE_MS.
+--- Loads the history addon when it is not loaded yet, and returns whether its store is bound afterwards: when this returns
+--- true, the store is ready to read and write, and CHANGED_EVENT has been emitted after its load. Logs the start, the end
+--- and the duration of a real load, and an error when the addon does not load or does not bind its store (never silent).
+--- After a failure the retry waits RETRY_AFTER_FAILURE_MS.
 ---@param reason string  who needs the history, for the log (for example "ah.open" or "chart.series")
 ---@return boolean
 function HistoryStore.Ensure(reason)
-	if Agio.History365 then
+	if HistoryStore.IsLoaded() then
 		return true
 	end
 	if lastFailMs and NowMs() - lastFailMs < RETRY_AFTER_FAILURE_MS then
@@ -249,7 +254,7 @@ function HistoryStore.Ensure(reason)
 	})
 	local ok, loaded, why = Agio.SafeCall("history", "load.call", load, HistoryStore.ADDON_NAME)
 	local durMs = math.max(0, NowMs() - t0)
-	if Agio.History365 then
+	if HistoryStore.IsLoaded() then
 		Agio.Log("info", "history", "load.done", "Price history addon loaded", {
 			reason = reason,
 			addon = HistoryStore.ADDON_NAME,
@@ -260,12 +265,13 @@ function HistoryStore.Ensure(reason)
 		return true
 	end
 	lastFailMs = NowMs()
-	Agio.Log("error", "history", "load.failed", "The price history addon did not load: history stays off for a while", {
+	Agio.Log("error", "history", "load.failed", "The price history addon did not load and bind its store: history stays off for a while", {
 		reason = reason,
 		addon = HistoryStore.ADDON_NAME,
 		called = ok == true,
 		loaded = tostring(loaded),
 		why = tostring(why),
+		filesRun = tostring(Agio.History365 ~= nil),
 	}, durMs)
 	return false
 end

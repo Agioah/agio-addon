@@ -95,6 +95,9 @@ local function Test(name, fn)
 	if _G.Agio.Pricebook then
 		_G.Agio.Pricebook.ResetForTests()
 	end
+	if _G.Agio.WebPrices then
+		_G.Agio.WebPrices.ResetForTests()
+	end
 	-- Each test starts with the auction house closed (the open house is set by the tests that open it).
 	if _G.Agio.AH and _G.Agio.AH.ResetForTests then
 		_G.Agio.AH.ResetForTests()
@@ -292,6 +295,7 @@ _G.TestPricebookHistory = assert(loadfile("../tests/fixtures/pricebook_history.l
 -- and tests/pricebook_registry.lua publishes to the registry itself.
 assert(loadfile("Agio/Core/PackedRow.lua"))()
 assert(loadfile("Agio/Core/Pricebook.lua"))()
+assert(loadfile("Agio/Core/WebPrices.lua"))()
 assert(loadfile("Agio_Prices/pricebook_active.lua"))("Agio_Prices", _G.TestAddonNs)
 assert(loadfile("Agio_Prices/pricebook_status.lua"))("Agio_Prices", _G.TestAddonNs)
 assert(loadfile("Agio_History/pricebook_history.lua"))("Agio_History", _G.TestAddonNs)
@@ -308,6 +312,9 @@ _G.Agio.MarketProvider.GetActiveSeriesId = function() return _G.Agio.TestSeriesI
 -- Auction House opens (the core's Ensure finds it loaded). Its files in the TOC order.
 assert(loadfile("Agio_History/HistoryCodec.lua"))()
 assert(loadfile("Agio_History/History365.lua"))()
+assert(loadfile("Agio_History/UsualPrice.lua"))()
+-- The client fires ADDON_LOADED of the addon after its files and its saved data: that binds the store (History365.lua).
+_G.Agio.Events.FireWoWEventForTests("ADDON_LOADED", "Agio_History")
 -- Relevance: the offline tests treat every item as relevant unless they say otherwise (tests/history_relevance.lua removes it).
 _G.Agio.HistoryStore.RegisterRelevanceRule("tests", function() return true end)
 -- The scanner registers its client event at load: the wrapper keeps the listeners it registers, so the Full Scan
@@ -323,6 +330,7 @@ do
 	_G.Agio.Events.RegisterWoWEvent = realRegister
 end
 assert(loadfile("Agio/Data/VendorItems.lua"))()
+assert(loadfile("Agio/Data/BisShort.lua"))()
 assert(loadfile("Agio/Core/PriceEngine.lua"))()
 assert(loadfile("Agio/Core/AuctionApi.lua"))()
 assert(loadfile("Agio/Core/AuctionatorBridge.lua"))()
@@ -374,7 +382,27 @@ assert(loadfile("Agio_Farm/UI/FarmWidget.lua"))()
 -- Before any test shows the widget: StateForTests on an unbuilt widget (tests/farm_widget_unbuilt.lua).
 assert(loadfile("../tests/farm_widget_unbuilt.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio/UI/Motion.lua"))(); assert(loadfile("Agio/UI/SaleMotion.lua"))(); assert(loadfile("Agio/UI/SaleNotice.lua"))()
+-- The guided tour engine (UI/Tour.lua) and the tours of every module: each registers its steps when it loads, before any window
+-- is built (Theme.Window.Create attaches the tour to every window it makes).
+assert(loadfile("Agio/UI/Tour.lua"))()
+for _, path in ipairs({
+	"Agio/UI/Tours/Config.lua",
+	"Agio/UI/Tours/Finder.lua",
+	"Agio_AH/UI/Tours/Auctions.lua",
+	"Agio_AH/UI/Tours/Buy.lua",
+	"Agio_AH/UI/Tours/Lists.lua",
+	"Agio_AH/UI/Tours/Sell.lua",
+	"Agio_AH/UI/Tours/Sniper.lua",
+	"Agio_Accounting/UI/Tours/Accounting.lua",
+	"Agio_Deals/UI/Tours/Deals.lua",
+	"Agio_Farm/UI/Tours/Farm.lua",
+	"Agio_Mail/UI/Tours/Mail.lua",
+	"Agio_Professions/UI/Tours/Professions.lua",
+}) do
+	assert(loadfile(path))()
+end
 assert(loadfile("Agio/UI/Kit.lua"))()
+assert(loadfile("Agio/UI/NativeReturn.lua"))()
 -- The core drag service, loaded with the UI as in Agio.toc: the Auction House views bind their rows to it.
 assert(loadfile("Agio/UI/ItemDrag.lua"))()
 assert(loadfile("Agio/UI/GridHScroll.lua"))()
@@ -448,7 +476,7 @@ assert(loadfile("Agio_Accounting/UI/ItemsTab.lua"))()
 assert(loadfile("Agio_Accounting/UI/ConfigAccounting.lua"))()
 assert(loadfile("Agio_Accounting/Agio_Accounting.lua"))()
 AccountingModule.Present(Test, AssertEq, AssertTrue)
-assert(loadfile("Agio_AH/Modules/FlipRadar.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyValidation.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyLot.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyPolicy.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyModeSniper.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyCoordinator.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/Purchase.lua"))(); assert(loadfile("Agio_AH/Modules/SellPlanner.lua"))(); assert(loadfile("Agio_AH/UI/AHModals.lua"))(); assert(loadfile("Agio_AH/UI/OfferGrid.lua"))(); assert(loadfile("Agio_AH/UI/ItemSortToggles.lua"))(); assert(loadfile("Agio_AH/UI/BuyNavPanel.lua"))();assert(loadfile("Agio_AH/UI/BuyView.lua"))(); assert(loadfile("Agio_AH/UI/SellBagsPanel.lua"))(); assert(loadfile("Agio_AH/UI/SellPriceHint.lua"))(); assert(loadfile("Agio_AH/UI/FavoriteRibbon.lua"))(); assert(loadfile("Agio_AH/UI/SellView.lua"))(); assert(loadfile("Agio_AH/UI/AuctionsView.lua"))(); assert(loadfile("Agio/UI/ChartWidget.lua"))(); assert(loadfile("Agio_AH/UI/FullScanStatus.lua"))(); assert(loadfile("Agio_AH/UI/AHFrame.lua"))(); assert(loadfile("Agio_AH/UI/SideChartPanel.lua"))(); assert(loadfile("../tests/ah_buy_rules.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("Agio_AH/Modules/FlipRadar.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyValidation.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyLot.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyPolicy.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyModeSniper.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/BuyCoordinator.lua"))(); assert(loadfile("Agio_AH/Modules/Buy/Purchase.lua"))(); assert(loadfile("Agio_AH/Modules/SellPlanner.lua"))(); assert(loadfile("Agio_AH/UI/AHModals.lua"))(); assert(loadfile("Agio_AH/UI/OfferGrid.lua"))(); assert(loadfile("Agio_AH/UI/ItemSortToggles.lua"))(); assert(loadfile("Agio_AH/UI/BuyNavPanel.lua"))();assert(loadfile("Agio_AH/Modules/OfferCheck.lua"))(); assert(loadfile("Agio_AH/UI/BuyView.lua"))(); assert(loadfile("Agio_AH/UI/SellBagsPanel.lua"))(); assert(loadfile("Agio_AH/UI/SellPriceHint.lua"))(); assert(loadfile("Agio_AH/UI/FavoriteRibbon.lua"))(); assert(loadfile("Agio_AH/UI/SellView.lua"))(); assert(loadfile("Agio_AH/UI/AuctionsView.lua"))(); assert(loadfile("Agio/UI/ChartWidget.lua"))(); assert(loadfile("Agio_AH/UI/FullScanStatus.lua"))(); assert(loadfile("Agio_AH/UI/AHFrame.lua"))(); assert(loadfile("Agio_AH/UI/SideChartPanel.lua"))(); assert(loadfile("../tests/ah_buy_rules.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_select.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_instant_offers.lua"))()(Test, AssertEq, AssertTrue)
@@ -460,6 +488,7 @@ assert(loadfile("../tests/ah_known_browse.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_request_priority.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_price_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/price_refresh_dispatch.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/offer_check.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_answer_keys.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sniper_audit.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sniper_settings.lua"))()(Test, AssertEq, AssertTrue)
@@ -473,6 +502,8 @@ assert(loadfile("../tests/ah_services.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_post_confirm.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/post_cancel_entry.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_post_pending.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_sell_post_row.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_sell_price_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_refresh_stop_all.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/full_scan_window.lua"))()(Test, AssertEq, AssertTrue)
 -- Loaded before Sandbox.Seal(): the layer tests read the addon sources with io.
@@ -481,6 +512,7 @@ assert(loadfile("../tests/minimap_icon.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_neutral.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_tokens.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/theme_components.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/window_size_badge.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/look_picker.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/item_match.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/skin_text_fallback.lua"))()(Test, AssertEq, AssertTrue)
@@ -493,8 +525,10 @@ assert(loadfile("../tests/buy_lists_transfer.lua"))()(Test, AssertEq, AssertTrue
 assert(loadfile("../tests/buy_lists_edit_snapshot.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_lists_edit_ops.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_lists_favorites.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/buy_lists_names.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/item_drag.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_item_drag_sources.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("Agio_AH/UI/QuickBuyDock.lua"))()
 assert(loadfile("Agio_AH/UI/QuickBuyList.lua"))()
 -- These three test the lists window alone: the Auction House window it opens beside it is tested in tests/ah_browse.lua.
 local realOpenBrowse = Agio.UI.AHFrame.OpenBrowse
@@ -502,6 +536,7 @@ Agio.UI.AHFrame.OpenBrowse = function() return false end
 assert(loadfile("../tests/quick_buy_list.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_layout.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_load.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
 assert(loadfile("../tests/ah_buy_modes.lua"))()(Test, AssertEq, AssertTrue)
@@ -510,6 +545,7 @@ assert(loadfile("../tests/purchase_entry.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_buy_stacks.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_buy_max.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_buy_nonstackable.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_buy_end_to_end.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_commodity_confirm_quote.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_ask_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_throttle_qa2.lua"))()(Test, AssertEq, AssertTrue)
@@ -561,15 +597,17 @@ assert(loadfile("../tests/addon_surface_guard.lua"))()(Test, AssertEq, AssertTru
 assert(loadfile("../tests/history_relevance.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_size.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_store.lua"))()(Test, AssertEq, AssertTrue)
-assert(loadfile("../tests/config_window.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/config_window.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadfile("../tests/config_window_writes.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/dialog_text_area.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_search.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/error_report.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/welcome.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/reload_request.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prebuilt_lists.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_market_status.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_column_list.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/shared_grid_cells.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_grid_hover.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_reorder.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_qa2.lua"))()(Test, AssertEq, AssertTrue)
@@ -612,6 +650,7 @@ assert(loadfile("../tests/accounting_window.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/grid_columns.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_column_align.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/config_pages_fixes.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/config_mail_page.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/grid_hscroll.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/dashboard_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/accounting_top_list.lua"))()(Test, AssertEq, AssertTrue)
@@ -620,6 +659,7 @@ assert(loadfile("../tests/accounting_retention.lua"))()(Test, AssertEq, AssertTr
 assert(loadfile("../tests/accounting_lazy_ledger.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_toggle.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_shell.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/native_return.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_unknown.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_features.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_ganancia.lua"))()(Test, AssertEq, AssertTrue)
@@ -642,6 +682,7 @@ assert(loadfile("../tests/house_prices.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_quote.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/packed_rows.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_latest_prune.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/usual_price.lua"))()(Test, AssertEq, AssertTrue)
 -- Agio Sync presence: the one decision (Core/Sync.lua), the 4-day limit, the change event and the status details.
 assert(loadfile("../tests/sync_presence.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/house_live.lua"))()(Test, AssertEq, AssertTrue)
@@ -702,6 +743,9 @@ assert(loadfile("../tests/qa_tester.lua"))()(Test, AssertEq, AssertTrue)
 -- and the QA tester without any animation. Loaded after the QA tester, which loads the QA module.
 assert(loadfile("../tests/motion_windows.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/window_transparency.lua"))()(Test, AssertEq, AssertTrue)
+-- The look of the windows with the transparency on and off: the Welcome's style step, region by region (issue #238).
+assert(loadfile("../tests/window_transparency_look.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/bold_text_resilience.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/skins.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/qa_capture_frame.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/qa_matrix.lua"))()(Test, AssertEq, AssertTrue)
@@ -722,6 +766,9 @@ assert(loadfile("../tests/ah_browse.lua"))()(Test, AssertEq, AssertTrue)
 -- The language change on the shell windows (Auction House, Accounting): their texts follow es, en and back to es (issue #135).
 -- After the browse mode: it builds a second Auction House window, and the browse tests go on with the first one.
 assert(loadfile("../tests/window_language.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/column_header_tips.lua"))()(Test, AssertEq, AssertTrue)
+-- The client's load order for saved data (SavedVariables): three luajit sessions per scenario, each with the real files.
+assert(loadfile("../tests/client_order.lua"))()(Test, AssertEq, AssertTrue)
 
 -- Guard: the deployable modules never load or reference Phase 1 mock data.
 Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", function()
@@ -929,7 +976,6 @@ end)
 Test("History365: pack/unpack, latest-reading minimum of the day, LRU capacity and 90-day purge", function()
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 
 	local packed = H.Pack(14500, 16000, 15200)
@@ -974,7 +1020,6 @@ Test("PriceEngine: cascade history_today -> provider -> history_14d -> vendor", 
 	local H = Agio.History365
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 
@@ -1095,7 +1140,6 @@ Test("AuctionScanner: Full Scan guards (AH open, busy, 15m cooldown) and replica
 	local S = Agio.AuctionScanner
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	S.ResetForTests()
 
@@ -1144,7 +1188,6 @@ Test("AuctionScanner: Daily passive scanner pauses on open AH and runs 1x per UT
 	local Bridge = Agio.MarketProvider
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 	S.ResetForTests()
@@ -1408,7 +1451,6 @@ end)
 Test("Vendor prices: the NPC sell price is the client's item data, the NPC buy price is what a merchant showed", function()
 	local PE = Agio.PriceEngine
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	Agio.History365.ResetLRU()
 	local today = 20750
 	Agio.History365.RecordSnapshot("i:7777", 5000, 6000, 5500, today)
@@ -1435,7 +1477,6 @@ Test("CraftProfit: evaluates recipe with NPC vendor cost < AH, -5% cut and Forma
 	local H = Agio.History365
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 
@@ -1501,7 +1542,6 @@ Test("CraftProfit: BuildCraftTree recursive sub-recipe optimization and cycle gu
 	local CP = Agio.MODULES.CraftProfit
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 
@@ -1803,7 +1843,6 @@ Test("ItemTooltip: BuildLinesForTests builds lines from PriceEngine, Accounting 
 	local A = Agio.Accounting
 	local Bridge = Agio.MarketProvider
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Bridge.ResetForTests()
 	A.ResetForTests()
@@ -1837,7 +1876,6 @@ Test("ItemTooltip: the demand line is always shown: the dash without a demand an
 	local TT = Agio.MODULES.ItemTooltip
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	H.RecordSnapshot("i:8889", 9000, 10000, 9500, H.TodayKey())
 	local function demandLine(id)
@@ -1863,7 +1901,6 @@ Test("History365 & PriceEngine accept WoW itemKey table { itemID = 2589 }", func
 	local H = Agio.History365
 	local PE = Agio.PriceEngine
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 
@@ -1899,7 +1936,6 @@ Test("ItemKey: ToID, Normalize (table/number/link/item string suffix) and GetNam
 	local IK = Agio.ItemKey
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	IK.ResetForTests()
 	Agio.Config.Init()
@@ -1933,7 +1969,6 @@ Test("Contracts: MakeItem, MakeOffer, MakePricePoint, MakeLedgerEntry and EVENTS
 	local C = Agio.Contracts
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.ItemKey.ResetForTests()
 	Agio.Config.Init()
@@ -2046,7 +2081,6 @@ Test("Accounting: AH mail deposit reconciliation, outbid ah_refund, itemKey reve
 	local A = Agio.Accounting
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 	A.ResetForTests()
@@ -3258,7 +3292,6 @@ Test("Config tooltipLineOrder: GetTooltipLineOrder, sanitize, MoveTooltipLine, R
 	-- ItemTooltip.BuildLines respects order & individual toggle
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.Config.Init()
 	H.RecordSnapshot("i:2589", 2000, 3500, 3400, H.TodayKey())
@@ -3309,7 +3342,6 @@ Test("Item catalog & Accounting: resolves Linen Cloth -> i:2589 through FindByNa
 
 	-- Clean accounting & history metadata so resolution must rely on the item catalog
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	A.ResetForTests()
 	Agio.ClearLog()
 
@@ -3392,7 +3424,7 @@ end)
 
 Test("Accounting: the item catalog is the first step of the name chain (no itemMeta index), and each step is logged", function()
 	local A = Agio.Accounting
-	local prev = { _G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, Agio.historyDB }
+	local prev = { _G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, rawget(_G, "AgioHistoryStore") }
 	local logged = {}
 	_G.GetInboxHeaderInfo = function(i)
 		if i == 1 then
@@ -3413,7 +3445,7 @@ Test("Accounting: the item catalog is the first step of the name chain (no itemM
 	end
 	local ok, err = pcall(function()
 		-- The catalog stores Linen Cloth; a legacy itemMeta naming another id is never read.
-		Agio.historyDB = { itemMeta = { ["i:9999"] = "Linen Cloth|1|132900" } }
+		_G.AgioHistoryStore = { itemMeta = { ["i:9999"] = "Linen Cloth|1|132900" } }
 		SeedItemCatalog({ [2589] = StoredItem("Linen Cloth") })
 		A.ResetForTests()
 		local cap = A.CaptureInboxTake(1, 1795600000)
@@ -3431,7 +3463,7 @@ Test("Accounting: the item catalog is the first step of the name chain (no itemM
 			AssertTrue(logged[i].step ~= "itemMeta", "no itemMeta step is logged")
 		end
 	end)
-	_G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, Agio.historyDB =
+	_G.GetInboxHeaderInfo, _G.GetInboxInvoiceInfo, _G.GetInboxItemLink, _G.GetItemInfo, Agio.Log, _G.AgioHistoryStore =
 		prev[1], prev[2], prev[3], prev[4], prev[5], prev[6]
 	Agio.ItemCatalog.ResetForTests()
 	assert(ok, err)
@@ -3599,22 +3631,18 @@ Test("RowSelection: paints up to the clicked row, validates typed quantities", f
 	AssertEq(RS.IndexOf(offers, { price = 120 }), 2, "index by price when id is missing")
 	AssertEq(RS.IndexOf(offers, nil), 0, "nil offer")
 
-	-- Profit column range: from the top down to the primary-click selected row, or the middle-click target row.
-	AssertEq(RS.ProfitLimit(offers, nil, nil, nil), 0, "no selection: no row shows profit")
-	AssertEq(RS.ProfitLimit(offers, offers[2], nil, nil), 2, "primary click: rows 1..2")
-	AssertEq(RS.ProfitLimit(offers, offers[1], nil, nil), 1, "primary click on the first row: only row 1")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 2, nil), 2, "the middle-click target row takes precedence over the selection")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 0, 120), 2, "a target price finds its row")
-	AssertEq(RS.ProfitLimit(offers, offers[2], nil, 999), 2, "an unknown target price falls back to the selection")
-	AssertEq(RS.ProfitLimit(offers, nil, nil, 999), 0, "an unknown target price with no selection shows nothing")
-	AssertEq(RS.ProfitLimit(offers, offers[3], 99, nil), 3, "a target index past the end stops at the last row")
-	AssertEq(RS.ProfitLimit(nil, offers[1], nil, nil), 0, "no offers: no row shows profit")
-	AssertEq(RS.ProfitLimit(offers, { id = 99 }, nil, nil), 0, "an unknown selection shows nothing")
+	-- Profit column range: from the top down to the middle-click target row. A primary click never shows a profit.
+	AssertEq(RS.ProfitLimit(offers, nil, nil), 0, "no middle click: no row shows profit")
+	AssertEq(RS.ProfitLimit(offers, 2, nil), 2, "the middle-click target row: rows 1..2")
+	AssertEq(RS.ProfitLimit(offers, 0, 120), 2, "a target price finds its row")
+	AssertEq(RS.ProfitLimit(offers, nil, 999), 0, "an unknown target price shows nothing")
+	AssertEq(RS.ProfitLimit(offers, 99, nil), 3, "a target index past the end stops at the last row")
+	AssertEq(RS.ProfitLimit(nil, 1, nil), 0, "no offers: no row shows profit")
 	local itemRows = {
 		{ id = 1, price = 1000, unitPrice = 1000 },
 		{ id = 2, price = 50000, unitPrice = 2500 },
 	}
-	AssertEq(RS.ProfitLimit(itemRows, nil, nil, 2500), 2, "the target price matches a non-commodity row's UNIT price")
+	AssertEq(RS.ProfitLimit(itemRows, nil, 2500), 2, "the target price matches a non-commodity row's UNIT price")
 
 	local qty, reason = RS.ValidateQuantity(nil, 10)
 	AssertEq(reason, "empty", "no quantity typed")
@@ -3792,7 +3820,6 @@ end)
 local function ResetPriceFixtures()
 	local H = Agio.History365
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.MarketProvider.ResetForTests()
 	return H
@@ -4127,9 +4154,9 @@ Test("Characters: RegisterCurrent, GetAll, GetAlts and Remove", function()
 end)
 
 -- =========================================================================
--- Hidden Sell Items (Config.HideSellItem / UnhideSellItem / RestoreAll)
+-- Hidden Sell Items (Config.HideSellItem / UnhideSellItem)
 -- =========================================================================
-Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellItems, UnhideSellItem and RestoreAll", function()
+Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellItems and UnhideSellItem", function()
 	_G.AgioDB = nil
 	Agio.db = nil
 	Agio.Config.Init()
@@ -4148,10 +4175,9 @@ Test("Config hidden Sell items: HideSellItem, IsSellItemHidden, GetHiddenSellIte
 	AssertEq(Agio.Config.UnhideSellItem(2589), false, "UnhideSellItem returns false when already visible")
 	AssertEq(#Agio.Config.GetHiddenSellItems(), 1, "1 hidden item remains")
 
-	local restored = Agio.Config.RestoreAllHiddenSellItems()
-	AssertEq(restored, 1, "RestoreAllHiddenSellItems returns count restored")
+	AssertEq(Agio.Config.UnhideSellItem(4306), true, "UnhideSellItem removes 4306")
 	AssertEq(Agio.Config.IsSellItemHidden(4306), false, "4306 restored")
-	AssertEq(#Agio.Config.GetHiddenSellItems(), 0, "hidden list empty after RestoreAll")
+	AssertEq(#Agio.Config.GetHiddenSellItems(), 0, "hidden list empty after the last restore")
 end)
 
 -- =========================================================================
@@ -4166,6 +4192,11 @@ Test("Sniper engine scans through the AH bridge, lists only offers under the thr
 		{ Agio.AH.Query, origQuery, { "GetCategories", "Browse", "GetBrowseItems", "SearchItem", "SearchOwner", "GetSearchOffers" } },
 	}
 	local origPrice, origEvents, origCreate = Agio.PriceEngine, Agio.Events, _G.CreateFrame
+	local origOpenHouse = Agio.AH.GetOpenHouseKey
+	OnCleanup(function()
+		Agio.PriceEngine, Agio.AH.GetOpenHouseKey = origPrice, origOpenHouse
+	end)
+	Agio.AH.GetOpenHouseKey = function() return "neutral" end
 	local handlers, tick = {}, nil
 	Agio.Events = {
 		RegisterWoWEvent = function(name, fn) handlers[name] = fn end,
@@ -4206,7 +4237,12 @@ Test("Sniper engine scans through the AH bridge, lists only offers under the thr
 	for _, p in ipairs(patched) do
 		for _, name in ipairs(p[3]) do p[1][name] = fake[name] end
 	end
-	Agio.PriceEngine = { GetPrice = function() return { typical = 100 } end, GetReference = function() return 100, 0, "typical" end }
+	Agio.PriceEngine = {
+		GetPrice = function() return { typical = 100 } end,
+		GetReference = function() return 100, 0, "typical" end,
+		GetMarketValue = function() return 100, 0 end,
+		GetUsualPrice = function() return nil, 0 end,
+	}
 	_G.AgioDB = nil
 	Agio.db = nil
 	Agio.Config.Init()
@@ -4853,10 +4889,18 @@ Test("Disenchant materials: every material ships its es and en name, and the nam
 	_G.C_Item, _G.GetLocale = savedItem, savedLocale
 end)
 
+-- The guided tour tests: the engine, then each module's tour, after the tests that build their windows.
+assert(loadFile("../tests/tour_engine.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadFile("../tests/tour_first_open.lua"))()(Test, AssertEq, AssertTrue)
+for _, name in ipairs({ "accounting", "auctions", "buy", "config", "deals", "farm", "finder", "lists", "mail", "professions", "sell", "sniper" }) do
+	assert(loadFile("../tests/tour_" .. name .. ".lua"))()(Test, AssertEq, AssertTrue, loadFile)
+end
+
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
+assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 -- The references are resolved against the core as it loads: no history store left by a test.
-Agio.historyDB = nil
+_G.AgioHistoryStore = nil
 assert(loadFile("../tests/core_api_refs.lua"))()(Test, AssertEq, AssertTrue, ioOpen, ioPopen)
 assert(loadFile("../tests/regressions_meta.lua"))()(Test, AssertEq, AssertTrue, ioOpen)
 

@@ -159,6 +159,59 @@ end
 -- Requests (browse, one item)
 -- ---------------------------------------------------------------------------
 
+-- The ledger of the browse queries (Query.Browse and Query.SearchItemKeys): how many were sent, how many browse answers
+-- arrived (AUCTION_HOUSE_BROWSE_RESULTS_UPDATED), and whether every query sent before the last one was answered when that
+-- one went out. An answer arrives for the last query sent only when nothing was sent after it (see PriceRefresh and OfferCheck,
+-- which take a mark of the ledger right after their send). The answer counter is fed by the listener registered below, which
+-- loads before the views register theirs. The client may never answer a query: one with no answer after BROWSE_LOST_SEC, or when
+-- the Auction House closes, is counted as answered, so a lost answer does not spoil the ledger for the rest of the session.
+local BROWSE_LOST_SEC = 15
+local browseSent = 0
+local browseAnswered = 0
+local lastBrowseClean = false
+local lastBrowseAt = nil
+local lastBrowseGap = nil -- the seconds between the last query sent and the one before it
+
+--- Counts a browse query that the client accepted.
+local function NoteBrowseSent()
+	local now = _G.GetTime and _G.GetTime() or 0
+	if browseAnswered < browseSent and lastBrowseAt and now - lastBrowseAt >= BROWSE_LOST_SEC then
+		Agio.Log("debug", "ah.query", "browse.lost", "Browse queries with no answer given up", { count = browseSent - browseAnswered })
+		browseAnswered = browseSent
+	end
+	lastBrowseGap = lastBrowseAt and now - lastBrowseAt or nil
+	lastBrowseAt = now
+	lastBrowseClean = browseAnswered >= browseSent
+	browseSent = browseSent + 1
+end
+
+--- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
+local function OnBrowseAnswer()
+	browseAnswered = math.min(browseAnswered + 1, browseSent)
+end
+
+--- The Auction House closed: no answer of an earlier query arrives any more.
+local function OnBrowseHouseClosed()
+	browseAnswered = browseSent
+end
+
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowseAnswer)
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnBrowseHouseClosed)
+end
+
+--- The ledger of the browse queries: `sent` the queries sent so far, `answered` the browse answers so far, `clean` true when
+--- every query sent before the last one had been answered when the last one went out, `gap` the seconds between the last two.
+---@return { sent: number, answered: number, clean: boolean, gap: number|nil }
+function Query.BrowseLedger()
+	return { sent = browseSent, answered = browseAnswered, clean = lastBrowseClean, gap = lastBrowseGap }
+end
+
+--- The answer that arrived is known to be the one of the last query sent: the earlier queries get no answer any more.
+function Query.SettleBrowse()
+	browseAnswered = browseSent
+end
+
 ---@param queryText string|nil
 ---@param itemClassFilters table[]|nil
 ---@param implicitFilter number|nil
@@ -184,7 +237,11 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner)
 		filters = filtersArr,
 		itemClassFilters = classFilters,
 	}
-	return Api.SendBrowseQuery(query)
+	local ok = Api.SendBrowseQuery(query)
+	if ok then
+		NoteBrowseSent()
+	end
+	return ok
 end
 
 --- Item keys one price refresh batch carries: the limit of one SearchForItemKeys request.
@@ -245,7 +302,11 @@ function Query.SearchItemKeys(itemKeys)
 	if not gateOk then
 		return false, refusal
 	end
-	return Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
+	local ok = Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
+	if ok then
+		NoteBrowseSent()
+	end
+	return ok
 end
 
 -- The owned list request passes the gate like every other request: one sent while the client is throttled (right
@@ -636,6 +697,17 @@ local function SafeBool(val)
 	return val == true
 end
 
+-- The variant of an item search row: its item level and suffix ("level:suffix"), read from the row's own item key. One search of
+-- an item can list several variants. nil when the client does not give the key.
+local function VariantOf(rowKey)
+	if type(rowKey) ~= "table" or Api.IsSecret(rowKey) then
+		return nil
+	end
+	local level = SafeNum(rowKey.itemLevel) or 0
+	local suffix = SafeNum(rowKey.itemSuffix) or 0
+	return tostring(level) .. ":" .. tostring(suffix)
+end
+
 local function MakeOffer(rawOffer)
 	return (Agio.Contracts and Agio.Contracts.MakeOffer) and Agio.Contracts.MakeOffer(rawOffer) or rawOffer
 end
@@ -741,6 +813,7 @@ function Query.GetSearchOffers(itemKey, isCommodity)
 						mineQty = isMine and qty or 0,
 						ownerCount = ownerCount,
 						qty = qty,
+						variant = VariantOf(r.itemKey),
 						-- Whole-stack buyout: the only amount a purchase may send. The unit price is display/guard
 						-- metadata and is never handed to PlaceBid.
 						price = buyout,

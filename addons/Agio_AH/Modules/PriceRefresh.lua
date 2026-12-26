@@ -1,10 +1,14 @@
 -- PriceRefresh: the refresh of the prices of the Buy tab's list on screen (the icon next to the search box). A run sends one
 -- search per batch of up to BATCH item keys (C_AuctionHouse.SearchForItemKeys) and keeps one batch in flight: the next batch
 -- goes after the answer of the previous one. The answer arrives as the browse results: the view hands them to run.Answer,
--- which prices the items of the batch and takes the answer away from the Categories list. Every batch goes through the gate
--- as an automatic query of kind "refresh": a purchase in flight holds it, and a player request that waits for the client is
--- ahead of it. A batch the gate refuses waits and is sent when the client is ready. A late answer (a batch that timed out,
--- or a run that stopped) finds no batch in flight and is not taken.
+-- which prices the items of the batch and takes the answer away from the Categories list. An item of the batch that a COMPLETE
+-- answer (Api.HasFullBrowseResults) does not hold has no offers in the open house: its absence is recorded (Query.RecordBrowseAbsent).
+-- An empty complete answer holds none of the batch's items, but it is the batch's answer only when it is attributed to the batch
+-- (AnswersBatch): an empty answer of a player's search, or a late one, proves nothing. An incomplete answer, a batch with no answer,
+-- and an item listed without a buyout prove nothing: the item keeps its price.
+-- Every batch goes through the gate as an automatic query of kind "refresh": a purchase in flight holds it, and a player request
+-- that waits for the client is ahead of it. A batch the gate refuses waits and is sent when the client is ready. A late answer
+-- (a batch that timed out, or a run that stopped) finds no batch in flight and is not taken.
 -- No frame and no client API here: the view supplies them through the dependencies of PriceRefresh.New.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
@@ -21,6 +25,8 @@ PriceRefresh.BATCH = 50
 PriceRefresh.STEP_TIMEOUT_SEC = 6
 --- Seconds between two tries of a batch the gate refused.
 PriceRefresh.RETRY_SEC = 0.25
+--- Seconds after which a browse query with no answer no longer casts doubt on an answer that names only items of the batch.
+PriceRefresh.LOST_GAP_SEC = 5
 --- Seconds between the answer of a batch (or a skipped batch) and the next one.
 PriceRefresh.NEXT_STEP_SEC = 0.1
 --- Seconds between two tries of a StartWhenFree request while the client is busy.
@@ -29,18 +35,19 @@ PriceRefresh.WAIT_SEC = 0.5
 local LOG = "ah.refresh"
 
 --- Guard reasons a StartWhenFree request waits out (another scan, or the Buy tab's or Arbitrage's refresh, holds the client).
-local WAIT_REASONS = { buy_tab = true, quick_list = true, fullscan = true, sniper = true, deals = true }
+local WAIT_REASONS = { buy_tab = true, sell_tab = true, quick_list = true, fullscan = true, sniper = true, deals = true }
 
---- Owners of the runs on screen (deps.owner): "buy" for the Buy tab, "quick" for the quick buy list and "deals" for the
---- Arbitrage window. Two runs never share the
+--- Owners of the runs on screen (deps.owner): "buy" for the Buy tab, "sell" for the Sell tab, "quick" for the quick buy list
+--- and "deals" for the Arbitrage window. Two runs never share the
 --- client: each one's guard refuses while the other runs, so a batch answer always goes to the run that sent it.
 local runningBy = {}
 
 --- Every run created by PriceRefresh.New: run -> owner. Weak keys: a run that is dropped leaves the registry.
 local registry = setmetatable({}, { __mode = "k" })
 
---- The last answer Dispatch took: `at` its frame time and `keys` its item keys (key -> true). A second listener of that same
---- answer (same frame, same keys) gets true, so it does not read the answer as its own.
+--- The last answer Dispatch took: `at` its frame time, `keys` its item keys (key -> true) and `empty` whether it had no items. A
+--- second listener of that same answer (same frame, same keys, or the same empty answer) gets true, so it does not read the
+--- answer as its own and it is not applied to the next batch.
 local lastTaken = nil
 
 --- The item keys of a browse answer as a set.
@@ -74,22 +81,97 @@ function PriceRefresh.IsRunning(owner)
 	return runningBy[owner] == true
 end
 
+--- Pumps every running refresh when the auction client becomes ready again.
+function PriceRefresh.PumpAll()
+	for run in pairs(registry) do
+		if run.IsRunning and run.IsRunning() then
+			run.Pump()
+		end
+	end
+end
+
+if Agio.Events and Agio.Events.On then
+	Agio.Events.On("AH_THROTTLE_READY", PriceRefresh.PumpAll)
+end
+
+--- The default for the absent entries of a complete answer: their rows show no offers (Query.RecordBrowseAbsent).
+---@param keys string[] item keys ("i:<id>")
+local function RecordAbsent(keys)
+	Agio.AH.Query.RecordBrowseAbsent(keys)
+end
+
+--- The ledger of the browse queries now (deps.browse, default Agio.AH.Query.BrowseLedger), nil when none is known.
+---@param deps table
+---@return table|nil
+local function CurrentLedger(deps)
+	if deps.browse then
+		return deps.browse()
+	end
+	local Query = Agio.AH and Agio.AH.Query
+	return Query and Query.BrowseLedger and Query.BrowseLedger() or nil
+end
+
+--- True when the browse answer that arrives now is the answer of a batch sent with `mark` (the ledger right after its send): no
+--- browse query was sent after it, every query sent before it had been answered when it went out, and this is the first answer
+--- since it went out. A player's search sent in the meantime, or an earlier query still unanswered, makes the answer not the batch's.
+---@param mark table|nil
+---@param ledger table|nil
+---@return boolean
+local function AnswersBatch(mark, ledger)
+	return mark ~= nil and ledger ~= nil and mark.clean == true and ledger.sent == mark.sent
+		and ledger.answered == mark.answered + 1
+end
+
+--- True when an answer with items is the batch's although an earlier query got no answer: nothing was sent after the batch, the
+--- query before it went out at least LOST_GAP_SEC earlier, and every item of the answer is one of the batch. An empty answer
+--- never counts here: it could be the late answer of the earlier query.
+---@param mark table|nil
+---@param ledger table|nil
+---@param items table[]
+---@param batchKeys table<string, boolean>
+---@return boolean
+local function NamesOnlyBatch(mark, ledger, items, batchKeys)
+	if not mark or not ledger or #items == 0 or ledger.sent ~= mark.sent or (mark.gap or 0) < PriceRefresh.LOST_GAP_SEC then
+		return false
+	end
+	for i = 1, #items do
+		if not batchKeys[items[i].key] then
+			return false
+		end
+	end
+	return true
+end
+
+--- Whether the client says a browse answer holds every result (Api.HasFullBrowseResults), read now when `complete` is nil.
+---@param complete boolean|nil
+---@return boolean
+local function IsComplete(complete)
+	if complete ~= nil then
+		return complete == true
+	end
+	local Api = Agio.AH and Agio.AH.Api
+	return Api ~= nil and type(Api.HasFullBrowseResults) == "function" and Api.HasFullBrowseResults() == true
+end
+
 --- Routes a browse answer to the run that sent its batch. Every running run is asked (Answer) until one takes it; the answer is
---- then remembered, so another listener asked with the same answer in the same frame (same `now`, same item keys) gets true
---- too, without pricing it again. Any other answer (a search of the Buy tab, an empty one) is not taken: it stays with its
---- own consumer. Returns false when no run takes it.
+--- then remembered, so another listener asked with the same answer in the same frame (same `now`, same item keys, or the same
+--- empty answer) gets true too, without pricing it again. Any other answer (a search of the Buy tab, an empty one that is not
+--- the batch's) is not taken: it stays with its own consumer. Returns false when no run takes it.
 ---@param items table[] the browse items (Agio.AH.Query.GetBrowseItems: key, minPrice)
 ---@param now number|nil the frame time (GetTime) of the answer
+---@param complete boolean|nil the client says the answer holds every result; nil reads Api.HasFullBrowseResults
 ---@return boolean taken
-function PriceRefresh.Dispatch(items, now)
+function PriceRefresh.Dispatch(items, now, complete)
+	local full = IsComplete(complete)
+	local empty = #items == 0
 	for run, owner in pairs(registry) do
-		if run.IsRunning() and run.Answer(items) then
-			lastTaken = { at = now, keys = KeySet(items) }
+		if run.IsRunning() and run.Answer(items, full) then
+			lastTaken = { at = now, keys = KeySet(items), empty = empty }
 			Agio.Log("debug", LOG, "dispatch.taken", "Browse answer taken by a price refresh", { owner = owner, items = #items })
 			return true
 		end
 	end
-	if now ~= nil and lastTaken and now == lastTaken.at and SharesKey(items, lastTaken.keys) then
+	if now ~= nil and lastTaken and now == lastTaken.at and ((empty and lastTaken.empty) or SharesKey(items, lastTaken.keys)) then
 		Agio.Log("debug", LOG, "dispatch.same_frame", "Browse answer already taken in this frame", { items = #items })
 		return true
 	end
@@ -153,6 +235,11 @@ end
 ---   send(itemKeys) -> ok, refusal    one batch search through the gate, as a "refresh" query (Agio.AH.Query.SearchItemKeys)
 ---   apply(entry, copper)             the batch answered an entry with a price: its live minimum is recorded (copper > 0). An entry
 ---                                    the answer does not price is not passed: it keeps the price it last had
+---   absent(keys)                     optional: the entries of a batch a complete answer does not hold (item keys "i:<id>").
+---                                    Default Agio.AH.Query.RecordBrowseAbsent: their rows show no offers
+---   browse() -> ledger|nil           optional: the ledger of the browse queries (Agio.AH.Query.BrowseLedger), read right after a
+---                                    batch is sent and when an answer arrives. Default: the query service's ledger
+---   settle()                         optional: the ledger's earlier queries are given up (Query.SettleBrowse, the default)
 ---   guard() -> reason|nil            why the run may not go on ("fullscan", "sniper"); nil when it may
 ---   waiting() -> boolean             a player request waits for the client: the run yields to it (optional)
 ---   onProgress(done, total)          the run started, or a batch finished (answered or skipped) (optional)
@@ -296,7 +383,7 @@ function PriceRefresh.New(deps)
 		if ok ~= false then
 			batchSeq = batchSeq + 1
 			local seq = batchSeq
-			inFlight = { first = first, last = last, seq = seq, sentAt = deps.now() }
+			inFlight = { first = first, last = last, seq = seq, sentAt = deps.now(), mark = CurrentLedger(deps) }
 			Agio.Log("debug", LOG, "refresh.batch.sent", "Refresh batch search sent", { first = first, last = last })
 			if deps.after then
 				deps.after(PriceRefresh.STEP_TIMEOUT_SEC, function()
@@ -466,18 +553,36 @@ function PriceRefresh.New(deps)
 
 	--- The browse results arrived. When a batch of the run waits for them, and they name one of its items, they are its answer:
 	--- every item of the batch that the answer prices (a minimum buyout above 0) is priced from them, and the answer is taken
-	--- (true), so the Categories list does not read it. An item the answer does not price keeps the price it had: a refresh
-	--- never writes 0 or nothing over a known price. An empty answer is never a batch's answer (the batch times out and is
-	--- skipped, writing nothing). Otherwise nothing is taken (false).
+	--- (true), so the Categories list does not read it. An item of the batch that a complete answer does not name has no offers:
+	--- it is recorded absent (absent, by default Query.RecordBrowseAbsent). That absence is written only when the answer is the
+	--- batch's own (AnswersBatch): a complete answer of a player's search that names some items of the batch says nothing about
+	--- the others. An empty answer is the batch's only when it is attributed to it and complete: then none of the batch's items
+	--- holds offers and all of them are recorded absent. An empty answer that is not attributed, or not complete, is not taken
+	--- and writes nothing: the batch times out. An item the answer names without a buyout, or any item of an incomplete answer,
+	--- keeps the price it had: a refresh never writes 0 or nothing over a known price from a partial answer. Otherwise nothing
+	--- is taken (false).
 	---@param items table[] the browse items (Agio.AH.Query.GetBrowseItems: key, minPrice)
+	---@param complete boolean|nil the client says the answer holds every result (false when nil)
 	---@return boolean taken
-	function run.Answer(items)
+	function run.Answer(items, complete)
 		if not running or not inFlight then
 			return false
 		end
-		if #items == 0 then
-			Agio.Log("debug", LOG, "refresh.empty", "Empty browse answer is not this batch's answer", { first = inFlight.first })
-			return false
+		local batch = inFlight
+		local ledger = CurrentLedger(deps)
+		local owned = AnswersBatch(batch.mark, ledger)
+		if not owned then
+			local batchKeys = {}
+			for i = batch.first, batch.last do
+				batchKeys[entries[i].key] = true
+			end
+			if NamesOnlyBatch(batch.mark, ledger, items, batchKeys) then
+				owned = true
+				local settle = deps.settle or (Agio.AH and Agio.AH.Query and Agio.AH.Query.SettleBrowse)
+				if settle then
+					settle()
+				end
+			end
 		end
 		local named = KeySet(items)
 		local minOf = {}
@@ -487,8 +592,8 @@ function PriceRefresh.New(deps)
 				minOf[items[i].key] = copper
 			end
 		end
-		local batch = inFlight
-		-- A late answer of an earlier batch (timed out) names none of this batch's keys: it is not this batch's answer.
+		-- A late answer of an earlier batch (timed out) names none of this batch's keys: it is not this batch's answer. An empty
+		-- answer names nothing, so it is only ever this batch's when it is attributed to it and complete.
 		local mine = false
 		for i = batch.first, batch.last do
 			if named[entries[i].key] then
@@ -496,18 +601,36 @@ function PriceRefresh.New(deps)
 				break
 			end
 		end
+		if #items == 0 then
+			if not owned or complete ~= true then
+				Agio.Log("debug", LOG, "refresh.empty", "Empty browse answer is not this batch's answer", {
+					first = batch.first, owned = owned, complete = complete == true,
+				})
+				return false
+			end
+			mine = true
+		end
 		if not mine then
 			Agio.Log("debug", LOG, "refresh.late", "Answer of another batch ignored", { items = #items })
 			return false
 		end
-		local kept = 0
+		local kept, absent = 0, {}
 		for i = batch.first, batch.last do
-			local copper = minOf[entries[i].key]
+			local entry = entries[i]
+			local copper = minOf[entry.key]
 			if copper then
-				deps.apply(entries[i], copper)
+				deps.apply(entry, copper)
+			elseif owned and complete == true and not named[entry.key] then
+				absent[#absent + 1] = entry.key
 			else
 				kept = kept + 1
 			end
+		end
+		if #absent > 0 then
+			Agio.SafeCall(LOG, "refresh.absent", deps.absent or RecordAbsent, absent)
+			Agio.Log("debug", LOG, "refresh.absent_recorded", "Complete answer leaves items with no offers: recorded absent", {
+				first = batch.first, last = batch.last, absent = #absent, empty = #items == 0,
+			})
 		end
 		if kept > 0 then
 			Agio.Log("debug", LOG, "refresh.kept", "Answer leaves prices unpriced: their last price is kept", {

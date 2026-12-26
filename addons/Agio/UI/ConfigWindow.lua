@@ -517,6 +517,9 @@ local function BuildConfigContent(parent)
 	---@field GetPageKey fun(self: AgioConfigContent): string
 	---@field GetRegistry fun(self: AgioConfigContent): table
 	---@field GetSidebarOrder fun(self: AgioConfigContent): string[]
+	---@field GetZone fun(self: AgioConfigContent, pageKey: string, zone: AgioConfigZone): table|nil
+	---@field RevealZone fun(self: AgioConfigContent, pageKey: string, zone: AgioConfigZone): boolean
+	---@field GetActionBar fun(self: AgioConfigContent, pageKey: string): Frame|nil
 	local root = CreateFrame("Frame", nil, parent)
 	-- Built by the page modules (UI/Config/Config*.lua) after the helpers below exist; declared here so every closure sees them.
 	local SyncTooltipUI, EmitOfferColsChanged
@@ -889,9 +892,8 @@ local function BuildConfigContent(parent)
 	end
 	local reloadPulsing = false
 	local reloadBtn = Theme.Button.Create(actionBar, { text = CT("cfg_reload_ui"), width = 112, height = 28, onClick = function()
-		if type(_G.ReloadUI) == "function" then
-			Agio.SafeCall("config", "config.reloadUI", _G.ReloadUI)
-		else
+		-- The core asks the reload (Agio.RequestReload) and shows the refusal itself; this notice is for a missing ReloadUI only.
+		if not Agio.RequestReload("config.reload") then
 			Agio.Kit.Notify(CT("cfg_reload_unavailable"), "warn")
 		end
 	end })
@@ -1143,6 +1145,8 @@ local function BuildConfigContent(parent)
 	-- row whose height changed (a wrapped text that grew) moves every row below it. Gap entries have no frame and only add
 	-- their height. Called on every build, every change and every font change (Theme.OnFontsChanged).
 	local pageHeights = {}
+	-- The top of each section panel, from the top of its page (set by LayoutPage): the guided tour scrolls to a section with it.
+	local panelTop = setmetatable({}, { __mode = "k" })
 	local relaying = false
 	local function LayoutPage(key)
 		local page = pageFrames[key]
@@ -1201,6 +1205,7 @@ local function BuildConfigContent(parent)
 				box:ClearAllPoints()
 				if ext.top then
 					local boxTop, boxBottom = math.floor(ext.top + 0.5), math.floor(ext.bottom + 0.5)
+					panelTop[box] = boxTop
 					box:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -boxTop)
 					box:SetPoint("TOPRIGHT", page, "TOPRIGHT", -right, -boxTop)
 					box:SetHeight(boxBottom - boxTop)
@@ -1285,7 +1290,9 @@ local function BuildConfigContent(parent)
 		-- The accent heading of a section: it sits above the panel, not in it.
 		local function EmitSectionHeader(title)
 			local row = SectionHeading(page, title)
-			tracked[#tracked + 1] = { frame = row, h = SECTION_HEAD_H }
+			local entry = { frame = row, h = SECTION_HEAD_H }
+			tracked[#tracked + 1] = entry
+			return entry
 		end
 
 		-- In the search results a section header is shown only before its first matching row.
@@ -1337,11 +1344,28 @@ local function BuildConfigContent(parent)
 			reg.resets[#reg.resets + 1] = fn
 		end
 
+		-- The keys of the row being built: Register sets them, and the next row (ControlRow) or block (Custom) takes them.
+		local pendingKeys = nil
+
 		local function Register(keys)
+			pendingKeys = nil
 			if not reg or keys == nil then return end
 			if type(keys) == "string" then keys = { keys } end
 			for i = 1, #keys do
 				reg.keys[keys[i]] = (reg.keys[keys[i]] or 0) + 1
+			end
+			pendingKeys = keys
+		end
+
+		-- Records a tracked row under each preference key it edits (reg.rows), so the guided tour finds the row by its key.
+		local function AttachKeys(entry, keys)
+			if not reg or not reg.rows or keys == nil or entry.keys then return end
+			if type(keys) == "string" then keys = { keys } end
+			entry.keys = keys
+			for i = 1, #keys do
+				local list = reg.rows[keys[i]] or {}
+				reg.rows[keys[i]] = list
+				list[#list + 1] = entry
 			end
 		end
 
@@ -1359,6 +1383,8 @@ local function BuildConfigContent(parent)
 		-- hides it on the last row of a panel). The row height follows the measured text on every font change.
 		local function ControlRow(label, makeControls, rowOpts)
 			rowOpts = rowOpts or {}
+			local rowKeys = pendingKeys
+			pendingKeys = nil
 			local row = CreateFrame("Frame", nil, page)
 			row:SetHeight(ROW_MIN_H)
 			local sep = row:CreateTexture(nil, "ARTWORK")
@@ -1368,6 +1394,7 @@ local function BuildConfigContent(parent)
 			Agio.Theme.Color(sep, "rule", 1, 1, 1, 0.06)
 			local entry = Track(row, ROW_MIN_H)
 			entry.sep = sep
+			AttachKeys(entry, rowKeys)
 			-- The key of the row (ConfigWindow.SearchKey): a search result finds the row by it and flashes it.
 			if type(label) == "string" and label ~= "" then
 				entry.searchKey = SearchKey(key, section and section.title, label)
@@ -1463,9 +1490,11 @@ local function BuildConfigContent(parent)
 		end
 
 		--- Starts a section: its accent heading (emitted lazily in the search results), then its panel, which holds its rows.
+		--- The section is recorded under its title key (`titleKey`, default the title), for ConfigWindow.GetGroupFrames.
 		---@param title string
 		---@param bare boolean|nil true for a block that carries its own title: no heading above its panel
-		function api.Section(title, bare)
+		---@param titleKey string|nil the key of the section's title (the guided tour finds the section by it)
+		function api.Section(title, bare, titleKey)
 			if index then
 				section = { title = title, emitted = true }
 				return
@@ -1480,14 +1509,18 @@ local function BuildConfigContent(parent)
 				tracked[#tracked + 1] = { h = SECTION_GAP }
 			end
 			section = { title = title, emitted = true }
+			local heading = nil
 			if not bare then
-				EmitSectionHeader(title)
+				heading = EmitSectionHeader(title)
 			end
 			panel = NewPanel()
-			if reg then reg.sections[#reg.sections + 1] = title end
+			if reg then
+				reg.sections[#reg.sections + 1] = title
+				reg.groups[titleKey or title] = { heading = heading, panel = panel }
+			end
 		end
 
-		--- A preference that is on or off (the round check). `keys` are the schema keys it edits (registry).
+		--- A preference that is on or off (the check box). `keys` are the schema keys it edits (registry).
 		---@param label string
 		---@param keys string|string[]|nil
 		---@param getFn fun(): boolean
@@ -1881,15 +1914,18 @@ local function BuildConfigContent(parent)
 		function api.Custom(build, label, keys, rowOpts)
 			if not Visible(label, rowOpts) then return end
 			Register(keys)
+			-- The block's own keys go to its frames, not to a row the build creates: the pending keys are dropped here.
+			pendingKeys = nil
 			-- The frames of a labelled block carry its key too, so a result of the search can scroll to and flash the block.
 			local first = #tracked + 1
 			build(api)
-			if type(label) == "string" and label ~= "" then
-				for i = first, #tracked do
-					local t = tracked[i]
-					if t.frame and not t.searchKey then
-						t.searchKey = SearchKey(key, section and section.title, label)
-					end
+			for i = first, #tracked do
+				local t = tracked[i]
+				if t.frame then
+					AttachKeys(t, keys)
+				end
+				if type(label) == "string" and label ~= "" and t.frame and not t.searchKey then
+					t.searchKey = SearchKey(key, section and section.title, label)
 				end
 			end
 		end
@@ -2127,7 +2163,7 @@ local function BuildConfigContent(parent)
 		end
 		local tracked = pageRows[pageKey]
 		for i = #tracked, 1, -1 do tracked[i] = nil end
-		registry[pageKey] = { keys = {}, sections = {}, resets = {} }
+		registry[pageKey] = { keys = {}, sections = {}, resets = {}, groups = {}, rows = {} }
 		-- The module switch of the header edits the module's own preference (configToggle): it counts for the page.
 		local modDef = MODULE_BY_KEY[pageKey]
 		if modDef and modDef.configToggle then
@@ -3009,6 +3045,90 @@ local function BuildConfigContent(parent)
 		return sidebarOrder
 	end
 
+	-- True while the page is the one on screen: not the search results, the page of the window's current module, and its module
+	-- is on (a page of a module that is off is not built).
+	local function PageOnScreen(pageKey)
+		return not searchView and activeModule == pageKey and IsModuleEnabled(MODULE_BY_KEY[pageKey]) and registry[pageKey] ~= nil
+	end
+
+	-- The record of a section (its heading and its panel) of a page on screen, by its title key; nil when there is none.
+	local function GroupOf(pageKey, titleKey)
+		if not PageOnScreen(pageKey) then return nil end
+		local group = registry[pageKey].groups[titleKey]
+		if not group or not group.panel or not group.panel:IsShown() then return nil end
+		return group
+	end
+
+	-- The tracked rows of a page on screen that edit one of the preference keys, in order, each once.
+	local function RowsOf(pageKey, keys)
+		if not PageOnScreen(pageKey) then return {} end
+		local byKey, out, seen = registry[pageKey].rows, {}, {}
+		for _, key in ipairs(keys) do
+			for _, entry in ipairs(byKey[key] or {}) do
+				if entry.frame and entry.frame:IsShown() and not seen[entry] then
+					seen[entry] = true
+					out[#out + 1] = entry
+				end
+			end
+		end
+		return out
+	end
+
+	--- A zone of a page for the guided tour: `{ section = titleKey }` (the heading and the panel of that section) or
+	--- `{ rows = { prefKey, ... } }` (the rows that edit those preferences). Returns the frames, or nil while the zone is not on
+	--- screen (another page, a module that is off, a section without rows).
+	---@param pageKey string
+	---@param zone AgioConfigZone
+	---@return table|nil frames
+	function root:GetZone(pageKey, zone)
+		if zone.section then
+			local group = GroupOf(pageKey, zone.section)
+			if not group then return nil end
+			local frames = {}
+			if group.heading then frames[#frames + 1] = group.heading.frame end
+			frames[#frames + 1] = group.panel
+			return frames
+		end
+		local rows = RowsOf(pageKey, zone.rows or {})
+		if #rows == 0 then return nil end
+		local frames = {}
+		for i, entry in ipairs(rows) do
+			frames[i] = entry.frame
+		end
+		return frames
+	end
+
+	--- Scrolls the page (the window's own scroll) so that the top of a zone is in view, 12 px under the top edge. False when the
+	--- zone is not on screen.
+	---@param pageKey string
+	---@param zone AgioConfigZone
+	---@return boolean revealed
+	function root:RevealZone(pageKey, zone)
+		local top = nil
+		if zone.section then
+			local group = GroupOf(pageKey, zone.section)
+			if group then
+				top = group.heading and -(group.heading.y or 0) or panelTop[group.panel]
+			end
+		else
+			for _, entry in ipairs(RowsOf(pageKey, zone.rows or {})) do
+				local y = -(entry.y or 0)
+				if top == nil or y < top then top = y end
+			end
+		end
+		if top == nil then return false end
+		scrollBar:SetOffset(math.max(0, top - 12), false)
+		return true
+	end
+
+	--- The footer bar with Save and Cancel, while the page is on screen (the tour's last step on a page with settings); nil otherwise.
+	---@param pageKey string
+	---@return Frame|nil
+	function root:GetActionBar(pageKey)
+		if not PageOnScreen(pageKey) then return nil end
+		return actionBar
+	end
+
 	-- Agio Sync goes away or comes back: the search index is built again (the price download rows need Agio Sync).
 	Agio.Sync.OnFeatureChange("config_search", function()
 		indexDirty = true
@@ -3060,11 +3180,11 @@ local function BuildConfigFrame()
 	cfgView:Hide()
 	f.content = cfgView -- the page API (SelectPage, GetPageKey) of ConfigWindow
 
-	f:SetScript("OnShow", function()
+	f:HookScript("OnShow", function()
 		cfgView:Show()
 		cfgView:EnsureBuilt()
 	end)
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		cfgView:ResetSearch()
 	end)
 
@@ -3144,6 +3264,46 @@ function ConfigWindow.GetRegistry()
 		return nil
 	end
 	return f.content:GetRegistry()
+end
+
+---@class AgioConfigZone
+---@field section string|nil the title key of a section: its heading and its panel
+---@field rows string[]|nil the preference keys of the rows that edit them (the tour lights those rows)
+
+--- The frames of a zone of a page for the guided tour (see AgioConfigContent:GetZone); nil while the zone is not on screen or
+--- the window is not built.
+---@param pageKey string
+---@param zone AgioConfigZone
+---@return table|nil frames
+function ConfigWindow.GetZone(pageKey, zone)
+	local f = mainFrame
+	if not f or not f.content then
+		return nil
+	end
+	return f.content:GetZone(pageKey, zone)
+end
+
+--- Scrolls the page so that the top of a zone is in view. False when the zone is not on screen.
+---@param pageKey string
+---@param zone AgioConfigZone
+---@return boolean revealed
+function ConfigWindow.RevealZone(pageKey, zone)
+	local f = mainFrame
+	if not f or not f.content then
+		return false
+	end
+	return f.content:RevealZone(pageKey, zone)
+end
+
+--- The footer bar with Save and Cancel while the page is on screen; nil while the window is not built or the page is not shown.
+---@param pageKey string
+---@return Frame|nil
+function ConfigWindow.GetActionBar(pageKey)
+	local f = mainFrame
+	if not f or not f.content then
+		return nil
+	end
+	return f.content:GetActionBar(pageKey)
 end
 
 function ConfigWindow.GetFrame()

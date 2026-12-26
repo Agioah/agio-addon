@@ -596,23 +596,6 @@ local function UnhideIn(field, scope, itemID)
 end
 
 ---@param field string
----@param scope string
----@return integer restoredCount
-local function RestoreAllIn(field, scope)
-	local map = HiddenMapOf(field)
-	local count = 0
-	for id in pairs(map) do
-		map[id] = nil
-		count = count + 1
-	end
-	if count > 0 then
-		Agio.Log("info", "config", scope .. ".restoreAll", "Restored all hidden items of the list", { list = scope, count = count })
-		CommitChange(field, nil, map)
-	end
-	return count
-end
-
----@param field string
 ---@param itemID number
 ---@return boolean
 local function IsHiddenIn(field, itemID)
@@ -658,11 +641,6 @@ end
 ---@return boolean
 function Config.UnhideSellItem(itemID)
 	return UnhideIn(SELL_HIDDEN_FIELD, "sell", itemID)
-end
-
----@return integer restoredCount
-function Config.RestoreAllHiddenSellItems()
-	return RestoreAllIn(SELL_HIDDEN_FIELD, "sell")
 end
 
 ---@param itemID number
@@ -776,11 +754,6 @@ function Config.UnhideTopSeller(itemID)
 	return UnhideIn(TOP_SELLERS_HIDDEN_FIELD, "topSellers", itemID)
 end
 
----@return integer restoredCount
-function Config.RestoreAllTopSellers()
-	return RestoreAllIn(TOP_SELLERS_HIDDEN_FIELD, "topSellers")
-end
-
 --- The client's category tree kept for the browse mode (issue #266): state, read and written by BrowseIndex only.
 ---@return table|nil copy { locale, build, tree } as stored; nil before a house has been open
 function Config.GetCategoryCopy()
@@ -808,7 +781,7 @@ end
 --- dealsHiddenItems in Core/DealsHidden.lua), so the core names no module. The Auction House lists share these helpers through their own functions.
 ---@param field string
 ---@param scope string
----@return { Hide: fun(itemID: number, name: string|nil): boolean, Unhide: fun(itemID: number): boolean, RestoreAll: fun(): integer, IsHidden: fun(itemID: number): boolean, GetHidden: fun(): table[] }
+---@return { Hide: fun(itemID: number, name: string|nil): boolean, Unhide: fun(itemID: number): boolean, IsHidden: fun(itemID: number): boolean, GetHidden: fun(): table[] }
 function Config.HiddenItemSet(field, scope)
 	return {
 		Hide = function(itemID, name)
@@ -816,9 +789,6 @@ function Config.HiddenItemSet(field, scope)
 		end,
 		Unhide = function(itemID)
 			return UnhideIn(field, scope, itemID)
-		end,
-		RestoreAll = function()
-			return RestoreAllIn(field, scope)
 		end,
 		IsHidden = function(itemID)
 			return IsHiddenIn(field, itemID)
