@@ -525,12 +525,12 @@ local function PresetIds(store)
 	return table.concat(ids, ",")
 end
 
-Test("Welcome lists: a first run ticks the raid consumables and the cloths, ores and herbs, and no dungeon list", function()
+Test("Welcome lists: a first run ticks the raid consumables and no dungeon list", function()
 	WindowStubs({}, function()
 		Welcome.ForTests.reset()
 		local d = Welcome.ForTests.freshDraft()
 		AssertEq(d.lists.raid_consumes, true, "the raid consumables are ticked")
-		AssertEq(d.lists.craft_mats, true, "the cloths, ores and herbs are ticked")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft")
 		for _, key in ipairs(DUNGEON_KEYS) do
 			AssertEq(d.lists[key], false, key .. " starts unticked")
 		end
@@ -553,7 +553,7 @@ Test("Welcome lists: zero, one and several picked roles make the lists they name
 	WindowStubs({}, function()
 		OpenListsStep()
 		Welcome.ForTests.commit()
-		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats", "only the two ticked cards are created")
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes", "only the ticked raid card is created")
 	end)
 	-- One: the healer chip only.
 	WindowStubs({}, function()
@@ -562,7 +562,7 @@ Test("Welcome lists: zero, one and several picked roles make the lists they name
 		AssertEq(roles[1].chip._active, true, "the healer chip is on")
 		AssertEq(roles[2].chip._active, false, "the tank chip stays off")
 		Welcome.ForTests.commit()
-		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats,preset:dungeon_healer", "one dungeon list")
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_healer", "one dungeon list")
 	end)
 	-- Several: the tank and the melee chips; a second click on a chip switches it off again.
 	WindowStubs({}, function()
@@ -573,7 +573,7 @@ Test("Welcome lists: zero, one and several picked roles make the lists they name
 		roles[1].chip:GetScript("OnClick")()
 		AssertEq(roles[1].chip._active, false, "a second click switches the healer off")
 		Welcome.ForTests.commit()
-		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:craft_mats,preset:dungeon_tank,preset:dungeon_melee", "two dungeon lists")
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_tank,preset:dungeon_melee", "two dungeon lists")
 	end)
 end)
 
@@ -591,14 +591,6 @@ Test("Welcome lists: the lists the step creates carry their names in both langua
 		AssertTrue(caster ~= nil, "the caster list is created")
 		AssertEq(caster.names.es, "Mazmorra: DPS mágico", "its Spanish name")
 		AssertEq(caster.names.en, "Dungeon: caster DPS", "its English name")
-		local craft = nil
-		for _, list in ipairs(Agio.db.shoppingLists) do
-			if list.id == "preset:craft_mats" then
-				craft = list
-			end
-		end
-		AssertEq(craft.names.es, "Telas, menas y hierbas", "the cloths list, Spanish")
-		AssertEq(craft.names.en, "Cloths, ores and herbs", "the cloths list, English")
 	end)
 end)
 
@@ -650,7 +642,7 @@ Test("Welcome lists: reopening shows the lists that exist now, and the first run
 		Agio.PrebuiltLists.ApplySelection(Agio.db, { raid_consumes = true, dungeon_caster = true })
 		local d = Welcome.ForTests.freshDraft()
 		AssertEq(d.lists.raid_consumes, true, "the raid list exists: ticked")
-		AssertEq(d.lists.craft_mats, false, "the cloths list was never created: not ticked on reopening")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft on reopening")
 		AssertEq(d.lists.dungeon_caster, true, "the caster list exists: ticked")
 		AssertEq(d.lists.dungeon_tank, false, "a role never picked stays off")
 		local roles = OpenListsStep()
