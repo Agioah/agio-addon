@@ -967,6 +967,7 @@ local function BuildFrame()
 		end
 		NMailInboxPanel.inboxBox:Hide()
 		NMailReaderPanel.readerBox:Show()
+		Agio.Theme.Text.OnContainerShown(sectionHosts.open)
 		RenderReader()
 		Agio.Log("info", "mail", "mail.read.open", "Mail reader opened", {
 			index = index,
@@ -989,6 +990,7 @@ local function BuildFrame()
 		reader.key, reader.index, reader.mail = nil, nil, nil
 		NMailReaderPanel.readerBox:Hide()
 		NMailInboxPanel.inboxBox:SetShown(boxView == "in")
+		Agio.Theme.Text.OnContainerShown(sectionHosts.open)
 		RenderReaderActions()
 	end
 
@@ -2154,6 +2156,8 @@ local function BuildFrame()
 		if refreshUI then
 			refreshUI()
 		end
+		Agio.Theme.Text.OnContainerShown(sectionHosts[id])
+		Agio.Theme.Text.OnContainerShown(f)
 	end
 
 	-- The Contactos button of the recipient row shows or hides the embedded contacts picker.
@@ -2207,6 +2211,7 @@ local function BuildFrame()
 		if refreshUI then
 			refreshUI()
 		end
+		Agio.Theme.Text.OnContainerShown(sectionHosts.open)
 	end
 	NMailInboxPanel.viewInBtn:SetScript("OnClick", Guard("inbox.viewIn", function()
 		SetBoxView("in")

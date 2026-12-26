@@ -841,6 +841,7 @@ local function BuildConfigContent(parent)
 		FitConfirmButtons()
 		pendingConfirmFn = onOk
 		confirmOverlay:Show()
+		Agio.Theme.Text.OnContainerShown(confirmOverlay)
 	end
 
 	-- Bottom fixed action bar
@@ -2204,6 +2205,9 @@ local function BuildConfigContent(parent)
 		end
 		shownKey = key
 		LayoutPage(key)
+		if pageFrames[key] then
+			Agio.Theme.Text.OnContainerShown(pageFrames[key])
+		end
 		-- The player changed page in the open window: the page fades in (alpha only). The window's own fade covers its opening.
 		if previous ~= nil and previous ~= key and root:IsShown() and pageFrames[key] then
 			Agio.Motion.Reveal(pageFrames[key], 0.22)
@@ -2497,6 +2501,7 @@ local function BuildConfigContent(parent)
 		LayoutDropdown(math.min(total, SEARCH_TOP_N), total, total == 0)
 		PaintSearchRows()
 		dropdown:Show()
+		Agio.Theme.Text.OnContainerShown(dropdown)
 	end
 
 	CloseDropdown = function()

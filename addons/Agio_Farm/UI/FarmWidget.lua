@@ -1208,6 +1208,7 @@ function FarmWidget.SetMode(mode)
 	end
 	if frame then
 		FarmWidget.Refresh()
+		Theme.Text.OnContainerShown(frame)
 		if Agio.Tour and Agio.Tour.Refresh then
 			Agio.Tour.Refresh(frame)
 		end
@@ -1226,6 +1227,9 @@ function FarmWidget.ToggleList()
 	Agio.Log("debug", LOG, "farm.widget.list", "Farm widget list toggled", { hidden = view.listHidden })
 	FarmWidget.Layout()
 	FarmWidget.Refresh()
+	if frame then
+		Theme.Text.OnContainerShown(frame)
+	end
 end
 
 local function StartTicker()
@@ -1262,6 +1266,7 @@ function FarmWidget.Show()
 	Remember({ open = true })
 	StartTicker()
 	FarmWidget.Refresh()
+	Theme.Text.OnContainerShown(frame)
 	Agio.Log("info", LOG, "farm.widget.shown", "Farm widget shown", { mode = view.mode })
 	return true
 end

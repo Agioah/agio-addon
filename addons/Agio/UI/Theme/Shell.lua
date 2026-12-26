@@ -955,9 +955,7 @@ function Window.Create(def)
     if self.Raise then
       self:Raise()
     end
-    if Theme.Text and Theme.Text.OnContainerShown then
-      Theme.Text.OnContainerShown(self)
-    end
+    Theme.Text.OnContainerShown(self)
     FadeOpen(self)
   end)
   local rawShow = f.Show
@@ -1215,6 +1213,7 @@ function Window.Create(def)
     if def.onSection then
       def.onSection(id)
     end
+    Theme.Text.OnContainerShown(f)
     -- The player changed section in an open window: its content fades in (alpha only). The first draw of an opening window
     -- is covered by the window's own fade, and the same section again is no change.
     if previous ~= nil and previous ~= id and f:IsShown() and MotionOn() then

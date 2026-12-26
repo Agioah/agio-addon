@@ -1643,9 +1643,6 @@ Refresh = function()
 	for pageId, page in pairs(state.pages) do
 		if pageId == id then
 			page.frame:Show()
-			if Text.OnContainerShown then
-				Text.OnContainerShown(page.frame)
-			end
 			LayoutPage(page)
 			page.refresh()
 		else
@@ -1675,6 +1672,13 @@ Refresh = function()
 	SetVisible(state.back, state.step > 1)
 	SetVisible(state.skip, id ~= "done")
 	state.main:SetText(T(MainLabelKey(id, ModulesChanged())))
+	Text.OnContainerShown(state.pages[id].frame)
+	if state.footer then
+		Text.OnContainerShown(state.footer)
+	end
+	Text.OnContainerShown(state.main)
+	Text.OnContainerShown(state.back)
+	Text.OnContainerShown(state.skip)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1737,6 +1741,7 @@ local function Build()
 	footer:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
 	footer:SetHeight(FOOTER_H - 1)
 	Theme.Paint(footer, "footer")
+	state.footer = footer
 
 	-- Footer: Omitir (small, 24 px high) on the left, the step count and the dots in the middle, Atrás and the main button.
 	state.skip = Theme.Button.Create(frame, { text = T("btn_skip"), variant = "small", height = FOOT_SMALL_H, onClick = Omit })

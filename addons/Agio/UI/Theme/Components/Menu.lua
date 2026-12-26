@@ -297,6 +297,7 @@ function Menu.Show(anchor, items)
   local c = CreateCatcher()
   c:Show()
   menu:Show()
+  Theme.Text.OnContainerShown(menu)
   Agio.Log("debug", "theme", "menu.shown", "Menu shown", { rows = visible })
 end
 

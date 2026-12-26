@@ -483,6 +483,7 @@ function Dialog.Show(opts)
       textArea:HighlightText()
     end
   end
+  Theme.Text.OnContainerShown(veil)
   Agio.Log("debug", "theme", "dialog.shown", "Dialog shown", { width = width })
   return veil
 end
