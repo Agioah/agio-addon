@@ -1936,6 +1936,21 @@ Welcome.ForTests = {
 		session.decided = false
 		session.waitingRegen = false
 	end,
+	-- A test reset that also forgets the built window, so the next Open builds it again with the client of that test.
+	forgetFrame = function()
+		if state.frame and state.frame:IsShown() then
+			state.finished = true
+			state.frame:Hide()
+		end
+		state.frame = nil
+		state.pages = {}
+		state.dots = {}
+		baseline = nil
+		draft = nil
+		state.finished = false
+		session.decided = false
+		session.waitingRegen = false
+	end,
 }
 
 return Welcome
