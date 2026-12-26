@@ -468,6 +468,20 @@ quantity rule, the unit selector and the price checks are the same in both.
   `tests/ah_buy_max.lua` the Max unit, the pills and the rows that have no quantity. A source test
   asserts that no purchase API is called from a timer/event handler and that no `minBid` reaches the purchase call.
 
+## Sell tab: resizing the view
+
+- A vertical or horizontal resize of the Auction House, in either direction, lays the Sell tab's bag list and competition
+  table out at once, without changing tabs. Shrinking and enlarging again gives the same layout as opening at that
+  size, also after a text size change (`uiFontOffset`).
+- The bag list redraws its row texts when its width changes as well as when the number of visible rows changes. The
+  extra partly visible row stays clipped by its box.
+- The competition card follows the height of its column as well as its width. The card and its rows box keep the table
+  head plus at least two whole rows; when the room is smaller than the prototype's 250 px the card shrinks to the room
+  down to that minimum, and below it the card keeps that minimum and the column clips its bottom. The card never covers
+  the posting box and the rows box never has a negative height. At the minimum window size (900 x 560) and the default
+  text size the card fits inside the column.
+- The posting row keeps its one-line behaviour: it wraps only as the last resort when it cannot fit.
+
 ## Sell tab: quick sell and non-stackable items
 
 - The price is a gold amount field (see docs/spec/01, "Money inputs"); the net line under the posting strip updates on every
