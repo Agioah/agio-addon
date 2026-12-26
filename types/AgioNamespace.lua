@@ -559,6 +559,7 @@ Agio = nil
 ---@field Get fun(window: string, section: string|nil): table|nil
 ---@field AddHold fun(fn: fun(): boolean)
 ---@field HasTour fun(window: table): boolean
+---@field IsPending fun(window: table): boolean
 ---@field Start fun(window: table, cause: string): boolean
 ---@field Attach fun(frame: table, key: string)
 ---@field Refresh fun(window: table)

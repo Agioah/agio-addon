@@ -179,8 +179,15 @@ function Dock.NewDrag(opts)
 		return (x or 0) / scale, (y or 0) / scale
 	end
 
+	local Release
+
 	local function Update()
 		if not press then
+			return
+		end
+		-- The client does not always send OnMouseUp after a drag: a button that is up ends the press here.
+		if _G.IsMouseButtonDown and not _G.IsMouseButtonDown("LeftButton") then
+			Release()
 			return
 		end
 		local ah = opts.house()
@@ -196,15 +203,48 @@ function Dock.NewDrag(opts)
 			press.dragging = true
 			Log("debug", "dock.drag.start", "Quick buy list drag started", {})
 		end
-		local mid = ((ah:GetLeft() or 0) + (ah:GetRight() or 0)) / 2
+		local ahScale = (ah.GetEffectiveScale and ah:GetEffectiveScale()) or 1
+		local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and _G.UIParent:GetEffectiveScale()) or 1
+		if uiScale <= 0 then
+			uiScale = 1
+		end
+		local ratio = ahScale / uiScale
+		local mid = (((ah:GetLeft() or 0) + (ah:GetRight() or 0)) / 2) * ratio
 		press.side = x < mid and "left" or "right"
 		Place(ah, press.side)
+	end
+
+	--- The button went up: a drag docks to the side it shows, a press that never moved is a click. Runs once per press.
+	Release = function()
+		local p = press
+		if not p then
+			return
+		end
+		press = nil
+		p.grab:SetScript("OnUpdate", nil)
+		if p.dragging then
+			if hilite then
+				hilite:Hide()
+			end
+			if p.side and opts.onDock then
+				Log("info", "dock.drag.drop", "Quick buy list dropped on a side", { side = p.side })
+				opts.onDock(p.side)
+			end
+		elseif p.onClick then
+			p.onClick()
+		end
+		if opts.onEnd then
+			opts.onEnd()
+		end
 	end
 
 	function drag.Attach(grab, onClick)
 		grab:SetScript("OnMouseDown", function(self, button)
 			if button ~= "LeftButton" then
 				return
+			end
+			if press and press.grab then
+				press.grab:SetScript("OnUpdate", nil)
 			end
 			local x, y = Cursor()
 			press = { x = x, y = y, grab = self, dragging = false, side = nil, onClick = onClick }
@@ -214,23 +254,7 @@ function Dock.NewDrag(opts)
 			if button ~= "LeftButton" or not press or press.grab ~= self then
 				return
 			end
-			local p = press
-			press = nil
-			self:SetScript("OnUpdate", nil)
-			if p.dragging then
-				if hilite then
-					hilite:Hide()
-				end
-				if p.side and opts.onDock then
-					Log("info", "dock.drag.drop", "Quick buy list dropped on a side", { side = p.side })
-					opts.onDock(p.side)
-				end
-			elseif p.onClick then
-				p.onClick()
-			end
-			if opts.onEnd then
-				opts.onEnd()
-			end
+			Release()
 		end)
 	end
 

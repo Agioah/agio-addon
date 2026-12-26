@@ -237,6 +237,13 @@ function OfferGrid.CreateListEmpty(box)
 		body:SetSize(w, EMPTY_ICON + EMPTY_GAP + math.ceil(label:GetStringHeight() or 0))
 	end
 	frame:SetScript("OnSizeChanged", Layout)
+	if Theme.Text and Theme.Text.OnFontsChanged then
+		Theme.Text.OnFontsChanged(function()
+			if frame:IsShown() then
+				Layout()
+			end
+		end)
+	end
 	frame:Hide()
 	local empty = { frame = frame }
 	function empty:Set(text, iconName)

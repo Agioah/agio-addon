@@ -20,6 +20,8 @@ Agio.Tour = Tour
 ---@field section string the section id, or "_" for a window without sections
 ---@field strings string the Agio.Strings module that holds the keys
 ---@field steps AgioTourStep[]
+---@field noButton boolean|nil true: the window shows no "?" (another window's tour already explains it)
+---@field onEnd (fun(window: table, reason: string))|nil called when the tour ends for any reason (done, leave, escape, close, combat, section, empty, restart)
 
 Agio.Strings.Register("tour", {
 	counter = { es = "%d de %d", en = "%d of %d" },
@@ -282,11 +284,33 @@ function Tour.AddHold(fn)
 	end
 end
 
---- True when the window has a tour for its current section (the title bar's "?" is shown).
+--- True when the title bar's "?" is shown: the current section has a tour, and the tour has a button.
 ---@param window table
 ---@return boolean
 function Tour.HasTour(window)
-	return type(window) == "table" and window._agioWindowKey ~= nil and Tour.Get(window._agioWindowKey, SectionOf(window)) ~= nil
+	if type(window) ~= "table" or window._agioWindowKey == nil then
+		return false
+	end
+	local def = Tour.Get(window._agioWindowKey, SectionOf(window))
+	return def ~= nil and def.noButton ~= true
+end
+
+--- True when the "?" must blink: the current section has a tour that the player has not finished, and it is not running.
+---@param window table
+---@return boolean
+function Tour.IsPending(window)
+	if not Tour.HasTour(window) or (run and run.window == window) then
+		return false
+	end
+	return not IsSeen(window._agioWindowKey, SectionOf(window))
+end
+
+--- Brings the "?" of a window up to date: whether it is shown (the shell's own rule) and whether it blinks.
+---@param window table
+local function RefreshButton(window)
+	if type(window.UpdateHelpButton) == "function" then
+		window:UpdateHelpButton()
+	end
 end
 
 --- Why an automatic start must not run now, or nil when it may.
@@ -960,6 +984,10 @@ local function Teardown(r, reason)
 		open.left = true
 	end
 	Log("info", "tour.end", "Tour ended", { window = r.key, section = r.section, reason = reason, cause = r.cause, shown = r.shown or 0 }, (Now() - r.started) * 1000)
+	if r.def and type(r.def.onEnd) == "function" then
+		Agio.SafeCall("tour", "onEnd", r.def.onEnd, r.window, reason)
+	end
+	RefreshButton(r.window)
 end
 
 --- Ends a run. `done` marks its section; `leave`, `escape` and `close` silence the window; the others mark nothing. An
@@ -1168,6 +1196,7 @@ function Tour.StartRun(r)
 	ui.next:SetAlpha(1)
 	root:Show()
 	run = r
+	RefreshButton(window)
 	if Motion and Motion.AnimationsEnabled() and not Motion.IsSuppressed() then
 		ui.veilHost:SetAlpha(0)
 		Motion.Progress(ui.veilHost, DIM_IN, function(p)
@@ -1266,6 +1295,7 @@ function Tour.Attach(frame, key)
 	frame._agioWindowKey = frame._agioWindowKey or key
 	frame:HookScript("OnShow", function(self)
 		self._agioTourOpen = { autos = 0, left = false }
+		RefreshButton(self)
 		ScheduleAuto(self, "open")
 	end)
 	frame:HookScript("OnHide", function(self)
@@ -1322,6 +1352,7 @@ function Tour.NotifySection(window)
 		Tour.Finish(run, "section", false)
 	end
 	if window.IsShown and window:IsShown() then
+		RefreshButton(window)
 		ScheduleAuto(window, "section")
 	end
 end

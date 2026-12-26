@@ -260,6 +260,10 @@ if Agio.Strings and Agio.Strings.Register then
 		reason_list_gone = { es = "la lista ya no existe", en = "the list no longer exists" },
 		reason_not_found = { es = "la lista ya no existe", en = "the list no longer exists" },
 		reason_no_store = { es = "no hay un almacén de listas disponible", en = "the lists store is not available" },
+		dock_no_room = {
+			es = "No hay espacio para las listas a ese lado.",
+			en = "There is no room for the lists on that side.",
+		},
 	})
 end
 
@@ -454,8 +458,9 @@ local function BrowseOn()
 	return Agio.AH ~= nil and type(Agio.AH.IsBrowse) == "function" and Agio.AH.IsBrowse() == true
 end
 
+---@return AHFrameWindow|nil
 local function AHFrame()
-	return _G.AgioAHFrame
+	return _G.AgioAHFrame --[[@as AHFrameWindow|nil]]
 end
 
 --- The active list: the one the player picked, else the first list of the store (the fixed Favorites list).
@@ -2806,11 +2811,27 @@ local function ScreenW()
 	return nil
 end
 
+local function ScaleRatio(f)
+	local up = _G.UIParent
+	local uiScale = up and up.GetEffectiveScale and up:GetEffectiveScale() or 1
+	if type(uiScale) ~= "number" or uiScale <= 0 then
+		uiScale = 1
+	end
+	local fScale = f and f.GetEffectiveScale and f:GetEffectiveScale() or uiScale
+	if type(fScale) ~= "number" or fScale <= 0 then
+		fScale = uiScale
+	end
+	return fScale / uiScale
+end
+
 local function DockSideFor(ah)
 	if not frame then
 		return "right"
 	end
-	local width = frame:GetWidth() or K.DEFAULT_W
+	local fRatio = ScaleRatio(frame)
+	local ahRatio = ScaleRatio(ah)
+	local width = (frame:GetWidth() or K.DEFAULT_W) * fRatio
+	local gap = K.DOCK_GAP * fRatio
 	local screen = ScreenW()
 	local function Fits(side)
 		if not screen then
@@ -2818,10 +2839,10 @@ local function DockSideFor(ah)
 		end
 		if side == "right" then
 			local right = ah:GetRight()
-			return right ~= nil and right + K.DOCK_GAP + width <= screen
+			return right ~= nil and right * ahRatio + gap + width <= screen
 		end
 		local left = ah:GetLeft()
-		return left ~= nil and left - K.DOCK_GAP - width >= 0
+		return left ~= nil and left * ahRatio - gap - width >= 0
 	end
 	if Fits(dockPref) then
 		return dockPref
@@ -3033,8 +3054,56 @@ F.SettleStrip = function()
 end
 
 --- The drop of a drag: the window docks to that side of the Auction House, and the side is remembered.
+-- Moves the Auction House sideways, no more than needed, so the lists fit on the side the player dropped them on.
+-- Returns true when there is room (or the house moved to make it), false when house + lists are wider than the screen.
+---@param side string
+---@return boolean
+local function MakeRoom(side)
+	local ah, screen = AHFrame(), ScreenW()
+	local left, right, top = nil, nil, nil
+	if ah and screen and ah.GetTop then
+		left, right, top = ah:GetLeft(), ah:GetRight(), ah:GetTop()
+	end
+	if not (ah and left and right and top) then
+		return true
+	end
+	local ahRatio = ScaleRatio(ah)
+	local fRatio = ScaleRatio(frame)
+	local leftU, rightU, topU = left * ahRatio, right * ahRatio, top * ahRatio
+	local ahW = rightU - leftU
+	local gapU = K.DOCK_GAP * fRatio
+	local need = expandedW * fRatio + gapU
+	if ahW + need > screen then
+		need = (frame:GetWidth() or expandedW) * fRatio + gapU
+	end
+	if ahW + need > screen then
+		Agio.Kit.Notify(T("dock_no_room"), "info")
+		Agio.Log("info", K.LOG, "dock.no_room", "No room for the quick buy list on that side", { side = side, need = need, screen = screen })
+		return false
+	end
+	local targetU = leftU
+	if side == "left" and leftU < need then
+		targetU = need
+	elseif side == "right" and rightU + need > screen then
+		targetU = screen - need - ahW
+	end
+	if math.abs(targetU - leftU) < 0.5 then
+		return true
+	end
+	ah:ClearAllPoints()
+	ah:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", targetU / ahRatio, topU / ahRatio)
+	if ah._persistLayout then
+		ah._persistLayout()
+	end
+	Agio.Log("info", K.LOG, "dock.make_room", "Auction House moved to make room for the quick buy list", { side = side, by = targetU - leftU })
+	return true
+end
+
 F.SetDockSide = function(side)
 	if side ~= "left" and side ~= "right" then
+		return
+	end
+	if not MakeRoom(side) then
 		return
 	end
 	dockPref = side
@@ -3126,6 +3195,7 @@ local function Build()
 	if ui.bar then
 		ui.bar:SetScript("OnDragStart", nil)
 		ui.bar:SetScript("OnDragStop", nil)
+		ui.bar:RegisterForDrag() -- the window has its own drag: the client must not take the press
 	end
 	if frame.title then
 		frame.title:SetText("")

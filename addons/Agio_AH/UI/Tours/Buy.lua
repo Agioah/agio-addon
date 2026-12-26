@@ -124,11 +124,65 @@ local function QuickMode()
 	return Agio.Config ~= nil and Agio.Config.Get ~= nil and Agio.Config.Get("ahGoblinMode") == true
 end
 
+-- The Buy view's tour preview helpers (SelectFirstItem, MarkFirstOffer, ClearTourMark, OnOffersReady), or nil.
+---@param window table|nil
+---@return table|nil
+local function TourApi(window)
+	local viewOf = type(window) == "table" and window._viewOf or nil
+	local view = type(viewOf) == "function" and viewOf("buy") or nil
+	return type(view) == "table" and view.tour or nil
+end
+
+local function EnsureFirstItem(window)
+	local api = TourApi(window)
+	if api and type(api.SelectFirstItem) == "function" then
+		api.SelectFirstItem()
+	end
+end
+
+local function MarkFirstOfferWhenReady(window)
+	local api = TourApi(window)
+	if not api then
+		return
+	end
+	if type(api.SelectFirstItem) == "function" then
+		api.SelectFirstItem()
+	end
+	if type(api.MarkFirstOffer) == "function" and api.MarkFirstOffer() then
+		return
+	end
+	if type(api.OnOffersReady) == "function" then
+		api.OnOffersReady(function(count)
+			if (count or 0) > 0 and api.MarkFirstOffer and api.MarkFirstOffer() then
+				if Agio.Tour and Agio.Tour.Refresh then
+					Agio.Tour.Refresh(window)
+				end
+			end
+		end)
+	end
+end
+
+local function ClearTourPreview(window)
+	local api = TourApi(window)
+	if not api then
+		return
+	end
+	if type(api.OnOffersReady) == "function" then
+		api.OnOffersReady(nil)
+	end
+	if type(api.ClearTourMark) == "function" then
+		api.ClearTourMark()
+	end
+end
+
 if Agio.Tour and Agio.Tour.Register then
 	Agio.Tour.Register({
 		window = "ah",
 		section = "buy",
 		strings = "tour_buy",
+		onEnd = function(window)
+			ClearTourPreview(window)
+		end,
 		steps = {
 			{
 				-- Left column: find the item (search, mode tabs, categories and the list).
@@ -145,6 +199,7 @@ if Agio.Tour and Agio.Tour.Register then
 			},
 			{
 				-- Top of the centre: the quantity and the profit bar.
+				reveal = EnsureFirstItem,
 				at = function(window)
 					return Zone(window, { "buy.quantity", "buy.unit", "buy.stackSize", "buy.bar" })
 				end,
@@ -154,6 +209,7 @@ if Agio.Tour and Agio.Tour.Register then
 			{
 				-- The profit batch: the middle click on the resale price. It calculates and never buys.
 				mouse = "middle",
+				reveal = MarkFirstOfferWhenReady,
 				at = function(window)
 					return Zone(window, { "buy.offers", "buy.offersEmpty", "buy.hint" })
 				end,
@@ -228,6 +284,7 @@ if Agio.Tour and Agio.Tour.Register then
 				text = "browse_list_text",
 			},
 			{
+				reveal = EnsureFirstItem,
 				at = function(window)
 					return Zone(window, { "side.houses", "side.stats", "side.range", "side.chart" })
 				end,

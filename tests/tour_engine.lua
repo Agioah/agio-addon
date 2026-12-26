@@ -122,15 +122,23 @@ function Methods.GetStringHeight() return 14 end
 function Methods.CreateTexture(self) return NewFrame("Texture", nil, self) end
 function Methods.CreateFontString(self) return NewFrame("FontString", nil, self) end
 function Methods.CreateAnimationGroup()
-	local group = { _anims = {} }
+	local group = { _anims = {}, _plays = 0 }
 	group.CreateAnimation = function(g, kind)
-		local anim = { _kind = kind }
+		local anim = {
+			_kind = kind,
+			SetOrder = NoOp,
+			SetFromAlpha = NoOp,
+			SetToAlpha = NoOp,
+			SetDuration = NoOp,
+			SetSmoothing = NoOp,
+		}
 		g._anims[#g._anims + 1] = anim
 		return anim
 	end
-	group.SetScript = function() end
-	group.Play = function() end
-	group.Stop = function() end
+	group.SetLooping = NoOp
+	group.SetScript = NoOp
+	group.Play = function(g) g._plays = g._plays + 1 end
+	group.Stop = NoOp
 	return group
 end
 
@@ -542,6 +550,245 @@ Test("tour button: the \"?\" of the title bar shows only for a window with a tou
 	end)
 end)
 
+Test("tour button: the \"?\" blinks until the section's tour is finished, also after the player left it", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		w:RelayoutShell()
+		AssertEq(w.helpButton._pending, true, "a tour not seen yet blinks")
+		Tour.TryAuto(w)
+		AssertEq(w.helpButton._pending, false, "no blink while the tour runs")
+		Tour.Leave()
+		Settle()
+		AssertEq(w.helpButton._pending, true, "a tour the player left still blinks")
+		Tour.Start(w, "button")
+		for _ = 1, 3 do
+			Settle()
+			Tour.Next()
+		end
+		Settle()
+		AssertEq(Tour.ForTests.run(), nil, "Listo ends the tour")
+		AssertEq(w.helpButton._pending, false, "a finished tour does not blink")
+		AssertEq(w.helpButton:GetAlpha(), 1, "and the button is steady")
+		w:Hide()
+		w:Show()
+		AssertEq(w.helpButton._pending, false, "nor on the next opening")
+		-- Resetting the saved marks makes the blink come back on the next opening.
+		Agio.db.tourSeen = nil
+		w:Hide()
+		w:Show()
+		AssertEq(w.helpButton._pending, true, "resetting the mark brings the blink back")
+	end)
+end)
+
+Test("tour button: blink with animations off stays steady, does not restart on relayout, and shared windows agree", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "_", StepsFor())
+		RegisterTour(KEYS.bare, "_", StepsFor())
+		Tour.ShareState(KEYS.bare, KEYS.main)
+		local w = MakeWindow(KEYS.main)
+		local shared = MakeWindow(KEYS.bare)
+		w:Show()
+		w:RelayoutShell()
+		AssertEq(w.helpButton._pending, true, "starts pending")
+		local plays = w.helpButton._agioMotion and w.helpButton._agioMotion.pulse and w.helpButton._agioMotion.pulse._plays or 0
+		w:RelayoutShell()
+		local playsAfter = w.helpButton._agioMotion and w.helpButton._agioMotion.pulse and w.helpButton._agioMotion.pulse._plays or 0
+		AssertEq(playsAfter, plays, "relayout does not restart the blink")
+		-- Animations off: pending accent, steady alpha = 1.
+		Motion.SetSuppressed(true)
+		w:Hide()
+		w:Show()
+		AssertEq(w.helpButton._pending, true, "still pending with animations off")
+		AssertEq(w.helpButton:GetAlpha(), 1, "steady alpha with animations off")
+		Motion.SetSuppressed(false)
+		-- Finishing one window marks the shared state so the sibling stops blinking on its next opening.
+		Tour.Start(w, "button")
+		for _ = 1, 3 do
+			Settle()
+			Tour.Next()
+		end
+		Settle()
+		AssertEq(w.helpButton._pending, false, "finished window stops blinking")
+		shared:Show()
+		AssertEq(shared.helpButton._pending, false, "shared window agrees after finishing")
+	end)
+end)
+
+Test("tour onEnd: called once on every way a tour ends (done, leave, escape, close, combat, section)", function()
+	WithStub(function(_, env)
+		Strings()
+		local reasons = {}
+		Tour.Register({
+			window = KEYS.main,
+			section = "_",
+			strings = KEYS.main,
+			steps = StepsFor(),
+			onEnd = function(_, reason)
+				reasons[#reasons + 1] = reason
+			end,
+		})
+		local w = MakeWindow(KEYS.main)
+		w:Show()
+		-- 1. done
+		Tour.Start(w, "button")
+		for _ = 1, 3 do
+			Settle()
+			Tour.Next()
+		end
+		Settle()
+		AssertEq(reasons[#reasons], "done", "onEnd fires on done")
+		-- 2. leave
+		Tour.Start(w, "button")
+		Tour.Leave()
+		Settle()
+		AssertEq(reasons[#reasons], "leave", "onEnd fires on leave")
+		-- 3. escape
+		Tour.Start(w, "button")
+		Tour.OnKey("ESCAPE")
+		Settle()
+		AssertEq(reasons[#reasons], "escape", "onEnd fires on escape")
+		-- 4. close
+		Tour.Start(w, "button")
+		w:Hide()
+		Settle()
+		AssertEq(reasons[#reasons], "close", "onEnd fires on close")
+		w:Show()
+		-- 5. combat
+		Tour.Start(w, "button")
+		env.setCombat(true)
+		Tour.Finish(Tour.ForTests.run(), "combat", false)
+		env.setCombat(false)
+		Settle()
+		AssertEq(reasons[#reasons], "combat", "onEnd fires on combat")
+		-- 6. section
+		Tour.Start(w, "button")
+		Tour.Finish(Tour.ForTests.run(), "section", false)
+		Settle()
+		AssertEq(reasons[#reasons], "section", "onEnd fires on section")
+		AssertEq(#reasons, 6, "onEnd ran exactly once per ending")
+	end)
+end)
+
+Test("buy tour preview: selects first item, marks first offer on late arrival, never buys, clears on end, no query in browse", function()
+	local buyTour = Tour.Get("ah", "buy")
+	local browseTour = Tour.Get("ah", "buy_browse")
+	AssertTrue(buyTour ~= nil and type(buyTour.onEnd) == "function", "buy tour registers onEnd cleanup")
+	AssertTrue(browseTour ~= nil, "buy_browse tour is registered")
+	local qtyStep = buyTour.steps[2]
+	local midStep = buyTour.steps[3]
+	local browsePriceStep = browseTour.steps[3]
+	AssertTrue(type(qtyStep.reveal) == "function", "buy qty step has reveal")
+	AssertTrue(type(midStep.reveal) == "function", "buy middle-click step has reveal")
+	AssertTrue(type(browsePriceStep.reveal) == "function", "browse price step has reveal")
+
+	-- Simulate a Buy view tour API: tracks calls without touching the client.
+	local function MakeMockWindow(opts)
+		local st = {
+			selected = opts.selected,
+			marked = opts.marked == true,
+			tourMarked = false,
+			offersReady = opts.offersReady == true,
+			cb = nil,
+			cleared = 0,
+			selectCalls = 0,
+			markCalls = 0,
+			buys = 0,
+			queries = 0,
+			browse = opts.browse == true,
+		}
+		local api = {
+			SelectFirstItem = function()
+				st.selectCalls = st.selectCalls + 1
+				if st.selected == nil and opts.hasRows ~= false then
+					st.selected = "first"
+					if not st.browse then
+						st.queries = st.queries + 1
+					end
+					return true
+				end
+				return st.selected ~= nil
+			end,
+			MarkFirstOffer = function()
+				st.markCalls = st.markCalls + 1
+				if not st.selected or not st.offersReady then
+					return false
+				end
+				if st.marked then
+					return true
+				end
+				st.marked = true
+				st.tourMarked = true
+				return true
+			end,
+			ClearTourMark = function()
+				st.cleared = st.cleared + 1
+				if st.tourMarked then
+					st.marked = false
+					st.tourMarked = false
+				end
+			end,
+			OnOffersReady = function(cb)
+				st.cb = cb
+			end,
+		}
+		local w = {
+			_viewOf = function(k)
+				if k == "buy" then
+					return { tour = api }
+				end
+				return nil
+			end,
+		}
+		return w, st
+	end
+
+	-- 1. Empty list: no error, nothing marked, nothing bought.
+	local w1, s1 = MakeMockWindow({ hasRows = false })
+	qtyStep.reveal(w1)
+	midStep.reveal(w1)
+	AssertEq(s1.selected, nil, "empty list keeps nil selection")
+	AssertEq(s1.marked, false, "empty list marks nothing")
+	AssertEq(s1.buys, 0, "never buys")
+	buyTour.onEnd(w1, "done")
+
+	-- 2. Player's own selection and mark are preserved.
+	local w2, s2 = MakeMockWindow({ selected = "player_item", marked = true, offersReady = true })
+	qtyStep.reveal(w2)
+	midStep.reveal(w2)
+	AssertEq(s2.selected, "player_item", "player selection kept")
+	AssertEq(s2.queries, 0, "no extra query when player already selected")
+	AssertEq(s2.tourMarked, false, "player mark is not replaced")
+	buyTour.onEnd(w2, "leave")
+	AssertEq(s2.marked, true, "player mark stays after tour ends")
+
+	-- 3. Offers arrive late: callback marks once they arrive; never arriving causes no error; ending clears mark.
+	local w3, s3 = MakeMockWindow({ offersReady = false })
+	qtyStep.reveal(w3)
+	AssertEq(s3.selected, "first", "first item selected")
+	AssertEq(s3.queries, 1, "at most one query")
+	midStep.reveal(w3)
+	AssertEq(s3.marked, false, "not marked while offers are pending")
+	AssertTrue(type(s3.cb) == "function", "registers OnOffersReady callback instead of polling")
+	s3.offersReady = true
+	s3.cb(3)
+	AssertEq(s3.marked, true, "late offers get marked")
+	AssertEq(s3.tourMarked, true, "recorded as tour mark")
+	AssertEq(s3.buys, 0, "never buys on middle-click step")
+	buyTour.onEnd(w3, "escape")
+	AssertEq(s3.marked, false, "tour mark cleared on end")
+	AssertEq(s3.cb, nil, "pending callback cleared on end")
+
+	-- 4. Browse mode: selects first item with zero auction queries.
+	local w4, s4 = MakeMockWindow({ browse = true })
+	browsePriceStep.reveal(w4)
+	AssertEq(s4.selected, "first", "browse selects first item")
+	AssertEq(s4.queries, 0, "no query in browse mode")
+end)
+
 Test("tour docked windows: a window opened by another one waits for a click inside it", function()
 	WithStub(function()
 		Strings()
@@ -649,14 +896,15 @@ Test("tour exhaustive: HasTour returns true for every registered window and sect
 			if windowKey == "ah" and sectionId == "buy_browse" then
 				w.tourSection = function() return "buy_browse" end
 			end
-			AssertEq(Tour.HasTour(w), true, "HasTour is true for " .. windowKey .. "/" .. sectionId)
+			local hasButton = windowKey ~= "quicklist" -- the Auction House's own "?" covers the lists beside it
+			AssertEq(Tour.HasTour(w), hasButton, "the \"?\" of " .. windowKey .. "/" .. sectionId)
 		end
 	end
 	AssertTrue(count >= 20, "all module tours are registered (" .. count .. ")")
 	for _, entry in ipairs(Theme.Windows.Frames()) do
 		local f = entry.frame
 		if f._agioWindowKey and Tour.Get(f._agioWindowKey, f._activeSection or "_") then
-			AssertEq(Tour.HasTour(f), true, "real built window has tour: " .. tostring(f._agioWindowKey))
+			AssertEq(Tour.HasTour(f), f._agioWindowKey ~= "quicklist", "real built window has tour: " .. tostring(f._agioWindowKey))
 		end
 	end
 end)
