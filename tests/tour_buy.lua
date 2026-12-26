@@ -156,7 +156,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Tour Buy: seven steps for the window and four for Ver subasta, each text within the limits in both languages", function()
 		CheckTour(Def, "tour buy", 7)
-		CheckTour(BrowseDef, "tour buy browse", 4)
+		CheckTour(BrowseDef, "tour buy browse", 5)
 	end)
 
 	Test("Tour Buy: the middle click has its own step, and the purchase step names the mode the player has and where to change it", function()
@@ -515,5 +515,140 @@ return function(Test, AssertEq, AssertTrue)
 				error(err, 0)
 			end
 		end)
+	end)
+
+	Test("Tour Buy new player: empty index, waiting text, timeout text, and browse mode with no data", function()
+		local function MakeBuyWin(opts)
+			opts = opts or {}
+			local state = { probe = opts.probeState or "idle", data = opts.hasData == true, selected = 0, marked = 0, cleared = 0 }
+			local api = {
+				SelectFirstItem = function()
+					state.selected = state.selected + 1
+					if opts.onSelect then
+						opts.onSelect(state)
+					end
+					return state.data
+				end,
+				MarkFirstOffer = function()
+					if opts.canMark then
+						state.marked = state.marked + 1
+						return true
+					end
+					return false
+				end,
+				ClearTourMark = function()
+					state.cleared = state.cleared + 1
+				end,
+				OnOffersReady = function(cb)
+					state.offersCb = cb
+				end,
+				OnProbeUpdate = function(cb)
+					state.probeCb = cb
+				end,
+				GetProbeState = function()
+					return state.probe
+				end,
+				HasData = function()
+					return state.data
+				end,
+			}
+			local function VisFrame()
+				return {
+					IsVisible = function() return true end,
+					IsShown = function() return true end,
+				}
+			end
+			local win = {
+				_viewOf = function(name)
+					return name == "buy" and { tour = api } or nil
+				end,
+				tourParts = {
+					source = VisFrame(),
+					lists = VisFrame(),
+					fullScan = VisFrame(),
+					buy = {
+						search = VisFrame(),
+						refresh = VisFrame(),
+						modes = VisFrame(),
+						tree = VisFrame(),
+						items = VisFrame(),
+						quantity = VisFrame(),
+						unit = VisFrame(),
+						stackSize = VisFrame(),
+						bar = VisFrame(),
+						offers = VisFrame(),
+						offersEmpty = VisFrame(),
+						hint = VisFrame(),
+						firstBuy = VisFrame(),
+					},
+					side = {
+						houses = VisFrame(),
+						stats = VisFrame(),
+						range = VisFrame(),
+						chart = VisFrame(),
+					},
+				},
+			}
+			return win, state, api
+		end
+
+		-- 1. Waiting state: readable waiting text, step stays visible without false claims.
+		local wWait, sWait = MakeBuyWin({ probeState = "waiting_rows", hasData = false })
+		Def.steps[1].reveal(wWait)
+		AssertTrue(sWait.selected >= 1, "step 1 reveal invokes SelectFirstItem to start probe")
+		AssertEq(Def.steps[2].text(wWait), "buy_waiting_text", "quantity step shows waiting text while rows load")
+		AssertEq(Def.steps[3].text(wWait), "buy_waiting_text", "middle-click step shows waiting text while offers load")
+
+		-- 2. Timeout / empty / blocked state: steps explain in words instead of lighting empty offers area.
+		for _, st in ipairs({ "timeout", "empty", "blocked" }) do
+			local wNone = MakeBuyWin({ probeState = st, hasData = false })
+			AssertEq(Def.steps[2].text(wNone), "buy_nodata_text", "quantity step explains no data on " .. st)
+			AssertEq(Def.steps[3].text(wNone), "buy_nodata_text", "middle-click step explains no data on " .. st)
+			AssertEq(Def.steps[3].at(wNone), nil, "middle-click step does not light empty zone on " .. st)
+		end
+
+		-- 3. Late offers callback: refreshes tour and marks offer when offers arrive.
+		local refreshed = 0
+		local savedRefresh = Agio.Tour.Refresh
+		Agio.Tour.Refresh = function() refreshed = refreshed + 1 end
+		local okLate, errLate = pcall(function()
+			local wLate, sLate = MakeBuyWin({ probeState = "waiting_offers", hasData = true, canMark = false })
+			Def.steps[3].reveal(wLate)
+			AssertTrue(sLate.offersCb ~= nil, "middle-click step subscribes to late offers")
+			AssertTrue(sLate.probeCb ~= nil, "middle-click step subscribes to probe updates")
+			-- Late probe update refreshes the tour.
+			sLate.probeCb("ready")
+			AssertEq(refreshed, 1, "probe update calls Tour.Refresh")
+			-- Late offers arrive and mark.
+			wLate._viewOf("buy").tour.MarkFirstOffer = function()
+				sLate.marked = sLate.marked + 1
+				return true
+			end
+			sLate.offersCb(3)
+			AssertEq(sLate.marked, 1, "late offers trigger MarkFirstOffer")
+			AssertEq(refreshed, 2, "late offers call Tour.Refresh")
+			Def.onEnd(wLate)
+			AssertEq(sLate.cleared, 1, "onEnd clears tour mark")
+			AssertEq(sLate.offersCb, nil, "onEnd clears offers callback")
+			AssertEq(sLate.probeCb, nil, "onEnd clears probe callback")
+		end)
+		Agio.Tour.Refresh = savedRefresh
+		if not okLate then
+			error(errLate, 0)
+		end
+
+		-- 4. Browse mode (buy_browse) with no data: shows empty/Full Scan step, skips list & price steps.
+		local wBrowseEmpty = MakeBuyWin({ hasData = false })
+		AssertTrue(BrowseDef.steps[1].at(wBrowseEmpty) ~= nil, "browse empty keeps source step")
+		AssertEq(BrowseDef.steps[2].title, "browse_empty_title", "browse empty shows Full Scan hint step")
+		AssertTrue(BrowseDef.steps[2].at(wBrowseEmpty) ~= nil, "browse empty lights Full Scan hint step")
+		AssertEq(BrowseDef.steps[3].at(wBrowseEmpty), nil, "browse empty skips list step")
+		AssertEq(BrowseDef.steps[4].at(wBrowseEmpty), nil, "browse empty skips price step")
+
+		-- 5. Browse mode with data: hides Full Scan hint step, shows list & price steps.
+		local wBrowseData = MakeBuyWin({ hasData = true })
+		AssertEq(BrowseDef.steps[2].at(wBrowseData), nil, "browse with data hides Full Scan hint step")
+		AssertTrue(BrowseDef.steps[3].at(wBrowseData) ~= nil, "browse with data shows list step")
+		AssertTrue(BrowseDef.steps[4].at(wBrowseData) ~= nil, "browse with data shows price step")
 	end)
 end

@@ -55,6 +55,15 @@ return function(Test, AssertEq, AssertTrue)
 				if k == "Hide" then return function(self) self._shown = false end end
 				if k == "SetShown" then return function(self, v) self._shown = v and true or false end end
 				if k == "SetScript" then return function(self, name, fn) self._scripts[name] = fn end end
+				if k == "HookScript" then
+					return function(self, name, fn)
+						local prev = self._scripts[name]
+						self._scripts[name] = function(...)
+							if prev then prev(...) end
+							return fn(...)
+						end
+					end
+				end
 				if k == "GetScript" then return function(self, name) return self._scripts[name] end end
 				return function() end
 			end,
@@ -245,7 +254,7 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.UI.ToggleDashboard()
 			local dash = named["AgioDashboardFrame"]
 			AssertTrue(dash ~= nil, "the Dashboard frame is built")
-			dash._scripts.OnShow()
+			dash._scripts.OnShow(dash)
 
 			AssertEq(periods[1], "7D", "the window reads the 7-day period by default")
 			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_net"))), "the net result card has its label")

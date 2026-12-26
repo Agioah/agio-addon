@@ -1078,6 +1078,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- Middle click only, in every mode: fills Cantidad with the rows that are truly profitable after
 	-- the AH cut, from row 1 down to row N. A second wheel click on the same target clears it.
 	local function ToggleLotRange(offer)
+		if N.tourProbe and N.tourProbe.active and not N.tourProbe.internalMark then
+			N.CancelTourProbe("player_action")
+		end
 		if not selectedItem then
 			return
 		end
@@ -2449,6 +2452,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	SelectItem = function(item, skipSearch, source)
+		if N.tourProbe and N.tourProbe.active and not N.tourProbe.internalSelect then
+			N.CancelTourProbe("player_action")
+		end
 		-- The click is timed (OpenTiming): the steps are marked in order below; a click inside a click is part of the outer one.
 		local timing = Agio.OpenTiming and Agio.OpenTiming.BeginSelection(source == "lists" and "lists" or (browseMode and "browse" or "buy"))
 		local changed = (not selectedItem) or (not item) or (selectedItem.key ~= item.key)
@@ -3375,6 +3381,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 			btn:SetScript("OnClick", function()
 				do
+					if N.tourProbe and N.tourProbe.active then
+						N.CancelTourProbe("player_action")
+					end
 					local node = e.node
 					if node.hasSubs and not node.isSub then
 						-- The toggle flips what is drawn (a default-open class too), and the choice is kept for the session.
@@ -3608,6 +3617,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					TriggerLiveSearch()
 				end)
 			end
+			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_index" then
+				Agio.SafeCall("tour", "probe.indexReady", function()
+					if N.tourProbeOnIndexReady then
+						N.tourProbeOnIndexReady()
+					end
+				end)
+			end
 		end)
 		-- The category counts are ready (one pass over the index, sliced): only the category rows are drawn again.
 		Agio.Events.On("BROWSE_COUNTS_CHANGED", function()
@@ -3802,6 +3818,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			N.browseLazy = nil
 			browseItems = fresh
 			RenderItems()
+			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_rows" then
+				Agio.SafeCall("tour", "probe.rowsReady", function()
+					if N.tourProbeOnRowsReady then
+						N.tourProbeOnRowsReady()
+					end
+				end)
+			end
 		end
 
 		local function HandleSearchResults()
@@ -3838,6 +3861,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			RenderItems()
 			-- Render immediately, then capture min price passively via C_Timer.After(0).
 			RenderOffers()
+			if N.tourProbe and N.tourProbe.active and #offers > 0 then
+				N.tourProbe.state = "ready"
+				N.tourProbe.active = false
+				if N.tourProbe.onUpdate then
+					Agio.SafeCall("tour", "probe.offersReady", N.tourProbe.onUpdate, "ready")
+				end
+			end
 			if N.tourOffersCb then
 				local cb = N.tourOffersCb
 				N.tourOffersCb = nil
@@ -4526,56 +4556,279 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		stackSize = stackSizeLbl,
 	}
 
-	-- Guided tour preview helpers (UI/Tours/Buy.lua): select the first visible item (when none is selected) and mark the
-	-- first offer using the real middle-click path (ToggleLotRange). Never buys, confirms, posts or overwrites player state.
-	root.tour = {
-		SelectFirstItem = function()
-			if selectedItem ~= nil then
+	-- Guided tour preview helpers (UI/Tours/Buy.lua): select the first visible item (when none is selected), probe up to
+	-- three live categories through the normal gate when nothing is known (never in browse mode, never while busy/scan/
+	-- sniper runs), wait for the index event and offers, and mark the first offer using the real middle-click path
+	-- (ToggleLotRange). Never buys, confirms, posts, writes a preference or overwrites player state.
+	N.tourProbe = {
+		maxCats = 3,
+		timeoutSec = 6,
+		active = false,
+		state = "idle",
+		gen = 0,
+		tried = 0,
+		catIndex = 0,
+		openedCatId = nil,
+		internalSelect = false,
+		internalMark = false,
+		onUpdate = nil,
+	}
+
+	function N.NotifyTourProbe(state)
+		N.tourProbe.state = state
+		local cb = N.tourProbe.onUpdate
+		if cb then
+			Agio.SafeCall("tour", "probe.update", cb, state)
+		end
+	end
+
+	function N.CancelTourProbe(reason)
+		local p = N.tourProbe
+		p.gen = p.gen + 1
+		local wasActive = p.active
+		p.active = false
+		p.internalSelect = false
+		p.internalMark = false
+		p.state = reason or "cancelled"
+		if wasActive then
+			Agio.Log("debug", "tour", "probe.cancel", "Buy tour probe cancelled", { reason = p.state })
+		end
+	end
+
+	function N.TourProbeBlocked()
+		if browseMode then
+			return true, "browse_mode"
+		end
+		if not (Agio.AH and Agio.AH.Api and Agio.AH.Api.IsAvailable and Agio.AH.Api.IsAvailable()) then
+			return true, "ah_closed"
+		end
+		local why = RefreshBlockReason()
+		if why then
+			return true, why
+		end
+		if N.PriceRefreshRunning() then
+			return true, "price_refresh"
+		end
+		if Gate and type(Gate.CanSend) == "function" then
+			local ok, reason = Gate.CanSend("browse")
+			if not ok and reason ~= Refusal.THROTTLED then
+				return true, reason or "gate_blocked"
+			end
+		end
+		return false, nil
+	end
+
+	function N.PickShownForTour()
+		if N.browseLazy and itemOrder == "" and #N.browseLazy.hits > 0 then
+			N.MaterializeLazyRows(1)
+			local it = N.browseLazy.rows[1]
+			if it then
+				N.tourProbe.internalSelect = true
+				SelectItem(it, false)
+				N.tourProbe.internalSelect = false
 				return true
 			end
-			local function PickShown()
-				if N.browseLazy and itemOrder == "" and #N.browseLazy.hits > 0 then
-					N.MaterializeLazyRows(1)
-					local it = N.browseLazy.rows[1]
-					if it then
-						SelectItem(it, false)
-						return true
-					end
-				end
-				local shown = DisplayedItems()
-				if shown and shown[1] then
-					SelectItem(shown[1], false)
+		end
+		local shown = DisplayedItems()
+		if shown and shown[1] then
+			N.tourProbe.internalSelect = true
+			SelectItem(shown[1], false)
+			N.tourProbe.internalSelect = false
+			return true
+		end
+		return false
+	end
+
+	function N.TryKnownForTour()
+		if N.PickShownForTour() then
+			return true
+		end
+		if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
+			if topSellersOffered then
+				SelectMode("topsellers")
+				if N.PickShownForTour() then
 					return true
 				end
-				return false
 			end
-			if PickShown() then
-				return true
-			end
-			-- Empty because no category is picked: try Más vendidos first, then the first category with rows.
-			if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
-				if topSellersOffered then
-					SelectMode("topsellers")
-					if PickShown() then
-						return true
-					end
-				end
-				local tree = CategoryTree()
-				for i = 1, #tree do
-					local node = tree[i]
-					if node and type(node.filters) == "table" and #node.filters > 0 then
-						local hits = N.KnownHits(node.filters)
-						if hits and #hits > 0 then
-							selectedCatId = node.id
-							selectedCatFilters = node.filters
-							N.ShowLazyRows(hits)
-							RenderItems()
-							if PickShown() then
-								return true
-							end
+			local tree = CategoryTree()
+			for i = 1, #tree do
+				local node = tree[i]
+				if node and type(node.filters) == "table" and #node.filters > 0 then
+					local hits = N.KnownHits(node.filters)
+					if hits and #hits > 0 then
+						selectedCatId = node.id
+						selectedCatFilters = node.filters
+						N.tourProbe.openedCatId = node.id
+						N.ShowLazyRows(hits)
+						RenderItems()
+						if N.PickShownForTour() then
+							return true
 						end
 					end
 				end
+			end
+		end
+		return false
+	end
+
+	function N.StartTourProbeTimeout(gen)
+		local timer = _G.C_Timer
+		if timer and type(timer.After) == "function" then
+			timer.After(N.tourProbe.timeoutSec, function()
+				local p = N.tourProbe
+				if p.gen ~= gen or not p.active then
+					return
+				end
+				p.active = false
+				Agio.Log("info", "tour", "probe.timeout", "Buy tour probe timed out", { tried = p.tried, state = p.state })
+				N.NotifyTourProbe("timeout")
+			end)
+		end
+	end
+
+	function N.TryNextTourCategory(gen)
+		local p = N.tourProbe
+		if not p.active or p.gen ~= gen then
+			return false
+		end
+		local blocked, why = N.TourProbeBlocked()
+		if blocked then
+			p.active = false
+			Agio.Log("info", "tour", "probe.blocked", "Buy tour probe stopped because AH is busy", { reason = why })
+			N.NotifyTourProbe("blocked")
+			return false
+		end
+		if p.tried >= p.maxCats then
+			p.active = false
+			Agio.Log("info", "tour", "probe.empty", "Buy tour probe exhausted categories", { tried = p.tried })
+			N.NotifyTourProbe("empty")
+			return false
+		end
+		local tree = CategoryTree()
+		local chosen = nil
+		for i = p.catIndex + 1, #tree do
+			local node = tree[i]
+			if node and type(node.filters) == "table" and #node.filters > 0 then
+				chosen = node
+				p.catIndex = i
+				break
+			end
+		end
+		if not chosen then
+			p.active = false
+			Agio.Log("info", "tour", "probe.empty", "Buy tour probe found no more categories", { tried = p.tried })
+			N.NotifyTourProbe("empty")
+			return false
+		end
+		p.tried = p.tried + 1
+		p.state = "waiting_rows"
+		p.openedCatId = chosen.id
+		selectedCatId = chosen.id
+		selectedCatFilters = chosen.filters
+		selectedCatImplicitFilter = chosen.implicitFilter
+		Agio.Log("info", "tour", "probe.category", "Buy tour probed category", { id = chosen.id, attempt = p.tried })
+		RenderNav()
+		TriggerLiveSearch()
+		N.NotifyTourProbe("waiting_rows")
+		return true
+	end
+
+	function N.tourProbeOnRowsReady()
+		local p = N.tourProbe
+		if not p.active or p.state ~= "waiting_rows" then
+			return
+		end
+		if N.PickShownForTour() then
+			local hasOffers = selectedItem and type(selectedItem.offers) == "table" and #selectedItem.offers > 0
+			if hasOffers then
+				p.active = false
+				N.NotifyTourProbe("ready")
+			else
+				N.NotifyTourProbe("waiting_offers")
+			end
+			return
+		end
+		N.TryNextTourCategory(p.gen)
+	end
+
+	function N.tourProbeOnIndexReady()
+		local p = N.tourProbe
+		if not p.active or p.state ~= "waiting_index" then
+			return
+		end
+		if N.TryKnownForTour() then
+			local hasOffers = selectedItem and type(selectedItem.offers) == "table" and #selectedItem.offers > 0
+			if hasOffers or browseMode then
+				p.active = false
+				N.NotifyTourProbe("ready")
+			else
+				N.NotifyTourProbe("waiting_offers")
+			end
+			return
+		end
+		if browseMode then
+			p.active = false
+			N.NotifyTourProbe("empty")
+			return
+		end
+		N.TryNextTourCategory(p.gen)
+	end
+
+	root.tour = {
+		SelectFirstItem = function()
+			if selectedItem ~= nil then
+				if type(selectedItem.offers) == "table" and #selectedItem.offers > 0 then
+					N.tourProbe.state = "ready"
+				end
+				return true
+			end
+			if N.TryKnownForTour() then
+				local hasOffers = selectedItem and type(selectedItem.offers) == "table" and #selectedItem.offers > 0
+				if hasOffers or browseMode then
+					N.tourProbe.active = false
+					N.tourProbe.state = "ready"
+				else
+					N.tourProbe.state = "waiting_offers"
+				end
+				return true
+			end
+			local p = N.tourProbe
+			if p.active then
+				return false
+			end
+			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+			local indexMissing = not (BI and type(BI.Peek) == "function" and BI.Peek() ~= nil)
+			if browseMode then
+				if indexMissing then
+					p.gen = p.gen + 1
+					p.active = true
+					p.state = "waiting_index"
+					N.StartTourProbeTimeout(p.gen)
+					N.NotifyTourProbe("waiting_index")
+				else
+					p.active = false
+					p.state = "empty"
+				end
+				return false
+			end
+			if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
+				local blocked, why = N.TourProbeBlocked()
+				if blocked then
+					p.active = false
+					p.state = "blocked"
+					Agio.Log("debug", "tour", "probe.blocked", "Buy tour probe skipped", { reason = why })
+					return false
+				end
+				p.gen = p.gen + 1
+				p.active = true
+				p.tried = 0
+				p.catIndex = 0
+				N.StartTourProbeTimeout(p.gen)
+				if indexMissing and not (Agio.AH and Agio.AH.Query and Agio.AH.Query.Browse) then
+					N.NotifyTourProbe("waiting_index")
+					return false
+				end
+				N.TryNextTourCategory(p.gen)
 			end
 			return false
 		end,
@@ -4592,7 +4845,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				return false
 			end
 			local prevQty = flipQtyInput and flipQtyInput:GetValue() or 0
+			N.tourProbe.internalMark = true
 			ToggleLotRange(offers[1])
+			N.tourProbe.internalMark = false
 			if lotBatch ~= nil then
 				N.tourMark = { itemKey = selectedItem.key, prevQty = prevQty }
 			end
@@ -4600,6 +4855,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return true
 		end,
 		ClearTourMark = function()
+			N.CancelTourProbe("ended")
 			if not N.tourMark then
 				return
 			end
@@ -4615,6 +4871,34 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end,
 		OnOffersReady = function(cb)
 			N.tourOffersCb = cb
+		end,
+		OnProbeUpdate = function(cb)
+			N.tourProbe.onUpdate = cb
+		end,
+		GetProbeState = function()
+			return N.tourProbe.state
+		end,
+		CancelTourProbe = function(reason)
+			N.CancelTourProbe(reason)
+		end,
+		HasData = function()
+			if selectedItem ~= nil then
+				return true
+			end
+			if #browseItems > 0 then
+				return true
+			end
+			if N.browseLazy and N.browseLazy.hits and #N.browseLazy.hits > 0 then
+				return true
+			end
+			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+			if BI and type(BI.Peek) == "function" then
+				local idx = BI.Peek()
+				if idx and type(idx.items) == "table" and #idx.items > 0 then
+					return true
+				end
+			end
+			return false
 		end,
 		IsMarked = function()
 			return lotBatch ~= nil

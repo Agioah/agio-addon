@@ -328,14 +328,14 @@ local function BuildFrame()
 
 	f.periodPicker = periodPicker
 	f.headerPicker = periodPicker
-	f:SetScript("OnShow", function()
+	f:HookScript("OnShow", function()
 		-- The tabs read the past series and the item names: the history addon loads on the first opening.
 		Agio.SafeCall("dashboard", "history.ensure", Agio.HistoryStore.Ensure, "dashboard.open")
 		RefreshActive()
 	end)
 
 	-- Every hide runs the hide hooks (Dashboard.OnHide), each one under SafeCall.
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		for i = 1, #hideHooks do
 			Agio.SafeCall("dashboard", "hide.hook", hideHooks[i])
 		end

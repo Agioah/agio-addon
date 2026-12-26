@@ -727,8 +727,11 @@ function Motion.SetPulse(button, active)
 	PaintPulse(overlay)
 	overlay:Show()
 	if overlay._pulseActive then
-		-- Already breathing: only the colour may have changed. If animations were off and are now on, start the cycle.
-		if IsEnabled() and not overlay._pulseAnimating then
+		-- Already marked active: only the colour may have changed. If animations are on and the group stopped (for
+		-- example because a parent frame was hidden in the client), start the cycle again.
+		local hasIsPlaying = overlay._group and type(overlay._group.IsPlaying) == "function"
+		local stopped = hasIsPlaying and overlay._group:IsPlaying() ~= true
+		if IsEnabled() and (not overlay._pulseAnimating or stopped) then
 			local started, group = ConfigurePulse(overlay)
 			if started and group then
 				StartGlow(overlay, group)

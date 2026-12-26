@@ -164,6 +164,7 @@ end
 
 -- Windows that share their state: their tours count as one (Farm's two windows). Tour.ShareState(key, stateKey).
 local stateKeys = {}
+local attachedWindows = setmetatable({}, { __mode = "k" })
 
 local function StateKey(key)
 	return stateKeys[key] or key
@@ -310,6 +311,21 @@ end
 local function RefreshButton(window)
 	if type(window.UpdateHelpButton) == "function" then
 		window:UpdateHelpButton()
+	end
+end
+
+--- Refreshes the "?" button of `window` and any other attached window that shares its saved state (e.g. docked windows).
+---@param window table
+local function RefreshSharedButtons(window)
+	RefreshButton(window)
+	local target = window and StateKey(window._agioWindowKey)
+	if not target then
+		return
+	end
+	for other in pairs(attachedWindows) do
+		if other ~= window and StateKey(other._agioWindowKey) == target then
+			RefreshButton(other)
+		end
 	end
 end
 
@@ -987,7 +1003,7 @@ local function Teardown(r, reason)
 	if r.def and type(r.def.onEnd) == "function" then
 		Agio.SafeCall("tour", "onEnd", r.def.onEnd, r.window, reason)
 	end
-	RefreshButton(r.window)
+	RefreshSharedButtons(r.window)
 end
 
 --- Ends a run. `done` marks its section; `leave`, `escape` and `close` silence the window; the others mark nothing. An
@@ -1293,6 +1309,7 @@ function Tour.Attach(frame, key)
 	---@cast frame table
 	frame._agioTourAttached = true
 	frame._agioWindowKey = frame._agioWindowKey or key
+	attachedWindows[frame] = true
 	frame:HookScript("OnShow", function(self)
 		self._agioTourOpen = { autos = 0, left = false }
 		RefreshButton(self)

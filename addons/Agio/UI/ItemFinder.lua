@@ -1182,7 +1182,7 @@ local function BuildFrame()
 	state.scrollBar = scrollBar
 
 	state.frame, state.box, state.scroll, state.content = f, box, scroll, content
-	f:SetScript("OnShow", Guard("show", function()
+	f:HookScript("OnShow", Guard("show", function()
 		local t0 = Now()
 		state.expanded, state.sel, state.query = nil, 1, ""
 		state.breakdownCache, state.charInfo = {}, nil

@@ -425,9 +425,15 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
 - `at` and `reveal` run through `Agio.SafeCall`: an error skips the step and writes a log entry.
 - A step never clicks, selects, searches, buys, writes a preference or changes a list.
   - **Exception (Buy tour preview, owner request):** in the Auction House's `buy` and `buy_browse` tours, `reveal` may select
-    the first visible item when none is selected (at most one query through the normal gate; none in browse mode), and the
-    `buy` middle-click step marks the first offer through the real middle-click path when the player has no mark. It never
-    buys, confirms or posts, never replaces the player's selection or mark, and clears its mark and quantity on `onEnd`.
+    the first visible item when none is selected, and in the live `buy` tour (never in `buy_browse`) when nothing is known it
+    may pick the first category through the normal request gate (up to three categories if earlier ones answer empty, never
+    while a purchase, posting, cancel, Full Scan or Sniper runs), wait for the browse index event and for rows and offers, and
+    mark the first offer on the middle-click step through the real middle-click path when the player has no mark. While
+    waiting or after a timeout, steps that need an item explain it in words instead of lighting an empty place. In
+    `buy_browse` with no data, zero queries are sent and the tour shows only the steps that make sense plus a Full Scan
+    hint. It never buys, confirms or posts, never writes a preference, never replaces the player's selection or mark (any
+    player action cancels the probe), and on `onEnd` it clears its mark and restores the quantity while keeping the category
+    it opened.
 
 ### Automatic start (the first time)
 

@@ -680,7 +680,7 @@ Test("buy tour preview: selects first item, marks first offer on late arrival, n
 	AssertTrue(browseTour ~= nil, "buy_browse tour is registered")
 	local qtyStep = buyTour.steps[2]
 	local midStep = buyTour.steps[3]
-	local browsePriceStep = browseTour.steps[3]
+	local browsePriceStep = browseTour.steps[4]
 	AssertTrue(type(qtyStep.reveal) == "function", "buy qty step has reveal")
 	AssertTrue(type(midStep.reveal) == "function", "buy middle-click step has reveal")
 	AssertTrue(type(browsePriceStep.reveal) == "function", "browse price step has reveal")
@@ -907,6 +907,153 @@ Test("tour exhaustive: HasTour returns true for every registered window and sect
 			AssertEq(Tour.HasTour(f), f._agioWindowKey ~= "quicklist", "real built window has tour: " .. tostring(f._agioWindowKey))
 		end
 	end
+end)
+
+Test("tour help button pulse: client-faithful hide/show, section change, leave, done, shared windows, animations off", function()
+	WithStub(function()
+		Strings()
+		RegisterTour(KEYS.main, "a", StepsFor())
+		RegisterTour(KEYS.main, "b", StepsFor())
+		RegisterTour(KEYS.compact, "a", StepsFor())
+		Tour.ShareState(KEYS.compact, KEYS.main)
+
+		local savedAnim = Agio.Motion.AnimationsEnabled
+		local savedCreateGroup = Methods.CreateAnimationGroup
+		local animEnabled = true
+		Agio.Motion.AnimationsEnabled = function() return animEnabled end
+		Agio.Motion.SetSuppressed(false)
+		Agio.db.uiAnimationsEnabled = true
+
+		local function MakeClientHelpWindow(key, sections)
+			local groups = {}
+			Methods.CreateAnimationGroup = function()
+				local playing = false
+				local g = {
+					SetLooping = function() end,
+					CreateAnimation = function()
+						return {
+							SetOrder = function() end,
+							SetFromAlpha = function() end,
+							SetToAlpha = function() end,
+							SetDuration = function() end,
+							SetSmoothing = function() end,
+						}
+					end,
+					Play = function() playing = true end,
+					Stop = function() playing = false end,
+					IsPlaying = function() return playing end,
+				}
+				groups[#groups + 1] = g
+				return g
+			end
+			local w = MakeWindow(key, sections)
+			local btn = w.helpButton
+			-- Client-faithful: hiding the window stops all animation groups without changing SetAlpha or _pending.
+			local origHide = w.Hide
+			w.Hide = function(self, ...)
+				for i = 1, #groups do
+					groups[i]:Stop()
+				end
+				return origHide(self, ...)
+			end
+			local origShow = w.Show
+			w.Show = function(self, ...)
+				local r = origShow(self, ...)
+				if btn.IsShown and btn:IsShown() and btn._pending and btn.SyncPulse then
+					btn:SyncPulse()
+				end
+				return r
+			end
+			if not btn.SyncPulse then
+				function btn:SyncPulse()
+					if not self._pending or not Agio.Motion.AnimationsEnabled() then
+						Agio.Motion.Stop(self)
+						self:SetAlpha(1)
+						return
+					end
+					if self.IsShown and not self:IsShown() then
+						return
+					end
+					Agio.Motion.Pulse(self, 0.25, 1.0, 1.0)
+				end
+				function btn:SetPending(p)
+					self._pending = p == true
+					self:SyncPulse()
+				end
+			end
+			return w, btn, groups
+		end
+
+		local function AnyPlaying(groups)
+			for i = 1, #groups do
+				if groups[i]:IsPlaying() then
+					return true
+				end
+			end
+			return false
+		end
+
+		local ok, err = pcall(function()
+			local w, btn, groups = MakeClientHelpWindow(KEYS.main, { { id = "a", label = "A" }, { id = "b", label = "B" } })
+			local sib, sibBtn, sibGroups = MakeClientHelpWindow(KEYS.compact, { { id = "a", label = "A" } })
+
+			-- 1. Born shown -> SetPending(true) -> Hide() -> Show(): group restarts and IS playing.
+			w:UpdateHelpButton()
+			w:Hide()
+			AssertEq(AnyPlaying(groups), false, "hiding the parent stops all animation groups")
+			w:Show()
+			AssertEq(btn._pending, true, "help button remains pending after Show")
+			AssertEq(AnyPlaying(groups), true, "help button pulse restarts after Hide -> Show")
+
+			-- 2. Section change to another unseen section while _pending was already true: still playing.
+			w._activeSection = "b"
+			Tour.NotifySection(w)
+			AssertEq(btn._pending, true, "unseen section stays pending")
+			AssertEq(AnyPlaying(groups), true, "pulse keeps playing on section change")
+			w._activeSection = "a"
+			Tour.NotifySection(w)
+
+			-- 3. Leaving halfway silences auto-start but keeps '?' blinking.
+			sib:Show()
+			AssertEq(AnyPlaying(sibGroups), true, "shared sibling window blinks while unseen")
+			AssertTrue(Tour.Start(w, "button"), "tour starts from button")
+			Tour.Leave()
+			Settle()
+			AssertEq(btn._pending, true, "leaving halfway keeps '?' pending")
+			AssertEq(AnyPlaying(groups), true, "leaving halfway restarts '?' pulse")
+
+			-- 4. Finishing section 'a' stops '?' permanently on both main and shared sibling window.
+			AssertTrue(Tour.Start(w, "button"), "tour restarts from button")
+			Tour.Next()
+			Settle()
+			Tour.Next()
+			Settle()
+			Tour.Next()
+			Settle()
+			AssertEq(btn._pending, false, "finishing stops '?' pending on main window")
+			AssertEq(AnyPlaying(groups), false, "finishing stops animation on main window")
+			AssertEq(btn:GetAlpha(), 1, "finishing leaves main '?' at alpha 1")
+			AssertEq(sibBtn._pending, false, "finishing stops '?' pending on shared sibling window")
+			AssertEq(AnyPlaying(sibGroups), false, "finishing stops animation on shared sibling window")
+
+			-- 5. Unseen section 'b' still blinks with animations on, stays solid alpha 1 with animations off.
+			w._activeSection = "b"
+			Tour.NotifySection(w)
+			AssertEq(btn._pending, true, "section b is still pending")
+			AssertEq(AnyPlaying(groups), true, "section b blinks with animations on")
+			animEnabled = false
+			Agio.db.uiAnimationsEnabled = false
+			w:UpdateHelpButton()
+			AssertEq(btn._pending, true, "section b stays pending (accent color) with animations off")
+			AssertEq(AnyPlaying(groups), false, "no animation plays with animations off")
+			AssertEq(btn:GetAlpha(), 1, "alpha stays 1 with animations off")
+		end)
+		Agio.Motion.AnimationsEnabled = savedAnim
+		Methods.CreateAnimationGroup = savedCreateGroup
+		if not ok then
+			error(err, 0)
+		end
+	end)
 end)
 
 end
