@@ -62,3 +62,4 @@ local STEPS = {
 
 Agio.Tour.Register({ window = "farm", section = "_", strings = "tour_farm", steps = STEPS })
 Agio.Tour.Register({ window = "farmCompact", section = "_", strings = "tour_farm", steps = STEPS })
+Agio.Tour.ShareState("farmCompact", "farm")

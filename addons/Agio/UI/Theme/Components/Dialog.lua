@@ -294,6 +294,9 @@ function Dialog.Show(opts)
     if activeDialog == veil then
       activeDialog = nil
     end
+    if not activeDialog and Agio.Tour and Agio.Tour.OnBlockEnded then
+      Agio.Tour.OnBlockEnded()
+    end
     if type(fn) == "function" then
       fn(veil)
     end
@@ -499,6 +502,9 @@ function Dialog.CloseActive()
     dlg._closed = true
     if dlg.Hide then
       dlg:Hide()
+    end
+    if Agio.Tour and Agio.Tour.OnBlockEnded then
+      Agio.Tour.OnBlockEnded()
     end
   end
   return true

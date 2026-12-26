@@ -446,8 +446,9 @@ The core engine is `addons/Agio/UI/Tour.lua`; the steps and their texts belong t
   - `tourSeen[window][section] = true`: the section's tour reached its last step (**Listo** / Done). Only that section is marked.
   - `tourSilenced[window] = true`: **Salir** / Leave, **Escape**, or closing the window while its tour runs silences the whole
     window. Its later sections do not start by themselves; the "?" button still runs them.
-- A tour never starts by itself while any of these holds. In that case it does not start and tries again the next time the
-  window or the section opens:
+- A tour never starts by itself while any of these holds. When the block ends (combat ends, the welcome closes, the dialog or
+  menu closes, or the running tour ends) and the window is still open and unseen, it starts then once with the usual delay,
+  never in combat and never over another guide:
   - combat;
   - the welcome is open, or the account has no finished welcome (`welcomeStatus` missing);
   - another tour runs, or a modal dialog or menu is open;

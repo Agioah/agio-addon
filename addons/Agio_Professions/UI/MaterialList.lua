@@ -390,7 +390,7 @@ local function Build()
 	end)
 	h.empty = ui.empty
 	h.viewport = ui.viewport
-	h:SetScript("OnShow", function()
+	h:HookScript("OnShow", function()
 		if dirty then
 			MaterialList.Refresh()
 		else

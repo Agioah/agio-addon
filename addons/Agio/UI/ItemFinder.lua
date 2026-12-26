@@ -1115,7 +1115,7 @@ local function BuildFrame()
 		end),
 	})
 	f:Hide()
-	f:SetScript("OnSizeChanged", Guard("size.changed", function()
+	f:HookScript("OnSizeChanged", Guard("size.changed", function()
 		Layout()
 	end))
 
@@ -1195,7 +1195,7 @@ local function BuildFrame()
 			owned = CountKeys(state.owned),
 			}, Now() - t0)
 	end))
-	f:SetScript("OnHide", Guard("hide", function()
+	f:HookScript("OnHide", Guard("hide", function()
 		box:ClearFocus()
 	end))
 

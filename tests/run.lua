@@ -4890,6 +4890,7 @@ end)
 
 -- The guided tour tests: the engine, then each module's tour, after the tests that build their windows.
 assert(loadFile("../tests/tour_engine.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadFile("../tests/tour_first_open.lua"))()(Test, AssertEq, AssertTrue)
 for _, name in ipairs({ "accounting", "auctions", "buy", "config", "deals", "farm", "finder", "lists", "mail", "professions", "sell", "sniper" }) do
 	assert(loadFile("../tests/tour_" .. name .. ".lua"))()(Test, AssertEq, AssertTrue, loadFile)
 end

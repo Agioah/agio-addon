@@ -566,6 +566,7 @@ Agio = nil
 ---@field NotifySection fun(window: table)
 ---@field ShareState fun(key: string, stateKey: string)
 ---@field TryAuto fun(window: table)
+---@field OnBlockEnded fun()
 ---@field Next fun()
 ---@field Back fun()
 ---@field Leave fun()

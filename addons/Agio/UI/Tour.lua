@@ -91,6 +91,7 @@ local ui = {} -- the overlay: built by EnsureUi (built = true) on the first tour
 local timerGen = 0 -- a pending automatic start is valid only while its generation is the current one
 local timerWindow = nil -- the window of the pending automatic start
 local waitWindow = nil -- a window opened by another one: its automatic start waits for a click inside it
+local waiting = setmetatable({}, { __mode = "k" }) -- windows whose automatic start was blocked and wait for the block to end
 local lastClick = -1000 -- when the last mouse press was (seconds)
 
 local Motion = Agio.Motion
@@ -1004,6 +1005,7 @@ local function Teardown(r, reason)
 		Agio.SafeCall("tour", "onEnd", r.def.onEnd, r.window, reason)
 	end
 	RefreshSharedButtons(r.window)
+	Tour.OnBlockEnded()
 end
 
 --- Ends a run. `done` marks its section; `leave`, `escape` and `close` silence the window; the others mark nothing. An
@@ -1241,20 +1243,22 @@ end
 
 --- Schedules the automatic start of the window's current section, when it has a tour that is not seen or silenced.
 ---@param window table
----@param why string "open" or "section"
+---@param why string "open", "section" or "retry"
 local function ScheduleAuto(window, why)
 	local key = window._agioWindowKey
 	local section = SectionOf(window)
 	if not Tour.Get(key, section) or IsSeen(key, section) or IsSilenced(key) then
+		waiting[window] = nil
 		return
 	end
 	local open = window._agioTourOpen or { autos = 0, left = false }
 	window._agioTourOpen = open
 	if open.autos >= 1 and open.left then
+		waiting[window] = nil
 		return -- the player left the tour of this opening: no more automatic tours in it
 	end
 	local delay = OPEN_DELAY
-	if open.autos >= 1 then
+	if open.autos >= 1 and why ~= "retry" then
 		-- A second new section in the same opening waits until the player has stopped clicking, so it never interrupts one.
 		delay = math.max(delay, lastClick + GRACE - Now())
 	end
@@ -1265,6 +1269,7 @@ local function ScheduleAuto(window, why)
 		waitWindow = window
 		return
 	end
+	waiting[window] = nil
 	timerGen = timerGen + 1
 	timerWindow = window
 	local gen = timerGen
@@ -1278,12 +1283,57 @@ local function ScheduleAuto(window, why)
 	end)
 end
 
---- The automatic start: when the window is still shown and nothing blocks it. A start that is blocked tries again on the
---- next opening.
+--- The automatic start: when the window is still shown and nothing blocks it. When blocked, the window waits for the block
+--- to end and retries then once with the usual delay.
 ---@param window table
 function Tour.TryAuto(window)
-	if window and window.IsShown and window:IsShown() then
-		Tour.Start(window, "auto")
+	if timerWindow == window then
+		timerWindow = nil
+	end
+	if not window or not window.IsShown or not window:IsShown() then
+		return
+	end
+	if Tour.Start(window, "auto") then
+		waiting[window] = nil
+		return
+	end
+	if run and run.window == window then
+		return
+	end
+	local key = window._agioWindowKey
+	local section = SectionOf(window)
+	local open = window._agioTourOpen
+	if Tour.Get(key, section) and not IsSeen(key, section) and not IsSilenced(key) and not (open and open.autos >= 1 and open.left) then
+		if AutoBlock(window) ~= nil then
+			waiting[window] = true
+		end
+	end
+end
+
+--- Retries the first open window whose automatic start was blocked, once nothing blocks it anymore. Never runs during
+--- combat, never starts over another running guide, and uses the usual OPEN_DELAY.
+function Tour.OnBlockEnded()
+	if run then
+		return
+	end
+	if timerWindow ~= nil then
+		if timerWindow.IsShown and timerWindow:IsShown() then
+			return
+		end
+		timerWindow = nil
+	end
+	for w in pairs(waiting) do
+		local key = w._agioWindowKey
+		local section = SectionOf(w)
+		local open = w._agioTourOpen
+		local shown = w.IsShown and w:IsShown()
+		if not shown or not Tour.Get(key, section) or IsSeen(key, section) or IsSilenced(key) or (open and open.autos >= 1 and open.left) then
+			waiting[w] = nil
+		elseif AutoBlock(w) == nil then
+			waiting[w] = nil
+			ScheduleAuto(w, "retry")
+			return
+		end
 	end
 end
 
@@ -1323,6 +1373,7 @@ function Tour.Attach(frame, key)
 		if waitWindow == self then
 			waitWindow = nil
 		end
+		waiting[self] = nil
 		if run and run.window == self then
 			Tour.Finish(run, "close", false)
 		end
@@ -1407,9 +1458,14 @@ do
 		clicks:SetScript("OnEvent", OnGlobalMouseDown)
 		local combat = CreateFrame("Frame")
 		combat:RegisterEvent("PLAYER_REGEN_DISABLED")
-		combat:SetScript("OnEvent", function()
-			if run then
-				Tour.Finish(run, "combat", false)
+		combat:RegisterEvent("PLAYER_REGEN_ENABLED")
+		combat:SetScript("OnEvent", function(_, event)
+			if event == "PLAYER_REGEN_DISABLED" then
+				if run then
+					Tour.Finish(run, "combat", false)
+				end
+			elseif event == "PLAYER_REGEN_ENABLED" then
+				Tour.OnBlockEnded()
 			end
 		end)
 	end
@@ -1456,6 +1512,9 @@ Tour.ForTests = {
 		timerGen = timerGen + 1
 		timerWindow = nil
 		waitWindow = nil
+		for w in pairs(waiting) do
+			waiting[w] = nil
+		end
 		lastClick = -1000
 		holds = {}
 	end,
