@@ -955,6 +955,9 @@ function Window.Create(def)
     if self.Raise then
       self:Raise()
     end
+    if Theme.Text and Theme.Text.OnContainerShown then
+      Theme.Text.OnContainerShown(self)
+    end
     FadeOpen(self)
   end)
   local rawShow = f.Show

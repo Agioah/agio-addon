@@ -110,22 +110,61 @@ local function resolveFile(family, weight)
   return _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", true
 end
 
+---@param family string|nil
+---@return string[]
+function Theme.FontFilesOf(family)
+  local name = family or "Inter"
+  local map = FAMILY_FILES[name] or FAMILY_FILES.Inter
+  local weights = {}
+  for w in pairs(map) do
+    weights[#weights + 1] = w
+  end
+  table.sort(weights)
+  local seen = {}
+  local files = {}
+  local function add(path)
+    if type(path) == "string" and path ~= "" and not seen[path] then
+      seen[path] = true
+      files[#files + 1] = path
+    end
+  end
+  for _, w in ipairs(weights) do
+    add(map[w])
+  end
+  local caps = TRACKED_FILES.caps[name]
+  if caps then
+    add(caps)
+  end
+  local titleMap = TRACKED_FILES.title[name]
+  if type(titleMap) == "table" then
+    for _, path in pairs(titleMap) do
+      add(path)
+    end
+  end
+  local wideMap = TRACKED_FILES.wide[name]
+  if type(wideMap) == "table" then
+    for _, path in pairs(wideMap) do
+      add(path)
+    end
+  end
+  return files
+end
+
 ---@param role string|nil
----@return string, number, string, boolean
-function Theme.FontFor(role)
+---@return string family
+---@return number weight
+---@return number finalSize
+function Theme.FontMetaOf(role)
   local spec = ROLES[role or "body"] or ROLES.body
   local vdata = Theme.VariationData and Theme.VariationData() or {}
   local fonts = vdata.fonts or {}
   local family = fonts[spec.kind] or fonts.font or "Inter"
-
   local size = spec.size
-  local weight = spec.weight
   if role == "title" then
     size = Theme.Num("tfs") > 0 and Theme.Num("tfs") or size
   elseif role == "h2" then
     size = Theme.Num("hfs") > 0 and Theme.Num("hfs") or size
   end
-
   local offset = 1
   if ns.Config and ns.Config.Get then
     local v = ns.Config.Get("uiFontOffset")
@@ -133,8 +172,15 @@ function Theme.FontFor(role)
       offset = v
     end
   end
-  -- D5: base size = prototype px - 1, so default offset 1 renders prototype size.
   local finalSize = math.max(8, math.floor((size - 1 + offset) + 0.5))
+  return family, spec.weight, finalSize
+end
+
+---@param role string|nil
+---@return string, number, string, boolean
+function Theme.FontFor(role)
+  local spec = ROLES[role or "body"] or ROLES.body
+  local family, weight, finalSize = Theme.FontMetaOf(role)
   local tracked = TrackedFile(role, family, weight)
   if tracked then
     return tracked, finalSize, "", false

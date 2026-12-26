@@ -1197,6 +1197,7 @@ Agio = nil
 ---@field Place fun(host: Frame, title: FontString, sub: FontString|Frame, x: number)
 
 ---@class AgioThemeText
+---@field OnContainerShown fun(container: Frame|nil)
 ---@field Caps fun(text: string): string
 ---@field MiddleY fun(role: string): number
 ---@field Apply function
@@ -1297,6 +1298,9 @@ Agio = nil
 ---@field FitCell fun(fs: FontString, text: string)
 ---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
+---@field FontFilesOf fun(family: string|nil): string[]
+---@field FontMetaOf fun(role: string|nil): string, number, number
+---@field _RepaintTransparency fun(skipIfUnchanged?: boolean): boolean
 ---@field Gradient fun(token: string): table|nil
 ---@field Generation fun(): number
 ---@field Get fun(token: string, alpha?: number): number, number, number, number
