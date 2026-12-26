@@ -407,6 +407,7 @@ function MinimapMenu.Open(anchor)
 		f:SetAlpha(1)
 		f:Show()
 	end
+	Agio.Theme.Text.OnContainerShown(f)
 	f:Raise()
 	Agio.Log("debug", LOG, "menu.opened", "Minimap menu opened", { entries = #items, animated = group ~= nil })
 end

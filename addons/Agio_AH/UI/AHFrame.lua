@@ -619,6 +619,7 @@ local function BuildFrame()
 		if f.RelayoutShell then
 			f:RelayoutShell()
 		end
+		Theme.Text.OnContainerShown(f)
 		if Agio.Tour and Agio.Tour.NotifySection then
 			Agio.Tour.NotifySection(f)
 		end
@@ -1388,6 +1389,7 @@ local function BuildFrame()
 		if f.RelayoutShell then
 			f:RelayoutShell()
 		end
+		Theme.Text.OnContainerShown(f)
 		if Agio.Tour and Agio.Tour.NotifySection then
 			Agio.Tour.NotifySection(f)
 		end

@@ -964,6 +964,9 @@ local function ShowChrome(expanded)
 		frame._grip:SetShown(expanded)
 	end
 	ui.strip:SetShown(not expanded)
+	if frame then
+		Theme.Text.OnContainerShown(frame)
+	end
 end
 
 F.LayoutTitleBar = function()

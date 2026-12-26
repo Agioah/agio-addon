@@ -1210,6 +1210,7 @@ Agio = nil
 ---@field Refresh function
 ---@field RefreshLanguage unknown
 ---@field Register function
+---@field RetextNow fun(fs: FontString): boolean
 ---@field RunLayouts function
 ---@field SetComposed function
 ---@field SetItalic function
@@ -1298,7 +1299,6 @@ Agio = nil
 ---@field FitCell fun(fs: FontString, text: string)
 ---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
----@field FontFilesOf fun(family: string|nil): string[]
 ---@field FontMetaOf fun(role: string|nil): string, number, number
 ---@field _RepaintTransparency fun(skipIfUnchanged?: boolean): boolean
 ---@field Gradient fun(token: string): table|nil

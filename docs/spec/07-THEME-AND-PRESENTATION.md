@@ -20,8 +20,8 @@ the fonts and the live switch. Planned work is tracked in GitHub milestones and 
   `Theme.OnConfigChanged`, `Theme.Generation`).
 - `Fonts.lua`, `Text.lua`: font files per variation and weight; the scalable text (`Theme.Text.Create`,
   `Text.Register`, `Text.Apply`, `Text.Measure`, `Text.Fit`, `Text.FitButton`, `Text.OnFontsChanged`,
-  `Text.Refresh`, `Text.SetOffset`, `Text.Upper`, `Text.SetComposed`). Base size is the prototype size minus one plus
-  the `uiFontOffset` preference (default 1).
+  `Text.Refresh`, `Text.SetOffset`, `Text.Upper`, `Text.SetComposed`, `Text.RetextNow`, `Text.OnContainerShown`). Base
+  size is the prototype size minus one plus the `uiFontOffset` preference (default 1).
 - `Shape.lua`: the rounded rectangles, rings and soft shadow textures in `Agio/Media/Shapes/`.
 - `Paint.lua`: the one painter, `Theme.Paint(frame, role, opts)`, with the prototype roles; plus `Theme.Color`,
   `Theme.Tint`, `Theme.Stripe`, `Theme.Selection` and `Theme.SetActive`.
@@ -218,12 +218,42 @@ colours; the default accent follows the active variation's `acc` token.
 A change of `uiVariation`, `uiAccent`, `uiNavigation`, `uiFontOffset` or `uiLanguage` is applied at once, with no reload
 (and `uiTransparency` or `uiTransparencyPct` repaints the open windows at once, section 3.1):
 `Theme.OnConfigChanged` (through `CONFIG_CHANGED`) calls `Theme.NotifyChange(reason)` once when the value really changed.
-`NotifyChange` rebuilds the palette, repaints every painted frame, refreshes every registered text (preloading the chosen
-family's font files, skipping unchanged `SetFont` calls, replaying existing text after applying a font, retrying failed
-`SetFont` calls up to a limit on subsequent frames, and falling back to the default font with one structured log line
-carrying `family`, `weight`, and `size`), then runs the `Theme.OnChange` listeners; `Theme.Windows` relays out open
-windows and `Theme.LookPicker` refreshes its marks. Setting the same value again repaints nothing. `CONFIG_CHANGED` for
-any other preference does not repaint the theme.
+`NotifyChange` rebuilds the palette, repaints every painted frame, refreshes every registered text (calling `SetFont` only
+when the wanted font changed or `GetFont` now reports a font that is neither the wanted one nor the one remembered after
+the last successful `SetFont`, and retrying failed `SetFont` calls up to a limit on subsequent frames, then falling back to
+the default font with one structured log line carrying `family`, `weight`, and `size`), then runs the `Theme.OnChange`
+listeners; `Theme.Windows` relays out open windows and `Theme.LookPicker` refreshes its marks. Setting the same value again
+repaints nothing. `CONFIG_CHANGED` for any other preference does not repaint the theme.
+
+### 7.1 Addon fonts on a cold start
+
+On a cold start (never after `/reload`) the client has these facts:
+
+- F1. A `FontString` that takes an addon font (a path under `Interface\AddOns\`) with `SetFont` can stay blank until its
+  text really changes, in a later frame than the `SetFont`, while it is visible. `SetText` with the same value changes
+  nothing, and `SetText("")` then `SetText(same)` in one frame is not a safe change. What works is `SetText(text .. " ")`
+  then `SetText(text)`.
+- F2. Every new `SetFont` (a size nudge included) can blank the string again.
+- F3. Readiness is per face (path, size and flags), not per file. A face is ready only after a visible, non-empty string
+  has been re-texted in it in a later frame, and only when the loading screen has gone (`LOADING_SCREEN_DISABLED`).
+- F4. A window or page built or painted while hidden can show blank texts on its first show: its visible texts must be
+  re-texted one frame after the show, and once more about 0.25 s later. The first frame after login can hitch more than
+  1 s.
+
+The rule is **never set the font again to bring a text back**. A repaint with the same font never touches the font or the
+text; the font is set again only when the wanted font changed, or when `GetFont` now reports a font that is neither the
+wanted one nor the one remembered after the last successful `SetFont` (a `nil` from `GetFont` with the same wanted font is
+not a reason to set it again). The addon keeps no face readiness state: every real `SetFont` queues the FontString for a
+re-text in the next frame in one shared flush; if it is hidden or empty then, it stays pending until it is shown, and a
+visible text still too early for the later frame gets another pass in the next frame. `Text.RetextNow(fs)` re-texts a
+visible, non-empty registered FontString with `SetText(text .. " ")` then `SetText(text)` inside `Composing`, keeping its
+i18n source, its render function and the language refresh, and never calls `SetFont` or touches an EditBox. After
+`LOADING_SCREEN_DISABLED` the pending texts and every visible text in an addon font are re-texted at the next frame, at
+1 s and at 3 s, then the passes stop. `Text.OnContainerShown(frame)` re-texts the visible texts under a shown frame one
+frame after the show and, the first time that frame is shown in the session, at 0.25 s and again at 1 s; the batch is one
+pass over the registered texts, climbing each parent chain once. Every Agio window and every page, tab, menu, dialog, toast
+or guided-tour step calls it. Later passes use `C_Timer.After` when it exists, no `OnUpdate` stays on and nothing is
+scheduled when nothing is pending.
 
 ## 8. Saved data
 

@@ -705,6 +705,7 @@ local function ShowToastItem(item)
 		toast:SetAlpha(1)
 		toast:Show()
 	end
+	Agio.Theme.Text.OnContainerShown(toast)
 
 	ScheduleToastDismiss(toast, item.duration)
 end
@@ -1431,6 +1432,7 @@ function Kit.ShowModal(opts)
 		f:Raise()
 	end
 	f:Show()
+	Agio.Theme.Text.OnContainerShown(f)
 	Agio.Log("debug", "kit", "modal.show", message, { severity = opts.severity or "info", title = title })
 	return f
 end

@@ -848,6 +848,7 @@ local function ShowStep(r, index, quiet)
 		ui.placed = { x = x, top = top, side = side }
 		MoveCard(x, top, 0, 0)
 		SetCardAlpha(1)
+		Agio.Theme.Text.OnContainerShown(ui.card)
 		Log("debug", "tour.step", "Tour step shown", { window = r.key, section = r.section, step = pos, of = total })
 		return true
 	end
@@ -889,6 +890,7 @@ local function ShowStep(r, index, quiet)
 			local w, h = LayoutCard(r, step, pos, total)
 			local x, top, side = CardPlace(box, w, h, WholeBox(r.window))
 			ui.placed = { x = x, top = top, side = side }
+			Agio.Theme.Text.OnContainerShown(ui.card)
 		end
 		local pl = ui.placed
 		if not swapped then
@@ -1213,6 +1215,7 @@ function Tour.StartRun(r)
 	ui.outline:SetAlpha(1)
 	ui.next:SetAlpha(1)
 	root:Show()
+	Agio.Theme.Text.OnContainerShown(root)
 	run = r
 	RefreshButton(window)
 	if Motion and Motion.AnimationsEnabled() and not Motion.IsSuppressed() then
