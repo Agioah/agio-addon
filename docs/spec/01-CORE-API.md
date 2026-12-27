@@ -160,7 +160,9 @@
     text, an entry that is not a text of the sources, a wrong placeholder, percent sign count (`%s`, `%d`, `%1$s`, `%%`),
     colour or texture code (`|cAARRGGBB`, `|r`, `|T...|t`, `|H...|h`), line break, or space at the start or the end. A text
     with no translation is a printed warning only: the game shows its English. A language with no file is not started.
-  - Names of the languages are written in their own language in the sources (`cfg_lang_<code>`).
+  - Names of the languages are written in their own language in the sources (`cfg_lang_<code>`) and are never translated: `list`
+    leaves them out, so they give no warning and do not count for the 95 %. `import` drops, with a printed line, an item of
+    the list whose pair is no longer in the addon, and a key of the file that is neither a text nor a keyword of the addon.
 - `Agio.Config`: schema-validated defaults in `AgioDB` (see "Preferences" below) (`safeBuyMaxPctMarket = 120`, `windowLayout`, `shoppingLists`, `mailAlts`, `mailHistory`).
 - `Agio.LocalTime`: the client's local calendar (`OffsetSec`, `DayOf`, `Midnight`, `DateText`, `TimeText`).
   `DurationText(seconds)` formats a running time as `hh:mm:ss` (hours are not capped at 24; a negative or missing value counts as 0).

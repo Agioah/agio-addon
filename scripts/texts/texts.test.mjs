@@ -20,6 +20,7 @@ import {
   mergeValues,
   problemsOfText,
   valuesOf,
+  withoutLanguageNames,
   wantedOf,
 } from "./texts.mjs";
 
@@ -162,6 +163,21 @@ test("the merge keeps the texts already there and reports a keyword with other w
   assert.deepEqual(conflicts, ["a"]);
 });
 
+test("the names of the languages in their own language are not texts to translate", () => {
+  const kept = withoutLanguageNames([
+    {
+      en: "Deutsch",
+      es: "Deutsch",
+      keys: ["Agio/cfg.cfg_lang_de", "Agio/UI/Config/ConfigStrings.lua:40"],
+    },
+    { en: "Language", es: "Idioma", keys: ["Agio/cfg.cfg_lang_label"] },
+  ]);
+  assert.deepEqual(
+    kept.map((item) => item.en),
+    ["Language"],
+  );
+});
+
 test("a Lua string keeps quotes, backslashes, line breaks and UTF-8 right", () => {
   assert.equal(luaString('a "b" \\c\nd\te'), '"a \\"b\\" \\\\c\\nd\\te"');
   assert.equal(luaString("Größe ✓"), '"Größe ✓"');
@@ -194,7 +210,10 @@ test("the Lua table of a text with several Spanish texts has the first translati
 });
 
 // The import command: a fake list and an answer, written to a scratch folder. `files` are written to the folder first.
-function importRun(answer, { extra = [], list = LIST, files = {} } = {}) {
+function importRun(
+  answer,
+  { extra = [], list = LIST, files = {}, current = null } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "agio-import-test-"));
   try {
     const listPath = join(dir, "list.json");
@@ -203,11 +222,27 @@ function importRun(answer, { extra = [], list = LIST, files = {} } = {}) {
     mkdirSync(out);
     writeFileSync(listPath, JSON.stringify(list));
     writeFileSync(answerPath, answer);
+    // The texts of the addon the import compares with: the fake texts and keywords unless a test gives others.
+    const currentPath = join(dir, "current.json");
+    writeFileSync(
+      currentPath,
+      JSON.stringify(current ?? { texts: LIST, keywords: KEYWORDS }),
+    );
     for (const [name, content] of Object.entries(files))
       writeFileSync(join(out, name), JSON.stringify(content));
     const run = spawnSync(
       process.execPath,
-      [IMPORT, "de", answerPath, listPath, "--out", out, ...extra],
+      [
+        IMPORT,
+        "de",
+        answerPath,
+        listPath,
+        "--out",
+        out,
+        "--current",
+        currentPath,
+        ...extra,
+      ],
       {
         encoding: "utf8",
       },
@@ -314,6 +349,58 @@ test("import with --keywords writes nothing when the language has no texts yet, 
     clash.stderr,
     /keyword already translated with other words: "alarm sound"/,
   );
+});
+
+test("import drops a list item the addon no longer has, with a printed line, and writes the rest", () => {
+  const without = {
+    texts: LIST.filter((item) => item.i !== 8),
+    keywords: KEYWORDS,
+  };
+  const run = importRun(ANSWER, { current: without });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /dropped number 8, no longer in the addon/);
+  assert.equal(
+    run.file["Total: %d of %2$s"],
+    "Gesamt: %d von %2$s",
+    "the one Spanish text left takes a plain translation",
+  );
+});
+
+test("import drops a key of the file that is neither a text nor a keyword of the addon", () => {
+  const run = importRun(ANSWER, {
+    files: { "de.json": { "Gone text": "alt", "alarm sound": "alarm ton" } },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /dropped from de\.json, no longer in the addon: "Gone text"/,
+  );
+  assert.equal(run.file["Gone text"], undefined);
+  assert.equal(
+    run.file["alarm sound"],
+    "alarm ton",
+    "a keyword of the addon is kept",
+  );
+});
+
+test("a bracketed Automatic is refused: the short translation is the only one", () => {
+  const auto = { i: 9, en: "Automatic", es: "Automático", keys: ["z"] };
+  const current = {
+    texts: [...LIST, { en: "Automatic", es: "Automático", keys: ["z"] }],
+    keywords: KEYWORDS,
+  };
+  const run = importRun(`${ANSWER}\n9|Automatisch (Spielsprache)`, {
+    list: [...LIST, auto],
+    current,
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /the Automatic translation is the short one/);
+  const short = importRun(`${ANSWER}\n9|Automatisch`, {
+    list: [...LIST, auto],
+    current,
+  });
+  assert.equal(short.status, 0, short.stderr);
+  assert.equal(short.file.Automatic, "Automatisch");
 });
 
 test("a text import keeps the keywords already imported", () => {

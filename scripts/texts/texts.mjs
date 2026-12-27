@@ -37,6 +37,23 @@ export const OFFER_MIN = 0.95;
  * The English texts to translate, from the sources: { texts, keywords }, each a list of { i, en, es, keys } numbered from 1
  * (the same numbers the translators answer with). Runs collect.lua in the addon folder. Throws when it fails.
  */
+// The names of the languages in their own language (cfg_lang_es ... cfg_lang_zhTW): the same in every language, so they are
+// never translated and never counted (a text of the list that only these keys use is left out).
+const LANGUAGE_NAME_KEY = /\.cfg_lang_(es|en|de|fr|it|pt|ru|ko|zhCN|zhTW)$/;
+
+/** The texts without the names of the languages (see LANGUAGE_NAME_KEY). */
+export function withoutLanguageNames(texts) {
+  return texts.filter((item) => {
+    const real = item.keys.filter((key) => !/\.lua:\d+$/.test(key));
+    return !(
+      real.length > 0 && real.every((key) => LANGUAGE_NAME_KEY.test(key))
+    );
+  });
+}
+
+/** The pair of an item of a list (its English and Spanish text): the key of the sets of pairs. */
+export const pairOf = (item) => `${item.en}\u0000${item.es}`;
+
 export function collect() {
   const dir = mkdtempSync(join(tmpdir(), "agio-texts-"));
   try {
@@ -54,7 +71,7 @@ export function collect() {
     if (run.status !== 0)
       throw new Error(`collect.lua failed (${run.status}): ${run.stderr}`);
     return {
-      texts: JSON.parse(readFileSync(texts, "utf8")),
+      texts: withoutLanguageNames(JSON.parse(readFileSync(texts, "utf8"))),
       keywords: JSON.parse(readFileSync(keywords, "utf8")),
     };
   } finally {
@@ -100,6 +117,10 @@ function protectedOf(text) {
 /** The problems that stop a translation (wrong placeholders, percent signs, codes, breaks or spaces). [] when it is right. */
 export function problemsOfText(en, text) {
   const problems = [];
+  if (en === "Automatic" && /\(/.test(text))
+    problems.push(
+      "the Automatic translation is the short one: no bracketed part",
+    );
   const want = protectedOf(en);
   const got = protectedOf(text);
   if (want.placeholders.join("\u0001") !== got.placeholders.join("\u0001"))
