@@ -132,10 +132,11 @@ local DESC_GAP, ROW_PAD = 2, 4
 ---@return table[]
 function ConfigColumns.SampleRows(fixedKey, nameText, movableKeys)
 	local figures = { "12", "1.2k", "8", "-0.3k", "3" }
+	local liveName = Agio.Strings.Live(nameText) -- the preview cells are composed: they read the name in the language shown
 	local rows = {}
 	for r = 1, 2 do
 		local row = {}
-		if fixedKey then row[fixedKey] = nameText end
+		if fixedKey then row[fixedKey] = liveName end
 		for i = 1, #movableKeys do
 			row[movableKeys[i]] = figures[((i + r - 2) % #figures) + 1]
 		end
@@ -546,9 +547,10 @@ function ConfigColumns.Create(ctx, page, spec)
 	local samples = spec.samples or {}
 	local formatPreview = spec.formatPreview or function(key, sample)
 		local v = type(sample) == "table" and sample[key] or nil
+		if type(v) == "function" then v = v() end
 		return v ~= nil and tostring(v) or EMPTY_CELL
 	end
-	local trailing = spec.trailingLabel
+	local trailing = spec.trailingLabel and Agio.Strings.Live(spec.trailingLabel) or nil
 	local count = #ops.catalog()
 
 	-- The functions that call each other are declared here and set below, once every frame exists.
@@ -579,7 +581,9 @@ function ConfigColumns.Create(ctx, page, spec)
 
 	local title = Theme.CreateText(container, "strong", "text")
 	title:SetPoint("LEFT", container, "TOPLEFT", PAD, -TITLE_MID + Theme.Text.MiddleY("strong"))
-	title:SetText(spec.label or CT("cfg_cols_label"))
+	-- The title is written again on each layout, so it is read in the language shown (issue #163).
+	local liveTitle = Agio.Strings.Live(spec.label or CT("cfg_cols_label"))
+	title:SetText(liveTitle())
 	-- The prototype's "Restablecer" of the grid: a small button (.bt.sm) at the top right of the grid.
 	local resetBtn = ctx.SmallButton(container, CT("cfg_reset"), nil)
 	resetBtn:SetPoint("RIGHT", container, "TOPRIGHT", -PAD, -TITLE_MID)
@@ -768,7 +772,7 @@ function ConfigColumns.Create(ctx, page, spec)
 			Theme.Paint(buyTag, "inset")
 			local buyTxt = Theme.CreateText(buyTag, "dim", 11)
 			buyTxt:SetPoint("CENTER")
-			buyTxt:SetText(trailing)
+			buyTxt:SetText(trailing())
 			prow._buyTag = buyTag
 		end
 		previewRows[i] = prow
@@ -821,7 +825,7 @@ function ConfigColumns.Create(ctx, page, spec)
 		local cw = container:GetWidth() or 0
 		if cw < 200 then cw = FALLBACK_W end
 		local room = cw - 2 * PAD - (resetBtn:GetWidth() or 0) - (allSeg.frame:GetWidth() or 0) - (allLabel:GetStringWidth() or 0) - 3 * 8
-		Theme.Text.Fit(title, spec.label or CT("cfg_cols_label"), math.max(40, room))
+		Theme.Text.Fit(title, liveTitle(), math.max(40, room))
 		local w = listBox:GetWidth() or 0
 		if w < 200 then w = FALLBACK_W end
 		-- The width of a line's name and meaning: the line's width less the grip, the check, the alignment and the arrows.
@@ -867,7 +871,7 @@ function ConfigColumns.Create(ctx, page, spec)
 				ConfigColumns.PlaceRowText(line, line._name, line._desc, line._hasMeaning == true, NAME_X, rowH, contentH[p], nameH[p])
 			end
 		end
-		if tail then PlaceLock(tail, trailing) end
+		if tail and trailing then PlaceLock(tail, trailing()) end
 		listBox:SetHeight(math.max(1, y))
 		-- The help line takes its measured height (at least one line of the prototype); the list follows it.
 		local listTop = math.floor(HELP_TOP + math.max(HELP_LINE, TextHeight(helpTxt) + HELP_SPACING) + HELP_GAP + 0.5)

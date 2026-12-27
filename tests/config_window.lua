@@ -2252,6 +2252,62 @@ Test("Reset every setting also resets the offer grid; Cancel brings it back", fu
 		if not ok then error(err, 0) end
 	end)
 end)
+
+-- Issue #163: a change of language with the window open leaves no text of a page in the language it was built in. Each page is
+-- read in Spanish and in English from a new window; after the change, no Spanish-only text of the page may be on it.
+Test("Language change with the settings open: every text of every page follows (names, help lines, sidebar, header)", function()
+	WithClient(function()
+		local PAGES = { "ui", "toasts", "game", "data", "about", "ah", "tooltips", "mail", "prof", "accounting", "deals", "farm" }
+		local saved = Agio.Config.Get("uiLanguage")
+		local function OnScreenTexts(page)
+			AssertTrue(Agio.UI.ConfigWindow.SelectPage(page), "the page " .. page .. " is refused")
+			RunTimers()
+			local out = {}
+			for _, w in ipairs(Subtree(FindFrame("AgioConfigFrame"))) do
+				if w.__text and w.__text ~= "" and OnScreen(w) then out[w.__text] = true end
+			end
+			return out
+		end
+		local function OpenIn(lang)
+			Agio.Config.Set("uiLanguage", lang)
+			LoadConfigWindow()
+			Agio.UI.OpenConfig("test")
+		end
+		local ok, err = pcall(function()
+			OpenIn("en")
+			local english = {}
+			for _, page in ipairs(PAGES) do english[page] = OnScreenTexts(page) end
+			Agio.UI.ToggleConfig("test")
+
+			OpenIn("es")
+			local spanish = {}
+			for _, page in ipairs(PAGES) do spanish[page] = OnScreenTexts(page) end
+			local left = {}
+			local function Check(page, when)
+				local now = OnScreenTexts(page)
+				for text in pairs(now) do
+					if spanish[page][text] and not english[page][text] then
+						left[#left + 1] = when .. " " .. page .. ": " .. text
+					end
+				end
+			end
+			-- The change on the Appearance page, where the player makes it, then every page visited after it.
+			OnScreenTexts("ui")
+			Agio.Config.Set("uiLanguage", "en")
+			for _, w in ipairs(Subtree(FindFrame("AgioConfigFrame"))) do
+				local text = w.__text
+				if text and OnScreen(w) and spanish.ui[text] and not english.ui[text] then
+					left[#left + 1] = "at once: " .. text
+				end
+			end
+			for _, page in ipairs(PAGES) do Check(page, "later") end
+			table.sort(left)
+			AssertEq(#left, 0, "texts still in Spanish: " .. table.concat(left, " | "))
+		end)
+		Agio.Config.Set("uiLanguage", saved or "auto")
+		if not ok then error(err, 0) end
+	end)
+end)
 end
 
 	-- Shared with tests/config_search.lua: the same client stub and the window helpers of this file.

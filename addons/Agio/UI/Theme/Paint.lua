@@ -432,8 +432,17 @@ local function StyleLabel(frame, opts, upper)
   end
   if upper and label.GetText and label.SetText then
     local text = label:GetText()
-    if type(text) == "string" and text ~= "" then
-      label:SetText(Theme.Text.Upper(text))
+    local upperText = type(text) == "string" and Theme.Text.Upper(text) or text
+    -- A label already in capitals is left alone: a new write would unbind it from the language.
+    if type(text) == "string" and text ~= "" and text ~= upperText then
+      local source = rawget(label, "_twSource")
+      if source then
+        Theme.Text.SetComposed(label, function()
+          return Theme.Text.Upper(Agio.Strings.Resolve(source))
+        end)
+      else
+        label:SetText(upperText)
+      end
     end
   end
 end
