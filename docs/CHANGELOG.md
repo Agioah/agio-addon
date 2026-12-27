@@ -8,6 +8,7 @@ What changed for players in each version. The section of a version is also its t
   every column at once, and the preview follows the alignment of each column.
 - The buy lists stay with the Auction House: when Deals is open, a click or a drag of the Auction House or of its lists brings
   both over Deals, and Deals comes over both when you click it.
+- Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
 
 ## 0.18.0
 

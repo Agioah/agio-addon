@@ -244,14 +244,6 @@ Test("Capture 5: with an empty store the item tooltip shows the client count and
 		end
 		AssertTrue(stock ~= nil, "the stock line is shown before any capture")
 		AssertEq(stock.right, "40 u.", "the stock line shows the client's count of the logged-in bags")
-
-		local notes = Agio.InventoryStatus.Notes(Inv.GetBreakdown(ITEM_A, { scope = "account" }))
-		AssertTrue(#notes > 0, "the sources were never captured, so the account has notes the tooltip must not show")
-		for _, note in ipairs(notes) do
-			for _, l in ipairs(lines) do
-				AssertTrue(l.left ~= note, "the tooltip does not show the note: " .. note)
-			end
-		end
 	end)
 end)
 

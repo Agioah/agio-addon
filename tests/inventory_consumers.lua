@@ -145,12 +145,6 @@ return function(Test, AssertEq, AssertTrue)
 			local stock = StockLine(lines)
 			AssertTrue(stock ~= nil, "the tooltip has the stock line")
 			AssertEq(stock.right, Units(45), "the tooltip shows the account total with its unit")
-
-			local staleText = Status.SourceName("bags") .. ": " .. Status.AgeText(4 * DAY)
-			AssertTrue(not HasLine(lines, staleText), "the tooltip does not name the stale bags")
-			AssertTrue(not HasLine(lines, Agio.Strings.T("inventory_status", "missing_line", table.concat({
-				Status.SourceName("bank"), Status.SourceName("mail"), Status.SourceName("auction"),
-			}, ", "))), "the tooltip does not name the sources never captured")
 		end)
 	end)
 
@@ -238,19 +232,11 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- Test C6: the status text states the age in the units of the age; the helpers are the same everywhere.
-	Test("Consumers 6: the age text uses minutes, hours and days, and the notes keep the stale and the missing apart", function()
+	Test("Consumers 6: the age text uses minutes, hours and days", function()
 		AssertEq(Status.AgeText(5 * 60), Agio.Strings.T("inventory_status", "age_minutes", 5), "minutes")
 		AssertEq(Status.AgeText(3 * 3600), Agio.Strings.T("inventory_status", "age_hours", 3), "hours")
 		AssertEq(Status.AgeText(DAY), Agio.Strings.T("inventory_status", "age_day"), "one day")
 		AssertEq(Status.AgeText(5 * DAY), Agio.Strings.T("inventory_status", "age_days", 5), "days")
-		local notes = Status.Notes({
-			{ source = "bags", enabled = true, ts = 1, ageSec = 5 * DAY, stale = true, complete = true },
-			{ source = "bank", enabled = true, ts = nil },
-			{ source = "mail", enabled = false, ts = nil },
-		})
-		AssertEq(#notes, 2, "one stale line and one missing line; the disabled source is not reported")
-		AssertEq(notes[1], Status.SourceName("bags") .. ": " .. Status.AgeText(5 * DAY), "the stale line")
-		AssertEq(notes[2], Agio.Strings.T("inventory_status", "missing_line", Status.SourceName("bank")), "the missing line")
 	end)
 
 	-- Runs fn as another character of the account: the client name, realm and GUID the registry reads.

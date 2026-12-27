@@ -61,8 +61,8 @@ The shortcut is applied to the client's binding by the finder itself (`Finder.Ap
   in alphabetical order by name, with no row limit. A row shows the icon, the name, the names of the characters that hold units (in the order of the
   breakdown) and the total units on the account (`n u.`). No match shows "Ningún objeto coincide" (en: "No item matches").
 - **Details.** The expanded row lists, per character holding units, its units by source: `Bolsas` (bags), `Banco` (bank), `Correo`
-  (mail), `Subasta` (auction), and `Otro` for a source the panel does not know. Stale and incomplete sources get a note
-  (`Agio.InventoryStatus.Notes`). The last line is the total on the account.
+  (mail), `Subasta` (auction), and `Otro` for a source the panel does not know.
+  The last line is the total on the account.
 - **Session pool.** The searchable items are kept for the session. The pool is built on the first search of an open and only grows:
   an owned item enters it when its name is stored. A keystroke never walks the whole catalog.
 - **Live refresh.** While the panel is open, a change of `INVENTORY_CHANGED` re-reads the owned counts and redraws the results.
