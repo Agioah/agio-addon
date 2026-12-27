@@ -1306,6 +1306,7 @@ Agio = nil
 ---@field FitCell fun(fs: FontString, text: string)
 ---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
+---@field ScriptFontOf fun(lang: string|nil): string|nil
 ---@field FontMetaOf fun(role: string|nil): string, number, number
 ---@field _RepaintTransparency fun(skipIfUnchanged?: boolean): boolean
 ---@field Gradient fun(token: string): table|nil

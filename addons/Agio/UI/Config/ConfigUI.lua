@@ -131,7 +131,7 @@ function Page.Create(ctx)
 			return LANG_KEYS[v] and v or "auto"
 		end, function(v)
 			Agio.Config.Set("uiLanguage", v)
-		end, { hint = CT("cfg_lang_help"), kw = "cfg_kw_lang" })
+		end, { hint = CT("cfg_lang_help"), kw = "cfg_kw_lang", scriptOf = function(v) return Agio.Theme.ScriptFontOf(v) end })
 		b.Slider(CT("cfg_font_offset"), "uiFontOffset", 0, 4, 1,
 			function() return Agio.Config.Get("uiFontOffset") or 1 end,
 			function(v)

@@ -183,7 +183,11 @@ colours; the default accent follows the active variation's `acc` token.
   Manrope-Bold-Caps), which have no Cyrillic. Korean and Chinese (`ko`, `zhCN`, `zhTW`) have no bundled font: their texts use
   the client's own font for the script, that is the client's standard font when the client itself runs in that language,
   else the file the client ships for it (`Fonts\2002.TTF`, `Fonts\ARKai_C.ttf`, `Fonts\bLEI00D.ttf`). A file the client
-  lacks is retried and then falls back to the standard font, as any text (Text.lua).
+  lacks is retried and then falls back to the standard font, as any text (Text.lua). A select item may name its script
+  (`script = "ko"`, see `Theme.ScriptFontOf`): its closed box, its measuring text and its menu row draw it in that script's font
+  at the same size (`Theme.FontFor(role, script)`, `Text.Apply(fs, role, token, script)`), and the next item without a script
+  is back to the font of the language shown. Every font change goes through the text paint (`SetFont`, then the re-texting
+  of the cold-start rule, #112); the own name of a language in the language list is drawn this way, the other texts are not.
 
 ## 6. Windows, title bars and navigation
 

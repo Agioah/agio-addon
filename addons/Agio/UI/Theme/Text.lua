@@ -762,7 +762,7 @@ end
 ---@param spec table
 local function Paint(fs, spec)
 	local fontRole = spec.fontRole
-	local path, baseSize, flags, shadow = Theme.FontFor(fontRole)
+	local path, baseSize, flags, shadow = Theme.FontFor(fontRole, spec.script)
 	local family, weight
 	if type(Theme.FontMetaOf) == "function" then
 		family, weight = Theme.FontMetaOf(fontRole)
@@ -812,7 +812,8 @@ end
 ---@param fs FontString
 ---@param role string|nil a window text role or a font role
 ---@param sizeOrToken number|string|nil the base size (window form) or a colour token (component form)
-function Text.Apply(fs, role, sizeOrToken)
+---@param script string|nil the script language of the text (a select item's own name); nil draws it in the language shown
+function Text.Apply(fs, role, sizeOrToken, script)
 	---@cast fs AgioThemeFontString
 	if not fs then
 		return
@@ -828,6 +829,7 @@ function Text.Apply(fs, role, sizeOrToken)
 		fs._twBaseSize = baseSize
 		spec = { role = resolvedRole, fontRole = fontRole, size = baseSize }
 	end
+	spec.script = script
 	local prev = texts[fs]
 	if prev then
 		spec.italic = prev.italic

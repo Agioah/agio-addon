@@ -169,13 +169,25 @@ function Theme.FontMetaOf(role)
   return family, spec.weight, finalSize
 end
 
+--- The language whose script the bundled fonts cannot draw (SCRIPT_FONTS), or nil. A select item names it (its `script`), so
+--- its own name is drawn in the client's font for that script whatever the language shown.
+---@param lang string|nil
+---@return string|nil
+function Theme.ScriptFontOf(lang)
+  if lang and SCRIPT_FONTS[lang] then
+    return lang
+  end
+  return nil
+end
+
 ---@param role string|nil
+---@param script string|nil the language whose script the text is in (a select item's own name), or nil for the language shown
 ---@return string, number, string, boolean
-function Theme.FontFor(role)
+function Theme.FontFor(role, script)
   local spec = ROLES[role or "body"] or ROLES.body
   local family, weight, finalSize = Theme.FontMetaOf(role)
   local lang = ShownLanguage()
-  local scriptFile = ScriptFile(lang)
+  local scriptFile = ScriptFile(script or lang)
   if scriptFile then
     return scriptFile, finalSize, "", false
   end
