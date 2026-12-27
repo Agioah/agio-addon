@@ -354,7 +354,7 @@ function Table.Create(parent, opts)
 			btn:SetSize(widths[i], HEAD_H)
 			local justify = JustifyOf(self, columns[i])
 			local active = self._sortKey == columns[i].key
-			btn._label:SetJustifyH(justify)
+			Agio.Theme.Text.SetAlign(btn._label, justify)
 			btn._label:SetText(LabelText(columns[i]))
 			-- The sort mark takes room at the right of the label only while the column is sorted.
 			local markW = active and MARK_W or 0
@@ -537,7 +537,7 @@ function Table.Create(parent, opts)
 						end
 					end
 					fs:SetWidth(math.max(1, w - 2 * PAD))
-					fs:SetJustifyH(JustifyOf(self, col))
+					Agio.Theme.Text.SetAlign(fs, JustifyOf(self, col))
 					if JustifyOf(self, col) == "RIGHT" then
 						fs:SetPoint("RIGHT", r, "LEFT", x + w - PAD, CELL_Y)
 					else

@@ -38,6 +38,7 @@ local FONT_OFFSET_DEFAULT = 1
 ---@field _twComposing boolean|nil
 ---@field _twSource table|nil
 ---@field _twSourceText string|nil
+---@field _twJustify string|nil
 ---@field _twRender (fun(): string)|nil
 ---@field _twReplay boolean|nil
 
@@ -246,6 +247,32 @@ function Text.RetextNow(fs)
 		return false
 	end
 	Retext(fs, current)
+	return true
+end
+
+--- Sets the horizontal justification of a text. The client keeps the old layout when only the justification changes, so a
+--- changed value re-texts the visible text (RetextNow: the i18n source and the render stay, SetFont is never called). A
+--- text that is not shown yet is re-texted when its container is shown. The same value does nothing.
+---@param fs FontString
+---@param justify "LEFT"|"CENTER"|"RIGHT"
+---@return boolean changed
+function Text.SetAlign(fs, justify)
+	---@cast fs AgioThemeFontString
+	if not fs or type(fs.SetJustifyH) ~= "function" then
+		return false
+	end
+	if fs._twJustify == justify then
+		return false
+	end
+	fs._twJustify = justify
+	fs:SetJustifyH(justify)
+	if not texts[fs] then
+		return true
+	end
+	if not Text.RetextNow(fs) and enabled and IsFontString(fs) then
+		pending[fs] = true
+		ScheduleNext()
+	end
 	return true
 end
 

@@ -1043,7 +1043,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 					fs:SetPoint("LEFT", compHeaderView, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, compHScroll), 0)
 				end
 				fs:SetWidth(c.width)
-				fs:SetJustifyH(c.align)
+				Agio.Theme.Text.SetAlign(fs, c.align)
 				fs:SetText(c.label)
 				fs:Show()
 				OfferColumns.PlaceHeaderHit(headerHits, i, i == 1 and colHdr or compHeaderView, fs, c.key)
@@ -1079,7 +1079,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 						cell:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, compHScroll), -1)
 					end
 					cell:SetWidth(c.width)
-					cell:SetJustifyH(c.align)
+					Agio.Theme.Text.SetAlign(cell, c.align)
 					cell:Show()
 				end
 			end

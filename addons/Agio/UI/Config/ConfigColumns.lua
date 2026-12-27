@@ -914,9 +914,9 @@ function ConfigColumns.Create(ctx, page, spec)
 			btn:ClearAllPoints()
 			btn:SetPoint("LEFT", previewColHdr, "LEFT", c.x, 0)
 			btn:SetWidth(c.width)
+			-- SetAlign re-lays out the label when only the alignment changed, so a text that did not change still follows it.
+			Agio.Theme.Text.SetAlign(btn._lbl, c.align)
 			btn._lbl:SetText(c.label)
-			-- The justification is written after the text, so the text work never leaves it at another alignment.
-			btn._lbl:SetJustifyH(c.align)
 			btn:Show()
 		end
 		for i = 1, #previewRows do
@@ -936,9 +936,8 @@ function ConfigColumns.Create(ctx, page, spec)
 				cell:ClearAllPoints()
 				cell:SetPoint("LEFT", prow, "LEFT", c.x, 0)
 				cell:SetWidth(c.width)
+				Agio.Theme.Text.SetAlign(cell, c.align)
 				Agio.Theme.Text.SetComposed(cell, function() return formatPreview(c.key, sample) end)
-				-- After the text, as in the header: the alignment of the column is the last word on the cell.
-				cell:SetJustifyH(c.align)
 				cell:Show()
 			end
 		end

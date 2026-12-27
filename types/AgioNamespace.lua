@@ -1209,6 +1209,7 @@ Agio = nil
 ---@field Register function
 ---@field RetextNow fun(fs: FontString): boolean
 ---@field RunLayouts function
+---@field SetAlign fun(fs: FontString, justify: string): boolean
 ---@field SetComposed function
 ---@field SetItalic function
 ---@field SetOffset function
