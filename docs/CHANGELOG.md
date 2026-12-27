@@ -28,6 +28,8 @@ What changed for players in each version. The section of a version is also its t
 - Find item: hovering an item of the list shows its game tooltip with the lines of Agio, as the Auction House lists do.
 - Sell: the price box always opens on the lowest price for sale of the item, your own lots included, of the same variant; the recommended price, its Usar button and the dots on the icons and the quantities are gone.
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
+- Ver subasta: the Categorías tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
+  no query to the auction house; an empty box brings the category back.
 
 ## 0.18.0
 

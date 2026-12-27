@@ -256,6 +256,7 @@ end
 ---@field ApplyBrowseMode fun(self: AHBuyView, on: boolean)
 ---@field IsBrowseMode fun(self: AHBuyView): boolean
 ---@field BrowseLayoutForTests fun(self: AHBuyView): table
+---@field SearchBoxForTests fun(self: AHBuyView): table
 ---@field CategoryRowsForTests fun(self: AHBuyView): table[]
 ---@field ModeSwitchForTests fun(self: AHBuyView): table
 ---@field RefreshTopSellersOfferedForTests fun(self: AHBuyView)
@@ -2165,7 +2166,49 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return BI.Filter(index, filters, BI.MAX_RESULTS)
 	end
 
+	-- The text search of browse mode (Ver subasta, #158): the names of the index that match the text, no query to the client.
+	-- N.browseSearchOn is set while the box holds a text on the Categorías tab; N.browseSearchDone once its answer is listed.
+	function N.CancelBrowseDebounce()
+		N.browseDebounce = (N.browseDebounce or 0) + 1
+	end
+
+	function N.CancelBrowseSearch()
+		N.CancelBrowseDebounce()
+		Agio.MODULES.BrowseIndex.CancelNameSearch()
+		N.browseSearchOn = false
+		N.browseSearchDone = false
+	end
+
+	-- Lists the index names that match the text. The rows of the last answer stay until the new one is ready; an index not built
+	-- yet waits for it (BROWSE_INDEX_CHANGED reads the list again when it is ready).
+	function N.BrowseSearchList(q)
+		N.browseSearchOn = true
+		N.browseSearchDone = false
+		local index = Agio.MODULES.BrowseIndex.Peek()
+		if not index then
+			SetLoadingLabel(Text("browse_waiting"))
+			RenderItems()
+			return
+		end
+		Agio.MODULES.BrowseIndex.StartNameSearch(index, q, function(hits)
+			if not N.browseSearchOn or GetSearchText() ~= q then
+				return
+			end
+			N.browseSearchDone = true
+			N.ShowLazyRows(hits)
+			RenderItems()
+		end)
+	end
+
 	local function TriggerBrowseList()
+		-- The text box searches the names of every known item, on the Categorías tab only (Más vendidos has no box). The text
+		-- stays in the box when the tab changes, so going back to Categorías searches it again.
+		local typed = GetSearchText()
+		if navMode == "categories" and typed ~= "" then
+			N.BrowseSearchList(typed)
+			return
+		end
+		N.CancelBrowseSearch()
 		if navMode == "topsellers" then
 			RebuildTopSellerRows()
 			RenderItems()
@@ -2408,6 +2451,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	local function TriggerLiveSearch()
+		-- A search that runs now replaces the one the typing was waiting for (see N.ScheduleBrowseSearch).
+		N.CancelBrowseDebounce()
 		-- Any new query or list choice ends the merge of the category on screen: its late answer or index build is then ignored.
 		N.CancelKnownBrowse("query_changed")
 		-- The new query lists the index as it is now: a merge the old list was waiting for no longer applies (issue #154).
@@ -3095,6 +3140,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local buildingBrowse = browseMode and navMode == "categories" and type(selectedCatFilters) == "table" and CatalogIndex() == nil
 		if not buildingBrowse and (browseMode or (topMode and not hiddenView and topRankingSize == 0)) and N.NeedsFirstScan() then
 			return NavText(browseMode and "empty_no_scan_browse" or "empty_no_scan"), "bag"
+		end
+		-- Browse text search (#158): nothing matches once the search has answered; while it runs the list stays empty.
+		if browseMode and N.browseSearchOn then
+			if N.browseSearchDone then
+				return NavText("empty_search_none"), "bag"
+			end
+			return nil
 		end
 		if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
 			return NavText("empty_pick_category"), "bag"
@@ -3797,6 +3849,22 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		Agio.Kit.Notify(message, kind or "info")
 	end
 
+	-- Browse mode, typing: the name search runs when the typing pauses (0.3 s), so a key press does not start a pass.
+	function N.ScheduleBrowseSearch()
+		N.CancelBrowseDebounce()
+		local gen = N.browseDebounce
+		local timer = _G.C_Timer
+		if timer and type(timer.After) == "function" then
+			timer.After(0.3, function()
+				if N.browseDebounce == gen then
+					TriggerLiveSearch()
+				end
+			end)
+		else
+			TriggerLiveSearch()
+		end
+	end
+
 	-- Typing: the placeholder follows the text and the category highlight follows whether a text search
 	-- is active. Enter runs the search (TriggerLiveSearch applies the mode's scope). Clearing the text
 	-- restores the mode's list.
@@ -3809,6 +3877,15 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if nowEmpty ~= searchWasEmpty then
 			searchWasEmpty = nowEmpty
 			RenderNav(true)
+		end
+		if browseMode then
+			-- Browse mode: the names are searched once the typing stops; an emptied box lists the tab at once.
+			if nowEmpty then
+				TriggerLiveSearch()
+			else
+				N.ScheduleBrowseSearch()
+			end
+			return
 		end
 		if navMode == "topsellers" then
 			RebuildTopSellerRows()
@@ -4007,6 +4084,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			CancelParkedBrowse(Agio.Enums.PurchaseRefusal.AH_CLOSED)
 			purchaseReload.Cancel()
 			SearchTiming.CancelOpen(Agio.Enums.PurchaseRefusal.AH_CLOSED)
+			-- Closing the window drops the browse text (#158): the next opening starts with an empty box.
+			N.CancelBrowseSearch()
+			N.searchBox:SetText("")
 		end)
 		Agio.Events.On("AH_PURCHASE_SUCCEEDED", function(purchase)
 			if type(purchase) ~= "table" or not selectedItem then
@@ -4311,11 +4391,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			selectedCatFilters = nil
 			selectedCatImplicitFilter = nil
 		end
-		if want then
-			-- The browse list has no text search: the typed text of the normal mode is dropped.
-			N.searchBox:SetText("")
-		end
-		N.SetToolbarShown(not want)
+		-- The text of one mode does not carry into the other: the box is emptied both ways, and a browse search ends with it.
+		N.CancelBrowseSearch()
+		N.searchBox:SetText("")
+		N.SetBrowseLayout(want)
 		local hasCategories = #CategoryTree() > 0
 		if want and navMode == "categories" and not hasCategories and topSellersOffered then
 			navMode = "topsellers"
@@ -4370,10 +4449,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			centerShown = layoutState.centerShown,
 			leftWidth = leftWidth,
 			searchShown = N.searchBox:IsShown() == true,
+			refreshShown = N.refreshBtn:IsShown() == true,
+			searchText = GetSearchText(),
 			starInList = layoutState.starInList,
 			categoriesShown = N.modeSeg:IsOptionShown("categories"),
 			categories = #CategoryTree(),
 		}
+	end
+
+	-- Offline tests (issue #158): the text search box of the left column, to type into it as a keystroke does.
+	function root:SearchBoxForTests()
+		return N.searchBox
 	end
 
 	-- Offline tests and the smoke run: the left column's mode switch (shown only with both tabs), the tab in use, and the top

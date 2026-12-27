@@ -976,8 +976,16 @@ auction house.
 - **Left: the lists.** The Buy list has two modes in browse, the same as the Buy tab's navigation: **Categorías** (shown only
   when the known named items form categories; built by `BrowseIndex.BuildCategories`, with the category filters of the Buy tab)
   and **Más vendidos** (the top sellers ranking of `Agio.PriceEngine.GetTopSellers`, the same rules as the Buy tab, shown only
-  with sales data; see "Buy tab: `Más vendidos`"). The search box is hidden and the text typed before the browse starts is dropped: the browse list
-  has no text search.
+  with sales data; see "Buy tab: `Más vendidos`"). The mode switch is at the top and the search box sits under it, on the Categorías
+  tab only (no refresh icon); on Más vendidos the box is hidden and the list takes its room. With one tab only, the switch is hidden
+  and the box is at the top.
+- **Text search (#158).** The box searches the browse index, not the picked category: every known item whose name holds the text
+  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), at most 300 rows, in
+  slices of 400 index entries per frame so the list does not stall, debounced while typing. It sends no query to the client. The
+  results use the list's sort and price columns and take the same clicks as a category row. An empty box (or its clear button)
+  brings back the category or Más vendidos that was shown; a text nothing matches shows "No item matches the search." (es:
+  "Ningún objeto coincide con la búsqueda."). The names the index gains while a search is shown join its results. The text stays
+  when the tab changes to Más vendidos and back; it is dropped when the window closes and when Buy and browse switch.
 - **Known items only.** The index holds the items Agio already knows (`PriceEngine.GetKnownItemKeys`: the keys of the price
   provider and the latest prices of the realm). It stores no price; every price is read through `Agio.PriceEngine` when a row is drawn. A row
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is

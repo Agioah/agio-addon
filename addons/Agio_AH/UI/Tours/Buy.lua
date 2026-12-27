@@ -391,7 +391,7 @@ if Agio.Tour and Agio.Tour.Register then
 					if not BrowseHasData(window) then
 						return nil
 					end
-					return Zone(window, { "buy.tree", "buy.modes", "buy.items" })
+					return Zone(window, { "buy.search", "buy.tree", "buy.modes", "buy.items" })
 				end,
 				title = "browse_list_title",
 				text = "browse_list_text",

@@ -144,6 +144,7 @@ function BrowseIndex.ApplyNames(index, read)
 			end
 			entry.name = name
 			entry.folded = Fold(name)
+			entry.searchKey = nil
 			entry.shipped = shipped and true or nil
 			arrived = arrived + 1
 		end
@@ -771,6 +772,86 @@ end
 ---@return table|nil index
 function BrowseIndex.Peek()
 	return current
+end
+
+-- The name search of the browse window (its text box): the same rule as Agio.ItemMatch (";" separates the parts, a part is
+-- a substring of the name, case and accents ignored). The names are folded once and kept on their entry (searchKey).
+BrowseIndex.SEARCH_SLICE = 400 -- entries read per frame: a search over a full catalogue never holds a frame for long
+local nameSearch = nil -- the running search: { index, parts, i, hits, cancelled, onDone }
+
+local function SearchKey(entry)
+	if entry.searchKey == nil then
+		entry.searchKey = Agio.ItemMatch.Normalize(entry.name)
+	end
+	return entry.searchKey
+end
+
+local function KeyMatches(key, parts)
+	for i = 1, #parts do
+		if key:find(parts[i], 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+--- Cancels the running name search, if any: its onDone is not called.
+function BrowseIndex.CancelNameSearch()
+	if nameSearch then
+		nameSearch.cancelled = true
+		nameSearch = nil
+	end
+end
+
+--- Lists the named entries of `index` whose name matches `query` (at most MAX_RESULTS, in index order), in slices of
+--- SEARCH_SLICE entries, one frame each. onDone(hits) runs when the search ends; a new search or CancelNameSearch ends this one
+--- without calling it. Nothing is asked of the client: the index holds the names. An empty query matches nothing.
+---@param index table
+---@param query string
+---@param onDone fun(hits: table[])
+function BrowseIndex.StartNameSearch(index, query, onDone)
+	BrowseIndex.CancelNameSearch()
+	local parts = Agio.ItemMatch.Parse(query)
+	if not index or #parts == 0 then
+		onDone({})
+		return
+	end
+	local job = { index = index, parts = parts, i = 1, hits = {}, cancelled = false, onDone = onDone }
+	nameSearch = job
+	local function Finish()
+		if nameSearch == job then
+			nameSearch = nil
+		end
+		job.onDone(job.hits)
+	end
+	local timer = _G.C_Timer
+	local function Step()
+		if job.cancelled then
+			return
+		end
+		local read = 0
+		while job.i <= #index.entries and #job.hits < BrowseIndex.MAX_RESULTS do
+			local entry = index.entries[job.i]
+			job.i = job.i + 1
+			read = read + 1
+			if entry.name and KeyMatches(SearchKey(entry), job.parts) then
+				job.hits[#job.hits + 1] = entry
+			end
+			if read >= BrowseIndex.SEARCH_SLICE then
+				break
+			end
+		end
+		if job.i > #index.entries or #job.hits >= BrowseIndex.MAX_RESULTS then
+			Finish()
+			return
+		end
+		if timer and type(timer.After) == "function" then
+			timer.After(0, Step)
+		else
+			Step()
+		end
+	end
+	Step()
 end
 
 --- Drops the index: the next Get builds it again. Only for what changes every item's data: the language (its names), another
