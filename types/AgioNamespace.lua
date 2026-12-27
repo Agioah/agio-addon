@@ -772,6 +772,7 @@ Agio = nil
 ---@field itemLink unknown
 ---@field itemName unknown
 ---@field KnownName unknown
+---@field ClientName fun(source: any): string|nil
 ---@field MaxStack function
 ---@field Name function
 ---@field quality unknown
@@ -1263,7 +1264,11 @@ Agio = nil
 
 ---@class AgioStrings
 ---@field ClientPattern function
+---@field DefineLocale fun(lang: string, complete: boolean, build?: fun(): table<string, string>)
 ---@field Lang fun(): string
+---@field LanguageChoices fun(): string[]
+---@field Localized fun(en: any): string|nil
+---@field Pick fun(tbl: any): string|nil
 ---@field ClientText function
 ---@field Entry function
 ---@field Fold function
