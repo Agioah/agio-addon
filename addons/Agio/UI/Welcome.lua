@@ -1231,7 +1231,8 @@ local function RefreshItemRows()
 			end
 		end
 		if not row.named then
-			local name = Agio.ItemInfo.Name(row.id)
+			-- The client's name only: a name Agio ships would stay on the row for good (ItemInfo.Name fills it in later).
+			local name = Agio.ItemInfo.ClientName(row.id)
 			if name then
 				row.named = true
 				row.fullName = name

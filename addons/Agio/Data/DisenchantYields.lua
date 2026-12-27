@@ -48,8 +48,9 @@ Agio.DisenchantYields = {
 		20725, -- Nexus Crystal
 	},
 
-	-- The client names of the materials (es and en, Wowhead Classic item tooltips), so a name never waits for the
-	-- client to load them (Agio.ItemInfo.KnownName, read by Agio.ItemInfo.Name in the farm and arbitrage windows).
+	-- The shipped names of the materials (es and en, Wowhead Classic item tooltips). They are a last resort only: the
+	-- client's own name always comes first, and these show while the client has none yet (Agio.ItemInfo.KnownName, read by
+	-- Agio.ItemInfo.Name).
 	materialNames = {
 		[10938] = { en = "Lesser Magic Essence", es = "Esencia mágica inferior" },
 		[10939] = { en = "Greater Magic Essence", es = "Esencia mágica superior" },

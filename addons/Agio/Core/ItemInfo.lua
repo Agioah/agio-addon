@@ -272,8 +272,9 @@ function ItemInfo.ResolveIcon(source, explicit)
 	return list[1]
 end
 
---- The name Agio ships for an item, in the client language (es or en): the disenchant materials
---- (Agio.DisenchantYields.materialNames). nil for any other item.
+--- The name Agio ships for an item (Agio.DisenchantYields.materialNames), in the language shown: its Spanish or English
+--- name, and the English one for any other language. Only a last resort: ItemInfo.Name uses it while the client has no
+--- name for the item. nil for any other item.
 ---@param id number
 ---@return string|nil
 function ItemInfo.KnownName(id)
@@ -282,21 +283,17 @@ function ItemInfo.KnownName(id)
 	if type(names) ~= "table" then
 		return nil
 	end
-	-- Only es and en are shipped: any other client language takes the client's own name.
-	local locale = type(_G.GetLocale) == "function" and _G.GetLocale() or nil
-	local lang = type(locale) == "string" and locale:sub(1, 2):lower() or nil
-	if lang ~= "es" and lang ~= "en" then
-		return nil
-	end
-	return names[lang]
+	local lang = (Agio.Strings and Agio.Strings.Lang) and Agio.Strings.Lang() or "en"
+	return names[lang] or names.en
 end
 
---- The name of an item in the client language: the item catalog's stored record first (kept across sessions, so it is
---- there right after a /reload), then C_Item.GetItemNameByID (answers at once, even for an item the client has not
---- cached), then the client's own cache (C_Item.GetItemInfo). nil while none has it.
+--- The name of an item as the client gives it: the item catalog's stored record first (client names only, kept across
+--- sessions, so it is there right after a /reload), then C_Item.GetItemNameByID (answers at once, even for an item the
+--- client has not cached), then the client's own cache (C_Item.GetItemInfo). nil while the client has none.
+--- A caller that keeps the name beyond the frame reads this one, so a name Agio ships is never kept for good.
 ---@param source any itemID, "i:<id>" key or link
 ---@return string|nil
-function ItemInfo.Name(source)
+function ItemInfo.ClientName(source)
 	local id = ItemInfo.ToID(source)
 	if not id then
 		return nil
@@ -305,11 +302,6 @@ function ItemInfo.Name(source)
 	local rec = catalog and catalog.Get and catalog.Get(id) or nil
 	if rec and type(rec.name) == "string" and rec.name ~= "" then
 		return rec.name
-	end
-	-- Items Agio ships the names of (the disenchant materials): never wait for the client.
-	local known = ItemInfo.KnownName(id)
-	if known then
-		return known
 	end
 	if Agio.Client.Has("GetItemNameByID") then
 		local ok, name = Agio.SafeCall("iteminfo", "name.instant", Agio.Client.GetItemNameByID, id)
@@ -326,6 +318,27 @@ function ItemInfo.Name(source)
 		end
 	end
 	return nil
+end
+
+--- The name of an item in the language shown: ItemInfo.ClientName first. While the client has none, the disenchant
+--- materials show the name Agio ships (ItemInfo.KnownName) and the item is requested from the client: its answer
+--- (ITEM_INFO_LOADED) makes the windows read the name again. nil for an item with no name at all.
+---@param source any itemID, "i:<id>" key or link
+---@return string|nil
+function ItemInfo.Name(source)
+	local name = ItemInfo.ClientName(source)
+	if name then
+		return name
+	end
+	local id = ItemInfo.ToID(source)
+	if not id then
+		return nil
+	end
+	local known = ItemInfo.KnownName(id)
+	if known then
+		ItemInfo.Request(id)
+	end
+	return known
 end
 
 --- The icon of an item without the item being cached: the catalog record's icon first, then C_Item.GetItemIconByID
