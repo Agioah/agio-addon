@@ -16,7 +16,10 @@ const count =
 // The parts inherit a low priority, so the game keeps the processor. A part that does not end in time (an endless loop in
 // a test) is stopped with its children: luajit may run behind a launcher process.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
-const LIMIT_MS = (Number(process.env.AGIO_TEST_LIMIT_SEC) || 180) * 1000;
+// The runners of GitHub are slower than a player's PC and run every check at once, so they get more time.
+const LIMIT_MS =
+  (Number(process.env.AGIO_TEST_LIMIT_SEC) || (process.env.CI ? 600 : 180)) *
+  1000;
 
 function stop(child) {
   if (process.platform === "win32") {
