@@ -148,7 +148,6 @@ end
 ---@field _cells table
 ---@field _view Frame
 ---@field _buy AHOfferBuyButton
----@field _wallDot Texture the dot on the quantity of the lot the recommended price comes from
 
 --- A bag row of the Sell view's item list (pooled): the icon, the name with its count, the price; the hide and restore buttons.
 ---@class AHSellBagRow: AHListRow
@@ -166,8 +165,6 @@ end
 ---@field _name FontString
 ---@field _price FontString
 ---@field _tag FontString the NPC tag text: shown on the rows the NPC pays more for
----@field _recDot Texture the dot of the recommended price on the icon (#245)
----@field _recRing Texture the dark ring around that dot
 ---@field _tagBox Frame the NPC tag pill behind the text (the theme's bad badge)
 ---@field _tipHit Frame
 ---@field _hideBtn AgioIgnoreButton
@@ -198,8 +195,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	local livePrices = Agio.PriceFeed.Live()
 	local selectedItem = nil
 	local userEditedPrice = false
-	-- The recommended price (#245, SellPriceHint): the last recommendation (its advice is the tooltip of Publicar and of the
-	-- player's price line), the player's price line of the competition list (its list position, the rows the list draws) and
+	-- The player's price line of the competition list (SellPriceHint): its list position and the rows the list draws, and
 	-- whether the next draw slides that line (a row copied its price).
 	local hint = {}
 	local UpdateNetLine -- defined below; the quantity and the price fields call it when a value is committed
@@ -233,38 +229,18 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		return (PE.GetReference(item.key or item.id, { market = true, house = Agio.AH.GetOpenHouseKey() }))
 	end
-	-- The unit price a bag item opens on, the one Publicar posts: exactly the cheapest live offer (the prototype's rule,
-	-- ah-sell.js slPick), never below it, because the last auction in at a price is the first one sold. Without a live offer:
-	-- the live price remembered from this visit, else the market price, else the list's own price (BagPrice). Selecting the
-	-- item, the answer of its search and the NPC marks of the list read the same value.
+	-- The unit price a bag item opens on, the one Publicar posts: the lowest price for sale, the player's own included, of the
+	-- item's variant (SellPlanner.OpeningPrice, #160). The market price when the answer is in with no offer; while the answer is
+	-- on its way, the lowest price known in this visit. Market and list prices are read through Agio.PriceEngine only.
 	local function InitialUnitPrice(it)
 		local PE = Agio.PriceEngine
-		local market = PE and PE.GetReference(it.key or it.id, { market = true, house = Agio.AH.GetOpenHouseKey() }) or nil
-		local cheapest = it.offers and it.offers[1]
-		local liveMin = cheapest and (cheapest.unitPrice or cheapest.price) or nil
+		local market, _, tag = nil, nil, nil
+		if PE then
+			market, _, tag = PE.GetReference(it.key or it.id, { market = true, house = Agio.AH.GetOpenHouseKey() })
+		end
+		local typical = (tag == "typical") and market or nil
 		local remembered = it.key and livePrices[it.key] or nil
-		return liveMin or (remembered and remembered > 0 and remembered or nil) or market or BagPrice(it) or 0
-	end
-	-- The unit price the box opens on (#245): the recommended price, or the cheapest other offer when it is better to wait.
-	-- Without a known recommendation (no market price, or the offers not known yet) it is InitialUnitPrice.
-	local function OpeningUnit(it)
-		return Agio.UI.SellPriceHint.OpeningPrice(Agio.UI.SellPriceHint.Recommend(it, it.offers)) or InitialUnitPrice(it)
-	end
-	-- The recommendation of a bag item from the offers the house already knows of it (no request is sent). Nil when they are
-	-- not known: the bag icon then shows no dot.
-	local function BagRec(it)
-		local sel = selectedItem
-		if sel and sel.key == it.key then
-			return Agio.UI.SellPriceHint.Recommend(it, sel.offers)
-		end
-		if not it.itemKey then
-			return nil
-		end
-		local offers, _, source = Agio.AH.Query.KnownOffers(it.itemKey, it.isCommodity)
-		if not source then
-			return nil
-		end
-		return Agio.UI.SellPriceHint.Recommend(it, offers)
+		return Agio.MODULES.SellPlanner.OpeningPrice(it.offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))
 	end
 	-- The posting of this view, one at a time: { key, name, index, at, advance, awaitingConfirm, qty, unitPrice, duration }.
 	-- Two phases. awaitingConfirm = true: the client holds the posting for the player's confirmation, nothing is in flight
@@ -414,10 +390,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 		Theme.Text.SetComposed(priceLbl, function() return Theme.Text.Caps(Text("sell_price_label")) end)
 		priceLbl:SetPoint("BOTTOMLEFT", priceInput, "TOPLEFT", 0, LABEL_GAP)
 	end
-	-- "Usar" (#245): a small control by the price box, on the line of its label, with no text beside it. It shows only when the
-	-- box holds another price than the recommended one (hint.refresh); a click puts the recommendation back (hint.use).
-	hint.useBtn = Agio.UI.SellPriceHint.CreateUseButton(postBar, function() hint.use() end)
-	hint.useBtn:SetPoint("BOTTOMRIGHT", priceInput, "TOPRIGHT", 0, LABEL_GAP)
 	-- The bar hides: the price is emptied and the next item's price is filled from the market again.
 	postBar:HookScript("OnHide", function()
 		userEditedPrice = false
@@ -665,7 +637,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	end)
 
 	-- The net line under the fields (the prototype's `.sl-net`, 12 px, 69 px from the top: 12 px, a label, 2 px, the 30 px
-	-- fields and 10 px). The advice is no line here: it is the tooltip of Publicar and of the player's price line (#245).
+	-- fields and 10 px). The reason of a disabled Publicar is its tooltip, not a line here.
 	local netLine = Theme.CreateText(postBar, "small", "muted")
 	local function PlaceNetLine(extra)
 		netLine:ClearAllPoints()
@@ -1135,36 +1107,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 		priceInput:SetCopper(copper)
 	end
 
-	-- "Usar": the box takes the recommended price again and follows the offers from now on (the edit is over).
-	hint.use = function()
-		if not selectedItem or not hint.rec or hint.rec.kind ~= "price" then
-			return
-		end
-		userEditedPrice = false
-		SetUnitPrice(hint.rec.price)
-		UpdateNetLine()
-	end
-	-- Paints "Usar" for the selected item and the price the box holds now. The advice itself is a tooltip (AdviceState).
-	hint.refresh = function()
-		local rec = selectedItem and Agio.UI.SellPriceHint.Recommend(selectedItem, selectedItem.offers) or { kind = "none", market = 0 }
-		hint.rec = rec
-		hint.useBtn:SetShown(selectedItem ~= nil and Agio.UI.SellPriceHint.UseShown(rec, CurrentUnitPrice()))
-	end
-	-- The state of an advice tooltip (#245), read at each show: the advice of the selected item and the price the box holds
-	-- now, nil with no item. `disabled` (optional) gives the reason the frame is disabled now; the tooltip shows it first.
-	local function AdviceState(disabled)
-		return function()
-			if not selectedItem then
-				return nil
-			end
-			return {
-				rec = Agio.UI.SellPriceHint.Recommend(selectedItem, selectedItem.offers),
-				unit = CurrentUnitPrice(),
-				disabled = disabled and disabled() or nil,
-			}
-		end
-	end
-
 	-- Selling `qty` units of `item` to an NPC pays more than listing them on the auction house at `unit`? (the rule lives in
 	-- the core: it already takes the auction cut off). The posting warning and the Sell list's NPC marks both use it.
 	local function VendorBeatsAuctionFor(item, qty, unit)
@@ -1283,7 +1225,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- The reason Publicar is disabled now, or nil when it is enabled: the posting in flight, the price or the quantity not
 	-- set (with an item selected), or the client not ready yet. A held or armed posting (Confirmar) is always enabled. Its
-	-- tooltip shows this reason first (#245). The price is read first, as the prototype does.
+	-- tooltip shows this reason. The price is read first, as the prototype does.
 	local function PostBlockReason()
 		local held = pendingPost ~= nil and pendingPost.awaitingConfirm == true
 		local inFlight = pendingPost ~= nil and not held
@@ -1326,11 +1268,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			postBtn:SetEnabled(false)
 		end
 		Theme.SetButtonActive(postBtn, true)
-		-- The advice tooltip of Publicar shows the reason it is disabled first: an open one follows the new state (#245).
-		Agio.UI.SellPriceHint.RefreshAdvice()
+		-- An open reason tooltip of Publicar follows the new state.
+		Agio.UI.SellPriceHint.RefreshReason()
 	end
-	-- Publicar's advice tooltip (#245): on the button, disabled or not, with the reason it is disabled first when it is.
-	Agio.UI.SellPriceHint.BindAdvice(postBtn, AdviceState(PostBlockReason))
+	-- Publicar's reason tooltip: the reason it is disabled, shown only while it is.
+	Agio.UI.SellPriceHint.BindReason(postBtn, PostBlockReason)
 
 	local function WaitPostReady(token, polls)
 		if token ~= postReadyToken or pendingPost then
@@ -1543,7 +1485,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 			DisarmNpcWarn("selection")
 			DropHeldPost("selection")
 			netLine:SetText(Text("sell_pick_item"))
-			hint.refresh()
 			if postBtn then
 				PaintPostButton()
 			end
@@ -1621,7 +1562,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 			text = text .. NET_GAP .. string.format(Text("sell_npc_gain"), Agio.Money.FormatCompact(better.gain))
 		end
 		netLine:SetText(text)
-		hint.refresh()
 		-- The price line of the competition list follows the price box, also while the player types it.
 		if RenderComp then
 			RenderComp()
@@ -1630,11 +1570,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			RefreshPostingStrip()
 		end
 		-- Publicar follows the price, the quantity and the selection at once: its disabled reason (PostBlockReason) and its
-		-- tooltip. PaintPostButton also refreshes an open advice tooltip.
+		-- tooltip. PaintPostButton also refreshes an open reason tooltip.
 		if postBtn then
 			PaintPostButton()
 		end
-		Agio.UI.SellPriceHint.RefreshAdvice()
+		Agio.UI.SellPriceHint.RefreshReason()
 	end
 
 	-- Keeps the visible row count and the columns in step when the competition box changes size. A height change that
@@ -1795,7 +1735,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		ShowEmptyState(false)
 		selectedItem.offers = selectedItem.offers or {}
-		-- The player's price line (#245) is one more row of the list: where it lands follows the price box, and the rows
+		-- The player's price line is one more row of the list: where it lands follows the price box, and the rows
 		-- the list draws (offers and the line) are counted here, before the layout reads them.
 		local SP = Agio.MODULES.SellPlanner
 		hint.hereAt = SP.ShowsHereLine(nil) and SP.HereIndex(selectedItem.offers, CurrentUnitPrice()) or nil
@@ -1854,9 +1794,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local offers = selectedItem.offers
 		local totalOffers = hint.displayCount
 		local hereAt = hint.hereAt
-		-- The lot the recommended price comes from (the stack dot), when the recommendation is a price.
-		local wallRec = Agio.UI.SellPriceHint.Recommend(selectedItem, offers)
-		local wallOffer = (wallRec.kind == "price") and wallRec.wall or nil
 
 		COMP_ROW_H = Theme.Num("rowh") or 30
 		visibleCompRows = math.max(1, math.floor((compBox:GetHeight() or 280) / COMP_ROW_H))
@@ -1933,9 +1870,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 			row:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", rightPad, -((slot - 1) * COMP_ROW_H))
 
 			if not offer then
-				-- The player's price line takes this slot: the pooled row stays hidden and the line sits in its place (#245).
+				-- The player's price line takes this slot: the pooled row stays hidden and the line sits in its place.
 				row:Hide()
-				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox, COMP_ROW_H, AdviceState())
+				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox, COMP_ROW_H)
 				hint.hereLine:SetHeight(COMP_ROW_H)
 				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, (slot - 1) * COMP_ROW_H, rightPad, hint.slideNext)
 				hint.hereLine:Show()
@@ -1982,12 +1919,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 					cell:SetText(CompCellText(visibleCols[j].key, offer, ctx, (oi <= profitLast) and CompRowProfit(offer, targetNet) or nil))
 				end
 
-				-- The dot beside the quantity of the lot the recommended price comes from.
-				for j = 1, #visibleCols do
-					if visibleCols[j].key == "qty" and row._cells[j] then
-						Agio.UI.SellPriceHint.PaintWallDot(row, row._cells[j], row._cells[j].GetJustifyH and row._cells[j]:GetJustifyH() or "RIGHT", offer == wallOffer)
-					end
-				end
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;
 				-- MiddleClick (green) toggles the Flip Radar target exactly like in Buy.
 				row:SetScript("OnClick", function(_, btn)
@@ -2039,7 +1970,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		hint.slideNext = nil
 		LayoutCompColumns()
 		-- The list moved or its offers changed: an open advice tooltip follows (it closes when its line left the pointer).
-		Agio.UI.SellPriceHint.RefreshAdvice()
+		Agio.UI.SellPriceHint.RefreshReason()
 	end
 
 	RenderComp = function()
@@ -2067,7 +1998,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		item.isCommodity = isComm
 		-- The price box takes the cheapest known offer, as it does when the answer arrives (unless the player typed one).
 		if not userEditedPrice then
-			SetUnitPrice(OpeningUnit(item))
+			SetUnitPrice(InitialUnitPrice(item))
 		end
 		RenderComp()
 		UpdateNetLine()
@@ -2097,7 +2028,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		SyncPostQtyControls()
 		-- Without live offers the box opens on the list's own price: the current AH minimum, else the reference. An item
 		-- with no known price clears the box, so the previous item's price is never shown for it.
-		SetUnitPrice(OpeningUnit(it))
+		SetUnitPrice(InitialUnitPrice(it))
 		RenderBags()
 		RenderComp()
 		UpdateNetLine()
@@ -2395,7 +2326,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 				row._price:Hide()
 				row._hideBtn:Hide()
 				row._restoreBtn:Show()
-				Agio.UI.SellPriceHint.PaintIconDot(row, nil)
 				Agio.UI.FavoriteRibbon.Update(row, false, false)
 				row:SetAlpha(1)
 				Agio.Theme.Icons.Bind(row._restoreBtn._icon, "eye")
@@ -2476,7 +2406,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 				end
 				row._price:Show()
 				row._restoreBtn:Hide()
-				Agio.UI.SellPriceHint.PaintIconDot(row, (not npcMarked) and BagRec(it) or nil)
 				Agio.UI.FavoriteRibbon.Update(row, Agio.UI.FavoriteRibbon.IsFavorite(it), true)
 				row._hideBtn:Show()
 				if it.bagLocked then
@@ -2551,7 +2480,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if sideChart and sideChart.Refresh and selectedItem then
 			sideChart:Refresh()
 		end
-		-- A market price that arrives changes the advice of Publicar (its tooltip), so the button is painted again.
+		-- A market price that arrives repaints Publicar, whose reason is read again.
 		if postBtn then
 			PaintPostButton()
 		end
@@ -2970,7 +2899,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			-- Auto-fill the live minimum (falling back to market price when no live offer exists) only if user has not manually typed a price.
 			-- An empty answer with no known price clears the box instead of keeping another item's price.
 			if not userEditedPrice then
-				SetUnitPrice(OpeningUnit(selectedItem))
+				SetUnitPrice(InitialUnitPrice(selectedItem))
 			end
 			RenderComp()
 			UpdateNetLine()
@@ -3154,7 +3083,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 		quantity = qtyBox,
 		max = maxBtn,
 		price = priceInput,
-		useRecommended = hint.useBtn,
 		duration = durSeg,
 		net = netLine,
 		competition = compCard,

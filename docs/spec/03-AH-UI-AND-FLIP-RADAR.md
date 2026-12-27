@@ -646,16 +646,17 @@ with the source and the number of offers.
   competition search goes out. When some are known and the search is sent or parked, the footer's loading label reads
   "Updating...". It is not shown when the search is skipped (the tab hidden, the item already listed or pending). The
   label is cleared by the answer, by the view hiding, by the Auction House closing or after 4 s, and only when this tab
-  set it. The price box is set to the recommended price (see **Recommended price** below)
+  set it. The price box is set to the lowest price for sale (see **Lowest price for sale** below)
   unless the player has typed a price for the item. The flag is reset on every bag pick and when the post bar hides.
-- **Recommended price (#245).** The price box opens on the recommendation of `SellPlanner.RecommendPrice` (shown by
-  `Agio.UI.SellPriceHint`): 99 % of the market price when nobody else sells the item; the cheapest other offer when it sits
-  between 90 % and 100 % of the market; 99 % of the market when it is under that; one silver under the lot with the most units
-  up to 150 % of the market (the wall) when a cheaper lot is over the market; 150 % of the market when every lot is dearer.
-  When waiting is better (the vendor pays more than the auction nets, or the cheapest other offer is the reference), the box
-  opens on that offer and a line says why. `Usar` puts the recommendation back. The `Tu precio` line marks where the posting
-  lands in the competition list and slides there (0.22 s) when a row is clicked. A dot marks the wall lot's quantity cell and
-  the bag items with a recommendation; both use only the offers already known in the visit (no request is sent).
+- **Lowest price for sale (#160).** The price box opens on the lowest price for sale of the item, the player's own lots
+  included, by unit price (a stack's total is never the price), and only among the offers of the item's own variant (level
+  and suffix). No undercut and no rounding: the price is that offer's exact unit price. The rule is `SellPlanner.CheapestUnit`
+  and `SellPlanner.OpeningPrice`. While the answer is on its way the box shows the lowest price known in the visit; when the
+  answer is in with no offer, the market price; with no market price, the last lowest known of the visit, then the list's own
+  price. A price typed by the player is never replaced by an answer; a row click on the competition list copies its exact
+  price. The vendor warning (`Confirmar`, the NPC tag) does not move the box: it is the second step on Publicar. The
+  `Tu precio` line marks where the posting lands in the competition list and slides there (0.22 s) when a row is clicked.
+  Publicar's tooltip shows its reason only while it is disabled. Nothing is shown on the bag icons or the quantities.
 - **Posting feedback (#256).** An accepted posting flies a copy of its bag icon to `Mis Subastas` (0.45 s) and the entry
   jumps once. Nothing moves with the animations off or the entry hidden (see `design/DECISIONS.md`, Animations).
 
@@ -837,7 +838,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   header of its tooltip reads `Indica un precio por unidad.`), or when the typed quantity is not a whole number from 1 to the
   most one posting of that item carries (`Indica una cantidad entre 1 y N.`, N that maximum). The price is checked first. The
   reason is the first line of the advice tooltip of `Publicar`. The button repaints at once on every change of the price, the
-  quantity or the selection: the typed boxes, `Máx`, `Usar`, a clicked offer, another item and a market price that arrives. The
+  quantity or the selection: the typed boxes, `Máx`, a clicked offer, another item and a market price that arrives. The
   posting quote line (`N uds | cotización X`) is hidden while the quantity is not valid. Without an item selected `Publicar`
   behaves as before.
 - **A held or armed posting is never disabled by these rules.** A typed quantity that stops being valid drops the posting the
