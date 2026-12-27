@@ -35,12 +35,12 @@ function Page.Create(ctx)
 	end
 
 	local TOOLTIP_PREVIEW_DATA = {
-		typical   = { left = CT("cfg_tt_market"),    right = function() return Agio.Money.Format(35) end },
-		lowest    = { left = CT("cfg_tt_min_today"), right = function() return Agio.Money.Format(20) end },
-		demand    = { left = CT("cfg_tt_demand"),    right = function() return Agio.PriceEngine.FormatDemandDaily(142) end },
-		stock     = { left = CT("cfg_tt_stock"),     right = function() return CT("cfg_tt_stock_sample") end },
-		vendorSell = { left = CT("cfg_tt_vendor_sell"), right = function() return Agio.Money.Format(9) end },
-		disenchant = { left = CT("cfg_tt_disenchant"), right = function() return Agio.Money.Format(1275) end },
+		typical   = { left = function() return CT("cfg_tt_market") end,    right = function() return Agio.Money.Format(35) end },
+		lowest    = { left = function() return CT("cfg_tt_min_today") end, right = function() return Agio.Money.Format(20) end },
+		demand    = { left = function() return CT("cfg_tt_demand") end,    right = function() return Agio.PriceEngine.FormatDemandDaily(142) end },
+		stock     = { left = function() return CT("cfg_tt_stock") end,     right = function() return CT("cfg_tt_stock_sample") end },
+		vendorSell = { left = function() return CT("cfg_tt_vendor_sell") end, right = function() return Agio.Money.Format(9) end },
+		disenchant = { left = function() return CT("cfg_tt_disenchant") end, right = function() return Agio.Money.Format(1275) end },
 	}
 
 	local function GetTooltipCatalogSafe()
@@ -165,7 +165,7 @@ function Page.Create(ctx)
 					shownCount = shownCount + 1
 					local ro = rowObjs[shownCount]
 					if ro then
-						ro.lfs:SetText(spec.left)
+						ro.lfs:SetText(spec.left())
 						ro.rfs:SetText(spec.right())
 						local rowH = math.max(TIP_LINE, MeasureText(ro.lfs, "GetStringHeight", 14) + 2)
 						ro.frame:SetHeight(rowH)

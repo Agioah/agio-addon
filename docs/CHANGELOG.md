@@ -10,6 +10,7 @@ What changed for players in each version. The section of a version is also its t
   Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
 - Korean and Chinese texts use the game's own font for those characters.
 - Item names come from the game in your language; Agio's own names show only until the game gives the name.
+- Settings: a change of language is shown at once in every text of every page, the help lines included.
 
 ### Interface
 
