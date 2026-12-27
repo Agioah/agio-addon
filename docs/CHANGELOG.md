@@ -6,6 +6,8 @@ What changed for players in each version. The section of a version is also its t
 
 - The columns of the auction house offer list: one Left / Center / Right control at the top of the block sets the alignment of
   every column at once, and the preview follows the alignment of each column.
+- The buy lists stay with the Auction House: when Deals is open, a click or a drag of the Auction House or of its lists brings
+  both over Deals, and Deals comes over both when you click it.
 
 ## 0.18.0
 
