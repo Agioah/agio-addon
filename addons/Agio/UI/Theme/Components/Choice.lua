@@ -261,6 +261,15 @@ local function SelectTone(self, id)
   return nil
 end
 
+--- The script font of an id's text: the item's script (a language code whose script the bundled fonts cannot draw), or nil.
+---@param self table
+---@param id any
+---@return string|nil
+local function SelectScript(self, id)
+  local item = ItemOf(self._items, id)
+  return item and item.script or nil
+end
+
 --- A select: a bordered box with the label of the active item and a chevron, opening the same menu as the minimal picker.
 --- It is at least opts.minWidth wide (190, the prototype's select), and it grows with its label. opts: { header, tooltip,
 --- minWidth, fixedWidth, labelOf, toneOf }.
@@ -274,15 +283,6 @@ end
 ---@param onSelect fun(id: any)|nil
 ---@param opts table|nil
 ---@return Button
---- The script font of an id's text: the item's script (a language code whose script the bundled fonts cannot draw), or nil.
----@param self table
----@param id any
----@return string|nil
-local function SelectScript(self, id)
-  local item = ItemOf(self._items, id)
-  return item and item.script or nil
-end
-
 function Choice.CreateSelect(parent, items, activeId, onSelect, opts)
   ---@class AgioThemeSelect: Button
   ---@field _items table[]

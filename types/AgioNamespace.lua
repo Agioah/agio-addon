@@ -768,6 +768,7 @@ Agio = nil
 ---@field itemName unknown
 ---@field KnownName unknown
 ---@field ClientName fun(source: any): string|nil
+---@field Shown fun(source: any): string|nil, boolean|nil
 ---@field MaxStack function
 ---@field Name function
 ---@field quality unknown
