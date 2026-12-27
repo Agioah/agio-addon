@@ -521,6 +521,29 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 	local clearBtn = Theme.Button.Create(cfgCard, { text = Text("sniper_clear"), variant = "small", icon = "trash", width = 58, height = SMALL_BTN_H })
 	clearBtn:SetPoint("LEFT", startBtn, "RIGHT", 8, 0)
+	-- The same Clear as an icon only (as the addon's other icon buttons): its text is its tooltip. It takes the place of the text
+	-- button when the pair of Start and Clear does not fit the card (FitCardButtons).
+	local clearIconOpts = { size = SMALL_BTN_H, iconSize = 12, token = "dim", tooltip = Text("sniper_clear") }
+	local clearIcon = Theme.Button.CreateIcon(cfgCard, "trash", clearIconOpts)
+	clearIcon:SetPoint("LEFT", startBtn, "RIGHT", 8, 0)
+	clearIcon:Hide()
+	--- A frame's width as a number (0 while it is not measured).
+	local function WidthOf(frame)
+		local w = frame:GetWidth()
+		return type(w) == "number" and w or 0
+	end
+	--- Clear is shown as its text when the pair fits the card's inner width, else as its icon. Start keeps its label: its text is
+	--- the one that gets shorter (a shorter translation) when it alone does not fit. Run when the card or a label changes.
+	local function FitCardButtons()
+		clearBtn:SetText(Text("sniper_clear"))
+		clearIconOpts.tooltip = Text("sniper_clear")
+		local room = WidthOf(cfgCard) - 2 * CARD_PAD_X
+		local pair = WidthOf(startBtn) + 8 + WidthOf(clearBtn)
+		local iconOnly = room > 0 and pair > room
+		clearBtn:SetShown(not iconOnly)
+		clearIcon:SetShown(iconOnly)
+	end
+	FitCardButtons()
 
 	local statusTxt = Theme.CreateText(cfgCard, "muted", 11)
 	statusTxt:SetPoint("TOPLEFT", cfgCard, "TOPLEFT", CARD_PAD_X, -(buttonsTop + CTRL_H + CARD_ROW_GAP))
@@ -1423,6 +1446,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		startBtn:SetText(active and Text("scan_stop") or ((st == "PAUSED") and Text("sniper_resume") or Text("sniper_start")))
 		startBtn:SetIcon(active and "stop" or "play")
 		Theme.SetButtonActive(startBtn, active)
+		FitCardButtons()
 		statusTxt:SetText(msg or Text("sniper_status_idle"))
 		local checked, queued = 0, 0
 		if Engine and Engine.GetProgress then
@@ -1467,12 +1491,14 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		SyncControls()
 	end)
 
-	clearBtn:SetScript("OnClick", function()
+	local function OnClearClick()
 		if not Engine then return end
 		expandedGroups = {}
 		Engine.ClearResults()
 		RenderResults()
-	end)
+	end
+	clearBtn:SetScript("OnClick", OnClearClick)
+	clearIcon:SetScript("OnClick", OnClearClick)
 
 	btnAllCats:SetScript("OnClick", function()
 		ChangeSelection(function(sel) return Rules.SetAllCategories(sel, GetCategoryList(), ScanClasses(), true) end)
@@ -1549,6 +1575,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		center:ClearAllPoints()
 		center:SetPoint("TOPLEFT", left, "TOPRIGHT", columnGap, 0)
 		center:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -sideWidth, 0)
+		FitCardButtons()
 		LayoutResultColumns()
 	end
 
@@ -1606,7 +1633,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 	-- The guided tour's zones (UI/Tours/Sniper.lua): a frame, or a list of frames of which the shown ones make the zone.
 	tourZones = {
-		start = { startBtn, clearBtn, statusTxt, progTrack },
+		start = { startBtn, clearBtn, clearIcon, statusTxt, progTrack },
 		limits = { pctLabel, pctSel, crowdLabel, crowdSel },
 		categories = catsCard,
 		results = { colHdr, listBox },

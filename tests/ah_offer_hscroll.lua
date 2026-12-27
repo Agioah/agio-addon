@@ -93,6 +93,8 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(sniper:find("(listBox:GetWidth() or 460) + resultRowsPad", 1, true) ~= nil, "the layout width is the real row width")
 		AssertTrue(sniper:find('Agio.Kit.LabelsWidth({ Text("sniper_view") }, 44)', 1, true) ~= nil, "the Buy / View column takes the width of the View label too")
 		AssertTrue(sniper:find("local shift = math.min(0, (w - rightPad - buyW - MIN_COLUMN_GAP)", 1, true) ~= nil, "the price and profit columns end before the Buy / View column, in every language")
+		AssertTrue(sniper:find("local iconOnly = room > 0 and pair > room", 1, true) ~= nil, "Clear becomes its icon only when the pair of Start and Clear does not fit the card")
+		AssertTrue(sniper:find('Theme.Button.CreateIcon(cfgCard, "trash", clearIconOpts)', 1, true) ~= nil, "the icon-only Clear is an icon button of the addon, its text is the tooltip")
 	end)
 
 	Test("Offer grid hscroll: a scroll bar takes its width from the row, and the buy cell keeps its padding", function()
