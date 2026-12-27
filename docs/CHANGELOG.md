@@ -17,6 +17,7 @@ What changed for players in each version. The section of a version is also its t
   every column at once, and the preview follows the alignment of each column.
 - The buy lists stay with the Auction House: when Deals is open, a click or a drag of the Auction House or of its lists brings
   both over Deals, and Deals comes over both when you click it.
+- The buy lists window is drawn whole after it opens or minimises, and after the Auction House moves: no part of it stays cut off.
 - Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 

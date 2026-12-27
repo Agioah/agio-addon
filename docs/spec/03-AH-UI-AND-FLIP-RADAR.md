@@ -1024,8 +1024,9 @@ auction house.
   it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
 - **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
-  end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each
-  frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
+  end. The edge next to the Auction House does not move. The window itself is never clipped (the client keeps a clip area after a
+  roll and cut the window after a move, #141): the content is hidden while it rolls and drawn again when the roll ends, and it is
+  not laid out again on each frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
   remembered state with no animation.
 - **Change side by dragging.** There are no side arrows. The player drags the window by its title bar, or by the strip when it is
   minimised. While it is dragged, the place where it would dock (left or right of the Auction House, with the size the window has
