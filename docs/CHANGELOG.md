@@ -2,6 +2,11 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.18.1
+
+- The columns of the auction house offer list: one Left / Center / Right control at the top of the block sets the alignment of
+  every column at once, and the preview follows the alignment of each column.
+
 ## 0.18.0
 
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.

@@ -102,6 +102,7 @@ Agio.Strings.Register("cfg", {
 	cfg_ah_layout_reset = { es = "Layout y divisor de Subasta restablecidos.", en = "Auction House layout and divider reset." },
 	cfg_cols_reset = { es = "Columnas y divisor restablecidos.", en = "Columns and divider reset." },
 	cfg_cols_reset_grid = { es = "Columnas restablecidas.", en = "Columns reset." },
+	cfg_cols_all_label = { es = "Todas las columnas", en = "All columns" },
 	cfg_cols_keep_one = { es = "Debe quedar al menos una columna visible.", en = "At least one column must stay visible." },
 	cfg_cols_sample_name = { es = "Ejemplo", en = "Example" },
 	cfg_mod_deals = { es = "Deals", en = "Deals" },

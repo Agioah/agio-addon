@@ -563,6 +563,9 @@ ver, arrástralas o usa las flechas para ordenarlas. Elige la alineación de cad
   key to `l`, `c` or `r`), and the header and the cells of that column in its grid take it (`Core/GridColumns.lua`,
   `GridColumns.Justify`). A saved value that is not an alignment reads as the default.
 - **Preview:** a live header and sample rows, laid out with the same widths and alignments as the grid.
+- **All columns** (es: Todas las columnas): one **Izq. | Centro | Der.** control at the top of the block, beside the Reset button, that
+  sets the alignment of every movable column at once (the fixed column stays left). It marks the option the columns share; while
+  they differ, no option is marked. It follows a change of one row, Reset and Cancel.
 - **Reset** (the button at the top right of the block): restores the visibility, the order and the alignment of the grid, with
   a notice. On the Auction House page the reset also restores the Buy split (`buyNavSplitRatio`).
 - A change reaches every open grid at once through `CONFIG_CHANGED` (the offer grid listens to `OFFER_COLUMNS_CHANGED`).
