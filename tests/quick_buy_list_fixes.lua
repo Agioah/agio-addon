@@ -640,4 +640,201 @@ return function(Test, AssertEq, AssertTrue)
 		_G.CreateFrame, _G.UIParent = savedCreate, savedParent
 		if not ok then error(err, 0) end
 	end)
+
+	-- The owner's steps (#141, 0.18.0): minimise the lists, open them again, drag them to the other side of the Auction House,
+	-- which is 1232 wide. The house is put next to each screen edge. After each step everything that decides whether the window
+	-- is seen is checked: shown, width, height, the one anchor to the house on its side, inside the screen, body or strip, no clip,
+	-- no alpha change, no press left; and after closing and opening the house the lists are on the side they were dropped on.
+	local HOUSE_W, HOUSE_H, HOUSE_T, GAP = 1232, 680, 800, 4
+
+	local function MoveHouse(ah, left)
+		ah._w, ah._h = HOUSE_W, HOUSE_H
+		ah:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", left, HOUSE_T)
+	end
+
+	local function CheckWindow(env, label, ah, side, minimised)
+		local w = env.Window()
+		local frame = w.frame
+		local screen = _G.UIParent:GetWidth()
+		local width = frame:GetWidth()
+		AssertEq(frame:IsShown(), true, label .. ": the window is shown")
+		AssertEq(w.minimised, minimised, label .. ": minimised state")
+		if minimised then
+			AssertEq(width, 44, label .. ": the strip is 44 wide")
+		else
+			AssertEq(width, w.expandedW, label .. ": the open width is the kept one")
+			AssertTrue(width > 44, label .. ": the open width is not the strip's")
+		end
+		AssertEq(frame:GetHeight(), ah:GetHeight(), label .. ": the height is the house's")
+		AssertEq(w.dockSide, side, label .. ": placed on the side")
+		AssertEq(#frame._points, 1, label .. ": exactly one anchor (no contradictory points)")
+		local p = frame._points[1]
+		AssertEq(p.rel, ah, label .. ": anchored to the house")
+		if side == "left" then
+			AssertEq(p.point .. "/" .. p.relPoint .. "/" .. tostring(p.x), "TOPRIGHT/TOPLEFT/" .. tostring(-GAP), label .. ": left anchor")
+		else
+			AssertEq(p.point .. "/" .. p.relPoint .. "/" .. tostring(p.x), "TOPLEFT/TOPRIGHT/" .. tostring(GAP), label .. ": right anchor")
+		end
+		local left, right
+		if side == "left" then
+			right = ah._l - GAP
+			left = right - width
+		else
+			left = ah._r + GAP
+			right = left + width
+		end
+		AssertTrue(left >= 0 and right <= screen, label .. ": the window is inside the screen")
+		AssertTrue(ah._l >= 0 and ah._r <= screen, label .. ": the house is inside the screen")
+		AssertEq(w.strip:IsShown(), minimised, label .. ": the strip shows only when minimised")
+		AssertEq(w.box:IsShown(), not minimised, label .. ": the body shows only when open")
+		AssertEq(w.titleBar:IsShown(), not minimised, label .. ": the title bar shows only when open")
+		AssertTrue(frame._clips ~= true, label .. ": never clipped")
+		AssertTrue(frame._alpha == nil or frame._alpha == 1, label .. ": never faded")
+		AssertEq(w.dragger.IsPressed(), false, label .. ": no press is left")
+		AssertEq(frame._clampedToScreen, true, label .. ": clamped to the screen again")
+	end
+
+	-- Closes the window and opens it again on the same house (the saved state is what comes back).
+	local function ReopenAndCheck(env, ah, label, side, minimised)
+		env.CloseWindow()
+		_G.AgioAHFrame = ah
+		Quick.Show()
+		CheckWindow(env, label, ah, side, minimised)
+	end
+
+	Test("Quick list #141 steps: minimise, open, drag to the other side, house at each screen edge (1232 wide), state kept", function()
+		Env(function(env)
+			-- Case A: the house at the left edge, the lists on its right; dragged to the left (the house must make room).
+			local w, frame, ah = env.ShowWithAh(1920)
+			frame.SetAlpha = function(self, a) self._alpha = a end
+			MoveHouse(ah, 20)
+			env.Fire(ah._tb, "OnDragStop")
+			CheckWindow(env, "A open at the left edge", ah, "right", false)
+			env.Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			env.MouseClick(w.minimiseBtn)
+			env.Roll(w, 0.25)
+			CheckWindow(env, "A minimised", ah, "right", true)
+			env.DragCursor(env.Window().strip, 1000, 300, 1000, 300) -- a click on the strip opens the lists again
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "A opened again", ah, "right", false)
+			env.DragCursor(env.Window().titleBar, 1000, 300, 150, 300)
+			CheckWindow(env, "A dragged to the left", ah, "left", false)
+			AssertEq(ah._l, GAP + 340, "A: the house moved right just enough for the lists on its left")
+			ReopenAndCheck(env, ah, "A after closing and opening the house", "left", false)
+
+			-- Minimised at the drop: the strip is dragged back to the right.
+			env.Fire(env.Window().titleBar, "OnMouseDown", "LeftButton")
+			env.MouseClick(env.Window().minimiseBtn)
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "A minimised on the left", ah, "left", true)
+			env.DragCursor(env.Window().strip, 150, 300, 1400, 300)
+			CheckWindow(env, "A strip dragged to the right", ah, "right", true)
+			ReopenAndCheck(env, ah, "A strip after closing and opening the house", "right", true)
+			env.CloseWindow()
+
+			-- Case B: the house at the right edge; the lists do not fit on the right, so they open on the left; dragged right.
+			env.ResetList(false, 340)
+			w, frame, ah = env.ShowWithAh(1920)
+			frame.SetAlpha = function(self, a) self._alpha = a end
+			MoveHouse(ah, 668)
+			env.Fire(ah._tb, "OnDragStop")
+			CheckWindow(env, "B open at the right edge", ah, "left", false)
+			env.Fire(env.Window().titleBar, "OnMouseDown", "LeftButton")
+			env.MouseClick(env.Window().minimiseBtn)
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "B minimised", ah, "left", true)
+			env.DragCursor(env.Window().strip, 500, 300, 500, 300)
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "B opened again", ah, "left", false)
+			env.DragCursor(env.Window().titleBar, 500, 300, 1800, 300)
+			CheckWindow(env, "B dragged to the right", ah, "right", false)
+			AssertEq(ah._r, 1920 - GAP - 340, "B: the house moved left just enough for the lists on its right")
+			ReopenAndCheck(env, ah, "B after closing and opening the house", "right", false)
+			env.CloseWindow()
+		end)
+	end)
+
+	Test("Quick list #141 steps: a drag that starts while the lists roll does nothing; the next drag after the roll docks them", function()
+		Env(function(env)
+			local w, frame, ah = env.ShowWithAh(1920)
+			MoveHouse(ah, 20)
+			env.Fire(ah._tb, "OnDragStop")
+			env.Fire(w.titleBar, "OnMouseDown", "LeftButton")
+			env.MouseClick(w.minimiseBtn)
+			env.Roll(w, 0.1)
+			-- In the middle of the roll the title bar is hidden: a drag over it starts nothing.
+			env.DragCursor(env.Window().titleBar, 1000, 300, 150, 300)
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "C minimised, the drag during the roll did nothing", ah, "right", true)
+			env.DragCursor(env.Window().strip, 1000, 300, 1000, 300)
+			env.Roll(env.Window(), 0.25)
+			CheckWindow(env, "C opened again", ah, "right", false)
+			env.DragCursor(env.Window().titleBar, 1000, 300, 150, 300)
+			CheckWindow(env, "C dragged to the left after the roll", ah, "left", false)
+			env.CloseWindow()
+		end)
+	end)
+
+	Test("Quick list roll: the window is never clipped; its view is hidden while it rolls and drawn when the roll ends", function()
+		Env(function(env)
+			local w, frame = env.ShowWithAh()
+			env.MouseClick(w.minimiseBtn)
+			w = env.Window()
+			AssertEq(w.box:IsShown(), false, "minimising: the body is hidden from the first frame of the roll")
+			AssertEq(w.titleBar:IsShown(), false, "minimising: the title bar is hidden too")
+			AssertEq(w.strip:IsShown(), false, "minimising: the strip is not drawn before the roll ends")
+			env.Roll(w, 0.1)
+			AssertEq(w.box:IsShown(), false, "mid roll: the body stays hidden")
+			AssertTrue(frame:GetWidth() > 44 and frame:GetWidth() < 340, "mid roll: the window is between the two widths")
+			AssertTrue(frame._clips ~= true, "mid roll: the window is not clipped")
+			env.Roll(w, 0.25)
+			w = env.Window()
+			AssertEq(w.strip:IsShown(), true, "the roll ends: the strip is drawn")
+			AssertEq(w.box:IsShown(), false, "and the body is not")
+			AssertEq(frame:GetWidth(), 44, "at the strip width")
+			AssertTrue(frame._clips ~= true, "after the roll: the window was never clipped")
+
+			env.DragCursor(w.strip, 1100, 300, 1100, 300)
+			w = env.Window()
+			AssertEq(w.box:IsShown(), false, "opening: the body is hidden from the first frame of the roll")
+			AssertEq(w.strip:IsShown(), false, "opening: the strip is hidden during the roll")
+			env.Roll(w, 0.1)
+			AssertEq(w.box:IsShown(), false, "opening, mid roll: the body stays hidden")
+			AssertTrue(frame._clips ~= true, "opening, mid roll: the window is not clipped")
+			env.Roll(w, 0.25)
+			w = env.Window()
+			AssertEq(w.box:IsShown(), true, "the roll ends: the body is drawn at its width")
+			AssertEq(w.titleBar:IsShown(), true, "with its title bar")
+			AssertEq(w.strip:IsShown(), false, "and the strip is gone")
+			AssertEq(frame:GetWidth(), 340, "at the open width")
+			AssertTrue(frame._clips ~= true, "after opening: the window was never clipped")
+			env.CloseWindow()
+		end)
+	end)
+
+	Test("Quick list roll: a window hidden in the middle of a roll draws its view again when it opens", function()
+		Env(function(env)
+			-- Minimising, hidden mid roll: it opens minimised, with the strip.
+			local w = env.ShowWithAh()
+			env.MouseClick(w.minimiseBtn)
+			env.Roll(w, 0.1)
+			env.CloseWindow()
+			local w2, frame2 = env.ShowWithAh()
+			AssertEq(w2.minimised, true, "it opens minimised: the minimise was saved at its start")
+			AssertEq(w2.strip:IsShown(), true, "with its strip drawn")
+			AssertEq(w2.box:IsShown(), false, "and no body")
+			AssertEq(frame2:GetWidth(), 44, "at the strip width")
+
+			-- Opening from the strip, hidden mid roll: it opens open, with its body.
+			env.DragCursor(w2.strip, 1100, 300, 1100, 300)
+			env.Roll(env.Window(), 0.1)
+			env.CloseWindow()
+			local w3, frame3 = env.ShowWithAh()
+			AssertEq(w3.minimised, false, "it opens open: the open was saved at its start")
+			AssertEq(w3.box:IsShown(), true, "with its body drawn")
+			AssertEq(w3.strip:IsShown(), false, "and no strip")
+			AssertEq(frame3:GetWidth(), 340, "at the open width")
+			AssertTrue(frame3._clips ~= true, "and the window was never clipped")
+		end)
+	end)
 end

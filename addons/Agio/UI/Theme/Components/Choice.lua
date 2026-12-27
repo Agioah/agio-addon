@@ -24,6 +24,7 @@ local function ShowPickerMenu(self, onSelect)
         icon = it.icon,
         key = it.key,
         tone = it.tone,
+        script = it.script,
         disabled = it.disabled,
         active = it.id == self._active,
         onClick = function()
@@ -260,11 +261,20 @@ local function SelectTone(self, id)
   return nil
 end
 
+--- The script font of an id's text: the item's script (a language code whose script the bundled fonts cannot draw), or nil.
+---@param self table
+---@param id any
+---@return string|nil
+local function SelectScript(self, id)
+  local item = ItemOf(self._items, id)
+  return item and item.script or nil
+end
+
 --- A select: a bordered box with the label of the active item and a chevron, opening the same menu as the minimal picker.
 --- It is at least opts.minWidth wide (190, the prototype's select), and it grows with its label. opts: { header, tooltip,
 --- minWidth, fixedWidth, labelOf, toneOf }.
 --- An item may carry a `label` (a string, or a function for a text that follows the language) and a `tone` (a colour token, or
---- a function that returns one, read at each draw: the menu and the closed box take a palette change at once).
+--- a function that returns one, read at each draw: the menu and the closed box take a palette change at once). An item may carry a `script` (a language code): its text is drawn in the client's font for that script.
 --- fixedWidth: the box is as wide as its widest item, so it keeps its width when the value changes (the Sniper's selects).
 --- labelOf(id) and toneOf(id) describe an active id that is not in the list: it is shown as the function says, or as it is.
 ---@param parent Frame
@@ -308,6 +318,7 @@ function Choice.CreateSelect(parent, items, activeId, onSelect, opts)
     if btn._opts.fixedWidth then
       widest = 0
       for i = 1, #btn._items do
+        Theme.Text.Apply(btn._measure, "body", "text", btn._items[i].script)
         btn._measure:SetText(SelectText(btn, btn._items[i].id))
         widest = math.max(widest, Theme.MeasureText(btn._measure) or 0)
       end
@@ -318,7 +329,7 @@ function Choice.CreateSelect(parent, items, activeId, onSelect, opts)
   function btn:SetValue(id)
     self._active = id
     local tone = SelectTone(self, id)
-    Theme.Text.Apply(self._label, "body", tone or "text")
+    Theme.Text.Apply(self._label, "body", tone or "text", SelectScript(self, id))
     local item = ItemOf(self._items, id)
     if item and type(item.label) == "function" then
       Theme.Text.SetComposed(self._label, function()

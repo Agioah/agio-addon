@@ -708,6 +708,9 @@ local function VariantOf(rowKey)
 	return tostring(level) .. ":" .. tostring(suffix)
 end
 
+--- The variant of an item key ("level:suffix"): the Sell box opens only on offers of the variant of its item (#160).
+Query.VariantOf = VariantOf
+
 local function MakeOffer(rawOffer)
 	return (Agio.Contracts and Agio.Contracts.MakeOffer) and Agio.Contracts.MakeOffer(rawOffer) or rawOffer
 end

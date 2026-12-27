@@ -86,6 +86,9 @@ end
 ---@field _colKey string|nil
 ---@field _lifted boolean|nil the header's column is the highlighted one (it takes the hover paint)
 
+---@class AgioColumnsBlock: Frame
+---@field _allSeg table the all-columns alignment control (Kit.CreateSegmented)
+
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
@@ -549,7 +552,7 @@ function ConfigColumns.Create(ctx, page, spec)
 	local count = #ops.catalog()
 
 	-- The functions that call each other are declared here and set below, once every frame exists.
-	local SyncAll, ToggleKey, MoveRow, Relayout, SyncPreview, SetAlignOf
+	local SyncAll, ToggleKey, MoveRow, Relayout, SyncPreview, SetAlignOf, SetAllAlign, CommonAlign
 	local PaintLines, PaintHeaders -- repaint the lines and the preview headers from the highlight (set below)
 	local drag -- the reorder session of the lines (NewReorder), created once the lines exist
 	local highlight -- the dragged or flashed column, by key (NewHighlight), created once the drag exists
@@ -558,6 +561,8 @@ function ConfigColumns.Create(ctx, page, spec)
 	local laying = false
 	-- The geometry of the lines as Relayout last laid them out: the height of a line and of the lock above them.
 	local lineH, lockH = 0, 0
+	-- The all-columns control and its label, built beside the Reset button (below), read by SyncAll.
+	local allSeg, allLabel
 
 	-- The three alignment choices of a column, in the order Izq. | Centro | Der.
 	local function AlignOptions()
@@ -569,6 +574,7 @@ function ConfigColumns.Create(ctx, page, spec)
 	end
 
 	local container = CreateFrame("Frame", nil, page)
+	---@cast container AgioColumnsBlock
 	container:SetHeight(200)
 
 	local title = Theme.CreateText(container, "strong", "text")
@@ -577,6 +583,21 @@ function ConfigColumns.Create(ctx, page, spec)
 	-- The prototype's "Restablecer" of the grid: a small button (.bt.sm) at the top right of the grid.
 	local resetBtn = ctx.SmallButton(container, CT("cfg_reset"), nil)
 	resetBtn:SetPoint("RIGHT", container, "TOPRIGHT", -PAD, -TITLE_MID)
+	-- One Izq. | Centro | Der. that sets every movable column at once, beside the Reset button. Its activeKey matches no option, so
+	-- nothing is marked until SyncAll reads the columns (none is marked while they differ).
+	allLabel = Theme.CreateText(container, "small", "muted")
+	allLabel:SetText(CT("cfg_cols_all_label"))
+	allSeg = Kit.CreateSegmented(container, {
+		options = AlignOptions(),
+		height = 24,
+		padding = 8,
+		small = true,
+		activeKey = "",
+		onSelect = function(al) SetAllAlign(al) end,
+	})
+	allSeg.frame:SetPoint("RIGHT", resetBtn, "LEFT", -8, 0)
+	allLabel:SetPoint("RIGHT", allSeg.frame, "LEFT", -8, Theme.Text.MiddleY("small"))
+	container._allSeg = allSeg
 
 	local helpTxt = Theme.CreateText(container, "small", "muted")
 	helpTxt:SetPoint("TOPLEFT", PAD, -HELP_TOP)
@@ -796,6 +817,11 @@ function ConfigColumns.Create(ctx, page, spec)
 	Relayout = function()
 		if laying then return end
 		laying = true
+		-- The title is cut to the room the Reset button and the all-columns control leave, so a long title never overlaps them.
+		local cw = container:GetWidth() or 0
+		if cw < 200 then cw = FALLBACK_W end
+		local room = cw - 2 * PAD - (resetBtn:GetWidth() or 0) - (allSeg.frame:GetWidth() or 0) - (allLabel:GetStringWidth() or 0) - 3 * 8
+		Theme.Text.Fit(title, spec.label or CT("cfg_cols_label"), math.max(40, room))
 		local w = listBox:GetWidth() or 0
 		if w < 200 then w = FALLBACK_W end
 		-- The width of a line's name and meaning: the line's width less the grip, the check, the alignment and the arrows.
@@ -888,7 +914,8 @@ function ConfigColumns.Create(ctx, page, spec)
 			btn:ClearAllPoints()
 			btn:SetPoint("LEFT", previewColHdr, "LEFT", c.x, 0)
 			btn:SetWidth(c.width)
-			btn._lbl:SetJustifyH(c.align)
+			-- SetAlign re-lays out the label when only the alignment changed, so a text that did not change still follows it.
+			Agio.Theme.Text.SetAlign(btn._lbl, c.align)
 			btn._lbl:SetText(c.label)
 			btn:Show()
 		end
@@ -909,7 +936,7 @@ function ConfigColumns.Create(ctx, page, spec)
 				cell:ClearAllPoints()
 				cell:SetPoint("LEFT", prow, "LEFT", c.x, 0)
 				cell:SetWidth(c.width)
-				cell:SetJustifyH(c.align)
+				Agio.Theme.Text.SetAlign(cell, c.align)
 				Agio.Theme.Text.SetComposed(cell, function() return formatPreview(c.key, sample) end)
 				cell:Show()
 			end
@@ -943,6 +970,7 @@ function ConfigColumns.Create(ctx, page, spec)
 				line:Hide()
 			end
 		end
+		allSeg:SetSelected(CommonAlign(), true)
 		PaintLines()
 		Relayout()
 	end
@@ -975,6 +1003,28 @@ function ConfigColumns.Create(ctx, page, spec)
 		if not key then return end
 		if ops.setAlign(key, al) == false then return end
 		SyncAll()
+	end
+
+	-- The all-columns choice: every movable column takes the alignment (a refused one stays as it was), then the block re-reads them.
+	SetAllAlign = function(al)
+		for _, entry in ipairs(ops.catalog()) do
+			ops.setAlign(entry.key, al)
+		end
+		SyncAll()
+	end
+
+	-- The alignment every movable column shares, or "" when they differ (or there is none): no option of the all-columns control is marked then.
+	CommonAlign = function()
+		local common = nil
+		for _, entry in ipairs(ops.catalog()) do
+			local al = ops.alignOf(entry.key)
+			if common == nil then
+				common = al
+			elseif al ~= common then
+				return ""
+			end
+		end
+		return common or ""
 	end
 
 	-- The drag of the lines: the place under the cursor is where the column lands; a drop moves it (ops.move) and the block

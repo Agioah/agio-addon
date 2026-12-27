@@ -246,6 +246,7 @@ end
 ---@field SelectItemForTests fun(self: AHBuyView, item: table)
 ---@field QuantityBoxForTests fun(self: AHBuyView): AgioKitInlineField
 ---@field LayoutHeaderForTests fun(self: AHBuyView, width: number): table
+---@field CatalogCountForTests fun(self: AHBuyView): integer|nil
 ---@field SelectItemById fun(self: AHBuyView, id: number, source: string|nil): boolean
 ---@field SearchText fun(self: AHBuyView, text: string): boolean
 ---@field GetBrowseItems fun(self: AHBuyView): table
@@ -255,6 +256,7 @@ end
 ---@field ApplyBrowseMode fun(self: AHBuyView, on: boolean)
 ---@field IsBrowseMode fun(self: AHBuyView): boolean
 ---@field BrowseLayoutForTests fun(self: AHBuyView): table
+---@field SearchBoxForTests fun(self: AHBuyView): table
 ---@field CategoryRowsForTests fun(self: AHBuyView): table[]
 ---@field ModeSwitchForTests fun(self: AHBuyView): table
 ---@field RefreshTopSellersOfferedForTests fun(self: AHBuyView)
@@ -1394,7 +1396,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					fs:SetPoint("LEFT", offerHeaderView, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, offerHScroll), 0)
 				end
 				fs:SetWidth(c.width)
-				fs:SetJustifyH(c.align)
+				Agio.Theme.Text.SetAlign(fs, c.align)
 				fs:SetText(c.label)
 				fs:Show()
 				OfferColumns.PlaceHeaderHit(headerHits, i, i == 1 and colHdr or offerHeaderView, fs, c.key)
@@ -1430,7 +1432,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 						cell:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, offerHScroll), -1)
 					end
 					cell:SetWidth(c.width)
-					cell:SetJustifyH(c.align)
+					Agio.Theme.Text.SetAlign(cell, c.align)
 					cell:Show()
 				end
 			end
@@ -2141,6 +2143,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- them in place (KnownBrowse). N.known holds the merge job on screen, and `gen`, which every new query and cancel bumps, so
 	-- a late index build never lists over a newer query. `answered` is the generation whose answer already arrived.
 	N.known = { job = nil, gen = 0, answered = -1 }
+	-- The index gained items the list could not take yet (a house answer awaited, a merge running, the window shut): the merge runs
+	-- when that ends (N.MergeIndexIntoList, issue #154).
+	N.indexMergePending = false
 
 	-- Shows the rows of `hits` (BrowseIndex entries) at once, built lazily a chunk at a time.
 	function N.ShowLazyRows(hits)
@@ -2161,7 +2166,49 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return BI.Filter(index, filters, BI.MAX_RESULTS)
 	end
 
+	-- The text search of browse mode (Ver subasta, #158): the names of the index that match the text, no query to the client.
+	-- N.browseSearchOn is set while the box holds a text on the Categorías tab; N.browseSearchDone once its answer is listed.
+	function N.CancelBrowseDebounce()
+		N.browseDebounce = (N.browseDebounce or 0) + 1
+	end
+
+	function N.CancelBrowseSearch()
+		N.CancelBrowseDebounce()
+		Agio.MODULES.BrowseIndex.CancelNameSearch()
+		N.browseSearchOn = false
+		N.browseSearchDone = false
+	end
+
+	-- Lists the index names that match the text. The rows of the last answer stay until the new one is ready; an index not built
+	-- yet waits for it (BROWSE_INDEX_CHANGED reads the list again when it is ready).
+	function N.BrowseSearchList(q)
+		N.browseSearchOn = true
+		N.browseSearchDone = false
+		local index = Agio.MODULES.BrowseIndex.Peek()
+		if not index then
+			SetLoadingLabel(Text("browse_waiting"))
+			RenderItems()
+			return
+		end
+		Agio.MODULES.BrowseIndex.StartNameSearch(index, q, function(hits)
+			if not N.browseSearchOn or GetSearchText() ~= q then
+				return
+			end
+			N.browseSearchDone = true
+			N.ShowLazyRows(hits)
+			RenderItems()
+		end)
+	end
+
 	local function TriggerBrowseList()
+		-- The text box searches the names of every known item, on the Categorías tab only (Más vendidos has no box). The text
+		-- stays in the box when the tab changes, so going back to Categorías searches it again.
+		local typed = GetSearchText()
+		if navMode == "categories" and typed ~= "" then
+			N.BrowseSearchList(typed)
+			return
+		end
+		N.CancelBrowseSearch()
 		if navMode == "topsellers" then
 			RebuildTopSellerRows()
 			RenderItems()
@@ -2290,6 +2337,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				N.knownAllHidden = summary.full == true and summary.remaining == 0
 				HideLoading()
 				RenderItems()
+				if N.indexMergePending then
+					N.MergeIndexIntoList()
+				end
 			end,
 			schedule = function(fn)
 				local timer = _G.C_Timer
@@ -2303,6 +2353,57 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		job.index, job.filters, job.lazy = index, filters, lazy
 		N.known.job = job
 		return job
+	end
+
+	-- The known items the picked category gained since its list was drawn (the index joined a scan) join the list shown: they are
+	-- appended after its rows, so the rows, the selection, the scroll and the sort stay where they are, and no query goes out.
+	-- A category merge that already reads an answer, or a plain list whose house answer is still awaited, is not touched: the merge
+	-- waits for it (N.indexMergePending). A category merge still waiting for its answer ("idle") takes the items now: the answer
+	-- merges into them when it comes.
+	function N.MergeIndexIntoList()
+		if browseMode or navMode ~= "categories" or type(selectedCatFilters) ~= "table" or GetSearchText() ~= "" then
+			return
+		end
+		local job = N.known.job
+		if (job and job.phase ~= "idle") or (browseAwaiting and not job) then
+			N.indexMergePending = true
+			return
+		end
+		N.indexMergePending = false
+		local known = N.KnownHits(selectedCatFilters) or {}
+		local lazy = N.browseLazy
+		if not lazy then
+			-- The list holds the rows of a house answer: they stay, as the first rows of a lazy list (same row objects).
+			lazy = { hits = {}, rows = browseItems }
+			for i = 1, #browseItems do
+				local it = browseItems[i]
+				lazy.hits[i] = { id = it.id, key = it.key, name = it.name }
+			end
+		end
+		local seen, added = {}, 0
+		for i = 1, #lazy.hits do
+			seen[lazy.hits[i].id] = true
+		end
+		for i = 1, #known do
+			local hit = known[i]
+			if not seen[hit.id] then
+				seen[hit.id] = true
+				added = added + 1
+				lazy.hits[#lazy.hits + 1] = { id = hit.id, key = hit.key, name = hit.name }
+			end
+		end
+		if added == 0 then
+			return
+		end
+		N.browseLazy = lazy
+		browseItems = lazy.rows
+		if itemOrder ~= "" then
+			N.MaterializeLazyRows(#lazy.hits)
+		end
+		Agio.Log("info", "ah", "browse.index.merged", "Known items of the category joined the list", {
+			added = added, total = #lazy.hits,
+		})
+		RenderItems()
 	end
 
 	-- Cancels the category merge on screen (a newer query, a tab or mode change, the window hidden, the house closed): no later
@@ -2350,8 +2451,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	local function TriggerLiveSearch()
+		-- A search that runs now replaces the one the typing was waiting for (see N.ScheduleBrowseSearch).
+		N.CancelBrowseDebounce()
 		-- Any new query or list choice ends the merge of the category on screen: its late answer or index build is then ignored.
 		N.CancelKnownBrowse("query_changed")
+		-- The new query lists the index as it is now: a merge the old list was waiting for no longer applies (issue #154).
+		N.indexMergePending = false
 		-- Browse mode: the offline index and the mode's own local lists (see TriggerBrowseList); never an auction query.
 		if browseMode then
 			TriggerBrowseList()
@@ -3036,11 +3141,24 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if not buildingBrowse and (browseMode or (topMode and not hiddenView and topRankingSize == 0)) and N.NeedsFirstScan() then
 			return NavText(browseMode and "empty_no_scan_browse" or "empty_no_scan"), "bag"
 		end
+		-- Browse text search (#158): nothing matches once the search has answered; while it runs the list stays empty.
+		if browseMode and N.browseSearchOn then
+			if N.browseSearchDone then
+				return NavText("empty_search_none"), "bag"
+			end
+			return nil
+		end
 		if navMode == "categories" and (not selectedCatId or selectedCatId == "") and GetSearchText() == "" then
 			return NavText("empty_pick_category"), "bag"
 		end
 		-- A category whose every row left (a full answer with nothing for sale), issue #231.
 		if navMode == "categories" and N.knownAllHidden then
+			return NavText("empty_category_none"), "bag"
+		end
+		-- A picked category with no row once everything ended (the house answered with nothing, the index knew nothing): the same
+		-- short text. While the answer is awaited or a merge runs, the loading state shows instead (issue #154).
+		if navMode == "categories" and not browseMode and type(selectedCatFilters) == "table" and GetSearchText() == ""
+			and not browseAwaiting and not N.known.job and Agio.AH.Api.IsAvailable() then
 			return NavText("empty_category_none"), "bag"
 		end
 		if not topMode then
@@ -3609,13 +3727,22 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				refresh.Stop("fullscan_started")
 			end
 		end)
-		-- Names that arrived from the client: a browse list on screen is read again, so its rows show the names.
+		-- The index changed (a join: a scan or a price answer added items; or the names came). The header and the categories are
+		-- drawn again in the normal Buy view too (both count from the index); a browse list on screen is read again as well.
+		-- The normal list is not searched again: its rows come from the auction house's own answer.
 		Agio.Events.On("BROWSE_INDEX_CHANGED", function()
-			if browseMode and root:IsShown() then
-				Agio.SafeCall("ah", "browse.names", function()
+			if root:IsShown() then
+				Agio.SafeCall("ah", "buy.index", function()
+					page.Layout()
 					RenderNav(true)
-					TriggerLiveSearch()
+					if browseMode then
+						TriggerLiveSearch()
+					else
+						N.MergeIndexIntoList()
+					end
 				end)
+			else
+				N.indexMergePending = true
 			end
 			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_index" then
 				Agio.SafeCall("tour", "probe.indexReady", function()
@@ -3722,6 +3849,22 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		Agio.Kit.Notify(message, kind or "info")
 	end
 
+	-- Browse mode, typing: the name search runs when the typing pauses (0.3 s), so a key press does not start a pass.
+	function N.ScheduleBrowseSearch()
+		N.CancelBrowseDebounce()
+		local gen = N.browseDebounce
+		local timer = _G.C_Timer
+		if timer and type(timer.After) == "function" then
+			timer.After(0.3, function()
+				if N.browseDebounce == gen then
+					TriggerLiveSearch()
+				end
+			end)
+		else
+			TriggerLiveSearch()
+		end
+	end
+
 	-- Typing: the placeholder follows the text and the category highlight follows whether a text search
 	-- is active. Enter runs the search (TriggerLiveSearch applies the mode's scope). Clearing the text
 	-- restores the mode's list.
@@ -3734,6 +3877,15 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if nowEmpty ~= searchWasEmpty then
 			searchWasEmpty = nowEmpty
 			RenderNav(true)
+		end
+		if browseMode then
+			-- Browse mode: the names are searched once the typing stops; an emptied box lists the tab at once.
+			if nowEmpty then
+				TriggerLiveSearch()
+			else
+				N.ScheduleBrowseSearch()
+			end
+			return
 		end
 		if navMode == "topsellers" then
 			RebuildTopSellerRows()
@@ -3802,6 +3954,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				N.browseLazy = nil
 				browseItems = listAccum
 				RenderItems()
+				if N.indexMergePending then
+					N.MergeIndexIntoList()
+				end
 				return
 			end
 			HideLoading()
@@ -3818,6 +3973,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			N.browseLazy = nil
 			browseItems = fresh
 			RenderItems()
+			if N.indexMergePending then
+				N.MergeIndexIntoList()
+			end
 			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_rows" then
 				Agio.SafeCall("tour", "probe.rowsReady", function()
 					if N.tourProbeOnRowsReady then
@@ -3926,6 +4084,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			CancelParkedBrowse(Agio.Enums.PurchaseRefusal.AH_CLOSED)
 			purchaseReload.Cancel()
 			SearchTiming.CancelOpen(Agio.Enums.PurchaseRefusal.AH_CLOSED)
+			-- Closing the window drops the browse text (#158): the next opening starts with an empty box.
+			N.CancelBrowseSearch()
+			N.searchBox:SetText("")
 		end)
 		Agio.Events.On("AH_PURCHASE_SUCCEEDED", function(purchase)
 			if type(purchase) ~= "table" or not selectedItem then
@@ -4230,11 +4391,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			selectedCatFilters = nil
 			selectedCatImplicitFilter = nil
 		end
-		if want then
-			-- The browse list has no text search: the typed text of the normal mode is dropped.
-			N.searchBox:SetText("")
-		end
-		N.SetToolbarShown(not want)
+		-- The text of one mode does not carry into the other: the box is emptied both ways, and a browse search ends with it.
+		N.CancelBrowseSearch()
+		N.searchBox:SetText("")
+		N.SetBrowseLayout(want)
 		local hasCategories = #CategoryTree() > 0
 		if want and navMode == "categories" and not hasCategories and topSellersOffered then
 			navMode = "topsellers"
@@ -4289,10 +4449,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			centerShown = layoutState.centerShown,
 			leftWidth = leftWidth,
 			searchShown = N.searchBox:IsShown() == true,
+			refreshShown = N.refreshBtn:IsShown() == true,
+			searchText = GetSearchText(),
 			starInList = layoutState.starInList,
 			categoriesShown = N.modeSeg:IsOptionShown("categories"),
 			categories = #CategoryTree(),
 		}
+	end
+
+	-- Offline tests (issue #158): the text search box of the left column, to type into it as a keystroke does.
+	function root:SearchBoxForTests()
+		return N.searchBox
 	end
 
 	-- Offline tests and the smoke run: the left column's mode switch (shown only with both tabs), the tab in use, and the top
@@ -4304,6 +4471,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			contentTop = N.contentTop,
 			topOffered = topSellersOffered == true,
 		}
+	end
+
+	--- Offline tests: the number the header shows as the catalogue count (nil when the text has none).
+	---@return integer|nil
+	function root:CatalogCountForTests()
+		return tonumber(tostring(page.sub:GetText()):match("(%d+)"))
 	end
 
 	-- Offline tests and the smoke run: lays the header out at `width` px (the client sizes centerTop by its anchors) and
@@ -4499,6 +4672,14 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 	end
 	root:HookScript("OnShow", RefreshTopSellersOffered)
+	-- The index gained items while the window was shut: the list takes them when it opens (issue #154).
+	root:HookScript("OnShow", function()
+		if N.indexMergePending then
+			Agio.SafeCall("ah", "buy.index.show", function()
+				N.MergeIndexIntoList()
+			end)
+		end
+	end)
 	-- The provider data change (a pricebook publish) can bring the sales data or take them away while the window is open.
 	Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED) or "PRICEBOOK_PUBLISHED", function()
 		if root:IsShown() then

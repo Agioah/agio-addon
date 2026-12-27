@@ -395,8 +395,8 @@ function BuyLists.LabelOf(node)
 		end
 		return "Favorites"
 	end
-	if type(node.names) == "table" and Agio.Strings and Agio.Strings.Lang then
-		local text = node.names[Agio.Strings.Lang()]
+	if type(node.names) == "table" and Agio.Strings and Agio.Strings.Pick then
+		local text = Agio.Strings.Pick(node.names)
 		if type(text) == "string" and text ~= "" then
 			return text
 		end

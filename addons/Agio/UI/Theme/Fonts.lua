@@ -40,6 +40,39 @@ local TRACKED_FILES = {
   },
 }
 
+-- The scripts the bundled fonts cannot draw (issue #147). Korean and Chinese have no bundled font at all: the text takes the
+-- client's own font for the script, which is the client's standard font when the client itself runs in that language, else
+-- the file the client ships for it. A file the client lacks is retried and then falls back to the standard font (Text.lua).
+-- Russian is in the full Bold files, but not in the spaced subsets (TRACKED_FILES): those are not used for it.
+local SCRIPT_FONTS = {
+	ko = { locale = "koKR", file = "Fonts\\2002.TTF" },
+	zhCN = { locale = "zhCN", file = "Fonts\\ARKai_C.ttf" },
+	zhTW = { locale = "zhTW", file = "Fonts\\bLEI00D.ttf" },
+}
+
+---@return string the language the texts are shown in
+local function ShownLanguage()
+	local strings = ns.Strings
+	if strings and type(strings.Lang) == "function" then
+		return strings.Lang()
+	end
+	return "en"
+end
+
+---@param lang string
+---@return string|nil the client's own font for a script the bundled fonts lack; nil for every other language
+local function ScriptFile(lang)
+	local script = SCRIPT_FONTS[lang]
+	if not script then
+		return nil
+	end
+	local client = (type(_G.GetLocale) == "function") and _G.GetLocale() or nil
+	if client == script.locale and type(_G.STANDARD_TEXT_FONT) == "string" and _G.STANDARD_TEXT_FONT ~= "" then
+		return _G.STANDARD_TEXT_FONT
+	end
+	return script.file
+end
+
 ---@param role string|nil
 ---@param family string
 ---@param weight number
@@ -136,12 +169,29 @@ function Theme.FontMetaOf(role)
   return family, spec.weight, finalSize
 end
 
+--- The language whose script the bundled fonts cannot draw (SCRIPT_FONTS), or nil. A select item names it (its `script`), so
+--- its own name is drawn in the client's font for that script whatever the language shown.
+---@param lang string|nil
+---@return string|nil
+function Theme.ScriptFontOf(lang)
+  if lang and SCRIPT_FONTS[lang] then
+    return lang
+  end
+  return nil
+end
+
 ---@param role string|nil
+---@param script string|nil the language whose script the text is in (a select item's own name), or nil for the language shown
 ---@return string, number, string, boolean
-function Theme.FontFor(role)
+function Theme.FontFor(role, script)
   local spec = ROLES[role or "body"] or ROLES.body
   local family, weight, finalSize = Theme.FontMetaOf(role)
-  local tracked = TrackedFile(role, family, weight)
+  local lang = ShownLanguage()
+  local scriptFile = ScriptFile(script or lang)
+  if scriptFile then
+    return scriptFile, finalSize, "", false
+  end
+  local tracked = lang ~= "ru" and TrackedFile(role, family, weight) or nil
   if tracked then
     return tracked, finalSize, "", false
   end

@@ -300,7 +300,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Sell selection: the price field follows the selected item and clears when the item has no known price", function()
+	Test("Sell selection: the price field follows the selected item and clears when the item has no known price (no offer read: the market price)", function()
 		WithSellSelect(function(env)
 			env.bags = { Ore(201, 37), Ore(202, 12) }
 			local savedPrice = Agio.PriceEngine.GetPrice
@@ -324,7 +324,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(v.Click(202), "the row of item 202 is clicked")
 				AssertEq(Price(), "0/0/0", "item 202 has no price: the box is cleared, not left on the previous item's price")
 				AssertTrue(v.Click(201), "the row of item 201 is clicked again")
-				AssertEq(Price(), "0/49/0", "item 201 gets its own price back: 99 % of its market, as nobody else sells it (#245)")
+				AssertEq(Price(), "0/50/0", "item 201 gets its own price back: its market price, as no offer is read")
 			end)
 			Agio.PriceEngine.GetPrice = savedPrice
 			AssertTrue(ok, tostring(err))
@@ -384,7 +384,7 @@ return function(Test, AssertEq, AssertTrue)
 		return FindFrame(v.frames, function(f) return f._tagBox ~= nil and f._rule ~= nil and f._top ~= nil end)
 	end
 
-	Test("Sell price line: the box opens on the recommended price, the line sits where the posting lands, and a row click moves it", function()
+	Test("Sell price line: the box opens on the lowest price for sale, the line sits where the posting lands, and a row click moves it", function()
 		WithSellSelect(function(env)
 			env.bags = { Ore(401, 37) }
 			local savedRef = Agio.PriceEngine.GetReference
@@ -426,45 +426,181 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Sell price dots: the quantity dot marks the wall lot, and the bag icon dot shows only for items whose competition is known", function()
-		WithSellSelect(function(env)
-			env.bags = { Ore(301, 37), Ore(302, 12) }
-			local savedRef = Agio.PriceEngine.GetReference
-			local lots = {
-				{ unitPrice = 10100, price = 10100, qty = 5, isMine = false, auctionID = 1 },
-				{ unitPrice = 10400, price = 10400, qty = 12, isMine = false, auctionID = 2 },
-				{ unitPrice = 10900, price = 10900, qty = 20, isMine = false, auctionID = 3 },
-			}
-			Agio.AH.Query.GetSearchOffers = function() return lots, false end
-			Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
-			Agio.AH.Query.ForgetAnswers()
-			local ok, err = pcall(function()
+	-- The lots of one item for the price rule (the offers the search answer reads), and the answer that brings them.
+	local function Lot(unit, qty, mine, variant, price)
+		return { unitPrice = unit, price = price or unit, qty = qty or 1, isMine = mine == true, auctionID = unit, variant = variant }
+	end
+	local function Answer(env, lots)
+		Agio.AH.Query.GetSearchOffers = function() return lots, false end
+		env.handlers.ITEM_SEARCH_RESULTS_UPDATED()
+	end
+	local function PriceBoxes(v)
+		local edits = {}
+		for i = 1, #v.frames do
+			if v.frames[i]._kind == "EditBox" then edits[#edits + 1] = v.frames[i] end
+		end
+		return edits, function()
+			return edits[2]:GetText() .. "/" .. edits[3]:GetText() .. "/" .. edits[4]:GetText()
+		end
+	end
+
+	Test("Sell price: the box opens on the cheapest offer far under the market, and on the cheapest far over it", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(601, 37) }
 				local v = BuildSell(env)
 				v.ShowTab()
-				v.Click(301)
-				env.handlers.ITEM_SEARCH_RESULTS_UPDATED()
-				local rows = CompRows(v)
-				local marked = {}
-				for i = 1, #rows do
-					if rows[i]._wallDot and rows[i]._wallDot._shown and rows[i]:IsShown() then
-						marked[#marked + 1] = i
-					end
-				end
-				AssertEq(#marked, 1, "exactly one lot carries the quantity dot")
-				-- The box opens on 10800 (the wall lot less one silver), so the line sits in slot 3 and the 10900 lot is slot 4.
-				AssertEq(marked[1], 4, "the dot is on the 20-unit lot at 10900 (slot 4, after the line's slot 3)")
-				local bagRows = {}
-				for i = 1, #v.frames do
-					local f = v.frames[i]
-					if f._bagItem and f._recDot then bagRows[f._bagItem.id] = f end
-				end
-				AssertEq(bagRows[301]._recDot._shown, true, "the selected item with a known competition has its recommendation dot")
-				AssertEq(bagRows[302]._recDot._shown, false, "an item whose competition is not known has no dot")
+				AssertTrue(v.Click(601), "the item is picked")
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(3000, 4), Lot(9000, 1), Lot(12000, 2) })
+				AssertEq(price(), "0/30/0", "far under the market (30 %): the cheapest offer, not 99 % of the market")
+				Answer(env, { Lot(15000, 1), Lot(16000, 3) })
+				AssertEq(price(), "1/50/0", "far over the market (150 %): the cheapest offer, 15 silver over 1 gold, not 150 % of the market")
 			end)
-			Agio.PriceEngine.GetReference = savedRef
-			Agio.AH.Query.ForgetAnswers()
-			AssertTrue(ok, tostring(err))
 		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell price: the cheapest offer is the player's own when it is the lowest, and the market price is not used", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(602, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(602)
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(8000, 2, true), Lot(9000, 1) })
+				AssertEq(price(), "0/80/0", "the player's own lot is the lowest for sale: the box opens on it")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell price: a typed price stays when the offers change, and an untouched box follows the cheapest offer", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(603, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(603)
+				local edits, price = PriceBoxes(v)
+				Answer(env, { Lot(9000, 1) })
+				AssertEq(price(), "0/90/0", "the untouched box opens on the cheapest offer")
+				UserType(edits[3], "75")
+				Answer(env, { Lot(6000, 1) })
+				AssertEq(price(), "0/75/0", "a price typed by the player is never replaced by a new answer")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+		local ok2, err2 = pcall(function()
+			Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+			WithSellSelect(function(env)
+				env.bags = { Ore(604, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(604)
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(9000, 1) })
+				Answer(env, { Lot(6000, 1) })
+				AssertEq(price(), "0/60/0", "without a typed price the box follows the new cheapest offer")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok2, tostring(err2))
+	end)
+
+	Test("Sell price: no offer for sale opens on the market price; no market price opens on the list's own (lowest) price", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		local ok, err = pcall(function()
+			Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+			WithSellSelect(function(env)
+				env.bags = { Ore(605, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(605)
+				local _, price = PriceBoxes(v)
+				Answer(env, {})
+				AssertEq(price(), "1/0/0", "the answer is in with no offer: the market price, 1 gold")
+			end)
+			Agio.PriceEngine.GetReference = function() return 4200, 0, "lowest" end
+			WithSellSelect(function(env)
+				env.bags = { Ore(606, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(606)
+				local _, price = PriceBoxes(v)
+				Answer(env, {})
+				AssertEq(price(), "0/42/0", "no market price (a lowest standing only): the list's own price, the lowest known")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell price: a stack's total is never the price; the box opens on its unit price", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(607, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(607)
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(10000, 2, false, nil, 20000), Lot(11000, 1) })
+				AssertEq(price(), "1/0/0", "the two-unit stack costs 2 gold, its unit price is 1 gold: the box opens on 1 gold")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell price: two variants of one item, the box takes the lowest offer of the variant it sells", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				local item = Ore(608, 37)
+				item.itemKey = { itemID = 608, itemLevel = 0, itemSuffix = 0 }
+				env.bags = { item }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(608)
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(4000, 1, false, "3:12"), Lot(9000, 1, false, "0:0") })
+				AssertEq(price(), "0/90/0", "the offer of another variant (3:12) is not this item: the box opens on its own 90 silver")
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell price: a vendor that pays more does not move the box: it opens on the cheapest offer, and the NPC mark is kept", function()
+		local savedRef, savedVendor = Agio.PriceEngine.GetReference, Agio.PriceEngine.VendorVsAuction
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(609, 37) }
+				Agio.PriceEngine.VendorVsAuction = function() return { vendorWins = true } end
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(609)
+				local _, price = PriceBoxes(v)
+				Answer(env, { Lot(9000, 1) })
+				AssertEq(price(), "0/90/0", "the box still opens on the cheapest offer: the NPC warning is a second step, on Publicar")
+			end)
+		end)
+		Agio.PriceEngine.GetReference, Agio.PriceEngine.VendorVsAuction = savedRef, savedVendor
+		AssertTrue(ok, tostring(err))
 	end)
 
 	Test("Sell favorite ribbon: a favorite bag item shows its ribbon, a click takes it out, and Deshacer puts it back (#250)", function()

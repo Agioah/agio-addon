@@ -2,7 +2,8 @@
 -- auction query. The items are the ones Agio already knows (PriceEngine.GetKnownItemKeys: the Agio Sync pricebook and the
 -- latest prices of the realm). A name comes from the stored catalog, from the names Agio ships or from the client's item
 -- cache, read without any request. A name the client has not cached yet is requested (ItemInfo.RequestSpread) and filled
--- in by ApplyNames when its answer arrives. The index is built on first use and kept until Invalidate. It stores no price:
+-- in by ApplyNames when its answer arrives. The index is built on first use and kept until Invalidate; the items a scan or a price
+-- answer adds join it whatever window is open (StartJoin), so the Buy tab's counts follow the scan. It stores no price:
 -- every price is read through Agio.PriceEngine when a row is drawn. A category lists only the named items (BuildCategories),
 -- and the names of the favourites and buy lists the browse mode shows are waited for the same way (Want, ResolveWanted).
 local Agio = _G.Agio or {}
@@ -29,6 +30,11 @@ local function NowMs()
 	return (_G.GetTime and _G.GetTime() or 0) * 1000
 end
 
+-- The known keys (PriceEngine.GetKnownItemKeys): the same list object while nothing changed, so a join can tell.
+local function KnownKeys()
+	return Agio.PriceEngine and Agio.PriceEngine.GetKnownItemKeys and Agio.PriceEngine.GetKnownItemKeys() or {}
+end
+
 -- The name folded for lookups (case and accents, Agio.Strings.Fold). nil for a missing name.
 local function Fold(text)
 	if not (Agio.Strings and Agio.Strings.Fold) then
@@ -37,13 +43,15 @@ local function Fold(text)
 	return Agio.Strings.Fold(text)
 end
 
---- What is known of an item without any request: its name, and its class and subclass. The name is the one every reader of
---- the addon gives (Agio.ItemInfo.Name: the stored catalog, the names Agio ships, then the client's item cache, which
---- answers at once; nil when none has it). The class and subclass come from the stored catalog, then from the client.
+--- What is known of an item without any request: its name, whether that name is the one Agio ships, and its class and
+--- subclass. The name is the client's (Agio.ItemInfo.Shown: the stored catalog, then the client's item cache, which answers
+--- at once); while the client has none, the name Agio ships (shipped true) is read again when the client answers. nil when
+--- none has it. The class and subclass come from the stored catalog, then from the client.
 ---@param id integer
 ---@return string|nil name
 ---@return integer|nil classID
 ---@return integer|nil subClassID
+---@return boolean|nil shipped
 function BrowseIndex.ReadKnown(id)
 	local classID, subClassID = nil, nil
 	local catalog = Agio.ItemCatalog
@@ -52,7 +60,10 @@ function BrowseIndex.ReadKnown(id)
 		classID = tonumber(rec.classID)
 		subClassID = tonumber(rec.subclassID)
 	end
-	local name = Agio.ItemInfo and Agio.ItemInfo.Name and Agio.ItemInfo.Name(id) or nil
+	local name, shipped = nil, nil
+	if Agio.ItemInfo and Agio.ItemInfo.Shown then
+		name, shipped = Agio.ItemInfo.Shown(id)
+	end
 	if (classID == nil or subClassID == nil) and Agio.Client.Has("GetItemInfoInstant") then
 		local ok, _, _, _, _, _, instClass, instSub = Agio.SafeCall("ah", "browse.instant", Agio.Client.GetItemInfoInstant, id)
 		if ok then
@@ -60,13 +71,14 @@ function BrowseIndex.ReadKnown(id)
 			subClassID = subClassID or tonumber(instSub)
 		end
 	end
-	return name, classID, subClassID
+	return name, classID, subClassID, shipped
 end
 
---- Builds an index from item keys ("i:<id>"). `read(id)` returns the name, the classID and the subClassID of an item (nil
---- when unknown); Get passes BrowseIndex.ReadKnown, the offline tests pass synthetic items. Nothing is requested here.
+--- Builds an index from item keys ("i:<id>"). `read(id)` returns the name, the classID, the subClassID and whether the name
+--- is shipped (nil when unknown); Get passes BrowseIndex.ReadKnown, the offline tests pass synthetic items. Nothing is
+--- requested here. An item whose name is shipped (or has none) is also in `missing`: it is read again when the client answers.
 ---@param keys string[]
----@param read fun(id: integer): string|nil, integer|nil, integer|nil
+---@param read fun(id: integer): string|nil, integer|nil, integer|nil, boolean|nil
 ---@return table index
 function BrowseIndex.Build(keys, read)
 	local t0 = NowMs()
@@ -75,7 +87,7 @@ function BrowseIndex.Build(keys, read)
 	for i = 1, #keys do
 		local id = Agio.ItemKey and Agio.ItemKey.ToID and Agio.ItemKey.ToID(keys[i]) or nil
 		if id and id > 0 and not byId[id] then
-			local name, classID, subClassID = read(id)
+			local name, classID, subClassID, shipped = read(id)
 			local entry = {
 				id = id,
 				key = "i:" .. tostring(id),
@@ -83,12 +95,14 @@ function BrowseIndex.Build(keys, read)
 				folded = name and Fold(name) or nil,
 				classID = classID,
 				subClassID = subClassID,
+				shipped = shipped and true or nil,
 			}
 			entries[#entries + 1] = entry
 			byId[id] = entry
 			if name then
 				named = named + 1
-			else
+			end
+			if not name or shipped then
 				missing[#missing + 1] = id
 			end
 		end
@@ -103,10 +117,11 @@ function BrowseIndex.Build(keys, read)
 	}
 end
 
---- Fills in the names that arrived since the last call (the client answered their requests). `read` is the reader of Build
---- (BrowseIndex.ReadKnown by default). Returns how many arrived.
+--- Fills in the names that arrived since the last call (the client answered their requests), and replaces a shipped name by the
+--- client's one. `read` is the reader of Build (BrowseIndex.ReadKnown by default). Returns how many names changed (new or
+--- replaced): the windows that show the index read it again then.
 ---@param index? table defaults to the current index
----@param read? fun(id: integer): string|nil, integer|nil, integer|nil
+---@param read? fun(id: integer): string|nil, integer|nil, integer|nil, boolean|nil
 ---@return integer arrived
 function BrowseIndex.ApplyNames(index, read)
 	index = index or current
@@ -119,13 +134,21 @@ function BrowseIndex.ApplyNames(index, read)
 	for i = 1, #index.missing do
 		local id = index.missing[i]
 		local entry = index.byId[id]
-		local name = entry and read(id) or nil
-		if name then
+		local name, shipped = nil, nil
+		if entry then
+			name, _, _, shipped = read(id)
+		end
+		if name and entry.name ~= name then
+			if entry.name == nil then
+				index.named = index.named + 1
+			end
 			entry.name = name
 			entry.folded = Fold(name)
-			index.named = index.named + 1
+			entry.searchKey = nil
+			entry.shipped = shipped and true or nil
 			arrived = arrived + 1
-		else
+		end
+		if not name or shipped then
 			still[#still + 1] = id
 		end
 	end
@@ -561,6 +584,7 @@ end
 local building = nil -- the build in frames: { keys, read, entries, byId, missing, named, i, t0, cancelled, onDone, browse }
 local joinArmed = false -- a join of the items learned since is scheduled
 local joining = nil -- the join in frames: { index, keys, i, added, newMissing, cancelled }
+local joinWanted = false -- the known keys may hold items the index has not read yet (a price event came since its last read)
 local countsState = nil -- the category counts: { index, named, sig, counts, done, job }
 local longestSliceMs = 0 -- the longest slice of frames the index spent since ResetSliceStats (for the browse.open log)
 local houseKey = nil -- the realm the index was read in
@@ -629,6 +653,8 @@ local function FinishBuild(job)
 		count = #job.entries,
 		named = job.named,
 		buildMs = math.floor(NowMs() - job.t0 + 0.5),
+		readKeys = job.keys,
+		readCount = #job.keys,
 	}
 	if building == job then
 		building = nil
@@ -641,6 +667,10 @@ local function FinishBuild(job)
 			longestSliceMs = longestSliceMs,
 			browse = job.browse == true,
 		}, current.buildMs)
+	end
+	-- A price event that came while the frames built the index read the keys before it: they join now.
+	if joinWanted then
+		BrowseIndex.StartJoin("built")
 	end
 	if #current.missing > 0 and Agio.ItemInfo and Agio.ItemInfo.RequestSpread then
 		Agio.ItemInfo.RequestSpread(current.missing)
@@ -672,7 +702,8 @@ function BrowseIndex.StartPrewarm(onDone, opts)
 		if onDone then onDone() end
 		return
 	end
-	local keys = Agio.PriceEngine and Agio.PriceEngine.GetKnownItemKeys and Agio.PriceEngine.GetKnownItemKeys() or {}
+	local keys = KnownKeys()
+	joinWanted = false
 	local job = {
 		keys = keys,
 		read = BrowseIndex.ReadKnown,
@@ -727,8 +758,10 @@ function BrowseIndex.Get()
 			return current
 		end
 	end
-	local keys = Agio.PriceEngine and Agio.PriceEngine.GetKnownItemKeys and Agio.PriceEngine.GetKnownItemKeys() or {}
+	local keys = KnownKeys()
+	joinWanted = false
 	current = BrowseIndex.Build(keys, BrowseIndex.ReadKnown)
+	current.readKeys, current.readCount = keys, #keys
 	if #current.missing > 0 and Agio.ItemInfo and Agio.ItemInfo.RequestSpread then
 		Agio.ItemInfo.RequestSpread(current.missing)
 	end
@@ -739,6 +772,86 @@ end
 ---@return table|nil index
 function BrowseIndex.Peek()
 	return current
+end
+
+-- The name search of the browse window (its text box): the same rule as Agio.ItemMatch (";" separates the parts, a part is
+-- a substring of the name, case and accents ignored). The names are folded once and kept on their entry (searchKey).
+BrowseIndex.SEARCH_SLICE = 400 -- entries read per frame: a search over a full catalogue never holds a frame for long
+local nameSearch = nil -- the running search: { index, parts, i, hits, cancelled, onDone }
+
+local function SearchKey(entry)
+	if entry.searchKey == nil then
+		entry.searchKey = Agio.ItemMatch.Normalize(entry.name)
+	end
+	return entry.searchKey
+end
+
+local function KeyMatches(key, parts)
+	for i = 1, #parts do
+		if key:find(parts[i], 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+--- Cancels the running name search, if any: its onDone is not called.
+function BrowseIndex.CancelNameSearch()
+	if nameSearch then
+		nameSearch.cancelled = true
+		nameSearch = nil
+	end
+end
+
+--- Lists the named entries of `index` whose name matches `query` (at most MAX_RESULTS, in index order), in slices of
+--- SEARCH_SLICE entries, one frame each. onDone(hits) runs when the search ends; a new search or CancelNameSearch ends this one
+--- without calling it. Nothing is asked of the client: the index holds the names. An empty query matches nothing.
+---@param index table
+---@param query string
+---@param onDone fun(hits: table[])
+function BrowseIndex.StartNameSearch(index, query, onDone)
+	BrowseIndex.CancelNameSearch()
+	local parts = Agio.ItemMatch.Parse(query)
+	if not index or #parts == 0 then
+		onDone({})
+		return
+	end
+	local job = { index = index, parts = parts, i = 1, hits = {}, cancelled = false, onDone = onDone }
+	nameSearch = job
+	local function Finish()
+		if nameSearch == job then
+			nameSearch = nil
+		end
+		job.onDone(job.hits)
+	end
+	local timer = _G.C_Timer
+	local function Step()
+		if job.cancelled then
+			return
+		end
+		local read = 0
+		while job.i <= #index.entries and #job.hits < BrowseIndex.MAX_RESULTS do
+			local entry = index.entries[job.i]
+			job.i = job.i + 1
+			read = read + 1
+			if entry.name and KeyMatches(SearchKey(entry), job.parts) then
+				job.hits[#job.hits + 1] = entry
+			end
+			if read >= BrowseIndex.SEARCH_SLICE then
+				break
+			end
+		end
+		if job.i > #index.entries or #job.hits >= BrowseIndex.MAX_RESULTS then
+			Finish()
+			return
+		end
+		if timer and type(timer.After) == "function" then
+			timer.After(0, Step)
+		else
+			Step()
+		end
+	end
+	Step()
 end
 
 --- Drops the index: the next Get builds it again. Only for what changes every item's data: the language (its names), another
@@ -753,6 +866,7 @@ function BrowseIndex.Invalidate(reason)
 		joining.cancelled = true
 		joining = nil
 	end
+	joinWanted = false
 	if current then
 		Agio.Log("debug", "ah", "browse.index.invalidated", "Browse index dropped", { reason = reason or "unknown" })
 	end
@@ -772,11 +886,22 @@ function BrowseIndex.EnsureRealm(key)
 	houseKey = key
 end
 
---- Adds the items learned since the index was built (new prices, a scan, a pricebook update). The known keys are read once
---- after a short delay (JOIN_DELAY_SEC, several answers in a row make one join); only the new items are read, in slices.
+--- Adds the items learned since the index last read the known keys (new prices, a scan, a pricebook update). It runs
+--- whatever window is open: the Buy tab counts its header and its categories from the index too, and a scan that ends
+--- with the window shut is counted when it opens. A burst of events makes one join, JOIN_DELAY_SEC after the first one;
+--- one join runs at a time, and an event that comes during a join makes one more pass when it ends. The keys are read in
+--- slices of frames, only the new items are read, and the window is told once at the end of a pass that added items.
+--- Nothing is read when the known keys are the list the index read last.
 ---@param reason string why it joins, for the log
 function BrowseIndex.StartJoin(reason)
+	joinWanted = true
 	if not current or joinArmed or joining then
+		return
+	end
+	-- A price update of known items sends the same keys: nothing to join, so no timer and no pass (issue #154).
+	local known = KnownKeys()
+	if known == current.readKeys and #known == current.readCount then
+		joinWanted = false
 		return
 	end
 	local timer = _G.C_Timer
@@ -787,12 +912,16 @@ function BrowseIndex.StartJoin(reason)
 	timer.After(JOIN_DELAY_SEC, function()
 		joinArmed = false
 		local index = current
-		-- Only while the browse window is open: a join that comes due after its close is dropped; the next open joins again.
-		local browsing = Agio.AH and Agio.AH.IsBrowse and Agio.AH.IsBrowse()
-		if not index or not browsing then
+		if not index then
+			joinWanted = false
 			return
 		end
-		local keys = Agio.PriceEngine and Agio.PriceEngine.GetKnownItemKeys and Agio.PriceEngine.GetKnownItemKeys() or {}
+		local keys = KnownKeys()
+		joinWanted = false
+		if keys == index.readKeys and #keys == index.readCount then
+			return
+		end
+		index.readKeys, index.readCount = keys, #keys
 		local job = { keys = keys, i = 1, added = 0, newMissing = {}, cancelled = false }
 		joining = job
 		local function Step()
@@ -835,6 +964,9 @@ function BrowseIndex.StartJoin(reason)
 				if Agio.Events and Agio.Events.Emit then
 					Agio.Events.Emit("BROWSE_INDEX_CHANGED", job.added)
 				end
+			end
+			if joinWanted then
+				BrowseIndex.StartJoin("again")
 			end
 		end
 		timer.After(0, Step)
@@ -923,8 +1055,9 @@ function BrowseIndex.CountNodes(index, nodes, onDone)
 	return nil
 end
 
---- Stops the work the browse window started: its build, the join and the category count. Called when the window closes and when
---- a real auction house opens. The index itself is kept. A build another part of the addon started (the prewarm at login) runs on.
+--- Stops the work the browse window started: its build and the category count. Called when the window closes and when a real
+--- auction house opens. The index itself is kept, and so is the join: it also serves the Buy tab, so it runs on. A build another
+--- part of the addon started (the prewarm at login) runs on too.
 ---@param reason string why, for the log
 ---@return integer stopped how many jobs were stopped
 function BrowseIndex.CancelBrowseWork(reason)
@@ -933,11 +1066,6 @@ function BrowseIndex.CancelBrowseWork(reason)
 		building.cancelled = true
 		building = nil
 		stopped[#stopped + 1] = "build"
-	end
-	if joining then
-		joining.cancelled = true
-		joining = nil
-		stopped[#stopped + 1] = "join"
 	end
 	if countsState and countsState.job then
 		countsState.job.cancelled = true

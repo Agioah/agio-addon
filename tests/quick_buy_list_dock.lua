@@ -1,8 +1,8 @@
 -- Offline tests of the two gestures of the buy lists window (QuickBuyDock.lua) on small frame stubs: the ease and the strip
 -- width (no word is written on the strip); the roll (0.2 s, ease-out end, a reversal from the width it has, the end and
--- the cancel leave no OnUpdate, the clipping during the roll); the drag (the half of the Auction House under the cursor,
--- the highlight in the accent colour, a release docks, a press that does not move is a click, a drag never clicks, a
--- cancelled drag docks nothing).
+-- the cancel leave no OnUpdate, the content is hidden once when it starts, the window is never clipped); the drag (the
+-- half of the Auction House under the cursor, the highlight in the accent colour, a release docks, a press that does not
+-- move is a click, a drag never clicks, a cancelled drag docks nothing).
 -- Loaded by tests/run.lua with the harness helpers: (Test, AssertEq, AssertTrue).
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -137,14 +137,25 @@ return function(Test, AssertEq, AssertTrue)
 	-- The roll
 	-- ---------------------------------------------------------------------------
 
-	Test("Quick list roll: 0.2 s to the target with an eased end, clipped while it runs, and no OnUpdate left at the end", function()
+	-- The window itself is never clipped: a clip set on it stayed on the client after a roll and cut it after a move.
+	local function CountClips(frame)
+		local calls = { n = 0 }
+		frame.SetClipsChildren = function(_, on)
+			calls.n = calls.n + 1
+			frame._clips = on == true
+		end
+		return calls
+	end
+
+	Test("Quick list roll: 0.2 s to the target with an eased end, never clipped, and no OnUpdate left at the end", function()
 		WithStubs(function()
 			local frame = RollWindow(44)
+			local clips = CountClips(frame)
 			local ends = {}
 			local roller = Dock.NewRoller(frame, function(w) ends[#ends + 1] = w end)
 			roller.Start(340)
 			AssertEq(roller.IsRunning(), true, "the roll runs")
-			AssertEq(frame._clips, true, "the content is clipped while it rolls")
+			AssertEq(clips.n, 0, "the window is not clipped while it rolls")
 			AssertTrue(frame:GetScript("OnUpdate") ~= nil, "the roll has its OnUpdate")
 			Fire(frame, "OnUpdate", 0.1)
 			Near(frame:GetWidth(), 44 + 296 * 0.875, "halfway the width is the eased step, not the straight one")
@@ -155,9 +166,43 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(ends[1], 340, "with the target width")
 			AssertEq(roller.IsRunning(), false, "the roll is over")
 			AssertEq(frame:GetScript("OnUpdate"), nil, "the OnUpdate is removed when it ends")
-			AssertEq(frame._clips, false, "the clipping is released when it ends")
+			AssertEq(clips.n, 0, "and the window was never clipped, so there is no clip to release")
 			Fire(frame, "OnUpdate", 0.5)
 			AssertEq(#ends, 1, "nothing runs after the end")
+		end)
+	end)
+
+	Test("Quick list roll: the content is hidden once when a roll starts from rest, not when it turns back or ends at once", function()
+		WithStubs(function()
+			local frame = RollWindow(44)
+			local hides = 0
+			local roller = Dock.NewRoller(frame, function() end, function() hides = hides + 1 end)
+			roller.Start(340)
+			AssertEq(hides, 1, "a roll from rest hides the content")
+			Fire(frame, "OnUpdate", 0.05)
+			roller.Start(44)
+			AssertEq(hides, 1, "a roll that turns back while it runs does not hide it again")
+			Fire(frame, "OnUpdate", 0.2)
+			AssertEq(hides, 1, "the end of a roll does not hide anything")
+			roller.Start(44)
+			AssertEq(hides, 1, "a roll to the width it has ends at once and hides nothing")
+		end)
+	end)
+
+	Test("Quick list roll: a cancel runs no end and no hide, and never clips the window", function()
+		WithStubs(function()
+			local frame = RollWindow(44)
+			local clips = CountClips(frame)
+			local ends, hides = {}, 0
+			local roller = Dock.NewRoller(frame, function(w) ends[#ends + 1] = w end, function() hides = hides + 1 end)
+			roller.Start(340)
+			Fire(frame, "OnUpdate", 0.1)
+			roller.Cancel()
+			AssertEq(roller.IsRunning(), false, "the cancel stops the roll")
+			AssertEq(frame:GetScript("OnUpdate"), nil, "and removes its OnUpdate")
+			AssertEq(#ends, 0, "a cancel runs no end")
+			AssertEq(hides, 1, "the hide ran once, at the start")
+			AssertEq(clips.n, 0, "a cancelled roll never clips the window")
 		end)
 	end)
 
@@ -357,5 +402,27 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#s.calls.dock, 1, "late OnMouseUp does not dock again")
 		end)
 		_G.IsMouseButtonDown = savedDown
+	end)
+
+	Test("Quick list roll: a drag pressed during a roll docks at its release, and the roll is never clipped", function()
+		WithStubs(function()
+			local s = Setup(false)
+			local clips = CountClips(s.frame)
+			local ends = {}
+			local roller = Dock.NewRoller(s.frame, function(w) ends[#ends + 1] = w end)
+			Press(s, 1000, 300)
+			Move(s, 1100, 300)
+			AssertEq(s.drag.IsDragging(), true, "the drag runs")
+			roller.Start(340)
+			Fire(s.frame, "OnUpdate", 0.1)
+			Move(s, 1100, 300)
+			Release(s, 1100, 300)
+			AssertEq(s.calls.dock[1], "right", "the release docks to the side under the cursor")
+			AssertEq(#s.calls.dock, 1, "once")
+			AssertEq(s.calls.click, 0, "a drag is not a click")
+			Fire(s.frame, "OnUpdate", 0.2)
+			AssertEq(ends[1], 340, "the roll still ends at its target")
+			AssertEq(clips.n, 0, "the window was never clipped during the drag or the roll")
+		end)
 	end)
 end

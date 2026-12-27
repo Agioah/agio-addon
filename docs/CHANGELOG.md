@@ -2,6 +2,36 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.18.1
+
+### Languages
+
+- Agio can be shown in German, French, Italian, Portuguese, Russian, Korean, Simplified and Traditional Chinese, besides
+  Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
+- Korean and Chinese texts use the game's own font for those characters.
+- Item names come from the game in your language; Agio's own names show only until the game gives the name.
+
+### Interface
+
+- The columns of the auction house offer list: one Left / Center / Right control at the top of the block sets the alignment of
+  every column at once, and the preview follows the alignment of each column.
+- The buy lists stay with the Auction House: a click or a drag of the Auction House or of its lists brings both over every
+  other Agio window (Deals, Accounting, Mail, Professions, settings, Find item and Welcome), and a window you
+  click comes over both.
+- Agio windows stack like the game's panels: a click anywhere in a window (its buttons and lists included) puts it over every
+  other window, the game's bags and panels included, and a click on a bag brings it over Agio's windows. The minimap menu
+  stays over all of them.
+- The buy lists window is drawn whole after it opens or is minimised, and after it or the Auction House moves.
+- Buy follows a scan: the catalogue and its categories count the items the scan priced, with no reload, and an open category
+  shows the items it gains. A category with nothing for sale says so.
+- Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
+- Find item: hovering an item of the list shows its game tooltip with the lines of Agio, as the Auction House lists do.
+- Sell: the price box always opens on the lowest price for sale of the same item, your own auctions included. The recommended
+  price, its Use button and its dots are gone.
+- The auction house window opens 10% wider. A window you already moved or resized keeps its size.
+- Browse Auction House: the Categories tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
+  no query to the auction house; an empty box brings the category back.
+
 ## 0.18.0
 
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.

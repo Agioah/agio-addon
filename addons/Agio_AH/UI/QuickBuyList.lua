@@ -988,7 +988,7 @@ F.UpdateStrip = function()
 end
 
 --- Which of the two views is on screen: the body (title bar, search, rows, status) or the strip. A minimised window
---- shows the strip only; while it rolls open, the body is shown from the first frame, clipped by the roll.
+--- shows the strip only. While the window rolls, the view is hidden (HideContentForRoll) and drawn when the roll ends.
 local function ShowChrome(expanded)
 	frame.titleBar:SetShown(expanded)
 	frame.footer:SetShown(expanded)
@@ -1005,6 +1005,18 @@ local function ShowChrome(expanded)
 	ui.strip:SetShown(not expanded)
 	if frame then
 		Theme.Text.OnContainerShown(frame)
+	end
+end
+
+--- Hides every part of the view while the window rolls: only its frame and border change size. The window is never
+--- clipped, because the client keeps a clip area after a roll and cut the window after a move. RollEnded draws the view
+--- again at its final width (a window hidden mid-roll shows it again when it opens: RestoreLayout).
+local function HideContentForRoll()
+	local parts = { frame.titleBar, frame.footer, ui.search, ui.refreshBtn, ui.orderBar, ui.box, ui.sug, frame._grip, ui.strip }
+	for i = 1, 9 do
+		if parts[i] then
+			parts[i]:Hide()
+		end
 	end
 end
 
@@ -3251,9 +3263,8 @@ F.SetMinimised = function(on)
 	if minimized then
 		CloseGroupField()
 		Theme.Menu.Hide()
-	else
-		ShowChrome(true)
 	end
+	-- The view is hidden by the roll itself (HideContentForRoll) and drawn when it ends (RollEnded).
 	UpdateMinimiseButton()
 	roller.Start(minimized and Dock.STRIP_W or expandedW)
 	F.PersistLayout()
@@ -3608,8 +3619,8 @@ local function Build()
 	ui.status = frame.statusText
 	ui.status:SetText(T("status_last_scan"))
 
-	-- The minimised strip: the window's whole area while it is minimised. It shows the chevron pointing back to the Auction
-	-- House at its top and the active list's item count at its bottom, and no word; a click opens the window.
+	-- The minimised strip: the window's whole area while it is minimised. It shows the chevron pointing away from the Auction
+	-- House at its top (UpdateMinimiseButton) and the active list's item count at its bottom, and no word; a click opens it.
 	ui.strip = _G.CreateFrame("Button", nil, frame) --[[@as AgioQuickStrip]]
 	ui.strip:SetAllPoints(frame)
 	ui.strip:SetFrameLevel((frame:GetFrameLevel() or 0) + 10)
@@ -3631,7 +3642,7 @@ local function Build()
 	-- The roll of the width and the drag to the other side. Both act on the title bar (the body's grip) and on the strip.
 	roller = Dock.NewRoller(frame, function()
 		F.RollEnded()
-	end)
+	end, HideContentForRoll)
 	dragger = Dock.NewDrag({
 		frame = frame,
 		house = AHFrame,

@@ -15,8 +15,8 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		price_title = { es = "Precio por unidad", en = "Price per unit" },
 		price_text = {
-			es = "Te sugiere un precio según el mercado y la competencia. Sin precio de mercado, no hay sugerencia.",
-			en = "It suggests a price from the market and the competition. With no market price, there is no suggestion.",
+			es = "Pone el precio más barato en venta; sin ofertas, el del mercado.",
+			en = "It sets the lowest price for sale; with no offers, the market price.",
 		},
 		comp_title = { es = "Copia un precio", en = "Copy a price" },
 		comp_text = {
@@ -84,7 +84,7 @@ if Agio.Tour and Agio.Tour.Register then
 		strings = "tour_sell",
 		steps = {
 			{ at = function(window) return Zone(window, { "bags", "refresh" }) end, title = "bags_title", text = "bags_text", mouse = "left" },
-			{ at = function(window) return Zone(window, { "price", "useRecommended" }) end, title = "price_title", text = "price_text" },
+			{ at = function(window) return Zone(window, { "price" }) end, title = "price_title", text = "price_text" },
 			{ at = function(window) return Zone(window, { "competition" }) end, title = "comp_title", text = "comp_text", mouse = "left" },
 			{ at = function(window) return Zone(window, { "radar", "compRows" }) end, title = "radar_title", text = "radar_text", mouse = "middle" },
 			{ at = function(window) return Zone(window, { "compRows" }) end, title = "buy_title", text = "buy_text" },

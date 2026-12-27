@@ -232,6 +232,11 @@ window instead. The text of a toast is an i18n key with its es and en texts, as 
 - Everything in code, docs, commits and logs is English. The UI is i18n in Spanish (neutral, no voseo) and English, with
   no visible text fixed in code. Visible strings are registered in `Agio.Strings` (`addons/Agio/Core/Strings.lua`) with
   both `es` and `en`; the `i18n-key` skill describes the steps.
+- The languages besides `es` and `en` (`de`, `fr`, `it`, `pt`, `ru`, `ko`, `zhCN`, `zhTW`) are translated from
+  `locales/<lang>.json`, one file each, and `addons/Agio/Locales/<lang>.lua` is generated from them (`mise run texts:build`,
+  never edited by hand). `mise run texts:list` gives the numbered English texts to translate, `mise run texts:import` writes a
+  translator's answer, and `mise run texts:check` (part of `mise run check`) fails when a text has no translation or breaks a
+  placeholder, colour code, line break or surrounding space. Translations are written by translators, never by the coding agent.
 - Agio has one theme engine, `Agio.Theme`, with three skins, their colours and three navigations (bottom tabs, sidebar,
   icon rail), picked on the Appearance page of the configuration window. See `docs/spec/07-THEME-AND-PRESENTATION.md`.
 - Do not select recipes or open professions from addon code. Exception (owner decision, 2026-12-18), only from a hardware

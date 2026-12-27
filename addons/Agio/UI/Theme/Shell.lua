@@ -11,7 +11,7 @@ local Window = {}
 Theme.Window = Window
 
 Window.SIZES = {
-  ah = { def = { 1120, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
+  ah = { def = { 1232, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
   -- The Auction House in browse mode (Ver subasta): its own size and place, saved under windowLayout.ahView (see Window.UseLayout).
   ahView = { def = { 880, 642 }, min = { 800, 520 }, max = { 1500, 960 } },
   dashboard = { def = { 1000, 620 }, min = { 820, 520 }, max = { 1400, 900 } },
@@ -251,7 +251,8 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   end
   frame._agioResizeKey = layoutKey
   SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
-  frame:SetFrameStrata("HIGH")
+  -- MEDIUM, as the game's panels: a click on the window raises it over them (the stacking of Agio windows is by order, below).
+  frame:SetFrameStrata("MEDIUM")
   if frame.SetToplevel then
     frame:SetToplevel(true)
   end
@@ -738,40 +739,145 @@ function Window.IsFollower(frame)
 end
 local togetherWatcher = nil
 
--- True when another shown window lies between the two in the same strata.
-local function Separated(a, b)
-  local low, high = a:GetFrameLevel(), b:GetFrameLevel()
-  if low > high then
-    low, high = high, low
-  end
-  for other in pairs(windowFrames) do
-    if other ~= a and other ~= b and other:IsShown() and other:GetFrameStrata() == a:GetFrameStrata() then
-      local level = other:GetFrameLevel() or 0
-      if level > low and level < high then
-        return true
-      end
-    end
-  end
-  return false
+-- The raise order of the windows: a counter stamped on each raise. A window is raised by its own code (Raise, a Show, a drag, a
+-- toggle) or by a press on it: the client raises the pressed window and tells nobody, so the window that got the press is
+-- stamped (Window.OnMouseDown). The docked pairs follow this order, not the frame levels: the client gives windows that never
+-- rose the same level, and a window's children keep levels of their own, so comparing levels cannot tell which window is in front.
+local raiseCount = 0
+local raisedAt = setmetatable({}, { __mode = "k" })
+-- The client's Raise of each window, kept before Window.Create replaces it with one that stamps the window.
+local rawRaise = setmetatable({}, { __mode = "k" })
+-- Per pair: the newest raise of its members when the pair was last checked. A check runs only for a new raise of the pair.
+local checkedAt = {}
+-- The newest press on a frame that is not a window of Agio (the game's or another addon's), in the same counter.
+local outsideAt = 0
+
+local function Stamp(frame)
+  raiseCount = raiseCount + 1
+  raisedAt[frame] = raiseCount
 end
 
--- Raises the lower window of each pair that another window separates.
+local function RaisedAt(frame)
+  return raisedAt[frame] or 0
+end
+
+-- Raises a window with the client's Raise: no stamp and no check, so a check never starts another one.
+local function RaiseOwn(frame)
+  local raise = rawRaise[frame]
+  if raise then
+    raise(frame)
+  elseif frame.Raise then
+    frame:Raise()
+  end
+end
+
+-- Keeps each docked pair together, and only when the pair got a new raise. The newest member is on top of the windows (the
+-- client or our own raise put it there). When a window raised after the older member is over that member, the older member is
+-- raised once, and stamped with that raise, so the next check finds nothing to do. A window raised after the pair is left on top.
 local function Regroup()
   for i = 1, #together do
     local leader, follower = together[i][1], together[i][2]
-    if leader:IsShown() and follower:IsShown() and Separated(leader, follower) then
-      local lower = leader:GetFrameLevel() < follower:GetFrameLevel() and leader or follower
-      lower:Raise()
-      Agio.Log("debug", "theme", "window.regrouped", "A docked window rose with its partner", {
-        window = lower._agioWindowKey,
-      })
+    if leader:IsShown() and follower:IsShown() then
+      local pairAt = math.max(RaisedAt(leader), RaisedAt(follower))
+      if pairAt > (checkedAt[i] or 0) then
+        checkedAt[i] = pairAt
+        local othersAt = outsideAt
+        for other in pairs(windowFrames) do
+          if other ~= leader and other ~= follower and other:IsShown() and RaisedAt(other) > othersAt then
+            othersAt = RaisedAt(other)
+          end
+        end
+        if pairAt > othersAt then
+          local older = leader
+          if RaisedAt(leader) > RaisedAt(follower) then
+            older = follower
+          end
+          if RaisedAt(older) < othersAt then
+            RaiseOwn(older)
+            Stamp(older)
+            checkedAt[i] = math.max(checkedAt[i], RaisedAt(older))
+            Agio.Log("debug", "theme", "window.regrouped", "A docked window rose with its partner", {
+              window = older._agioWindowKey,
+            })
+          end
+        end
+      end
     end
   end
 end
 Window.Regroup = Regroup
 
---- Keeps two windows together in the stacking order: when a click, a drag or an opening raises one, the other rises too.
---- The client raises the clicked window by itself and tells nobody, so the order is checked after each mouse press.
+-- The window a mouse press is on: the topmost frame under the cursor, walked up to a window of the shell. Nil when the press is
+-- on something that is not a window of Agio (the world, another addon's frame, a menu that is not one of our windows).
+local function MouseFocus()
+  if type(_G.GetMouseFoci) == "function" then
+    local foci = _G.GetMouseFoci()
+    if type(foci) == "table" and foci[1] then
+      return foci[1]
+    end
+  end
+  if type(_G.GetMouseFocus) == "function" then
+    return _G.GetMouseFocus()
+  end
+  return nil
+end
+
+local function WindowOfFrame(frame)
+  local f, depth = frame, 0
+  while f and depth < 64 do
+    if windowFrames[f] then
+      return f
+    end
+    f = f.GetParent and f:GetParent() or nil
+    depth = depth + 1
+  end
+  return nil
+end
+
+--- The mouse watcher's handler for a press (GLOBAL_MOUSE_DOWN). The press is read here, at the event: the window it is on is
+--- stamped one frame later (the client has raised it by then), and the pairs are checked. A press on anything else changes nothing.
+function Window.OnMouseDown()
+  local focus = MouseFocus()
+  local window = WindowOfFrame(focus)
+  if not window then
+    if focus then
+      -- A frame of the game or of another addon was raised by the press (its panels are MEDIUM, as ours): the pairs know it.
+      raiseCount = raiseCount + 1
+      outsideAt = raiseCount
+    end
+    return
+  end
+  _G.C_Timer.After(0, function()
+    Agio.SafeCall("theme", "window.press", function()
+      if window:IsShown() then
+        Stamp(window)
+        Regroup()
+      end
+    end)
+  end)
+end
+
+-- The mouse watcher: one frame for every window, created on the first window built (a press on any window counts).
+local function EnsurePressWatcher()
+  if togetherWatcher then
+    return
+  end
+  togetherWatcher = _G.CreateFrame("Frame")
+  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
+  togetherWatcher:SetScript("OnEvent", function()
+    Window.OnMouseDown()
+  end)
+end
+
+-- The end of a drag of a pair member: the window dragged is the newest raise, and the pair is checked again.
+local function DragEnded(self)
+  Stamp(self)
+  Regroup()
+end
+
+--- Keeps two windows together in the stacking order: when a press, a drag or an opening raises one, the other rises too.
+--- The client raises the pressed window by itself and tells nobody, so the press is read by the mouse watcher (Window.OnMouseDown)
+--- and the end of a drag of a pair member is checked (DragEnded). A release of anything else changes nothing.
 ---@param leader Frame
 ---@param follower Frame
 function Window.KeepTogether(leader, follower)
@@ -784,16 +890,13 @@ function Window.KeepTogether(leader, follower)
   followers[follower] = true
   leader:HookScript("OnShow", Regroup)
   follower:HookScript("OnShow", Regroup)
-  if togetherWatcher then
-    return
-  end
-  togetherWatcher = _G.CreateFrame("Frame")
-  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
-  togetherWatcher:SetScript("OnEvent", function()
-    _G.C_Timer.After(0, function()
-      Agio.SafeCall("theme", "window.regroup", Regroup)
-    end)
-  end)
+  -- A drag raises the window it moves: Shell raises it on OnDragStart, and that hook was added first, so it runs before this
+  -- one. The pair is checked right after that raise (and again when the drag ends), or the other one stays below a window.
+  leader:HookScript("OnDragStart", Regroup)
+  leader:HookScript("OnDragStop", DragEnded)
+  follower:HookScript("OnDragStart", Regroup)
+  follower:HookScript("OnDragStop", DragEnded)
+  EnsurePressWatcher()
 end
 
 ---@class AgioHelpButton : Button
@@ -925,7 +1028,8 @@ function Window.Create(def)
   ---@field SetStatus fun(self: AgioThemeWindowFrame, render: any)
   ---@field SetSection fun(self: AgioThemeWindowFrame, id: string)
   local f = _G.CreateFrame("Frame", def.name, _G.UIParent)
-  f:SetFrameStrata("HIGH")
+  -- MEDIUM, as the game's panels (see Window.MakeResizable): a press on a window raises it over the game's and other addons' panels.
+  f:SetFrameStrata("MEDIUM")
   f:SetToplevel(true)
   f:SetMovable(true)
   f:SetClampedToScreen(true)
@@ -944,6 +1048,7 @@ function Window.Create(def)
   f._agioWindowKey = key
   f._agioResizeBounds = { minW, minH, maxW, maxH }
   windowFrames[f] = true
+  EnsurePressWatcher()
   if not fixed then
     f:SetResizable(true)
     if f.SetResizeBounds then
@@ -952,6 +1057,14 @@ function Window.Create(def)
       f:SetMinResize(minW, minH)
       f:SetMaxResize(maxW, maxH)
     end
+  end
+
+  -- Every raise of the window (its own code, a Show, a drag, the mouse) is stamped, and the docked pairs are checked after it.
+  rawRaise[f] = f.Raise
+  function f:Raise(...)
+    rawRaise[self](self, ...)
+    Stamp(self)
+    Regroup()
   end
 
   -- Opening: the window fades in on show. A Show() on a window that is already shown (during its close fade) cancels the close.
