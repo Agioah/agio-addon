@@ -37,13 +37,15 @@ local function Fold(text)
 	return Agio.Strings.Fold(text)
 end
 
---- What is known of an item without any request: its name, and its class and subclass. The name is the one every reader of
---- the addon gives (Agio.ItemInfo.Name: the stored catalog, the names Agio ships, then the client's item cache, which
---- answers at once; nil when none has it). The class and subclass come from the stored catalog, then from the client.
+--- What is known of an item without any request: its name, whether that name is the one Agio ships, and its class and
+--- subclass. The name is the client's (Agio.ItemInfo.Shown: the stored catalog, then the client's item cache, which answers
+--- at once); while the client has none, the name Agio ships (shipped true) is read again when the client answers. nil when
+--- none has it. The class and subclass come from the stored catalog, then from the client.
 ---@param id integer
 ---@return string|nil name
 ---@return integer|nil classID
 ---@return integer|nil subClassID
+---@return boolean|nil shipped
 function BrowseIndex.ReadKnown(id)
 	local classID, subClassID = nil, nil
 	local catalog = Agio.ItemCatalog
@@ -52,7 +54,10 @@ function BrowseIndex.ReadKnown(id)
 		classID = tonumber(rec.classID)
 		subClassID = tonumber(rec.subclassID)
 	end
-	local name = Agio.ItemInfo and Agio.ItemInfo.Name and Agio.ItemInfo.Name(id) or nil
+	local name, shipped = nil, nil
+	if Agio.ItemInfo and Agio.ItemInfo.Shown then
+		name, shipped = Agio.ItemInfo.Shown(id)
+	end
 	if (classID == nil or subClassID == nil) and Agio.Client.Has("GetItemInfoInstant") then
 		local ok, _, _, _, _, _, instClass, instSub = Agio.SafeCall("ah", "browse.instant", Agio.Client.GetItemInfoInstant, id)
 		if ok then
@@ -60,13 +65,14 @@ function BrowseIndex.ReadKnown(id)
 			subClassID = subClassID or tonumber(instSub)
 		end
 	end
-	return name, classID, subClassID
+	return name, classID, subClassID, shipped
 end
 
---- Builds an index from item keys ("i:<id>"). `read(id)` returns the name, the classID and the subClassID of an item (nil
---- when unknown); Get passes BrowseIndex.ReadKnown, the offline tests pass synthetic items. Nothing is requested here.
+--- Builds an index from item keys ("i:<id>"). `read(id)` returns the name, the classID, the subClassID and whether the name
+--- is shipped (nil when unknown); Get passes BrowseIndex.ReadKnown, the offline tests pass synthetic items. Nothing is
+--- requested here. An item whose name is shipped (or has none) is also in `missing`: it is read again when the client answers.
 ---@param keys string[]
----@param read fun(id: integer): string|nil, integer|nil, integer|nil
+---@param read fun(id: integer): string|nil, integer|nil, integer|nil, boolean|nil
 ---@return table index
 function BrowseIndex.Build(keys, read)
 	local t0 = NowMs()
@@ -75,7 +81,7 @@ function BrowseIndex.Build(keys, read)
 	for i = 1, #keys do
 		local id = Agio.ItemKey and Agio.ItemKey.ToID and Agio.ItemKey.ToID(keys[i]) or nil
 		if id and id > 0 and not byId[id] then
-			local name, classID, subClassID = read(id)
+			local name, classID, subClassID, shipped = read(id)
 			local entry = {
 				id = id,
 				key = "i:" .. tostring(id),
@@ -83,12 +89,14 @@ function BrowseIndex.Build(keys, read)
 				folded = name and Fold(name) or nil,
 				classID = classID,
 				subClassID = subClassID,
+				shipped = shipped and true or nil,
 			}
 			entries[#entries + 1] = entry
 			byId[id] = entry
 			if name then
 				named = named + 1
-			else
+			end
+			if not name or shipped then
 				missing[#missing + 1] = id
 			end
 		end
@@ -103,10 +111,11 @@ function BrowseIndex.Build(keys, read)
 	}
 end
 
---- Fills in the names that arrived since the last call (the client answered their requests). `read` is the reader of Build
---- (BrowseIndex.ReadKnown by default). Returns how many arrived.
+--- Fills in the names that arrived since the last call (the client answered their requests), and replaces a shipped name by the
+--- client's one. `read` is the reader of Build (BrowseIndex.ReadKnown by default). Returns how many names changed (new or
+--- replaced): the windows that show the index read it again then.
 ---@param index? table defaults to the current index
----@param read? fun(id: integer): string|nil, integer|nil, integer|nil
+---@param read? fun(id: integer): string|nil, integer|nil, integer|nil, boolean|nil
 ---@return integer arrived
 function BrowseIndex.ApplyNames(index, read)
 	index = index or current
@@ -119,13 +128,20 @@ function BrowseIndex.ApplyNames(index, read)
 	for i = 1, #index.missing do
 		local id = index.missing[i]
 		local entry = index.byId[id]
-		local name = entry and read(id) or nil
-		if name then
+		local name, shipped = nil, nil
+		if entry then
+			name, _, _, shipped = read(id)
+		end
+		if name and entry.name ~= name then
+			if entry.name == nil then
+				index.named = index.named + 1
+			end
 			entry.name = name
 			entry.folded = Fold(name)
-			index.named = index.named + 1
+			entry.shipped = shipped and true or nil
 			arrived = arrived + 1
-		else
+		end
+		if not name or shipped then
 			still[#still + 1] = id
 		end
 	end

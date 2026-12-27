@@ -320,25 +320,35 @@ function ItemInfo.ClientName(source)
 	return nil
 end
 
---- The name of an item in the language shown: ItemInfo.ClientName first. While the client has none, the disenchant
---- materials show the name Agio ships (ItemInfo.KnownName) and the item is requested from the client: its answer
---- (ITEM_INFO_LOADED) makes the windows read the name again. nil for an item with no name at all.
+--- The name of an item in the language shown, and whether it is the name Agio ships (shipped): ItemInfo.ClientName first.
+--- While the client has none, the disenchant materials show the name Agio ships (ItemInfo.KnownName) and the item is requested
+--- from the client: its answer (ITEM_INFO_LOADED) makes the windows read the name again. A reader that keeps the name (a row,
+--- an index) keeps it only while shipped is false, and reads again when the client answers. nil for an item with no name at all.
 ---@param source any itemID, "i:<id>" key or link
----@return string|nil
-function ItemInfo.Name(source)
+---@return string|nil name
+---@return boolean|nil shipped true when the name is the one Agio ships
+function ItemInfo.Shown(source)
 	local name = ItemInfo.ClientName(source)
 	if name then
-		return name
+		return name, false
 	end
 	local id = ItemInfo.ToID(source)
 	if not id then
-		return nil
+		return nil, nil
 	end
 	local known = ItemInfo.KnownName(id)
 	if known then
 		ItemInfo.Request(id)
+		return known, true
 	end
-	return known
+	return nil, nil
+end
+
+--- The name of an item in the language shown (ItemInfo.Shown without the flag).
+---@param source any itemID, "i:<id>" key or link
+---@return string|nil
+function ItemInfo.Name(source)
+	return (ItemInfo.Shown(source))
 end
 
 --- The icon of an item without the item being cached: the catalog record's icon first, then C_Item.GetItemIconByID

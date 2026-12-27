@@ -1229,13 +1229,13 @@ local function RefreshItemRows()
 				row.icon:SetTexture(icon)
 				row.iconKnown = true
 			end
-		end
-		if not row.named then
-			-- The client's name only: a name Agio ships would stay on the row for good (ItemInfo.Name fills it in later).
-			local name = Agio.ItemInfo.ClientName(row.id)
+		end		if not row.named then
+			-- The name Agio ships shows while the client has none (the item is requested), and only the client's name is kept on
+			-- the row (row.named): the shipped one is read again on the next answer.
+			local name, shipped = Agio.ItemInfo.Shown(row.id)
 			if name then
-				row.named = true
-				row.fullName = name
+				row.named = not shipped
+				row.fullName = (not shipped) and name or nil
 				row.name:SetTextColor(Theme.QualityColor(Agio.ItemInfo.Quality(row.id)))
 				if row.textW > 0 then
 					Text.Fit(row.name, name, row.textW)

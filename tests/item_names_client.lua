@@ -93,4 +93,36 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(rec == nil or rec.name == nil, "the catalog holds no name for the item")
 		end)
 	end)
+
+	Test("item names: Shown marks the shipped name as shipped until the client answers, then the client's name is not", function()
+		local names, requests = {}, {}
+		WithClient("esMX", names, requests, function()
+			local name, shipped = ItemInfo.Shown(MATERIAL)
+			AssertEq(name, ES_SHIPPED, "the shipped name shows while the client has none")
+			AssertEq(shipped, true, "and it is marked as shipped")
+			AssertEq(requests[MATERIAL], 1, "the client is asked for the item")
+			names[MATERIAL] = CLIENT_NAME
+			name, shipped = ItemInfo.Shown(MATERIAL)
+			AssertEq(name, CLIENT_NAME, "the client's name once it answers")
+			AssertEq(shipped, false, "and it is not marked as shipped")
+		end)
+	end)
+
+	Test("item names: a browse index keeps a shipped name only until the client answers, then replaces it", function()
+		local BI = Agio.MODULES.BrowseIndex
+		local names = {}
+		WithClient("esMX", names, {}, function()
+			local index = BI.Build({ "i:" .. MATERIAL }, BI.ReadKnown)
+			local entry = index.byId[MATERIAL]
+			AssertEq(entry.name, ES_SHIPPED, "the index shows the shipped name meanwhile")
+			AssertEq(entry.shipped, true, "and marks it as shipped")
+			AssertEq(#index.missing, 1, "the item is read again when the client answers")
+			AssertEq(BI.ApplyNames(index), 0, "no answer yet: nothing changes")
+			names[MATERIAL] = CLIENT_NAME
+			AssertEq(BI.ApplyNames(index), 1, "the answer replaces the shipped name")
+			AssertEq(entry.name, CLIENT_NAME, "the index keeps the client's name")
+			AssertEq(entry.shipped, nil, "no longer shipped")
+			AssertEq(#index.missing, 0, "nothing is left to read")
+		end)
+	end)
 end
