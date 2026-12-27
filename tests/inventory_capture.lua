@@ -351,4 +351,85 @@ Test("Capture 10: the bag read runs in combat; a bank read waits for the end of 
 		AssertTrue(Stored().sources.bank ~= nil, "the deferred bank read runs when combat ends")
 	end)
 end)
+
+Test("Capture 11: character bank tabs are read as bank steps, unpurchased tabs are empty and the snapshot is complete", function()
+	Scenario(function()
+		_G.Enum = { BagIndex = {
+			CharacterBankTab_1 = 6, CharacterBankTab_2 = 7, CharacterBankTab_3 = 8,
+			AccountBankTab_1 = 15, BankBag_1 = 16, Reagentbank = 17,
+		} }
+		_G.NUM_BANKBAGSLOTS = 2
+		_G.BANK_CONTAINER = -1
+		client.bags[6] = { { itemID = F.ITEM_A, stackCount = 10 } }
+		client.bags[7] = { { itemID = F.ITEM_C, stackCount = 5 } }
+		client.bags[-1] = { { itemID = F.ITEM_B, stackCount = 99 } }
+		client.bags[16] = { { itemID = F.ITEM_B, stackCount = 77 } }
+		client.bags[17] = { { itemID = F.ITEM_B, stackCount = 66 } }
+
+		Fire("BANKFRAME_OPENED")
+		Pump()
+		local bank = Stored().sources.bank
+		AssertTrue(bank ~= nil, "the character bank tabs write the bank snapshot")
+		AssertEq(bank.items[F.ITEM_A], 10, "the first tab is read")
+		AssertEq(bank.items[F.ITEM_C], 5, "the second tab is read")
+		AssertEq(bank.items[F.ITEM_B], nil, "the old bank container, bank bag and reagent bank are not read")
+		AssertEq(bank.complete, true, "an unpurchased tab is simply empty and the snapshot is complete")
+		AssertEq(CountLog("source_skipped", "warn", "not_readable"), 0, "there is no not_readable mark")
+		AssertEq(CountLog("container_unavailable", "debug"), 0, "the old reagent bank index is not consulted")
+	end)
+end)
+
+Test("Capture 12: account bank tabs are not read", function()
+	Scenario(function()
+		_G.Enum = { BagIndex = { CharacterBankTab_1 = 6, AccountBankTab_1 = 15, AccountBankTab_2 = 16 } }
+		client.bags[6] = { { itemID = F.ITEM_A, stackCount = 2 } }
+		client.bags[15] = { { itemID = F.ITEM_B, stackCount = 88 } }
+		client.bags[16] = { { itemID = F.ITEM_C, stackCount = 77 } }
+		local read = {}
+		local realSlots = _G.C_Container.GetContainerNumSlots
+		_G.C_Container.GetContainerNumSlots = function(bag)
+			read[bag] = (read[bag] or 0) + 1
+			return realSlots(bag)
+		end
+
+		Fire("BANKFRAME_OPENED")
+		Pump()
+		local bank = Stored().sources.bank
+		AssertEq(bank.items[F.ITEM_A], 2, "the character tab is read")
+		AssertEq(bank.items[F.ITEM_B], nil, "the first account tab is not read")
+		AssertEq(bank.items[F.ITEM_C], nil, "the second account tab is not read")
+		AssertEq(read[15], nil, "the first account tab index is never opened")
+		AssertEq(read[16], nil, "the second account tab index is never opened")
+	end)
+end)
+
+Test("Capture 13: a zero-slots bank read keeps the old snapshot and a later read writes", function()
+	Scenario(function()
+		_G.Enum = { BagIndex = { CharacterBankTab_1 = 6, CharacterBankTab_2 = 7 } }
+		client.bags[6] = { { itemID = F.ITEM_A, stackCount = 10 } }
+		Fire("BANKFRAME_OPENED")
+		Pump()
+		local first = Stored().sources.bank
+		AssertTrue(first ~= nil and first.items[F.ITEM_A] == 10, "a good bank snapshot is stored")
+		local firstTs = first.ts
+
+		client.bags[6] = nil
+		client.bags[7] = nil
+		Fire("PLAYERBANKSLOTS_CHANGED")
+		Pump()
+		local kept = Stored().sources.bank
+		AssertEq(kept.items[F.ITEM_A], 10, "the zero-slots read does not replace the old snapshot")
+		AssertEq(kept.ts, firstTs, "the old snapshot's timestamp is not touched")
+		AssertEq(CountLog("start_skipped", "debug", "bank_not_ready"), 5, "the read retries a bounded number of times")
+		AssertEq(CountLog("source_skipped", "warn", "bank_not_ready"), 1, "and then gives up with a warning")
+
+		client.bags[7] = { { itemID = F.ITEM_C, stackCount = 4 } }
+		Fire("BAG_UPDATE")
+		Pump()
+		local later = Stored().sources.bank
+		AssertEq(later.items[F.ITEM_C], 4, "a later read writes the new bank contents")
+		AssertEq(later.items[F.ITEM_A], nil, "the old item is gone from the new snapshot")
+		AssertEq(later.complete, true, "the later read is complete")
+	end)
+end)
 end

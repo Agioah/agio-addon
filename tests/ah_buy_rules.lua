@@ -1374,6 +1374,22 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(ok, tostring(err))
 	end)
 
+	Test("AH adapters: LastBagIndex falls back to Enum.BagIndex.ReagentBag when the bag count is missing", function()
+		local prevEnum, prevNumBags = _G.Enum, _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS
+		local ok, err = pcall(function()
+			_G.Enum = { BagIndex = { ReagentBag = 5 } }
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			AssertEq(Agio.AH.Api.LastBagIndex(), 5, "the reagent bag is the last bag")
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = 3
+			AssertEq(Agio.AH.Api.LastBagIndex(), 5, "the larger of the bag count and the reagent bag")
+			_G.Enum = nil
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			AssertEq(Agio.AH.Api.LastBagIndex(), 4, "without the enum the fallback stays 4")
+		end)
+		_G.Enum, _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = prevEnum, prevNumBags
+		AssertTrue(ok, tostring(err))
+	end)
+
 	Test("AH adapters: PostFromBag refuses a locked bag slot without posting", function()
 		local prevAH, prevLoc, prevCont, prevEnum = _G.C_AuctionHouse, _G.ItemLocation, _G.C_Container, _G.Enum
 		local prevLog = Agio.Log

@@ -154,9 +154,13 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end
 
-	Test("Tour Buy: seven steps for the window and four for Ver subasta, each text within the limits in both languages", function()
-		CheckTour(Def, "tour buy", 7)
-		CheckTour(BrowseDef, "tour buy browse", 5)
+	Test("Tour Buy: the window and Ver subasta include the shared lists steps and end on the minimize step, all texts within the limits", function()
+		CheckTour(Def, "tour buy", 13)
+		CheckTour(BrowseDef, "tour buy browse", 11)
+		AssertEq(Def.steps[#Def.steps].title, "buy_lists_title", "the Buy tour closes on the lists minimize step")
+		AssertEq(BrowseDef.steps[#BrowseDef.steps].title, "buy_lists_title", "the browse tour closes on the lists minimize step")
+		AssertEq(Def.steps[#Def.steps - 1].title, "group_title", "the shared lists steps sit right before it")
+		AssertEq(BrowseDef.steps[#BrowseDef.steps - 1].title, "group_title", "in both tours")
 	end)
 
 	Test("Tour Buy: the middle click has its own step, and the purchase step names the mode the player has and where to change it", function()
@@ -225,9 +229,31 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	Test("Tour Buy: both lists steps ask for a left click and light the minimise button or the strip", function()
+		local function VisFrame()
+			return { IsVisible = function() return true end, IsShown = function() return true end }
+		end
+		local minBtn, strip = VisFrame(), VisFrame()
+		local win = { tourParts = { lists = function() return minBtn end } }
+		for _, def in ipairs({ Def, BrowseDef }) do
+			local lists
+			for i = 1, #def.steps do
+				if def.steps[i].title == "buy_lists_title" then
+					lists = def.steps[i]
+				end
+			end
+			AssertTrue(lists ~= nil, "the tour has its lists step")
+			AssertEq(lists.mouse, "left", "the lists step asks for a left click")
+			AssertTrue(lists.at(win) == minBtn, "open lists: the step lights the minimise button")
+			win.tourParts.lists = function() return strip end
+			AssertTrue(lists.at(win) == strip, "minimised lists: the step lights the strip")
+			win.tourParts.lists = function() return minBtn end
+		end
+	end)
+
 	-- A fake client frame: it keeps its shown state and runs the OnShow and OnHide scripts when it changes, as a frame does.
 	local function NewWidget(kind, parent)
-		local w = { _kind = kind, _parent = parent, _shown = true, _text = "", _scripts = {} }
+		local w = { _kind = kind, _parent = parent, _shown = true, _text = "", _scripts = {}, _points = {} }
 		return setmetatable(w, {
 			__index = function(_, k)
 				if type(k) ~= "string" or not k:match("^%u") then
@@ -238,6 +264,14 @@ return function(Test, AssertEq, AssertTrue)
 				end
 				if k == "IsShown" or k == "IsVisible" then
 					return function(self) return self._shown end
+				end
+				if k == "SetPoint" then
+					return function(self, point, rel, relPoint, x, y)
+						self._points[#self._points + 1] = { point, rel, relPoint, x or 0, y or 0 }
+					end
+				end
+				if k == "ClearAllPoints" then
+					return function(self) self._points = {} end
 				end
 				if k == "Show" then
 					return function(self)
@@ -337,6 +371,116 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		return { result }
 	end
+
+	-- Offers of one test item: each one a commodity of quantity 1 at the given unit prices.
+	local function OffersAt(prices, opts)
+		opts = opts or {}
+		local offers = {}
+		for i = 1, #prices do
+			offers[i] = {
+				id = i,
+				auctionID = 9000 + i,
+				itemID = 990137,
+				isCommodity = opts.commodity ~= false,
+				maxStack = opts.commodity == false and 1 or 20,
+				price = prices[i],
+				unitPrice = prices[i],
+				qty = 1,
+				hasBuyout = true,
+			}
+		end
+		return offers
+	end
+
+	local function ItemWithOffers(id, offers, opts)
+		opts = opts or {}
+		return {
+			id = id,
+			key = "i:" .. id,
+			name = "Prueba de tour",
+			quality = 1,
+			icon = "",
+			maxStack = opts.maxStack,
+			isCommodity = opts.isCommodity ~= false,
+			itemKey = { itemID = id },
+			offers = offers,
+		}
+	end
+
+	Test("Tour Buy: MarkFirstOffer marks the middle visible offer, restores the quantity, and 1 or 2 offers take the last", function()
+		WithWindow(function(f)
+			local buy = f._viewOf("buy")
+			AssertTrue(buy and buy.tour ~= nil, "the built window has the Buy tour helpers")
+			local box = buy:QuantityBoxForTests()
+
+			buy:SelectItemForTests(ItemWithOffers(990137, OffersAt({ 100, 200, 300, 400, 500 })))
+			box:SetValue(4)
+			local before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks an offer")
+			AssertEq(buy.tour.IsMarked(), true, "a mark exists")
+			AssertEq(box:GetValue(), 2, "the middle offer (300) leaves the two cheaper rows profitable")
+			AssertEq(buy.tour.HasTourMark(), true, "the tour owns the mark")
+			AssertEq(buy.tour.MarkFirstOffer(), true, "a second call keeps the mark")
+			buy.tour.ClearTourMark()
+			AssertEq(buy.tour.IsMarked(), false, "ClearTourMark clears it")
+			AssertEq(box:GetValue(), before, "and restores the quantity")
+
+			-- Many offers: the middle of the drawn rows is marked, not the first row and not the middle of the whole list.
+			local prices = {}
+			for i = 1, 100 do
+				prices[i] = i * 100
+			end
+			buy:SelectItemForTests(ItemWithOffers(990138, OffersAt(prices)))
+			box:SetValue(5)
+			before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks a visible offer")
+			local marked = box:GetValue()
+			AssertTrue(marked > 0 and marked < 20, "only the cheaper rows in the visible page are profitable: " .. tostring(marked))
+			buy.tour.ClearTourMark()
+			AssertEq(box:GetValue(), before, "quantity restored")
+
+			-- Close prices: no drawn row leaves a profit, so the mark goes past the drawn page, up to one that does.
+			for i = 1, 100 do
+				prices[i] = i <= 60 and 10000 or 20000
+			end
+			buy:SelectItemForTests(ItemWithOffers(990141, OffersAt(prices)))
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour marks an offer past the first page")
+			AssertEq(box:GetValue(), 60, "the first offer that leaves a profit is marked")
+			buy.tour.ClearTourMark()
+
+			buy:SelectItemForTests(ItemWithOffers(990139, OffersAt({ 100, 1000 })))
+			box:SetValue(2)
+			before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "with two offers the tour marks one")
+			AssertEq(buy.tour.IsMarked(), true, "the last offer is marked")
+			AssertEq(box:GetValue(), 1, "the last offer (1000) leaves the cheaper row profitable")
+			buy.tour.ClearTourMark()
+			AssertEq(box:GetValue(), before, "quantity restored")
+			buy:SelectItemForTests(nil)
+		end)
+	end)
+
+	Test("Tour Buy: MarkFirstOffer skips offers that cannot be marked and falls back to a markable one", function()
+		WithWindow(function(f)
+			local buy = f._viewOf("buy")
+			local first = { id = 1, auctionID = 9001, itemID = 990140, isCommodity = true, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			local second = { id = 2, auctionID = 9002, itemID = 990140, isCommodity = true, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			local last = { id = 3, auctionID = 9003, itemID = 990140, isCommodity = false, price = 100, unitPrice = 100, qty = 1, hasBuyout = true }
+			-- Unknown stack size and item.isCommodity = false: the commodity rows cannot be marked, the single-auction row can.
+			local item = ItemWithOffers(990140, { first, second, last }, { isCommodity = false })
+			AssertEq(Agio.MODULES.BuyValidation.StackSize(item), nil, "the test item has no known stack size")
+			AssertEq(Agio.MODULES.BuyValidation.IsSingleAuctionRow(item, last), true, "the last row can be marked alone")
+			local box = buy:QuantityBoxForTests()
+			buy:SelectItemForTests(item)
+			box:SetValue(2)
+			local before = box:GetValue()
+			AssertEq(buy.tour.MarkFirstOffer(), true, "the tour finds the markable row")
+			AssertEq(buy.tour.IsMarked(), true, "the single-auction row is marked")
+			AssertEq(box:GetValue(), before, "a single-auction mark writes no quantity")
+			buy.tour.ClearTourMark()
+			buy:SelectItemForTests(nil)
+		end)
+	end)
 
 	Test("Tour Buy: in the built window the zones are visible frames, the empty state is what the steps find, nothing is changed", function()
 		WithWindow(function(f)
@@ -493,11 +637,21 @@ return function(Test, AssertEq, AssertTrue)
 				AHFrame.ApplyMode()
 				AssertEq(Agio.Tour.HasTour(f), true, "HasTour is true for buy_browse")
 				AssertEq(f.helpButton:IsShown(), true, "'?' button is shown for buy_browse")
+				AssertEq(f.nativeButton:IsShown(), false, "the native button is hidden in browse mode")
+				AssertEq(f.helpButton._points[1][4], -(1 + 38), "the help button takes the close-button offset without the native button")
+				AssertEq(f.titleExtra._points[1][4], -42 - 30, "the titleExtra controls follow the help button")
 				FlushAuto()
 				local r = Agio.Tour.ForTests.run()
 				AssertTrue(r ~= nil, "automatic tour started for buy_browse")
 				AssertEq(r and r.section, "buy_browse", "automatic tour section matches buy_browse")
 				Agio.Tour.Finish(r, "section", false)
+
+				-- Back to the normal mode: the native button shows again and the "?" and titleExtra move back.
+				Agio.AH.IsBrowse = function() return false end
+				AHFrame.ApplyMode()
+				AssertEq(f.nativeButton:IsShown(), true, "the native button is shown again in the normal mode")
+				AssertEq(f.helpButton._points[1][4], -(1 + 68), "the help button takes the native-button offset again")
+				AssertEq(f.titleExtra._points[1][4], -72 - 30, "the titleExtra controls stay left of the help button")
 			end)
 
 			if Agio.UI.SniperView then

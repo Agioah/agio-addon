@@ -225,7 +225,7 @@ local function MakeDefault()
 			return nil
 		end,
 		LastBagIndex = function()
-			return _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
+			return Agio.Client.LastBagIndex(_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4)
 		end,
 		PickupContainerItem = function(bag, slot)
 			if _G.C_Container and type(_G.C_Container.PickupContainerItem) == "function" then

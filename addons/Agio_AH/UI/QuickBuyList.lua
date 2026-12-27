@@ -35,6 +35,7 @@ Agio.UI.QuickBuyList = QuickBuyList
 ---@field _ico Texture
 ---@field _icoBox Frame
 ---@field _name FontString
+---@field _fullName string|nil
 ---@field _price FontString
 ---@field _hit table
 
@@ -432,6 +433,8 @@ local drawnRows, drawnSections = {}, {}
 local prices = Agio.PriceFeed.Live() -- item key -> cheapest live price read in the open house (copper): the core's one map
 local progress = nil -- { done, total } of the refresh on screen
 local hits = {} -- catalogue suggestions of the search text (not in the active list)
+local suggestionFontVersion = 0 -- bumped on every text refresh, so the open suggestions cut their names again
+local sugFit = { w = -1, font = -1 } -- the suggestion box width and font version last cut into the names
 local searchText = ""
 local order = "" -- "", "name", "price" or "mkt" (saved in the window layout; manual keeps stored order)
 local currentId = nil -- item highlighted in the list (session, synchronized with the Buy tab selection)
@@ -798,6 +801,40 @@ local function SuggestionsShown()
 	return searchText ~= "" and #hits > 0
 end
 
+local function SuggestionBoxWidth()
+	local w = ui.sug:GetWidth() or 0
+	return w > 0 and w or 280
+end
+
+-- Cuts one suggestion's name to its room at the suggestion box width; the full name is kept so a later width or font
+-- change can cut it again without searching the catalogue again.
+local function FitSuggestionRow(row, width)
+	local hit = row._hit
+	local info = hit and hit.id and InfoOf(hit.id) or nil
+	local name = info and info.name or row._fullName or row._name:GetText()
+	row._fullName = name
+	Text.Fit(row._name, name, Room(width - 120))
+end
+
+-- Cuts the names of the open suggestions again when the box width or the text size changed; repeated reports of the
+-- same width and text size do nothing.
+local function RefitSuggestions()
+	if not SuggestionsShown() then
+		return
+	end
+	local w = SuggestionBoxWidth()
+	if math.abs(w - sugFit.w) <= 0.5 and sugFit.font == suggestionFontVersion then
+		return
+	end
+	sugFit.w, sugFit.font = w, suggestionFontVersion
+	for i = 1, #hits do
+		local row = ui.sugRows[i]
+		if row and row:IsShown() then
+			FitSuggestionRow(row, w)
+		end
+	end
+end
+
 local function FillSuggestions()
 	local active = ActiveList()
 	hits = {}
@@ -858,7 +895,8 @@ local function FillSuggestions()
 		row._ico:SetTexture(info.icon)
 		local cr, cg, cb = Theme.QualityColor(info.quality or 1)
 		row._name:SetTextColor(cr, cg, cb, 1)
-		Text.Fit(row._name, info.name, Room((ui.sug:GetWidth() or 280) - 120))
+		row._fullName = info.name
+		FitSuggestionRow(row, SuggestionBoxWidth())
 		local shown, known = PriceFigures(info.key)
 		row._price:SetText(known and shown > 0 and Agio.Money.FormatCompact(shown) or "")
 		row:SetScript("OnClick", function()
@@ -869,6 +907,7 @@ local function FillSuggestions()
 		row:SetPoint("RIGHT", ui.sug, "RIGHT", 0, 0)
 		row:Show()
 	end
+	sugFit.w, sugFit.font = SuggestionBoxWidth(), suggestionFontVersion
 	ui.sug._height = K.SUG_PAD + K.SUG_HEADER_H + #hits * K.SUG_ROW_H + K.SUG_PAD
 end
 F.FillSuggestions = FillSuggestions
@@ -919,22 +958,22 @@ end
 -- Title bar, dock arrow and menus
 -- ---------------------------------------------------------------------------
 
---- The minimise chevron points to the side the window is docked to: it folds the window that way. The strip's chevron
---- points back, to the Auction House, and opens it.
+--- The minimise chevron points to the Auction House (docked right: left, docked left: right): it folds the window
+--- towards it. The strip's chevron points away from the Auction House, and a click opens the window.
 local function UpdateMinimiseButton()
 	if not ui.minBtn then
 		return
 	end
 	local side = placedSide or dockPref
 	ui.minBtn._tooltip = T("tip_minimise")
-	local icon = side == "left" and "chevron_left" or "chevron_right"
+	local icon = side == "right" and "chevron_left" or "chevron_right"
 	if ui.minBtn._icon then
 		Theme.Icons.Bind(ui.minBtn._icon, icon)
 	end
 	if ui.minBtn._glowTex then
 		Theme.Icons.Bind(ui.minBtn._glowTex, icon)
 	end
-	Theme.Icons.Bind(ui.stripChev, side == "left" and "chevron_right" or "chevron_left", "muted")
+	Theme.Icons.Bind(ui.stripChev, side == "right" and "chevron_right" or "chevron_left", "muted")
 end
 
 --- The minimised strip: the number of items of the active list (the chevron is set by UpdateMinimiseButton). The strip
@@ -968,6 +1007,109 @@ local function ShowChrome(expanded)
 		Theme.Text.OnContainerShown(frame)
 	end
 end
+
+--- Whether a press is held on a grip that is actually shown (a hidden frame never receives its OnMouseUp).
+---@return boolean
+local function ActivePressOnShownGrip()
+	if not (dragger and dragger.IsPressed()) then
+		return false
+	end
+	local grab = dragger.Grab and dragger.Grab() or nil
+	return grab ~= nil and grab:IsShown() == true
+end
+
+--- Keeps the window and its chrome in a valid state after every drag, roll and placement: minimised it is the 44 px
+--- strip (the strip shown, the body hidden) and open it shows the body at its open width. A press left on a hidden
+--- grip, or a pending strip left over, can never block that. Repairs are logged at info with the state found.
+---@param reason string "drag", "roll" or "placement"
+local function EnsureDockState(reason)
+	if not (frame and built) or (roller and roller.IsRunning()) then
+		return
+	end
+	local widthFound = frame:GetWidth() or 0
+	local stripFound = ui.strip ~= nil and ui.strip:IsShown() == true
+	local barFound = ui.bar ~= nil and ui.bar:IsShown() == true
+	local bodyFound = ui.box ~= nil and ui.box:IsShown() == true
+	local pressedFound = dragger ~= nil and dragger.IsPressed() == true
+	local grab = pressedFound and dragger.Grab and dragger.Grab() or nil
+	local pressGripShown = grab ~= nil and grab:IsShown() == true
+	local pendingFound = stripPending
+	---@type string[]|nil
+	local repaired = nil
+	local function Repaired(field, value)
+		if not repaired then
+			repaired = {}
+		end
+		repaired[#repaired + 1] = field .. "=" .. tostring(value)
+	end
+
+	if minimized then
+		local activeStripPress = grab == ui.strip and pressGripShown
+		local activeTitleBarDrag = pendingFound and grab == ui.bar and pressGripShown
+		if not activeTitleBarDrag then
+			if pressedFound and not activeStripPress then
+				if dragger and dragger.Cancel then
+					dragger.Cancel()
+				end
+				Repaired("press", grab and "on_shown_grip" or "on_hidden_grip")
+			end
+			if pendingFound then
+				stripPending = false
+				Repaired("stripPending", true)
+			end
+			if not stripFound or barFound or bodyFound then
+				ShowChrome(false)
+				Repaired("chrome", "open")
+			end
+		end
+	else
+		if pressedFound and not pressGripShown then
+			if dragger and dragger.Cancel then
+				dragger.Cancel()
+			end
+			Repaired("press", "on_hidden_grip")
+		end
+		if pendingFound then
+			stripPending = false
+			Repaired("stripPending", true)
+		end
+		if stripFound or not barFound or not bodyFound then
+			ShowChrome(true)
+			Repaired("chrome", "strip")
+		end
+	end
+	local wantedWidth = minimized and Dock.STRIP_W or expandedW
+	local checkWidth
+	if minimized then
+		checkWidth = not stripPending and math.abs(widthFound - wantedWidth) > 0.5
+	elseif reason == "roll" then
+		checkWidth = math.abs(widthFound - wantedWidth) > 0.5
+	else
+		-- During a resize of the open window, do not undo a valid width before OnSizeChanged updates expandedW.
+		checkWidth = widthFound < K.MIN_W - 0.5 or widthFound > K.MAX_W + 0.5
+	end
+	if checkWidth then
+		frame:SetWidth(wantedWidth)
+		Repaired("width", widthFound)
+	end
+	if repaired then
+		Agio.Log("info", K.LOG, "window.state_repaired", "Quick buy list state repaired", {
+			reason = reason,
+			minimized = minimized,
+			widthFound = widthFound,
+			expectedWidth = wantedWidth,
+			stripShown = stripFound,
+			titleBarShown = barFound,
+			bodyShown = bodyFound,
+			press = pressedFound,
+			gripShown = pressGripShown,
+			stripPending = pendingFound,
+			rollerRunning = roller and roller.IsRunning() == true or false,
+			repairs = table.concat(repaired, ","),
+		})
+	end
+end
+F.EnsureDockState = EnsureDockState
 
 F.LayoutTitleBar = function()
 	if not ui.listName then
@@ -1970,6 +2112,7 @@ F.LayoutMain = function()
 	ui.box:ClearAllPoints()
 	ui.box:SetPoint("TOPLEFT", frame, "TOPLEFT", K.BOX_SIDE, top)
 	ui.box:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -K.BOX_SIDE, K.FOOT_H)
+	RefitSuggestions()
 end
 
 -- ---------------------------------------------------------------------------
@@ -2830,35 +2973,43 @@ local function ScaleRatio(f)
 	return fScale / uiScale
 end
 
+-- Whether the list window fits on `side` of the Auction House now. The room is measured for the open window even while
+-- it is the strip: opening it must stay on screen.
+local function SideFits(ah, side)
+	if not (frame and ah) then
+		return true
+	end
+	local screen = ScreenW()
+	if not screen then
+		return true
+	end
+	local fRatio = ScaleRatio(frame)
+	local ahRatio = ScaleRatio(ah)
+	local width = ((minimized and expandedW) or frame:GetWidth() or K.DEFAULT_W) * fRatio
+	local gap = K.DOCK_GAP * fRatio
+	if side == "right" then
+		local right = ah:GetRight()
+		return right ~= nil and right * ahRatio + gap + width <= screen
+	end
+	local left = ah:GetLeft()
+	return left ~= nil and left * ahRatio - gap - width >= 0
+end
+
 local function DockSideFor(ah)
 	if not frame then
 		return "right"
 	end
-	local fRatio = ScaleRatio(frame)
-	local ahRatio = ScaleRatio(ah)
-	local width = (frame:GetWidth() or K.DEFAULT_W) * fRatio
-	local gap = K.DOCK_GAP * fRatio
-	local screen = ScreenW()
-	local function Fits(side)
-		if not screen then
-			return true
-		end
-		if side == "right" then
-			local right = ah:GetRight()
-			return right ~= nil and right * ahRatio + gap + width <= screen
-		end
-		local left = ah:GetLeft()
-		return left ~= nil and left * ahRatio - gap - width >= 0
-	end
-	if Fits(dockPref) then
+	if SideFits(ah, dockPref) then
 		return dockPref
 	end
 	local other = dockPref == "right" and "left" or "right"
-	if Fits(other) then
+	if SideFits(ah, other) then
 		return other
 	end
-	return "right"
+	return dockPref
 end
+
+local MakeRoom -- defined below, used when the house is dropped or the side is picked
 
 local function ApplySizeBounds()
 	if not frame then
@@ -2868,6 +3019,10 @@ local function ApplySizeBounds()
 	local ahH = ah and ah.GetHeight and ah:GetHeight() or 0
 	local minH = ahH > 0 and ahH or K.MIN_H
 	local maxH = ahH > 0 and ahH or K.MAX_H
+	local ownWidth = nil
+	if minimized or (roller and roller.IsRunning()) then
+		ownWidth = frame:GetWidth() or 0
+	end
 	if frame.SetResizeBounds then
 		frame:SetResizeBounds(K.MIN_W, minH, K.MAX_W, maxH)
 	elseif frame.SetMinResize then
@@ -2876,8 +3031,12 @@ local function ApplySizeBounds()
 			frame:SetMaxResize(K.MAX_W, maxH)
 		end
 	end
-	-- A strip and a roll in progress have widths of their own: only an open window keeps the width bounds.
-	if minimized or (roller and roller.IsRunning()) then
+	-- A strip and a roll in progress have widths of their own: only an open window keeps the width bounds. A client that
+	-- clamps the frame to a new minimum width while doing so must not widen the strip or stall the roll.
+	if ownWidth ~= nil then
+		if math.abs((frame:GetWidth() or 0) - ownWidth) >= 0.5 then
+			frame:SetWidth(ownWidth)
+		end
 		return
 	end
 	local w = frame:GetWidth() or 0
@@ -2945,6 +3104,10 @@ F.ApplyPlacement = function()
 	frame:SetClampedToScreen(true)
 	ApplySizeBounds()
 	UpdateMinimiseButton()
+	EnsureDockState("placement")
+	if Agio.Tour and type(Agio.Tour.Refresh) == "function" then
+		Agio.Tour.Refresh(frame)
+	end
 end
 
 --- Restores the saved state at once (no roll): the side, the order, the open width or the strip, and the active list.
@@ -3006,9 +3169,53 @@ F.HookAH = function()
 		end
 		F.ApplyPlacement()
 	end
+	-- The house's drag runs on its title bar: the lists follow it through their anchor, and when the drag ends they are
+	-- placed again. Both the frame and the title bar are hooked; the signature skips the second report of one drag.
+	local lastDragStop = nil
+	local function HouseSignature()
+		return table.concat({
+			tostring(ah.GetLeft and ah:GetLeft()), tostring(ah.GetRight and ah:GetRight()),
+			tostring(ah.GetTop and ah:GetTop()), tostring(ah.GetHeight and ah:GetHeight()),
+			tostring(frame and frame:GetWidth()), tostring(dockPref), tostring(minimized),
+		}, ",")
+	end
+	local function DragStart()
+		lastDragStop = nil
+		-- Let the lists follow the house freely during the drag instead of being clamped on top of it.
+		if frame and frame.SetClampedToScreen then
+			frame:SetClampedToScreen(false)
+		end
+	end
+	local function DragStop()
+		if not frame or not frame:IsShown() then
+			return
+		end
+		local sig = HouseSignature()
+		if sig == lastDragStop then
+			return
+		end
+		lastDragStop = sig
+		local other = dockPref == "right" and "left" or "right"
+		if not SideFits(ah, dockPref) and not SideFits(ah, other) then
+			if not MakeRoom(dockPref) then
+				if frame.SetClampedToScreen then
+					frame:SetClampedToScreen(true)
+				end
+				return
+			end
+		end
+		F.ApplyPlacement()
+		lastDragStop = HouseSignature()
+	end
+	local tb = ah.titlebar or ah.titleBar
+	if tb and tb.HookScript then
+		tb:HookScript("OnDragStart", DragStart)
+		tb:HookScript("OnDragStop", DragStop)
+	end
+	ah:HookScript("OnDragStart", DragStart)
 	ah:HookScript("OnSizeChanged", Replace)
 	ah:HookScript("OnShow", Replace)
-	ah:HookScript("OnDragStop", Replace)
+	ah:HookScript("OnDragStop", DragStop)
 	ah:HookScript("OnHide", function()
 		if frame and frame:IsShown() then
 			QuickBuyList.Hide()
@@ -3020,6 +3227,26 @@ end
 --- Minimises the window (rolls it into the strip) or opens it again (rolls it back to its width). The state is kept at
 --- once and saved; a press during a roll turns it back from the width it has.
 F.SetMinimised = function(on)
+	if on and (dragger and dragger.IsPressed()) then
+		-- The minimise button lives on the title bar: a press started there must not survive into the strip.
+		local grab = dragger.Grab and dragger.Grab() or nil
+		local widthFound = frame and frame:GetWidth() or 0
+		dragger.Cancel()
+		Agio.Log("info", K.LOG, "window.state_repaired", "Quick buy list state repaired", {
+			reason = "minimise",
+			minimized = true,
+			widthFound = widthFound,
+			expectedWidth = Dock.STRIP_W,
+			stripShown = ui.strip ~= nil and ui.strip:IsShown() == true,
+			titleBarShown = ui.bar ~= nil and ui.bar:IsShown() == true,
+			bodyShown = ui.box ~= nil and ui.box:IsShown() == true,
+			press = true,
+			gripShown = grab ~= nil and grab:IsShown() == true,
+			stripPending = stripPending,
+			rollerRunning = roller and roller.IsRunning() == true or false,
+			repairs = "press",
+		})
+	end
 	minimized = on and true or false
 	if minimized then
 		CloseGroupField()
@@ -3037,16 +3264,25 @@ end
 --- shown while a press holds the title bar (a hidden frame gets no release): it shows when that press is over.
 F.RollEnded = function()
 	if minimized then
-		if dragger and dragger.IsPressed() then
+		if ActivePressOnShownGrip() then
 			stripPending = true
 		else
 			stripPending = false
+			if dragger and dragger.IsPressed() then
+				dragger.Cancel()
+			end
 			ShowChrome(false)
 		end
 		F.Render()
 	else
+		stripPending = false
+		ShowChrome(true)
 		F.Render()
 		F.ScheduleLayout()
+	end
+	EnsureDockState("roll")
+	if frame and Agio.Tour and type(Agio.Tour.Refresh) == "function" then
+		Agio.Tour.Refresh(frame)
 	end
 end
 
@@ -3064,7 +3300,7 @@ end
 -- Returns true when there is room (or the house moved to make it), false when house + lists are wider than the screen.
 ---@param side string
 ---@return boolean
-local function MakeRoom(side)
+MakeRoom = function(side)
 	local ah, screen = AHFrame(), ScreenW()
 	local left, right, top = nil, nil, nil
 	if ah and screen and ah.GetTop then
@@ -3405,6 +3641,7 @@ local function Build()
 		end,
 		onEnd = function()
 			F.SettleStrip()
+			EnsureDockState("drag")
 		end,
 	})
 	dragger.Attach(ui.bar)
@@ -3447,6 +3684,7 @@ local function Build()
 	-- Theme listener below draws after that, and its draw reads the widths the first one measured.
 	Text.OnFontsChanged(function()
 		DropPriceWidths()
+		suggestionFontVersion = suggestionFontVersion + 1
 		if built then
 			F.Render()
 		end
@@ -3683,6 +3921,19 @@ function QuickBuyList.IsMinimised()
 	return minimized
 end
 
+--- The lit zone of the Auction House tour's lists step: the minimise button, or the strip when the window is minimised.
+--- Nil while the window is not built or not shown. Works in browse mode too.
+---@return Frame|nil
+function QuickBuyList.TourListsZone()
+	if not built or not frame or not frame:IsShown() then
+		return nil
+	end
+	if minimized then
+		return ui.strip
+	end
+	return ui.minBtn
+end
+
 --- Opens the "Editar como texto" dialog of the active list (the Listas menu does the same).
 function QuickBuyList.OpenEditText()
 	if not built then
@@ -3716,6 +3967,7 @@ function QuickBuyList.WindowForTests()
 		titleStar = ui.titleStar,
 		minimiseBtn = ui.minBtn,
 		strip = ui.strip,
+		stripChev = ui.stripChev,
 		stripCount = ui.stripCount,
 		minimised = minimized,
 		rolling = roller ~= nil and roller.IsRunning(),
@@ -3745,8 +3997,9 @@ function QuickBuyList.WindowForTests()
 	}
 end
 
--- Guided tour (UI/Tours/Lists.lua): the zones of the window as drawn now, read only. Nil while the window is not built or not
--- shown, and while it is rolled into its strip (no step runs on the strip). It creates nothing.
+-- Guided tour (UI/Tours/Lists.lua, shared by the Auction House Buy tours): the zones of the window as drawn now, read only.
+-- Nil while the window is not built or not shown, and while it is rolled into its strip (only the strip step runs then). It
+-- creates nothing.
 do
 	local function TourFirstGroup()
 		for i = 1, #entries do

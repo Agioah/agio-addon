@@ -952,11 +952,11 @@ Load(ROOT .. "/Agio_AH/Modules/SniperEngine.lua")
 Load(ROOT .. "/Agio_AH/UI/FullScanStatus.lua")
 Load(ROOT .. "/Agio_AH/UI/SniperView.lua")
 Load(ROOT .. "/Agio_AH/UI/AHFrame.lua")
+Load(ROOT .. "/Agio_AH/UI/Tours/Lists.lua")
 Load(ROOT .. "/Agio_AH/UI/Tours/Buy.lua")
 Load(ROOT .. "/Agio_AH/UI/Tours/Sell.lua")
 Load(ROOT .. "/Agio_AH/UI/Tours/Sniper.lua")
 Load(ROOT .. "/Agio_AH/UI/Tours/Auctions.lua")
-Load(ROOT .. "/Agio_AH/UI/Tours/Lists.lua")
 Load(ROOT .. "/Agio_Accounting/UI/Tours/Accounting.lua")
 Load(ROOT .. "/Agio_Mail/UI/Tours/Mail.lua")
 Load(ROOT .. "/Agio_Professions/UI/Tours/Professions.lua")
@@ -3393,7 +3393,9 @@ Check("SideChartPanel: la fila de Pedir historial cabe a la escala maxima de tex
 	local keepRequested = Agio.db.historyRequested
 	Agio.db.historyRequested = {}
 	local savedOffset = Agio.Config.Get("uiFontOffset")
+	local savedPresent = Agio.Sync.IsPresent
 	local item = { id = 2589, name = "Tela de lino", quality = 1, icon = 133 }
+	Agio.Sync.IsPresent = function() return true end
 	local ok, err = pcall(function()
 		Agio.HistoryWanted.MarkRequested("i:2589")
 		Agio.Config.Set("uiFontOffset", 4)
@@ -3404,6 +3406,7 @@ Check("SideChartPanel: la fila de Pedir historial cabe a la escala maxima de tex
 		assert(status:IsShown(), "the waiting status is not shown")
 		assert(status:GetStringHeight() + 6 <= row:GetHeight(), "the status text is taller than its row at the largest scale")
 	end)
+	Agio.Sync.IsPresent = savedPresent
 	Agio.Config.Set("uiFontOffset", savedOffset)
 	Agio.Theme.RefreshFonts()
 	Agio.db.historyRequested = keepRequested

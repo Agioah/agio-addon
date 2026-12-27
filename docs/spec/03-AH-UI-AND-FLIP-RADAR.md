@@ -19,7 +19,7 @@
   - **Offer columns** are chosen in the Columns section of the Auction House page of the configuration window (chips to show or
     hide, drag to reorder, reset); see `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Column chooser".
   - The Full Scan does not cover the window: its status shows in the loading bar of the footer.
-  - **Guided tour:** the Auction House has tours for `Comprar` (`buy` and `buy_browse`), `Vender` (`sell`), `Sniper` (`sniper`), `Mis Subastas` (`auctions`) and the quick buy lists window. Each section's tour starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
+  - **Guided tour:** the Auction House has tours for `Comprar` (`buy` and `buy_browse`), `Vender` (`sell`), `Sniper` (`sniper`) and `Mis Subastas` (`auctions`). Each section's tour starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`. The `buy` and `buy_browse` tours are the one guide of the window and the docked buy lists window: near their end they append the lists window's shared steps (picker, add, refresh, order, row, group with its scroll reveal; the refresh step is skipped in browse mode because its button only refuses the action), and close on the minimise button or the strip when the lists window is minimised. The lists window has no tour, "?" or automatic start of its own. With the lists minimised only the strip step is shown. The guide never opens, minimises or changes the lists window except the group's scroll reveal.
 - **AH-Scoped `R` Refresh:** active only while `AgioAHFrame:IsShown()`, strictly blocked when `InCombatLockdown()` or `GetCurrentKeyBoardFocus() ~= nil` or modifier keys are held, rate-limited (~0.4s).
 - **Quick search from other windows (`Agio_AH/Core/QuickSearch.lua`):** with the Auction House open at the auctioneer (never in browse mode), Shift + right click on an item of another window (bags, a tooltip's item, another addon's frame) searches that item in the Buy tab, as `AHFrame.ShowBuyItem`. The click does nothing on a bound bag item, on an item that cannot be auctioned, or on the Auction House window itself. The modifier is the preference `ahQuickSearchModifier`: `shift_right` (the default), `ctrl_right`, `alt_right` or `off`. The configuration window has no control for it, so the player keeps the default. The first step of the Buy tour tells the player about it.
 
@@ -468,6 +468,26 @@ quantity rule, the unit selector and the price checks are the same in both.
   `tests/ah_buy_max.lua` the Max unit, the pills and the rows that have no quantity. A source test
   asserts that no purchase API is called from a timer/event handler and that no `minBid` reaches the purchase call.
 
+## Sell tab: resizing the view
+
+- A vertical or horizontal resize of the Auction House, in either direction, lays the Sell tab's bag list and competition
+  table out at once, without changing tabs. Shrinking and enlarging again gives the same layout as opening at that
+  size, also after a text size change (`uiFontOffset`).
+- The bag list redraws its row texts when its width changes as well as when the number of visible rows changes. The
+  extra partly visible row stays clipped by its box.
+- The competition card follows the height of its column as well as its width. The card and its rows box keep the table
+  head plus at least two whole rows; when the room is smaller than the prototype's 250 px the card shrinks to the room
+  down to that minimum, and below it the card keeps that minimum and the column clips its bottom. The card never covers
+  the posting box and the rows box never has a negative height. At the minimum window size (900 x 560) and the default
+  text size the card fits inside the column.
+- The posting row keeps its one-line behaviour: it wraps only as the last resort when it cannot fit.
+
+## Auction House views: resizing and text size
+
+- A text size change re-places the page heading of the Buy and Sniper views, so the columns below it move down and never sit under it.
+- In My Auctions, a width change or a text size change cuts the row names again to their column at once, and no server request is sent. A height change redraws only when it changes the number of visible rows.
+- The open suggestions of the buy lists window cut their names again when the window width or the text size changes, without running a new search. A change that leaves both alone redraws nothing.
+
 ## Sell tab: quick sell and non-stackable items
 
 - The price is a gold amount field (see docs/spec/01, "Money inputs"); the net line under the posting strip updates on every
@@ -524,8 +544,8 @@ quantity rule, the unit selector and the price checks are the same in both.
   sets the same maximum.
 - **Empty box.** An empty `Cant` box posts one unit, because the posting quantity falls back to `1` when the box
   holds no number. This is the current behaviour; it is not a confirmed requirement (see "Open points").
-- **Bag scan (`Agio.AH.Post.ScanSellableBags`).** It visits bags `0` to `NUM_TOTAL_EQUIPPED_BAG_SLOTS`
-  (4 when the constant is missing), which includes the reagent bag; skips bound items and items that
+- **Bag scan (`Agio.AH.Post.ScanSellableBags`).** It visits bags `0` to `Agio.AH.Api.LastBagIndex()`
+  (`NUM_TOTAL_EQUIPPED_BAG_SLOTS`, raised to `Enum.BagIndex.ReagentBag` when that is a larger number, else 4), which includes the reagent bag; skips bound items and items that
   `IsSellItemValid` rejects; sums `stackCount` over all stacks of the same item into `bagQty`; and records
   `slotQty`, the stack of the first slot found (the slot `PostFromBag` posts from).
 - A non-stackable item (`maxStack == 1`) always uses a single-row selection, posts exactly one unit per
@@ -712,7 +732,10 @@ bolsas` / `Select an item from your bags` (`sell_pick_item`). Selecting an item 
   the Comprar button as its last column, as in Buy (54 px compact, 60 px otherwise).
 - **Price chart (side panel).** With no item selected, the chart panel shows the centred text `Selecciona un objeto para ver
 su historial de precios` / `Select an item to see its price history` (`chart_pick_item`) in place of the chart. The chart
-  never keeps the item the previous tab left behind. The panel stays visible; its tab decides that.
+  never keeps the item the previous tab left behind. The panel stays visible; its tab decides that. The `Pedir historial` /
+  `Request history` row shows only while Agio Sync is active (`Agio.Sync.IsPresent()`); without it the row, its button and
+  its status hide and leave no empty place, and come back when Agio Sync returns. The saved requests (`Agio.HistoryWanted`)
+  are not changed.
 - **Chart ranges.** `1D` plots 24 hourly slots ending with the current hour and `7D` plots 28 six-hour buckets aligned to
   local 00, 06, 12 and 18 (`Agio.PriceEngine.BuildHourlySeries`, see `docs/spec/02-HISTORY365-MARKET-PROVIDER.md`). A slot with no
   real reading is a gap: the curve breaks there and is not interpolated. An isolated reading between gaps is drawn as a short mark.
@@ -990,9 +1013,9 @@ auction house.
 - **Always there (owner decision).** It opens by itself with the Auction House window and with browse mode, on every tab, and goes
   away only when that window closes. Nothing else opens or closes it: it has no close button, Escape does not close it on its
   own, and the Buy tab has no Listas icon.
-- **Minimise, as on the website.** The title bar has a minimise button: a chevron that points to the side the window is docked to
-  (tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
-  Auction House. The strip shows a chevron that points the other way, at its top, and the number of items of the active list,
+- **Minimise, as on the website.** The title bar has a minimise button: a chevron that points **to** the Auction House
+  (docked right: `chevron_left`; docked left: `chevron_right`; tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
+  Auction House. The strip shows a chevron that points **away** from the Auction House (docked right: `chevron_right`; docked left: `chevron_left`), at its top, and the number of items of the active list,
   at its bottom. It shows no word (no "Listas" / "Lists", in either language): the strip is only the chevron and the count, and
   it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
@@ -1006,6 +1029,7 @@ auction house.
   window docks to the highlighted side, and that side is remembered. When it does not fit there, the Auction House moves
   sideways just enough to make room; when both are wider than the screen, a toast says so and it stays where it was. A press with no drag does not move it. A drag that is
   interrupted (the Auction House closes) keeps the side it had.
+- **Following the Auction House.** While the Auction House is dragged by its title bar, the buy lists window is unclamped so it follows without overlapping the house. When dropped, the lists are clamped and placed again whole and on screen: on the opposite side if the preferred side has no room, or moving the house only as much as needed if neither fits (saving the house's final position). The player's preferred side is not changed. A live press or drag on the visible strip and a valid open-window width during a resize are preserved when placement runs.
 - **Title bar.** The active list's name at the left (with the star icon for Favorites), the minimise button and one
   `Listas` menu. The menu is the only place for list actions: each list with its count (Favorites first, marked with its
   star), `Nueva lista`, and for the active list `Renombrar`, `Nuevo grupo`, `Editar como texto` (`exportar · importar`) and
@@ -1146,13 +1170,12 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
   browses write it, so every price would compare with itself and no lot would pass. The reference is captured with each lot and
   is the one used by the lots test, `SniperEngine.CheckBuy` (before buying), `% del mercado` and the profit. Other windows keep
   their own reference.
-- **Sniper texts (owner decision, 2026-12-25).** They show only when the open house has no market data (`PriceEngine.HasMarketData`:
+- **Sniper texts (owner decision, 2026-12-25).** They show only when Agio Sync is not present (`Agio.Sync.IsPresent()`) and the open house has no market data (`PriceEngine.HasMarketData`:
   no Agio Sync prices and no desktop-app prices for that house); with Agio Sync or desktop-app prices active neither text shows and nothing changes.
   By the number of complete Full Scan days of the open house (`PriceEngine.GetScanDays`):
-  - 0 days: the empty text of the lots list says `Haz un Full Scan para empezar.` (en: `Run a Full Scan to get started.`) instead of
+  - 0 days: the empty text of the lots list says `Haz un Full Scan para empezar. El Sniper necesita varios días de escaneos; también puedes descargar el historial desde la web de Agio.` (en: `Run a Full Scan to get started. The Sniper needs several days of scans; you can also download the history from Agio's website.`) instead of
     the start text. The Sniper still starts; with no reference it finds no lot.
-  - 1 or 2 days: a muted line `Los datos son imprecisos sin varios días de historial.` (en: `The data is imprecise without several days
-    of history.`) sits between the results header and the lots. It stays visible also when there are lots, the lots list moves below
+  - 1 or 2 days: the empty text of the lots list says `El Sniper necesita varios días de escaneos; también puedes descargar el historial desde la web de Agio.` (en: `The Sniper needs several days of scans; you can also download the history from Agio's website.`), and a muted line `Los datos son imprecisos sin varios días de historial.` (en: `The data is imprecise without several days of history.`) sits between the results header and the lots. It stays visible also when there are lots, the lots list moves below
     it, and it is measured so it never overlaps at the maximum text size. The Sniper works normally.
   - 3 or more days: no text.
   After a Full Scan ends the window updates by itself (`FULL_SCAN_FINISHED`). The usual prices are in the load-on-demand
@@ -1403,7 +1426,7 @@ sort toggle stays session-only. None of them writes a configuration preference.
 - **Comprar:** the left column (the search row, the mode tabs `Categorías | Más vendidos` and the item list); live offers + Flip bar in the center; docked `SideChartPanel` (with its compact period picker) on the right.
 - **Vender (2-click fast flow):** Sellable bag items on the left, each with the units its bags hold (`x<n>`, from `Agio.Inventory`, see below); compact single-row posting strip on top (`[Cant][Máx] [g][s][c] [2h/8h/24h] [Publicar]` + net micro-line); wide live competition table below with Flip bar and direct `Comprar` button; **normal click on a row copies its exact price with ZERO automatic undercut**; docked `SideChartPanel` on the right.
   - **Posting row layout (`LayoutPostBar`).** Quantity, `Máx`/`Max`, unit price (`g`/`s`/`c`), duration (`2h`/`8h`/`24h`) and `Publicar`/`Post` stay on one line in that order, with the button right after the duration. At the default width and text size they keep the prototype sizes and 10 px gaps. When the column is narrower than the full row, room is given up in this order: gaps down to 6 px, the button's spare padding, the quantity and price field widths down to what their longest real values need (at least 4 digits for quantity, widened for the selected item's stock when larger; `Money.MAX_GOLD` for gold, `99` for silver and copper — no cut digits), and last the button's send icon. `Publicar` and `Confirmar` share the width of the wider label in every step so the button never moves or resizes when armed. Wrapping `Publicar` to a second line under quantity is only a last resort when even the minimum single line cannot fit (the narrowest columns: default window with widest bags, `271 px`; minimum window `900 px` with default bags, `277 px`; minimum window with widest bags, `269 px`). When wrapped, the button restores its default padding and send icon, and only the first line (without the button) is squeezed to fit the column. The layout re-runs on `SetColumnWidths`, `postBar` width changes (`OnSizeChanged`), font changes (`Theme.OnFontsChanged`), selected item or stock changes (`SyncPostQtyMax`), and `OnShow`.
-- **Mis Subastas** (My Auctions): owned auctions. The section title `Mis Subastas` (`My Auctions`) has the totals as a plain subtitle right under it: `En camino: <G S C> · En venta: <G S C>` (`In transit`, `Listed`). `En camino` sums the net gold of sold auctions (`saleStatus == 1`) after the 5 %/15 % cut; `En venta` sums the active listings. Each total explains itself in a tooltip and is not clickable. The filter bar below holds the `Todas | Activas | Vendidas` (All | Active | Sold) segmented filter, the counts `Activas: N · Vendidas: N · N undercut · N más barato · N sin escanear · N sin datos` as plain text (before a scan every active auction is `sin escanear`; when the line does not fit it becomes `N activas · N vendidas`, then hides) and the `Undercuts` button at the right. Columns: `OBJETO` (`ITEM`), `CANT.` (`QTY`), `UNITARIO` (`UNIT`), `TU PRECIO` (`YOUR PRICE`, the stack total), `TIEMPO` (`TIME`), `ESTADO` (`STATUS`). Sold rows show `Vendido` (`Sold`) in the positive token, keep the item name, icon and amounts legible (no native grey/disabled look) and hide the `Cancelar` action. Active rows show their scan state (see "Undercut scan" below) and `Cancelar`.
+- **Mis Subastas** (My Auctions): owned auctions. The section title `Mis Subastas` (`My Auctions`) has the totals as a plain subtitle right under it: `En camino: <G S C> · En venta: <G S C>` (`In transit`, `Listed`). `En camino` sums the net gold of sold auctions (`saleStatus == 1`) after the 5 %/15 % cut; `En venta` sums the active listings. Each total explains itself in a tooltip and is not clickable. The filter bar below holds the `Todas | Activas | Vendidas` (All | Active | Sold) segmented filter, the counts `Activas: N · Vendidas: N · N undercut · N más barato · N sin escanear · N sin datos` as plain text (before a scan every active auction is `sin escanear`; when the line does not fit it becomes `N activas · N vendidas`, then hides) and the `Undercuts` button at the right. Columns: `OBJETO` (`ITEM`), `CANT.` (`QTY`), `UNITARIO` (`UNIT`), `TU PRECIO` (`YOUR PRICE`, the stack total), `TIEMPO` (`TIME`), `ESTADO` (`STATUS`). Sold rows show `Vendido` (`Sold`) in the positive token, keep the item name, icon and amounts legible (no native grey/disabled look) and hide the `Cancelar` action. Active rows show their scan state (see "Undercut scan" below) and `Cancelar`. When item key info is not ready yet, both active and sold rows fall back to the client's cached item name and quality (`Agio.ItemInfo.Name`, `Api.GetItemDisplay`). `ITEM_KEY_ITEM_INFO_RECEIVED` and `GET_ITEM_INFO_RECEIVED` schedule a single deferred redraw per burst while the view is shown, do nothing while hidden, and send no auction house request.
 
 **Cancelling in Mis Subastas.** The `Cancelar` button of an active row (`Post.Cancel`, `AuctionPostService.lua`) asks first when
 Ask Mode is on: the dialog `Cancelar subasta` reads `Se cancelará la subasta de <item> (<n> uds.). Confirma para cancelarla.`

@@ -4,9 +4,11 @@ _G.Agio = Agio
 -- Guided tour (Agio.Tour, core UI/Tour.lua): the one tour of the Buy section of the Auction House and of Ver subasta (the
 -- browse mode, section "buy_browse"). It walks the window from top to bottom as the eye reads it and explains only the
 -- main thing in each zone. Every zone is read from the window's tourParts (published by AHFrame, BuyView and
--- SideChartPanel); a zone that is not drawn now is skipped by the engine. Exception (owner request): in the live Buy tour
+-- SideChartPanel); a zone that is not drawn now is skipped by the engine. Near the end both tours share the buy lists
+-- window's steps (UI/Tours/Lists.lua) and close on its minimise button or strip: the lists window has no tour of its own.
+-- Exception (owner request): in the live Buy tour
 -- (never in browse mode) reveal may probe up to three categories through the normal gate when nothing is known, wait for
--- the browse index and offers, and mark the first offer on the middle-click step. It never buys, confirms, posts, writes a
+-- the browse index and offers, and mark an offer near the middle on the middle-click step. It never buys, confirms, posts, writes a
 -- preference or replaces the player's selection or mark; onEnd clears the mark and keeps the category it opened.
 -- Three steps have a text that depends on the state: `text` is then a function(window) that returns the key to show.
 
@@ -235,6 +237,28 @@ local function ClearTourPreview(window)
 	end
 end
 
+local ListSteps = (Agio.UI and Agio.UI.AHTourListSteps) or {}
+local MinimiseStep = {
+	-- The lists window docked beside the house: its minimise button, or its strip when minimised.
+	mouse = "left",
+	at = function(window)
+		return Zone(window, { "lists" })
+	end,
+	title = "buy_lists_title",
+	text = "buy_lists_text",
+}
+
+-- Appends the shared buy lists steps once to each of the two tours, then the minimise button / strip step as the last one.
+---@param steps AgioTourStep[]
+---@return AgioTourStep[]
+local function WithListsSteps(steps)
+	for i = 1, #ListSteps do
+		steps[#steps + 1] = ListSteps[i]
+	end
+	steps[#steps + 1] = MinimiseStep
+	return steps
+end
+
 if Agio.Tour and Agio.Tour.Register then
 	Agio.Tour.Register({
 		window = "ah",
@@ -243,7 +267,7 @@ if Agio.Tour and Agio.Tour.Register then
 		onEnd = function(window)
 			ClearTourPreview(window)
 		end,
-		steps = {
+		steps = WithListsSteps({
 			{
 				-- Left column: find the item (search, mode tabs, categories and the list).
 				mouse = "left",
@@ -332,15 +356,7 @@ if Agio.Tour and Agio.Tour.Register then
 				title = "buy_scan_title",
 				text = "buy_scan_text",
 			},
-			{
-				-- The lists window docked beside the house.
-				at = function(window)
-					return Zone(window, { "lists" })
-				end,
-				title = "buy_lists_title",
-				text = "buy_lists_text",
-			},
-		},
+		}),
 	})
 
 	-- Ver subasta: the same window with no auction house open. Its own section, so the tour names what this mode shows.
@@ -351,7 +367,7 @@ if Agio.Tour and Agio.Tour.Register then
 		onEnd = function(window)
 			ClearTourPreview(window)
 		end,
-		steps = {
+		steps = WithListsSteps({
 			{
 				at = function(window)
 					return Zone(window, { "source" })
@@ -391,13 +407,6 @@ if Agio.Tour and Agio.Tour.Register then
 				title = "browse_price_title",
 				text = "browse_price_text",
 			},
-			{
-				at = function(window)
-					return Zone(window, { "lists" })
-				end,
-				title = "buy_lists_title",
-				text = "buy_lists_text",
-			},
-		},
+		}),
 	})
 end

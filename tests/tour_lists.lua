@@ -1,8 +1,9 @@
--- Offline tests of the guided tour of the buy lists window (addons/Agio_AH/UI/Tours/Lists.lua): the tour is registered for
--- the window "quicklist" (no sections), each step has its title and text in es and en within the limits (titles 1 to 4
--- words, texts under 170 characters), the Spanish is neutral with no voseo, every zone resolves to a shown frame of the
--- window built on a small frame stub (nil when the zone is missing, hidden, or the window is a strip), and no step clicks,
--- writes or changes a list. Loaded by tests/run.lua with the harness helpers: (Test, AssertEq, AssertTrue).
+-- Offline tests of the buy lists window's guided-tour steps (addons/Agio_AH/UI/Tours/Lists.lua), shared by the Auction
+-- House Buy and Ver subasta tours: the lists window has no tour of its own, its six steps are shared without copies and
+-- close on the minimise button or strip, each has its title and text in es and en within the limits, the Spanish is
+-- neutral with no voseo, every zone resolves to a shown frame of the window built on a small frame stub (nil when the zone
+-- is missing, hidden, or the window is a strip; the refresh step is skipped in browse mode), and no step clicks, writes or
+-- changes a list. Loaded by tests/run.lua with the harness helpers: (Test, AssertEq, AssertTrue).
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
 	local Model = Agio.MODULES.BuyLists
@@ -11,11 +12,14 @@ return function(Test, AssertEq, AssertTrue)
 	local Quick = Agio.UI.QuickBuyList
 	local Tour = Agio.Tour
 
-	local STRINGS = "tour_lists"
+	local STRINGS = "tour_buy"
 	local MAX_TEXT_CHARS = 110
 	local MAX_TITLE_WORDS = 3
 	local MOUSE_HINTS = { left = true, middle = true, right = true, drag = true }
 	local BANNED_STARTS = { "aquí", "este", "esta", "en esta", "here", "this", "in this" }
+	local BuyDef = Tour.Get("ah", "buy")
+	local BrowseDef = Tour.Get("ah", "buy_browse")
+	local ListSteps = Agio.UI and Agio.UI.AHTourListSteps or {}
 
 	-- ---------------------------------------------------------------------------
 	-- Frame stub (the one of quick_buy_list_load.lua): anchors, sizes, texts, scripts, hooks and visibility.
@@ -220,11 +224,21 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end
 
-	--- The tour's steps of the window, from the registry. Fails the test when the tour is not registered.
+	--- The six content steps of the buy lists window shared by the Auction House Buy and browse tours.
 	local function Steps()
-		local def = Tour.Get("quicklist", nil)
-		AssertTrue(def ~= nil, "the buy lists window has a tour")
-		return def.steps
+		AssertEq(#ListSteps, 6, "six shared buy lists steps")
+		return ListSteps
+	end
+
+	--- The last step of a tour: the lists window's minimise button, or its strip when minimised.
+	local function MinimiseStep(def)
+		AssertTrue(def ~= nil, "the Auction House tour exists")
+		return def.steps[#def.steps]
+	end
+
+	--- A fake Auction House window whose lists zone is the real buy lists zone.
+	local function HouseWithListsZone()
+		return { tourParts = { lists = function() return Quick.TourListsZone() end } }
 	end
 
 	--- Runs the title or text of a step in one language, by switching the interface language of the test stub.
@@ -279,17 +293,39 @@ return function(Test, AssertEq, AssertTrue)
 	-- Tests
 	-- ---------------------------------------------------------------------------
 
-	Test("Buy lists tour: registered for the quicklist window (no sections) with its tour_lists strings, one tour of 4 to 6 steps and no key", function()
-		local def = Tour.Get("quicklist", "_")
-		AssertTrue(def ~= nil, "found under the window key and the no-section id")
-		AssertEq(def.window, "quicklist", "the window key")
-		AssertEq(def.section, "_", "the window has no sections")
-		AssertEq(def.strings, STRINGS, "the strings module")
-		AssertTrue(#def.steps >= 4 and #def.steps <= 6, "4 to 6 steps")
-		for i = 1, #def.steps do
-			AssertEq(def.steps[i].key, nil, "step " .. i .. " has no key: there is one tour")
+	Test("Buy lists tour: shared by the Auction House Buy and browse tours; the lists window has no tour of its own", function()
+		AssertEq(Tour.Get("quicklist", nil), nil, "the lists window has no tour")
+		AssertEq(Tour.Get("quicklist", "_"), nil, "neither under the no-section id")
+		AssertTrue(BuyDef ~= nil and BrowseDef ~= nil, "the Auction House Buy and browse tours exist")
+		local function Tail(def)
+			local out = {}
+			for i = #def.steps - 6, #def.steps do
+				out[#out + 1] = def.steps[i]
+			end
+			return out
 		end
-		AssertEq(Tour.Get("quicklist", nil), def, "a window without sections gets the same tour")
+		local buyTail, browseTail = Tail(BuyDef), Tail(BrowseDef)
+		AssertEq(#buyTail, 7, "six lists steps plus the minimise step")
+		AssertEq(#browseTail, 7, "the same seven steps in browse mode")
+		for i = 1, 6 do
+			AssertEq(buyTail[i].title, ListSteps[i].title, "shared step " .. i .. " is the list step " .. buyTail[i].title)
+			AssertTrue(buyTail[i] == ListSteps[i], "the Buy tour shares step " .. i .. " without a copy")
+			AssertTrue(browseTail[i] == buyTail[i], "the browse tour shares step " .. i .. " without a copy")
+			AssertEq(buyTail[i].key, nil, "step " .. i .. " has no key: there is one tour")
+		end
+		AssertEq(buyTail[7].title, "buy_lists_title", "the last step is the lists minimize button or strip")
+		AssertTrue(buyTail[7] == browseTail[7], "both tours share the last lists step")
+		AssertEq(buyTail[7].mouse, "left", "the last lists step asks for a left click")
+		WithStub(function()
+			Reset()
+			Close()
+			Quick.Show()
+			local w = Quick.WindowForTests()
+			AssertEq(Tour.HasTour(w.frame), false, "the lists window shows no guide of its own")
+			AssertEq(w.frame.helpButton:IsShown(), false, "and no \"?\"")
+			Tour.TryAuto(w.frame)
+			AssertEq(Tour.ForTests.run(), nil, "and starts no automatic tour")
+		end)
 	end)
 
 	Test("Buy lists tour: every step has a title and a text in es and en: 1 to 3 words, one sentence of at most 110 characters", function()
@@ -416,18 +452,67 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Buy lists tour: a minimised window (the strip) runs no step: every zone is nil", function()
+	Test("Buy lists tour: in browse mode the refresh step is skipped, and the working list controls still light their zones", function()
+		WithStub(function()
+			Reset()
+			Close()
+			Quick.Show()
+			local frame = Quick.WindowForTests().frame
+			local savedBrowse = Agio.AH.IsBrowse
+			Agio.AH.IsBrowse = function() return true end
+			local ok, err = pcall(function()
+				local steps = Steps()
+				AssertShown(steps[1].at(frame), "picker works in browse mode")
+				AssertShown(steps[2].at(frame), "add works in browse mode")
+				AssertEq(steps[3].at(frame), nil, "refresh is skipped in browse mode: its button only refuses the action")
+				AssertShown(steps[4].at(frame), "order works in browse mode")
+				AssertShown(steps[5].at(frame), "row works in browse mode: a click selects the item in the Buy/Prices view")
+				AssertShown(steps[6].at(frame), "group works in browse mode")
+			end)
+			Agio.AH.IsBrowse = savedBrowse
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("Buy lists tour: a minimised window is a strip: the six content steps are skipped and only the strip step is shown", function()
 		WithStub(function()
 			Reset()
 			Agio.db.windowLayout.quickList.minimized = true
 			Close()
 			Quick.Show()
 			AssertEq(Quick.IsMinimised(), true, "the window is a strip")
-			local frame = Quick.WindowForTests().frame
+			local w = Quick.WindowForTests()
+			local frame = w.frame
 			local steps = Steps()
 			for i = 1, #steps do
 				AssertEq(steps[i].at(frame), nil, "step " .. i .. " is nil on the strip")
 			end
+			AssertTrue(MinimiseStep(BuyDef).at(HouseWithListsZone()) == w.strip, "the Buy tour's last step lights the strip")
+			AssertTrue(MinimiseStep(BrowseDef).at(HouseWithListsZone()) == w.strip, "the browse tour's last step lights the strip")
+		end)
+	end)
+
+	Test("Buy lists tour: the Auction House lists zone is the minimise button, or the strip when minimised, in browse mode too", function()
+		WithStub(function()
+			Reset()
+			Close()
+			Quick.Show()
+			local w = Quick.WindowForTests()
+			AssertEq(Quick.TourListsZone(), w.minimiseBtn, "open lists: the zone is the minimise button")
+			AssertTrue(MinimiseStep(BuyDef).at(HouseWithListsZone()) == w.minimiseBtn, "the last step lights the minimise button")
+			local savedBrowse = Agio.AH.IsBrowse
+			Agio.AH.IsBrowse = function() return true end
+			AssertEq(Quick.TourListsZone(), w.minimiseBtn, "browse mode: the zone is still the minimise button")
+			AssertTrue(MinimiseStep(BrowseDef).at(HouseWithListsZone()) == w.minimiseBtn, "the browse tour's last step lights it too")
+			Agio.AH.IsBrowse = savedBrowse
+			Close()
+			Agio.db.windowLayout.quickList.minimized = true
+			Quick.Show()
+			local wm = Quick.WindowForTests()
+			AssertEq(Quick.TourListsZone(), wm.strip, "minimised lists: the zone is the strip")
+			AssertEq(wm.strip:IsVisible(), true, "the strip is shown")
 		end)
 	end)
 
@@ -441,6 +526,8 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(steps[i].at(frame), nil, "step " .. i .. " is nil while the window is hidden")
 				AssertEq(steps[i].at(nil), nil, "step " .. i .. " is nil without a window")
 			end
+			AssertEq(MinimiseStep(BuyDef).at(HouseWithListsZone()), nil, "the minimise step is nil while the lists window is hidden")
+			AssertEq(MinimiseStep(BrowseDef).at(HouseWithListsZone()), nil, "and in browse mode too")
 		end)
 	end)
 

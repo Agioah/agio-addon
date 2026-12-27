@@ -389,8 +389,8 @@ for _, path in ipairs({
 	"Agio/UI/Tours/Config.lua",
 	"Agio/UI/Tours/Finder.lua",
 	"Agio_AH/UI/Tours/Auctions.lua",
-	"Agio_AH/UI/Tours/Buy.lua",
 	"Agio_AH/UI/Tours/Lists.lua",
+	"Agio_AH/UI/Tours/Buy.lua",
 	"Agio_AH/UI/Tours/Sell.lua",
 	"Agio_AH/UI/Tours/Sniper.lua",
 	"Agio_Accounting/UI/Tours/Accounting.lua",
@@ -503,6 +503,8 @@ assert(loadfile("../tests/ah_post_confirm.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/post_cancel_entry.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_post_pending.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_post_row.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_sell_resize.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_view_resize.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_price_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_refresh_stop_all.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/full_scan_window.lua"))()(Test, AssertEq, AssertTrue)
@@ -537,6 +539,8 @@ assert(loadfile("../tests/quick_buy_list.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_layout.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_load.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/quick_buy_suggest_resize.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/quick_buy_list_fixes.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
 assert(loadfile("../tests/ah_buy_modes.lua"))()(Test, AssertEq, AssertTrue)
@@ -552,6 +556,8 @@ assert(loadfile("../tests/ah_throttle_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_gold_check.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/purchase_reload.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/owned_auctions.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/auctions_view_item_info.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/sniper_empty_notice.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/client_strings.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_tooltips.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/tooltip_values_only.lua"))()(Test, AssertEq, AssertTrue)

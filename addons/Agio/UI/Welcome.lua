@@ -399,6 +399,7 @@ end
 local BOTTOM_PAD = 14           -- .ct padding-bottom
 local NOTE_GAP = 26             -- .wnote: the 14 px gap and its 12 px margin
 local NOTE_TEXT_GAP = NOTE_GAP + 2 -- the note's text box sits 2 px lower than its line
+local NOTE_LINE_H = 15.4        -- one line of an 11 px note (1.4), when the client cannot measure it
 local COL_GAP = 10              -- .wgrid gap
 local ICON = 20
 local ICON_TOP = 13             -- 1 px border + 12 px padding
@@ -443,6 +444,20 @@ local function Lines(fs)
 		return 1
 	end
 	return n
+end
+
+--- The height of a wrapped note, or its line count when the client cannot measure it.
+local function NoteHeight(fs)
+	local h = fs.GetStringHeight and fs:GetStringHeight() or 0
+	if type(h) == "number" and h > 0 then
+		return h
+	end
+	return Lines(fs) * NOTE_LINE_H
+end
+
+--- True when Agio Sync is present (Agio.Sync.IsPresent is the one check).
+local function SyncPresent()
+	return Agio.Sync ~= nil and Agio.Sync.IsPresent() == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -847,6 +862,7 @@ local function BuildPrices(page)
 		end)
 		cards[name] = card
 	end
+	local noSync = NewLabel(page, "dim", 11, "sp_no_sync")
 	local later = NewLabel(page, "dim", 11, "sp_later")
 
 	return {
@@ -865,7 +881,16 @@ local function BuildPrices(page)
 				Slot(cards[name], page, (i - 1) * (colW + COL_GAP), y)
 				CardHeight(cards[name], h)
 			end
-			At(later, page, 0, y + h + NOTE_TEXT_GAP + GapShift(), contentW)
+			local noteY = y + h + NOTE_TEXT_GAP + GapShift()
+			if SyncPresent() then
+				SetVisible(noSync, false)
+			else
+				SetVisible(noSync, true)
+				At(noSync, page, 0, noteY, contentW)
+				noteY = noteY + NoteHeight(noSync) + NOTE_GAP + GapShift()
+			end
+			At(later, page, 0, noteY, contentW)
+			return noteY + NoteHeight(later) + BOTTOM_PAD
 		end,
 		refresh = function()
 			for _, name in ipairs(Agio.PriceDownload.PRESET_ORDER) do

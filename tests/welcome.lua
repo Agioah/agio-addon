@@ -664,4 +664,314 @@ Test("Welcome lists: reopening shows the lists that exist now, and the first run
 	end)
 end)
 
+-- ---------------------------------------------------------------------------
+-- Prices step: the note without Agio Sync (issue #144)
+-- ---------------------------------------------------------------------------
+
+-- A measured frame stub with recorded anchors, sizes and wrapped text height. The text measure grows with the font size
+-- and wraps at the width the layout gives it, so the layout checks see the same arithmetic as a client at any uiFontOffset.
+local function NewMeasuredClient()
+	local client = { frames = {} }
+	local function Plain(text)
+		return (tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+	end
+	local function NewStub(kind, parent)
+		local f = {
+			__type = kind,
+			__parent = parent,
+			__shown = true,
+			__scripts = {},
+			__points = {},
+			__children = {},
+			_text = "",
+			_w = 0,
+			_h = 0,
+		}
+		if type(parent) == "table" and parent.__children then
+			parent.__children[#parent.__children + 1] = f
+		end
+		local Methods = {}
+		function Methods.Show(self)
+			self.__shown = true
+			if self.__scripts.OnShow then self.__scripts.OnShow(self) end
+		end
+		function Methods.Hide(self)
+			local was = self.__shown
+			self.__shown = false
+			if was and self.__scripts.OnHide then self.__scripts.OnHide(self) end
+		end
+		function Methods.SetShown(self, on)
+			if on then self:Show() else self:Hide() end
+		end
+		function Methods.IsShown(self)
+			if self.__shown == false then return false end
+			local p = self.__parent
+			if type(p) == "table" and type(p.IsShown) == "function" then return p:IsShown() end
+			return true
+		end
+		function Methods.IsVisible(self) return self:IsShown() end
+		function Methods.SetScript(self, event, fn) self.__scripts[event] = fn end
+		function Methods.GetScript(self, event) return self.__scripts[event] end
+		function Methods.HookScript(self, event, fn)
+			local prev = self.__scripts[event]
+			if not prev then
+				self.__scripts[event] = fn
+			else
+				self.__scripts[event] = function(...)
+					prev(...)
+					fn(...)
+				end
+			end
+		end
+		function Methods.GetParent(self) return self.__parent end
+		function Methods.GetName() return nil end
+		function Methods.GetObjectType(self) return self.__type or "Frame" end
+		function Methods.IsObjectType(self, kind) return self.__type == kind end
+		function Methods.SetPoint(self, point, rel, relPoint, x, y)
+			if type(rel) == "number" then
+				x, y = rel, relPoint
+			end
+			self.__points[#self.__points + 1] = { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 }
+			return self
+		end
+		function Methods.ClearAllPoints(self)
+			self.__points = {}
+			return self
+		end
+		function Methods.SetSize(self, w, h)
+			self._w, self._h = w, h
+			return self
+		end
+		function Methods.SetWidth(self, w)
+			self._w = w
+			return self
+		end
+		function Methods.SetHeight(self, h)
+			self._h = h
+			return self
+		end
+		function Methods.GetWidth(self) return self._w end
+		function Methods.GetHeight(self) return self._h end
+		function Methods.GetFrameLevel() return 0 end
+		function Methods.GetEffectiveScale() return 1 end
+		function Methods.GetScale() return 1 end
+		function Methods.GetAlpha() return 1 end
+		function Methods.GetLeft() return 0 end
+		function Methods.GetTop() return 0 end
+		function Methods.GetRight() return 0 end
+		function Methods.GetBottom() return 0 end
+		function Methods.SetText(self, value)
+			self._text = value == nil and "" or tostring(value)
+			return self
+		end
+		function Methods.GetText(self) return self._text end
+		function Methods.SetWordWrap(self, on)
+			self._wrap = on ~= false
+			return self
+		end
+		function Methods.SetJustifyH(self, justify)
+			self._justify = justify
+			return self
+		end
+		function Methods.SetFont(self, path, size, flags)
+			self._font = { path = path, size = size, flags = flags or "" }
+			return true
+		end
+		function Methods.SetFontObject(self, obj)
+			self._fontObject = obj
+			return self
+		end
+		function Methods.GetFont(self)
+			if not self._font then return nil end
+			return self._font.path, self._font.size, self._font.flags
+		end
+		function Methods.SetTextColor() return self end
+		function Methods.SetShadowOffset() return self end
+		function Methods.SetShadowColor() return self end
+		function Methods.GetFontString() return nil end
+		function Methods.CreateFontString(self) return NewStub("FontString", self) end
+		function Methods.CreateTexture(self) return NewStub("Texture", self) end
+		function Methods.CreateMaskTexture(self) return NewStub("MaskTexture", self) end
+		function Methods.CreateAnimationGroup(self) return NewStub("AnimationGroup", self) end
+		function Methods.CreateAnimation(self) return NewStub("Animation", self) end
+		-- The wrapped text measure: 0.55 of the font size per character and a 1.4 line, like a plain text face.
+		function Methods.GetStringWidth(self)
+			if self.__type ~= "FontString" then return 0 end
+			local size = self._font and self._font.size or 12
+			return #Plain(self._text) * size * 0.55
+		end
+		function Methods.GetNumLines(self)
+			if self.__type ~= "FontString" then return 1 end
+			if not self._w or self._w <= 0 then return 1 end
+			return math.max(1, math.ceil(self:GetStringWidth() / self._w))
+		end
+		function Methods.GetStringHeight(self)
+			if self.__type ~= "FontString" then return 0 end
+			local size = self._font and self._font.size or 12
+			return self:GetNumLines() * size * 1.4
+		end
+		return setmetatable(f, {
+			__index = function(_, k)
+				if Methods[k] ~= nil then return Methods[k] end
+				if type(k) ~= "string" then return nil end
+				if k == "CloseButton" then return nil end
+				if not k:match("^%u") then return nil end
+				return function(s) return s end
+			end,
+		})
+	end
+	client.CreateFrame = function(kind, _, parent)
+		local frame = NewStub(kind, parent)
+		client.frames[#client.frames + 1] = frame
+		return frame
+	end
+	return client
+end
+
+local function WithMeasuredWelcome(syncPresent, body)
+	local client = NewMeasuredClient()
+	WithStubs({
+		owners = {
+			[_G] = {
+				CreateFrame = client.CreateFrame,
+				InCombatLockdown = function() return false end,
+			},
+			[Agio.Kit] = { Notify = function() end },
+			[Agio.Sync] = { IsPresent = function() return syncPresent == true end },
+			[Modules] = {
+				Installed = ModulesStub({}).Installed,
+				Enabled = ModulesStub({}).Enabled,
+			},
+		},
+	}, function()
+		body(client)
+	end)
+end
+
+local function FindFontByText(owner, text)
+	if owner.__type == "FontString" and owner._text == text then
+		return owner
+	end
+	for _, child in ipairs(owner.__children or {}) do
+		local found = FindFontByText(child, text)
+		if found then return found end
+	end
+	return nil
+end
+
+local function TopOf(fs)
+	local point = fs.__points[1]
+	assert(point, "the text has no anchor")
+	return -point.y
+end
+
+-- The visible height of the welcome step (620 px window, title bar and padding, footer, kicker bleed).
+local function PricesViewHeight()
+	return 620 - (Agio.Theme.TitleBar.Bottom() + 18 - 4) - 58 - 4
+end
+
+local function RestoreLook(savedLang, savedOffset)
+	Agio.Config.Set("uiLanguage", savedLang)
+	Agio.Config.Set("uiFontOffset", savedOffset)
+	Agio.Theme.SetFontOffset(savedOffset)
+	Welcome.ForTests.reset()
+	Welcome.ForTests.forgetFrame()
+end
+
+Test("Welcome prices: the note without Agio Sync has the owner's texts, shows no web address and is no link", function()
+	local entry = Agio.Strings.Entry("welcome", "sp_no_sync")
+	AssertTrue(entry ~= nil, "the text exists")
+	AssertEq(entry.es, "¿Sin Agio Sync? Escanea varios días o descarga el historial ya listo desde la web de Agio.", "the Spanish text")
+	AssertEq(entry.en, "No Agio Sync? Scan for several days, or download ready-made history from Agio's website.", "the English text")
+	for _, lang in ipairs({ "es", "en" }) do
+		local text = entry[lang]
+		for _, banned in ipairs({ "http", "www.", ".com", "agioah", "|H", "|h" }) do
+			AssertTrue(not text:find(banned, 1, true), lang .. ": no web address or link in the note (" .. banned .. ")")
+		end
+	end
+end)
+
+Test("Welcome prices: the note shows only without Agio Sync and the existing note stays visible with it", function()
+	local savedLang = Agio.Config.Get("uiLanguage")
+	local savedOffset = Agio.Config.Get("uiFontOffset")
+	local ok, err = pcall(function()
+		for _, present in ipairs({ false, true }) do
+			WithMeasuredWelcome(present, function()
+				Agio.Config.Set("uiLanguage", "es")
+				Agio.Config.Set("uiFontOffset", 1)
+				Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+				Welcome.ForTests.reset()
+				Welcome.ForTests.forgetFrame()
+				AssertTrue(Welcome.Open("command"), "the welcome opens")
+				Welcome.ForTests.goTo(4)
+				local root = Welcome.ForTests.frame()
+				local newText = Agio.Strings.T("welcome", "sp_no_sync")
+				local laterText = Agio.Strings.T("welcome", "sp_later")
+				local noSync = FindFontByText(root, newText)
+				local later = FindFontByText(root, laterText)
+				AssertTrue(noSync ~= nil, "the no-Sync note is built")
+				AssertTrue(later ~= nil, "the existing note is built")
+				if present then
+					AssertEq(noSync.__shown, false, "the note is hidden when Agio Sync is present")
+				else
+					AssertTrue(noSync.__shown ~= false, "the note is shown without Agio Sync")
+				end
+				AssertTrue(later.__shown ~= false, "the existing note stays visible")
+				AssertEq(noSync.__type, "FontString", "the note is a plain text, not a link control")
+				AssertTrue(noSync.__scripts.OnClick == nil and noSync.__scripts.OnMouseDown == nil, "the note has no click handler")
+				AssertTrue(not newText:find(laterText, 1, true) and not laterText:find(newText, 1, true), "neither note repeats the other")
+			end)
+		end
+	end)
+	RestoreLook(savedLang, savedOffset)
+	if not ok then error(err, 0) end
+end)
+
+Test("Welcome prices: both notes fit under the presets with no overlap or cut at default and largest text size, in es and en", function()
+	local savedLang = Agio.Config.Get("uiLanguage")
+	local savedOffset = Agio.Config.Get("uiFontOffset")
+	local ok, err = pcall(function()
+		for _, lang in ipairs({ "es", "en" }) do
+			for _, offset in ipairs({ 1, 4 }) do
+				WithMeasuredWelcome(false, function()
+					Agio.Config.Set("uiLanguage", lang)
+					Agio.Config.Set("uiFontOffset", offset)
+					Agio.Theme.SetFontOffset(offset)
+					Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+					Welcome.ForTests.reset()
+					Welcome.ForTests.forgetFrame()
+					AssertTrue(Welcome.Open("command"), "the welcome opens")
+					Welcome.ForTests.goTo(4)
+					local root = Welcome.ForTests.frame()
+					local newText = Agio.Strings.T("welcome", "sp_no_sync")
+					local laterText = Agio.Strings.T("welcome", "sp_later")
+					local noSync = FindFontByText(root, newText)
+					local later = FindFontByText(root, laterText)
+					AssertTrue(noSync ~= nil and later ~= nil, "both notes are built")
+					AssertTrue(noSync.__shown ~= false and later.__shown ~= false, "both notes are visible")
+					AssertEq(noSync.__parent, later.__parent, "both notes belong to the prices page")
+					local page = noSync.__parent
+					local cards, cardsBottom = 0, 0
+					for _, child in ipairs(page.__children) do
+						if child.__type ~= "FontString" and child.title and child.body then
+							cards = cards + 1
+							cardsBottom = math.max(cardsBottom, TopOf(child) + child._h)
+						end
+					end
+					AssertEq(cards, 3, "the three preset cards are on the page")
+					local noSyncTop, laterTop = TopOf(noSync), TopOf(later)
+					local noSyncH, laterH = noSync:GetStringHeight(), later:GetStringHeight()
+					local label = lang .. " at text size " .. offset
+					AssertTrue(noSyncTop >= cardsBottom, label .. ": the note starts under the presets")
+					AssertTrue(laterTop >= noSyncTop + noSyncH, label .. ": the two notes do not overlap")
+					AssertTrue(laterTop + laterH <= PricesViewHeight(), label .. ": both notes fit inside the step")
+					AssertTrue(noSync._w > 0 and noSync._w <= 714 and later._w <= 714, label .. ": the notes use the step's content width")
+				end)
+			end
+		end
+	end)
+	RestoreLook(savedLang, savedOffset)
+	if not ok then error(err, 0) end
+end)
+
 end

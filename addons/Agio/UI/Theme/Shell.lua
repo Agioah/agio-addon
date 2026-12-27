@@ -214,6 +214,8 @@ end
 ---@field _agioResizeBounds number[]|nil { minW, minH, maxW, maxH } of the active layout
 ---@field _persistLayout (fun())|nil
 ---@field _grip Button|nil
+---@field titlebar Frame|nil
+---@field titleBar Frame|nil
 
 --- Sets the resize bounds of a window and keeps them on the frame (Theme.Windows.Frames lists them).
 ---@param frame AgioThemeResizableFrame
@@ -400,11 +402,17 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
     ;(frame._persistLayout or Persist)()
   end)
 
-  frame:HookScript("OnDragStop", function()
+  local function PersistDrag()
     StopSizeBadge()
     local persist = frame._persistLayout or Persist
     persist()
-  end)
+  end
+  frame:HookScript("OnDragStop", PersistDrag)
+  -- The shell drags the window from its title bar: its drag stop is the one that fires for a move, so save there too.
+  local dragBar = frame.titlebar or frame.titleBar
+  if dragBar and dragBar.HookScript then
+    dragBar:HookScript("OnDragStop", PersistDrag)
+  end
   -- A window hidden in the middle of a resize ends the drag and its badge (the client does not end it by itself).
   frame:HookScript("OnHide", function()
     if sizingNow then
@@ -912,6 +920,7 @@ function Window.Create(def)
   ---@field _activeSection string|nil
   ---@field _agioClosing boolean|nil the close button's fade runs (RequestClose)
   ---@field RelayoutShell fun(self: AgioThemeWindowFrame)
+  ---@field UpdateHelpButton fun(self: AgioThemeWindowFrame)
   ---@field SetHeader fun(self: AgioThemeWindowFrame, title: any, subtitle: any)
   ---@field SetStatus fun(self: AgioThemeWindowFrame, render: any)
   ---@field SetSection fun(self: AgioThemeWindowFrame, id: string)
@@ -1025,25 +1034,36 @@ function Window.Create(def)
     f.nativeButton = natBtn
   end
 
-  -- The "?" of the guided tour: left of the native button (left of the close button when there is none). It is shown only
-  -- while the window has a tour for its current section (UpdateHelp).
+  --- Whether the native button is shown now (not its constant: the Auction House hides it in browse mode).
+  ---@return boolean
+  local function NativeShown()
+    local native = f.nativeButton
+    return native ~= nil and native:IsShown() == true
+  end
+
+  -- The "?" of the guided tour: left of the native button when it is shown, left of the close button when it is not. It is
+  -- shown only while the window has a tour for its current section (UpdateHelp).
   local helpBtn = CreateHelpButton(tb, function()
     if Agio.Tour and Agio.Tour.Start then
       Agio.Tour.Start(f, "button")
     end
   end)
-  helpBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + (hasNative and 68 or 38)), 0)
+  helpBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + (NativeShown() and 68 or 38)), 0)
   helpBtn:Hide()
   f.helpButton = helpBtn
-  local extraBase = hasNative and -72 or -42
+  local function TitleExtraBase()
+    return NativeShown() and -72 or -42
+  end
   local function UpdateHelp()
     local on = Agio.Tour ~= nil and Agio.Tour.HasTour ~= nil and Agio.Tour.HasTour(f)
+    helpBtn:ClearAllPoints()
+    helpBtn:SetPoint("RIGHT", tb, "RIGHT", -(EDGE + (NativeShown() and 68 or 38)), 0)
     helpBtn:SetShown(on == true)
     helpBtn:SetPending(on == true and Agio.Tour.IsPending ~= nil and Agio.Tour.IsPending(f))
     if f.titleExtra then
       -- The "?" takes 30 px more (28 px and a 2 px gap); the extra controls move left so they never overlap it.
       f.titleExtra:ClearAllPoints()
-      f.titleExtra:SetPoint("RIGHT", tb, "RIGHT", extraBase - (on and 30 or 0), 0)
+      f.titleExtra:SetPoint("RIGHT", tb, "RIGHT", TitleExtraBase() - (on and 30 or 0), 0)
     end
   end
 
@@ -1054,7 +1074,7 @@ function Window.Create(def)
   -- Extra title bar controls
   if def.titleExtra ~= nil then
     local extra = _G.CreateFrame("Frame", nil, tb)
-    extra:SetPoint("RIGHT", tb, "RIGHT", extraBase, 0)
+    extra:SetPoint("RIGHT", tb, "RIGHT", TitleExtraBase(), 0)
     extra:SetHeight(28)
     f.titleExtra = extra
     if type(def.titleExtra) == "function" then

@@ -175,6 +175,8 @@ return function(Test, AssertEq, AssertTrue)
 		_G.AgioHistoryStore = nil
 		Agio.MarketProvider.ResetForTests()
 		TestPricebookHistory.Clear(TestAddonNs)
+		-- The request row is shown only with Agio Sync active.
+		_G.TestAddonNs.PricebookClientStatus = { state = "running", last_sync_unix = _G.time() }
 	end
 
 	Test("Request history: the button is marked once pressed, and nothing unmarks it", function()

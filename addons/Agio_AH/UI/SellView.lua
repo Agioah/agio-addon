@@ -19,6 +19,7 @@ local FIELD_TOP = 33 -- the 30 px fields start this far under the card's top bor
 local LABEL_GAP = 7 -- the label sits this far above the field's top edge (its line box and the prototype's 4 px gap)
 local COMP_LABEL_GAP = 10 -- the competition label sits 10 px under the posting box, the table 10 px under the label
 local COMP_CARD_MIN_H = 250 -- the height of the competition table (ah-sell.js: h 250)
+local COMP_MIN_ROWS = 2 -- the competition table always keeps at least this many whole rows under its head
 local COMP_HDR_H = 28 -- the table head (.t th)
 local COMP_TOP = POST_H + 2 * COMP_LABEL_GAP + 15 -- the table head's top (after the label, 15 px high)
 local FLIP_H = 33 -- the advisor strip: the prototype's green quote strip (.sl-adv), 7 px padding, text line, 1 px border
@@ -210,6 +211,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	local compSelection = nil -- offer painted by a left click (blue), cleared on item change
 	local bagScrollOffset = 0
 	local visibleBagRows = 12
+	local lastBagsW = -1
 	local compScrollOffset = 0
 	local visibleCompRows = 14
 	local showHidden = false
@@ -484,8 +486,31 @@ function SellView.Create(parent, sideChart, executePurchase)
 	local PRICE_GOLD_DEF, PRICE_PART_DEF, PRICE_COIN_GAP = 76, 50, 4
 	local PRICE_BOX_CHROME = 28 -- 8 px left inset + 20 px right room for the coin letter
 	local LayoutCompArea ---@type fun(hasStrip: boolean)|nil
+	local SyncCompBoxSize ---@type fun()|nil
+	local RelayoutColumn ---@type fun()|nil
 	local flipBar ---@type Frame|nil
-	local lastPostBarW = 0
+	local compLayout = {
+		areaBusy = false, -- inside LayoutCompArea (guards anchors and size changes in the middle of the layout)
+		boxBusy = false, -- inside SyncCompBoxSize's redraw
+		columnBusy = false, -- inside a resize trigger (guards repeated layout from one client resize)
+		renderBusy = false, -- inside RenderComp
+		lastColW = nil, -- the column (center) size the competition area was last laid out for
+		lastColH = nil,
+		lastPostW = nil, -- the posting box width last laid out (catches the width before the column reports it)
+		lastStrip = nil,
+		boxW = -1, -- the competition box size last synced with its visible row count
+		boxH = -1,
+	}
+	-- Runs fn with a busy flag set and always clears it: an error is raised again, and it never leaves the layout blocked.
+	function compLayout.Guarded(flag, fn, ...)
+		local was = compLayout[flag]
+		compLayout[flag] = true
+		local ok, err = pcall(fn, ...)
+		compLayout[flag] = was
+		if not ok then
+			error(err, 0)
+		end
+	end
 	local lastQtyDigits = 4
 
 	-- Digits of the largest quantity the field can take now (the selected item's stock or posting cap), never less than 4.
@@ -616,21 +641,26 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return 0
 	end
 	Theme.OnFontsChanged(function()
-		FitMaxButton()
-		LayoutDurations()
-		FitPostButton()
+		compLayout.Guarded("columnBusy", function()
+			FitMaxButton()
+			LayoutDurations()
+			FitPostButton()
+			N.PlaceHeading()
+		end)
 		if LayoutCompArea then
 			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
 		end
 	end)
+	-- The competition area follows both dimensions of the column: its width (also reported by the posting box) and its
+	-- height (a vertical resize of the window only changes the height).
 	postBar:HookScript("OnSizeChanged", function()
-		local w = postBar:GetWidth() or 0
-		if math.abs(w - lastPostBarW) <= 0.5 then
-			return
+		if RelayoutColumn then
+			RelayoutColumn()
 		end
-		lastPostBarW = w
-		if LayoutCompArea then
-			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
+	end)
+	center:HookScript("OnSizeChanged", function()
+		if RelayoutColumn then
+			RelayoutColumn()
 		end
 	end)
 
@@ -1053,6 +1083,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 					cell:Show()
 				end
 			end
+			-- The horizontal bar takes the bottom of the rows: the card keeps the head and at least two whole rows.
+			local minCardH = 2 + COMP_HDR_H + compRowsBottom + COMP_MIN_ROWS * COMP_ROW_H
+			if (compCard:GetHeight() or 0) < minCardH then
+				compCard:SetHeight(minCardH)
+			end
 		end
 
 		-- The bar under the offer rows: shown only while the columns are wider than the grid.
@@ -1070,12 +1105,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end)
 		end
 	compBox:SetScript("OnSizeChanged", function()
-		local nextVis = math.max(1, math.floor((compBox:GetHeight() or 280) / COMP_ROW_H))
-		local changed = (nextVis ~= visibleCompRows)
-		visibleCompRows = nextVis
-		LayoutCompColumns()
-		if changed and RenderComp then
-			RenderComp()
+		if compLayout.areaBusy then
+			return
+		end
+		if SyncCompBoxSize then
+			SyncCompBoxSize()
 		end
 	end)
 	compBox:SetScript("OnMouseWheel", function(_, delta)
@@ -1603,9 +1637,38 @@ function SellView.Create(parent, sideChart, executePurchase)
 		Agio.UI.SellPriceHint.RefreshAdvice()
 	end
 
+	-- Keeps the visible row count and the columns in step when the competition box changes size. A height change that
+	-- leaves the visible row count alone redraws nothing; a width change or a different number of visible rows redraws
+	-- the rows once.
+	SyncCompBoxSize = function()
+		local w = compBox:GetWidth() or 0
+		local h = compBox:GetHeight() or 0
+		local widthChanged = math.abs(w - compLayout.boxW) > 0.5
+		local heightChanged = math.abs(h - compLayout.boxH) > 0.5
+		if not widthChanged and not heightChanged then
+			return
+		end
+		compLayout.boxW, compLayout.boxH = w, h
+		local nextVis = math.max(1, math.floor(h / COMP_ROW_H))
+		local visChanged = nextVis ~= visibleCompRows
+		if visChanged then
+			visibleCompRows = nextVis
+		end
+		if compLayout.renderBusy or compLayout.boxBusy then
+			return
+		end
+		if widthChanged or visChanged then
+			if RenderComp then
+				compLayout.Guarded("boxBusy", RenderComp)
+			elseif widthChanged then
+				compLayout.Guarded("boxBusy", LayoutCompColumns)
+			end
+		end
+	end
+
 	-- The strip is the posting card's last line: with the strip shown the card grows by STRIP_SHIFT, and the label and the
 	-- table card move down with it (the prototype's order: posting card, competition label, table card).
-	LayoutCompArea = function(hasStrip)
+	local function LayoutCompAreaNow(hasStrip)
 		colHdr:ClearAllPoints()
 		compBox:ClearAllPoints()
 		compTop:ClearAllPoints()
@@ -1623,15 +1686,58 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local cardY = COMP_TOP + shift
 		compCard:SetPoint("TOPLEFT", 0, -cardY)
 		compCard:SetPoint("TOPRIGHT", 0, -cardY)
-		-- The card is as tall as its offers, never shorter than the prototype's 250 px and never past the bottom of the column.
+		-- The card is as tall as its offers, never shorter than the prototype's 250 px and never past the bottom of the
+		-- column; it also keeps the head plus at least two whole rows. When the room is smaller than that the card keeps
+		-- its usable minimum and the column clips its bottom (the card never moves up over the posting box).
 		local room = (center:GetHeight() or 0) - cardY
 		local rowsH = selectedItem and selectedItem.offers and (hint.displayCount or #selectedItem.offers) * COMP_ROW_H or 0
-		local wanted = math.max(COMP_CARD_MIN_H, 2 + COMP_HDR_H + rowsH + compRowsBottom)
-		compCard:SetHeight(math.max(1, room > 0 and math.min(room, wanted) or wanted))
+		local minCardH = 2 + COMP_HDR_H + compRowsBottom + COMP_MIN_ROWS * COMP_ROW_H
+		local wanted = math.max(COMP_CARD_MIN_H, minCardH, 2 + COMP_HDR_H + rowsH + compRowsBottom)
+		local height = wanted
+		if room > 0 then
+			height = math.min(room, wanted)
+			if height < minCardH then
+				height = minCardH
+			end
+		end
+		compCard:SetHeight(math.max(minCardH, height))
 		colHdr:SetPoint("TOPLEFT", 1, -1)
 		colHdr:SetPoint("TOPRIGHT", -1, -1)
 		compBox:SetPoint("TOPLEFT", 1, -(1 + COMP_HDR_H))
 		compBox:SetPoint("BOTTOMRIGHT", -1, compRowsBottom + 1)
+		compLayout.lastColW = center:GetWidth() or 0
+		compLayout.lastColH = center:GetHeight() or 0
+		compLayout.lastPostW = postBar:GetWidth() or 0
+		compLayout.lastStrip = hasStrip
+	end
+	LayoutCompArea = function(hasStrip)
+		if compLayout.areaBusy then
+			return
+		end
+		compLayout.Guarded("areaBusy", LayoutCompAreaNow, hasStrip)
+		SyncCompBoxSize()
+	end
+
+	-- A resize of the column or of the posting box lays the competition area out again when a dimension really changed
+	-- (more than 0.5 px); repeated reports of the same size do nothing.
+	RelayoutColumn = function()
+		if compLayout.areaBusy or compLayout.columnBusy then
+			return
+		end
+		local w = center:GetWidth() or 0
+		local h = center:GetHeight() or 0
+		local pw = postBar:GetWidth() or 0
+		local strip = flipBar ~= nil and flipBar:IsShown() == true
+		local lastW, lastH, lastPW, lastStrip = compLayout.lastColW, compLayout.lastColH, compLayout.lastPostW, compLayout.lastStrip
+		if lastW ~= nil then
+			local widthChanged = math.abs(w - lastW) > 0.5 or math.abs(pw - lastPW) > 0.5
+			local heightChanged = math.abs(h - lastH) > 0.5
+			local stripChanged = strip ~= lastStrip
+			if not (widthChanged or heightChanged or stripChanged) then
+				return
+			end
+		end
+		compLayout.Guarded("columnBusy", LayoutCompArea, strip)
 	end
 
 	-- The posting's quote in the strip ("N uds | cotización X", the prototype's `.sl-adv`): shown while the posting is valid
@@ -1675,7 +1781,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	ShowEmptyState(true)
 	LayoutCompArea(false)
 
-	RenderComp = function()
+	local function RenderCompNow()
 		for i = 1, #compRows do
 			compRows[i]:Hide()
 		end
@@ -1936,6 +2042,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 		Agio.UI.SellPriceHint.RefreshAdvice()
 	end
 
+	RenderComp = function()
+		if compLayout.renderBusy then
+			return
+		end
+		compLayout.Guarded("renderBusy", RenderCompNow)
+	end
+
 	-- The offers the house already knows of the item (the client's cached results, else this visit's last answer) paint at
 	-- once, before its competition search goes out. Returns true when some were known; the log names the source.
 	local function PaintKnownOffers(item)
@@ -2136,6 +2249,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	RenderBags = function()
 		BAG_ROW_H = Theme.Num("rowh") or 30
+		lastBagsW = N.bagsBox:GetWidth() or 0
 		local hiddenList = N.UpdateHiddenControls()
 		do
 			local prevKey = selectedItem and selectedItem.key
@@ -2455,11 +2569,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 	end
 
 	N.bagsBox:SetScript("OnSizeChanged", function()
+		local w = N.bagsBox:GetWidth() or 0
 		local nextVis = math.max(1, math.floor(((N.bagsBox:GetHeight() or 280) - 2) / BAG_ROW_H))
-		if nextVis ~= visibleBagRows then
-			visibleBagRows = nextVis
-			if RenderBags then RenderBags() end
+		-- A width change refits the names, the counts, the NPC tags and the prices; a height change that leaves the
+		-- number of visible rows alone changes nothing (the extra row stays clipped by the box).
+		local widthChanged = math.abs(w - lastBagsW) > 0.5
+		if not widthChanged and nextVis == visibleBagRows then
+			return
 		end
+		if RenderBags then RenderBags() end
 	end)
 	N.bagsBox:SetScript("OnMouseWheel", function(_, delta)
 		local list = showHidden and ((Agio.Config and Agio.Config.GetHiddenSellItems and Agio.Config.GetHiddenSellItems()) or {}) or bagItems
@@ -3049,12 +3167,14 @@ function SellView.Create(parent, sideChart, executePurchase)
 	function root:SetColumnWidths(leftW, sideW)
 		leftWidth = tonumber(leftW) or leftWidth
 		sideWidth = tonumber(sideW) or sideWidth
-		N.PlaceHeading()
-		N.left:SetWidth(leftWidth)
-		columnGap = Theme.Num("gap") or 14
-		center:ClearAllPoints()
-		center:SetPoint("TOPLEFT", N.left, "TOPRIGHT", columnGap, 0)
-		center:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -sideWidth, 0)
+		compLayout.Guarded("columnBusy", function()
+			N.PlaceHeading()
+			N.left:SetWidth(leftWidth)
+			columnGap = Theme.Num("gap") or 14
+			center:ClearAllPoints()
+			center:SetPoint("TOPLEFT", N.left, "TOPRIGHT", columnGap, 0)
+			center:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -sideWidth, 0)
+		end)
 		LayoutCompArea(flipBar:IsShown())
 		LayoutCompColumns()
 	end

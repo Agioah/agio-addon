@@ -207,11 +207,13 @@ colours; the default accent follows the active variation's `acc` token.
 ### 6.1 Help button of the title bar
 
 - A window with a guided tour for its current section shows a "?" button in its title bar, directly left of the native button
-  (left of the close button when there is none). It is the same size and family as the native button (`Theme.Button`
+  when it is shown now (left of the close button when it is hidden or there is none; offset 38 without the native button,
+  68 with it, following `IsShown`). It is the same size and family as the native button (`Theme.Button`
   icon-button look, 28 px, dim at rest and text colour on hover), with the registry's `help` icon: a plain "?" with no
   circle. While the section's tour is not finished it takes the accent and blinks slowly (steady with the animations off). Its tooltip is "Guía de esta ventana" / "Guide to this window".
 - The button is shown only while the window has a tour for its current section, and never in the welcome. The `titleExtra`
-  controls move left by the button's width when it is shown; the native and close buttons keep their places.
+  controls move left by the button's width when it is shown and by the native button's room when it is hidden, so they never
+  overlap; the native and close buttons keep their places.
 
 ## 7. Live switch
 
@@ -285,13 +287,15 @@ this addon.
 
 ## 10. Guided tour look
 
-The guided tour (`docs/spec/01-CORE-API.md`, "Guided tour") is drawn only with the theme. It covers one window, never the
-game, and it is above the window's content but below nothing else of the window.
+The guided tour (`docs/spec/01-CORE-API.md`, "Guided tour") is drawn only with the theme. It covers the tour's window
+(or that window and the docked window of a lit zone), never the game, and it is above both windows but below nothing else
+of them.
 
 - **Veil.** Four rectangles painted with the `veil` role (the theme's veil colour, about 55 %) around the lit zone, over the
   window's content; the title bar is not dimmed and keeps its clicks (it still drags, and its close and "?" buttons work).
-  They are children of one overlay frame parented to the window, above its content. A left click on the veil goes to the
-  next step; a small shield over the lit zone takes no clicks, so the lit area keeps its true colours.
+  They are children of one overlay frame parented to the window, above its content; for a zone in another window the
+  overlay extends over the joined area and stays above that window too. A left click on the veil goes to the next step; a
+  small shield over the lit zone takes no clicks, so the lit area keeps its true colours.
 - **Outline.** An accent outline (the `acc` token, 2 px) drawn 6 px outside the zone, so that 6 px of air separate it from the
   zone. It pulses once when a step arrives: its alpha goes from full to 0.45 and back in about 0.6 s. Its corners follow the
   skin (square or rounded) through the theme.
@@ -316,8 +320,9 @@ game, and it is above the window's content but below nothing else of the window.
   - the old card fades out in 0.1 s, its new text is set while it is hidden, and the new card arrives 0.15 s after the
     light, fading in and sliding 8 px from the zone's side (it moves toward the zone while it appears);
   - at the end the light opens to the whole window and the veil fades over about 0.2 s, then the overlay hides.
-- **Frames.** One overlay is built on the first tour and reused; it is parented to the window that runs the tour. It has
-  no `OnUpdate` when idle.
+- **Frames.** One overlay is built on the first tour and reused; it is parented to the window that runs the tour and
+  extends over the joined area of that window and the window of the lit zone when they differ (the docked buy lists),
+  staying above both windows. It has no `OnUpdate` when idle.
 - **Keys.** Left and Right move between steps, Enter moves on, Escape leaves the tour and silences the window; other keys go
   to the game.
 

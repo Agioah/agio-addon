@@ -706,7 +706,13 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      right, with a caption that names the variation, the accent and the navigation.
   4. **Price history** (`prices`): three cards, **Light** (7 days of your items, the default), **Recommended** (30 days of your
      items, with its badge) and **Full** (90 days of all items, with Blackwater and the other faction). Each card shows its memory
-     as "≈ N MB". The line under them points to Configuración > Datos.
+     as "≈ N MB". Under the presets there is a note, shown only while Agio Sync is not present (`Agio.Sync.IsPresent()`, the
+     only check): without Agio Sync the player can scan for several days, or download ready-made history from Agio's website
+     (es: "¿Sin Agio Sync? Escanea varios días o descarga el historial ya listo desde la web de Agio."; en: "No Agio Sync? Scan
+     for several days, or download ready-made history from Agio's website."). The note names the website in words, shows no
+     web address and is not a link. The line under the presets points to Configuración > Datos (it moves under the note while
+     the note is shown); both notes stay readable without overlap or cut at every text size and language, and neither repeats
+     the other.
   5. **Data** (`retention`): six cards, three to a row, one per retention choice (30D, 60D, 90D, 180D, 365D and **Always**), with its
      description (one month, ..., never delete). The saved one is marked.
   6. **Auction House** (`ah`): two cards, **Ask me first** (`ahAskMode`, with its badge) and **Buy instantly** (`ahGoblinMode`). The
@@ -765,7 +771,10 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
 - **Tests:** `tests/welcome.lua` (run by `mise run test`): the automatic open once per account, `/agio welcome`, Omitir and
   the close button (the status saved, the accent and the navigation put back, the variation kept), the eight steps in order, the draft saved on finish and not before, the
   defaults of a fresh draft (Light), the reload only for a changed module, and the high-price check of the sample offer.
-  `tests/look_picker.lua` covers the picker's choices, its clicks and the preview.
+  It also covers the prices note without Agio Sync (its es and en texts with no web address, shown only without Sync, the
+  existing note kept readable, and both notes fitting under the presets with no overlap or cut at the default and largest
+  text size in both languages). `tests/look_picker.lua` covers the picker's choices, its clicks and the preview, and
+  `tests/bold_text_resilience.lua` covers the note drawn on a cold start without setting its font again.
 
 - **Guided tours.** The welcome never shows a "?" button and never starts a window tour by itself. A tour waits until the
   welcome is finished (or skipped) and closed; see "Guided tour" in `01-CORE-API.md`.

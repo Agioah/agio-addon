@@ -11,7 +11,7 @@ Agio.Tour = Tour
 ---@class AgioTourStep
 ---@field at fun(window: table): table|nil the frame or region to light, or a list of them (their joined box). nil or hidden: the step is skipped
 ---@field title string key of the step's title in the tour's strings
----@field text string key of the step's text in the tour's strings
+---@field text string|fun(window: table): string key of the step's text in the tour's strings, or a function returning it
 ---@field reveal (fun(window: table))|nil brings the zone into view (a scroll); it changes nothing else
 ---@field mouse string|nil "left" | "middle" | "right" | "drag": a real mouse action of the zone, drawn as a small mouse
 
@@ -20,7 +20,6 @@ Agio.Tour = Tour
 ---@field section string the section id, or "_" for a window without sections
 ---@field strings string the Agio.Strings module that holds the keys
 ---@field steps AgioTourStep[]
----@field noButton boolean|nil true: the window shows no "?" (another window's tour already explains it)
 ---@field onEnd (fun(window: table, reason: string))|nil called when the tour ends for any reason (done, leave, escape, close, combat, section, empty, restart)
 
 Agio.Strings.Register("tour", {
@@ -86,6 +85,7 @@ local run = nil -- the running tour: { window, key, section, def, cur, started, 
 ---@field cardAlpha? any
 ---@field cur? any
 ---@field placed? any
+---@field levelBase? number
 ---@type TourUi
 local ui = {} -- the overlay: built by EnsureUi (built = true) on the first tour
 local timerGen = 0 -- a pending automatic start is valid only while its generation is the current one
@@ -294,7 +294,7 @@ function Tour.HasTour(window)
 		return false
 	end
 	local def = Tour.Get(window._agioWindowKey, SectionOf(window))
-	return def ~= nil and def.noButton ~= true
+	return def ~= nil
 end
 
 --- True when the "?" must blink: the current section has a tour that the player has not finished, and it is not running.
@@ -505,20 +505,112 @@ local function WholeBox(window)
 	return { L = L, B = T - (window:GetHeight() or 0), R = L + (window:GetWidth() or 0), T = T }
 end
 
+--- The joined box of the tour's window and, when a step lights a zone of another window (the docked buy lists), that
+--- window too.
+local function CoverBox(window, other)
+	local cover = WholeBox(window)
+	if other and other ~= window then
+		local b = WholeBox(other)
+		cover = {
+			L = math.min(cover.L, b.L), B = math.min(cover.B, b.B),
+			R = math.max(cover.R, b.R), T = math.max(cover.T, b.T),
+		}
+	end
+	return cover
+end
+
+--- The top-level window a frame belongs to (the first ancestor whose parent is UIParent), or itself.
+local function TopWindow(frame)
+	local cur = frame
+	for _ = 1, 32 do
+		local parent = cur.GetParent and cur:GetParent() or nil
+		if not parent or parent == _G.UIParent then
+			return cur
+		end
+		cur = parent
+	end
+	return cur or frame
+end
+
+--- The window that owns a zone (one frame or a list of frames joined by the engine). nil when no frame has a parent chain.
+local function OwnerWindow(zone)
+	local frames = zone and zone.GetLeft and { zone } or zone
+	if type(frames) ~= "table" then
+		return nil
+	end
+	for _, f in pairs(frames) do
+		if type(f) == "table" or type(f) == "userdata" then
+			if f.GetLeft and Visible(f) then
+				return TopWindow(f)
+			end
+		end
+	end
+	return nil
+end
+
+local function SetOverlayLevels(base)
+	ui.root:SetFrameLevel(base)
+	ui.veilHost:SetFrameLevel(base + 1)
+	for i = 1, 4 do
+		ui.veils[i]:SetFrameLevel(base + 2)
+	end
+	ui.shield:SetFrameLevel(base + 3)
+	ui.outline:SetFrameLevel(base + 4)
+	for i = 1, 4 do
+		ui.edges[i]:SetFrameLevel(base + 5)
+	end
+	ui.card:SetFrameLevel(base + 6)
+	for i = 1, #ui.segments do
+		ui.segments[i].track:SetFrameLevel(base + 8)
+		ui.segments[i].fill:SetFrameLevel(base + 9)
+	end
+	ui.mouse:SetFrameLevel(base + 8)
+	ui.mouseButtons.left:SetFrameLevel(base + 9)
+	ui.mouseButtons.middle:SetFrameLevel(base + 9)
+	ui.mouseButtons.right:SetFrameLevel(base + 9)
+	ui.leave:SetFrameLevel(base + 8)
+	ui.back:SetFrameLevel(base + 8)
+	ui.next:SetFrameLevel(base + 8)
+end
+
+--- Keeps the overlay above both the tour's window and the window of its current zone.
+local function UpdateOverlayLevels(r)
+	local base = (r.window:GetFrameLevel() or 0) + 100
+	local other = r.otherWindow
+	if other and other ~= r.window then
+		base = math.max(base, (other:GetFrameLevel() or 0) + 100)
+	end
+	if ui.levelBase ~= base then
+		ui.levelBase = base
+		SetOverlayLevels(base)
+	end
+end
+
 --- Paints the veil, the zone's shield and the outline for a box. The veil covers the content under the title bar only.
----@param window table
+---@param r table
 ---@param box table
-local function PaintBox(window, box)
-	local wl, wt = window:GetLeft() or 0, window:GetTop() or 0
-	local ww, wh = window:GetWidth() or 0, window:GetHeight() or 0
+local function PaintBox(r, box)
+	local window, other = r.window, r.otherWindow
+	local cover = CoverBox(window, other)
+	local ww, wh = cover.R - cover.L, cover.T - cover.B
 	local top = (window.titlebar and window.titlebar.GetHeight and window.titlebar:GetHeight()) or 0
-	local l = Clamp(box.L - wl, 0, ww)
-	local r = Clamp(box.R - wl, l, ww)
-	local t = Clamp(wt - box.T, 0, wh)
-	local b = Clamp(wt - box.B, t, wh)
+	if other and other ~= window then
+		local h = (other.titlebar and other.titlebar.GetHeight and other.titlebar:GetHeight()) or 0
+		top = math.max(top, h)
+	end
+	local root, v = ui.root, ui.veils
+	local parentLeft, parentTop = window:GetLeft() or 0, window:GetTop() or 0
+	root:ClearAllPoints()
+	root:SetPoint("TOPLEFT", window, "TOPLEFT", cover.L - parentLeft, parentTop - cover.T)
+	root:SetSize(ww, wh)
+	UpdateOverlayLevels(r)
+
+	local l = Clamp(box.L - cover.L, 0, ww)
+	local rgt = Clamp(box.R - cover.L, l, ww)
+	local t = Clamp(cover.T - box.T, 0, wh)
+	local b = Clamp(cover.T - box.B, t, wh)
 	local vt = Clamp(t, top, wh)
 	local vb = Clamp(b, vt, wh)
-	local root, v = ui.root, ui.veils
 
 	v[1]:ClearAllPoints()
 	v[1]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -top)
@@ -530,17 +622,17 @@ local function PaintBox(window, box)
 	v[3]:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -vt)
 	v[3]:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", l, -vb)
 	v[4]:ClearAllPoints()
-	v[4]:SetPoint("TOPLEFT", root, "TOPLEFT", r, -vt)
+	v[4]:SetPoint("TOPLEFT", root, "TOPLEFT", rgt, -vt)
 	v[4]:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", 0, -vb)
 
 	ui.shield:ClearAllPoints()
 	ui.shield:SetPoint("TOPLEFT", root, "TOPLEFT", l, -t)
-	ui.shield:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", r, -b)
+	ui.shield:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", rgt, -b)
 
 	local out = ui.outline
 	out:ClearAllPoints()
 	out:SetPoint("TOPLEFT", root, "TOPLEFT", math.max(0, l - AIR), -math.max(0, t - AIR))
-	out:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", math.min(ww, r + AIR), -math.min(wh, b + AIR))
+	out:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", math.min(ww, rgt + AIR), -math.min(wh, b + AIR))
 	local e = ui.edges
 	e[1]:ClearAllPoints()
 	e[1]:SetPoint("TOPLEFT", out, "TOPLEFT", 0, 0)
@@ -780,7 +872,7 @@ local function StepBox(r, index)
 	if not box then
 		return nil, "no_zone"
 	end
-	return box
+	return box, nil, zone
 end
 
 --- The indexes of the steps with a zone now, in order. A step without one is not counted.
@@ -825,7 +917,7 @@ local function ShowStep(r, index, quiet)
 			return false
 		end
 	end
-	local box, why = StepBox(r, index)
+	local box, why, zone = StepBox(r, index)
 	if not box then
 		if why then
 			r.bad[index] = true
@@ -833,6 +925,10 @@ local function ShowStep(r, index, quiet)
 		end
 		return false
 	end
+	local owner = OwnerWindow(zone)
+	r.otherWindow = (owner and owner ~= r.window) and owner or nil
+	UpdateOverlayLevels(r)
+	local winBox = CoverBox(r.window, r.otherWindow)
 	local list = VisibleSteps(r)
 	local pos = PositionOf(list, index) or #list
 	local total = #list
@@ -841,10 +937,10 @@ local function ShowStep(r, index, quiet)
 
 	if quiet or not Motion or not Motion.AnimationsEnabled() or Motion.IsSuppressed() then
 		ui.cur = box
-		PaintBox(r.window, box)
+		PaintBox(r, box)
 		PaintSegments(total, pos, 1)
 		local w, h = LayoutCard(r, step, pos, total)
-		local x, top, side = CardPlace(box, w, h, WholeBox(r.window))
+		local x, top, side = CardPlace(box, w, h, winBox)
 		ui.placed = { x = x, top = top, side = side }
 		MoveCard(x, top, 0, 0)
 		SetCardAlpha(1)
@@ -870,7 +966,7 @@ local function ShowStep(r, index, quiet)
 			T = f.T + (box.T - f.T) * p,
 		}
 		ui.cur = cur
-		PaintBox(r.window, cur)
+		PaintBox(r, cur)
 		PaintSegments(total, pos, p)
 		if p >= 1 then
 			Tour.Arrive(r, step)
@@ -888,7 +984,7 @@ local function ShowStep(r, index, quiet)
 		if not swapped and t >= (outFrom > 0 and CARD_OUT or 0) then
 			swapped = true
 			local w, h = LayoutCard(r, step, pos, total)
-			local x, top, side = CardPlace(box, w, h, WholeBox(r.window))
+			local x, top, side = CardPlace(box, w, h, winBox)
 			ui.placed = { x = x, top = top, side = side }
 			Agio.Theme.Text.OnContainerShown(ui.card)
 		end
@@ -1029,8 +1125,8 @@ function Tour.Finish(r, reason, animated)
 		return
 	end
 	r.ending = true
-	local from = ui.cur or WholeBox(r.window)
-	local whole = WholeBox(r.window)
+	local whole = CoverBox(r.window, r.otherWindow)
+	local from = ui.cur or whole
 	local f = { L = from.L, B = from.B, R = from.R, T = from.T }
 	Motion.Progress(ui.root, GLIDE, function(p)
 		if run ~= r then
@@ -1043,7 +1139,7 @@ function Tour.Finish(r, reason, animated)
 			T = f.T + (whole.T - f.T) * p,
 		}
 		ui.cur = cur
-		PaintBox(r.window, cur)
+		PaintBox(r, cur)
 		if p >= 1 then
 			Motion.Progress(ui.veilHost, OUT_FADE, function(q)
 				if run ~= r then
@@ -1184,30 +1280,11 @@ function Tour.StartRun(r)
 	local root = ui.root
 	root:SetParent(window)
 	root:ClearAllPoints()
-	root:SetAllPoints(window)
-	local base = (window:GetFrameLevel() or 0) + 100
-	root:SetFrameLevel(base)
-	ui.veilHost:SetFrameLevel(base + 1)
-	for i = 1, 4 do
-		ui.veils[i]:SetFrameLevel(base + 2)
-	end
-	ui.shield:SetFrameLevel(base + 3)
-	ui.outline:SetFrameLevel(base + 4)
-	for i = 1, 4 do
-		ui.edges[i]:SetFrameLevel(base + 5)
-	end
-	ui.card:SetFrameLevel(base + 6)
-	for i = 1, #ui.segments do
-		ui.segments[i].track:SetFrameLevel(base + 8)
-		ui.segments[i].fill:SetFrameLevel(base + 9)
-	end
-	ui.mouse:SetFrameLevel(base + 8)
-	ui.mouseButtons.left:SetFrameLevel(base + 9)
-	ui.mouseButtons.middle:SetFrameLevel(base + 9)
-	ui.mouseButtons.right:SetFrameLevel(base + 9)
-	ui.leave:SetFrameLevel(base + 8)
-	ui.back:SetFrameLevel(base + 8)
-	ui.next:SetFrameLevel(base + 8)
+	root:SetPoint("TOPLEFT", window, "TOPLEFT", 0, 0)
+	root:SetSize(window:GetWidth() or 0, window:GetHeight() or 0)
+	r.otherWindow = nil
+	ui.levelBase = nil
+	UpdateOverlayLevels(r)
 	ui.cur = nil
 	ui.placed = nil
 	ui.cardAlpha = 0
@@ -1379,6 +1456,8 @@ function Tour.Attach(frame, key)
 		waiting[self] = nil
 		if run and run.window == self then
 			Tour.Finish(run, "close", false)
+		elseif run and run.otherWindow == self then
+			Tour.Refresh(self)
 		end
 	end)
 	frame:HookScript("OnSizeChanged", function(self)
@@ -1429,14 +1508,15 @@ function Tour.NotifySection(window)
 end
 
 --- The window changed its layout (moved, resized, relayout, text size, language, skin): the running tour re-places itself
---- at once, with no animation. A change of section ends it.
+--- at once, with no animation. The window of the current zone refreshes the tour too (the docked buy lists). A change of
+--- section ends it.
 ---@param window table
 function Tour.Refresh(window)
 	local r = run
-	if not r or r.window ~= window or r.ending or not ui.built then
+	if not r or (window ~= r.window and window ~= r.otherWindow) or r.ending or not ui.built then
 		return
 	end
-	if r.section ~= SectionOf(window) then
+	if r.section ~= SectionOf(r.window) then
 		Tour.Finish(r, "section", false)
 		return
 	end
