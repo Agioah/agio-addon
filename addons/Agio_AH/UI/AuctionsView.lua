@@ -1067,6 +1067,28 @@ function AuctionsView.Create(parent)
 		Step()
 	end)
 
+	-- Item names come from Api.GetItemKeyInfo (ITEM_KEY_ITEM_INFO_RECEIVED) and the client item cache
+	-- (GET_ITEM_INFO_RECEIVED): a burst of answers redraws the shown view once on the next frame. No request is sent.
+	local itemInfoFlushScheduled = false
+	local function ScheduleItemInfoRender()
+		if not root:IsShown() or itemInfoFlushScheduled then
+			return
+		end
+		itemInfoFlushScheduled = true
+		local function Flush()
+			itemInfoFlushScheduled = false
+			if root:IsShown() then
+				Render()
+			end
+		end
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0, function()
+				Agio.SafeCall("ah.auctions", "iteminfo.flush", Flush)
+			end)
+		else
+			Flush()
+		end
+	end
 	if Agio.Events and Agio.Events.RegisterWoWEvent then
 		Agio.Events.RegisterWoWEvent("OWNED_AUCTIONS_UPDATED", function()
 			if root:IsShown() then
@@ -1096,11 +1118,8 @@ function AuctionsView.Create(parent)
 				Refresh()
 			end
 		end)
-		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
-			if root:IsShown() then
-				Render()
-			end
-		end)
+		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", ScheduleItemInfoRender)
+		Agio.Events.RegisterWoWEvent("ITEM_KEY_ITEM_INFO_RECEIVED", ScheduleItemInfoRender)
 		-- The answer to the item search in flight. A result of another item is ignored; the step's own answer is read
 		-- once. A priced read moves the scan on at once; any other read fails the step (OnStepFailed).
 		local function HandleScanResult(_, arg)

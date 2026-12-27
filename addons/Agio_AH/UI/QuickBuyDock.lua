@@ -128,6 +128,7 @@ end
 ---@class AgioQuickDrag
 ---@field Attach fun(grab: Frame, onClick?: fun())
 ---@field Cancel fun()
+---@field Grab fun(): Frame|nil
 ---@field IsDragging fun(): boolean
 ---@field IsPressed fun(): boolean
 ---@field Highlight fun(): Frame|nil
@@ -261,6 +262,12 @@ function Dock.NewDrag(opts)
 	--- Whether a press is held on a grip (dragging or not yet past the threshold).
 	function drag.IsPressed()
 		return press ~= nil
+	end
+
+	--- The grip that holds the press, or nil when no button is down (for the window's state check).
+	---@return Frame|nil
+	function drag.Grab()
+		return press and press.grab or nil
 	end
 
 	--- Ends a drag in progress without docking, and hides its highlight.

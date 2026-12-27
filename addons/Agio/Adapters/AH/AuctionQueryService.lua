@@ -1083,8 +1083,36 @@ function Query.GetOwnedList()
 			if saleStatus == 0 or saleStatus == 1 then
 				local key = info.itemKey
 				local keyInfo = key and Api.GetItemKeyInfo(key) or nil
-				local name = keyInfo and keyInfo.itemName or (key and Agio.Strings.T("auction_adapter", "item_number", tonumber(key.itemID) or 0) or Agio.Strings.T("auction_adapter", "default_auction_name"))
-				local quality = keyInfo and keyInfo.quality or 1
+				local itemID = tonumber(key and key.itemID) or 0
+				local name = keyInfo and keyInfo.itemName or nil
+				if type(name) ~= "string" or name == "" or name == "..." then
+					name = nil
+				end
+				local quality = keyInfo and keyInfo.quality or nil
+				-- The key info arrives later (ITEM_KEY_ITEM_INFO_RECEIVED): while it has no name, show the item's name from
+				-- its id when the client already has it (the same fallback as browse rows), for sold and active rows alike.
+				if (not name or not quality) and itemID > 0 then
+					local coreName = Agio.ItemInfo and type(Agio.ItemInfo.Name) == "function" and Agio.ItemInfo.Name(itemID) or nil
+					if not name and type(coreName) == "string" and coreName ~= "" and coreName ~= "..." then
+						name = coreName
+					end
+					if not name or not quality then
+						local displayName, displayQuality = Api.GetItemDisplay(itemID)
+						if not name and type(displayName) == "string" and displayName ~= "" and displayName ~= "..." then
+							name = displayName
+						end
+						if not quality and type(displayQuality) == "number" then
+							quality = displayQuality
+						end
+					end
+				end
+				if not name then
+					name = key and Agio.Strings.T("auction_adapter", "item_number", itemID)
+						or Agio.Strings.T("auction_adapter", "default_auction_name")
+				end
+				if not quality then
+					quality = 1
+				end
 				local secs = tonumber(info.timeLeftSeconds) or 0
 				local timeTxt = (secs >= 3600) and (tostring(math.floor(secs / 3600)) .. "h") or (tostring(math.max(1, math.floor(secs / 60))) .. "m")
 				-- An item auction's buyoutAmount is the price of the WHOLE stack: it is kept as totalPrice and the unit
@@ -1095,7 +1123,6 @@ function Query.GetOwnedList()
 					amount = 0
 				end
 				local qty = math.max(1, math.floor(tonumber(info.quantity) or tonumber(info.count) or 1))
-				local itemID = key and key.itemID or 0
 				local maxStack = MaxStackFor(itemID)
 				local isCommodity = keyInfo and keyInfo.isCommodity
 				if isCommodity == nil then

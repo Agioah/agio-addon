@@ -214,6 +214,8 @@ end
 ---@field _agioResizeBounds number[]|nil { minW, minH, maxW, maxH } of the active layout
 ---@field _persistLayout (fun())|nil
 ---@field _grip Button|nil
+---@field titlebar Frame|nil
+---@field titleBar Frame|nil
 
 --- Sets the resize bounds of a window and keeps them on the frame (Theme.Windows.Frames lists them).
 ---@param frame AgioThemeResizableFrame
@@ -400,11 +402,17 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
     ;(frame._persistLayout or Persist)()
   end)
 
-  frame:HookScript("OnDragStop", function()
+  local function PersistDrag()
     StopSizeBadge()
     local persist = frame._persistLayout or Persist
     persist()
-  end)
+  end
+  frame:HookScript("OnDragStop", PersistDrag)
+  -- The shell drags the window from its title bar: its drag stop is the one that fires for a move, so save there too.
+  local dragBar = frame.titlebar or frame.titleBar
+  if dragBar and dragBar.HookScript then
+    dragBar:HookScript("OnDragStop", PersistDrag)
+  end
   -- A window hidden in the middle of a resize ends the drag and its badge (the client does not end it by itself).
   frame:HookScript("OnHide", function()
     if sizingNow then

@@ -540,6 +540,7 @@ assert(loadfile("../tests/quick_buy_list_layout.lua"))()(Test, AssertEq, AssertT
 assert(loadfile("../tests/quick_buy_list_load.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_suggest_resize.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/quick_buy_list_fixes.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
 assert(loadfile("../tests/ah_buy_modes.lua"))()(Test, AssertEq, AssertTrue)
@@ -555,6 +556,8 @@ assert(loadfile("../tests/ah_throttle_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/buy_gold_check.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/purchase_reload.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/owned_auctions.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/auctions_view_item_info.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/sniper_empty_notice.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/client_strings.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_tooltips.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/tooltip_values_only.lua"))()(Test, AssertEq, AssertTrue)

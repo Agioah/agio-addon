@@ -14,7 +14,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Pulsa «Iniciar Sniper» para buscar ofertas por debajo del mercado",
 			en = "Press «Start Sniper» to look for offers below the market",
 		},
-		sniper_empty_first = { es = "Haz un Full Scan para empezar.", en = "Run a Full Scan to get started." },
+		sniper_empty_first = {
+			es = "Haz un Full Scan para empezar. El Sniper necesita varios días de escaneos; también puedes descargar el historial desde la web de Agio.",
+			en = "Run a Full Scan to get started. The Sniper needs several days of scans; you can also download the history from Agio's website.",
+		},
+		sniper_empty_few = {
+			es = "El Sniper necesita varios días de escaneos; también puedes descargar el historial desde la web de Agio.",
+			en = "The Sniper needs several days of scans; you can also download the history from Agio's website.",
+		},
 		sniper_data_few = {
 			es = "Los datos son imprecisos sin varios días de historial.",
 			en = "The data is imprecise without several days of history.",
@@ -1150,10 +1157,27 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		return row
 	end
 
-	-- The text of the empty lots list: the Full Scan hint while the open house has no scan day and no market data.
+	-- The data notice of the open house, nil with Agio Sync present or with enough data (three or more scan days, or
+	-- market data). "first" is no scan day, "few" one or two days.
+	local function DataNoticeState()
+		local Sync = Agio.Sync
+		if Sync and type(Sync.IsPresent) == "function" and Sync.IsPresent() == true then
+			return nil
+		end
+		local notice = Engine and Engine.GetDataNotice and Engine.GetDataNotice() or nil
+		if notice == "first" or notice == "few" then
+			return notice
+		end
+		return nil
+	end
+
+	-- The text of the empty lots list: the Full Scan and scan-days hint while the open house has no market data.
 	local function EmptyText()
-		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "first" then
+		local notice = DataNoticeState()
+		if notice == "first" then
 			return Text("sniper_empty_first")
+		elseif notice == "few" then
+			return Text("sniper_empty_few")
 		end
 		return Text("sniper_empty")
 	end
@@ -1174,7 +1198,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		end
 	end
 	local function ApplyNotice()
-		if Engine and Engine.GetDataNotice and Engine.GetDataNotice() == "few" then
+		if DataNoticeState() == "few" then
 			noticeTxt:SetText(Text("sniper_data_few"))
 			noticeTxt:Show()
 		else
