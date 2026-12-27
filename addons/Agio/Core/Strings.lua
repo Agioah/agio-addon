@@ -106,20 +106,42 @@ local function TableOf(lang)
 	return result
 end
 
---- The translation of an English text in a language, or nil when there is none.
+--- The text of one value of a translation table: a string, or an object { Spanish text = translation } when the same English
+--- text has several Spanish texts that take different translations. The object gives the one of the Spanish text `es` when
+--- it has it, else its first translation at [1] (the fallback of the others).
+---@param value any
+---@param es string|nil
+---@return string|nil
+local function ValueOf(value, es)
+	if type(value) == "string" then
+		return value ~= "" and value or nil
+	end
+	if type(value) ~= "table" then
+		return nil
+	end
+	local own = type(es) == "string" and value[es] or nil
+	if type(own) == "string" and own ~= "" then
+		return own
+	end
+	local first = value[1]
+	if type(first) == "string" and first ~= "" then
+		return first
+	end
+	return nil
+end
+
+--- The translation of an English text in a language, or nil when there is none. `es` is the Spanish text of the same entry,
+--- which tells apart the English texts that have several translations (see ValueOf).
 ---@param lang string
 ---@param en any
+---@param es any
 ---@return string|nil
-local function TranslationIn(lang, en)
+local function TranslationIn(lang, en, es)
 	if type(en) ~= "string" or lang == "en" or lang == "es" then
 		return nil
 	end
 	local table_ = TableOf(lang)
-	local text = table_ and table_[en] or nil
-	if type(text) == "string" and text ~= "" then
-		return text
-	end
-	return nil
+	return ValueOf(table_ and table_[en] or nil, type(es) == "string" and es or nil)
 end
 
 --- The translation of an English text in the language shown, or nil (English and Spanish have none, and a text with no
@@ -131,7 +153,8 @@ function Strings.Localized(en)
 end
 
 --- The text of a { es = ..., en = ... } table (a table read directly, not through T) in the language shown: its own entry for
---- that language, else the translation of its English text, else the English, else the Spanish. nil for a non-table.
+--- that language, else the translation of its English text (the one of its Spanish text when there are several), else the
+--- English, else the Spanish. nil for a non-table.
 ---@param tbl any
 ---@return string|nil
 function Strings.Pick(tbl)
@@ -143,7 +166,7 @@ function Strings.Pick(tbl)
 	if type(own) == "string" and own ~= "" then
 		return own
 	end
-	local translated = TranslationIn(lang, tbl.en)
+	local translated = TranslationIn(lang, tbl.en, tbl.es)
 	if translated then
 		return translated
 	end
@@ -383,7 +406,7 @@ function Strings.T(namespace, key, ...)
 	local lang = Strings.Lang()
 	local text = entry[lang]
 	if type(text) ~= "string" then
-		text = TranslationIn(lang, entry.en) or entry.en or entry.es
+		text = TranslationIn(lang, entry.en, entry.es) or entry.en or entry.es
 	end
 	if type(text) ~= "string" then
 		return tostring(key)

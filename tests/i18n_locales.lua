@@ -185,7 +185,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("i18n: the generated locale files of the addon register every language as not complete while untranslated", function()
+	Test("i18n: the generated locale files register German and Italian as complete (offered) and the others as not complete", function()
 		local loaded = {}
 		for _, code in ipairs({ "de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW" }) do
 			local chunk = assert(readLocaleFile("Agio/Locales/" .. code .. ".lua"))
@@ -193,9 +193,55 @@ return function(Test, AssertEq, AssertTrue)
 			loaded[#loaded + 1] = code
 		end
 		AssertEq(#loaded, 8, "eight locale files")
-		AssertEq(table.concat(S.LanguageChoices(), ","), "es,en", "none of them is complete, so none is a choice")
+		AssertEq(table.concat(S.LanguageChoices(), ","), "es,en,de,it", "de and it are complete at 95 % or more, the others are not a choice")
 		WithLocale("deDE", function()
-			AssertEq(S.Lang(), "en", "deDE reads as en")
+			AssertEq(S.Lang(), "de", "deDE reads as de, which is complete")
 		end)
+		WithLocale("frFR", function()
+			AssertEq(S.Lang(), "en", "frFR reads as en, which is not complete yet")
+		end)
+	end)
+
+	Test("i18n: a text with several Spanish texts takes the translation of its own Spanish text, else the first one", function()
+		S.Register("i18n_several", {
+			greet = { es = "Buenas", en = "Hello" },
+			other = { es = "Qué tal", en = "Hello" },
+			unknown = { es = "Sin traducir", en = "Hello" },
+		})
+		-- The shape luaFileOf writes: the first translation at [1], each one by its Spanish text.
+		S.DefineLocale("fr", true, function()
+			return { Hello = { "Bonjour", Buenas = "Salut", ["Qué tal"] = "Ça va" } }
+		end)
+		local ok, err = pcall(function()
+			WithLocale("frFR", function()
+				WithPreference("auto", function()
+					AssertEq(S.T("i18n_several", "greet"), "Salut", "the Spanish text of the entry picks its translation")
+					AssertEq(S.T("i18n_several", "other"), "Ça va", "each Spanish text has its own")
+					AssertEq(S.T("i18n_several", "unknown"), "Bonjour", "a Spanish text with none falls back to the first")
+					AssertEq(S.Localized("Hello"), "Bonjour", "Localized has no Spanish text to choose by: the first")
+					AssertEq(S.Pick({ es = "Buenas", en = "Hello" }), "Salut", "Pick chooses by the Spanish text too")
+				end)
+			end)
+		end)
+		Undefine()
+		if not ok then error(err, 0) end
+	end)
+
+	Test("i18n: the settings search finds a keyword by the words of the language shown too", function()
+		S.DefineLocale("fr", true, function()
+			return { ["accent colour color buttons selected"] = "accent couleur" }
+		end)
+		local ok, err = pcall(function()
+			WithLocale("frFR", function()
+				WithPreference("auto", function()
+					local words = Agio.UI.ConfigWindow.KeywordsOf("cfg_kw_accent")
+					AssertTrue(words:find("acento color", 1, true) ~= nil, "the Spanish words are still searched")
+					AssertTrue(words:find("accent colour", 1, true) ~= nil, "and the English ones")
+					AssertTrue(words:find("accent couleur", 1, true) ~= nil, "and the words of the language shown")
+				end)
+			end)
+		end)
+		Undefine()
+		if not ok then error(err, 0) end
 	end)
 end
