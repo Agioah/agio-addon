@@ -4,7 +4,7 @@
 return function(Test, AssertEq, AssertTrue)
 
 local NEEDLE = "tsm"
-local BENIGN_WORDS = { "craftsman", "huntsman", "smoothing", "highlightsmall", "textsmall", "fontsmall" }
+local BENIGN_WORDS = { "craftsman", "huntsman", "smoothing", "highlightsmall", "textsmall", "fontsmall", "ansichtsmodus" }
 
 -- The only files allowed to name the provider. The guard names the word it looks for, so it is allowed too.
 local ALLOWED_FILES = {
