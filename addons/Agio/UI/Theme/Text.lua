@@ -1006,23 +1006,39 @@ function Text.Fit(fs, text, maxW)
 	return shown, width
 end
 
--- Uppercase letters of the Spanish accented vowels and ñ (string.upper leaves them alone).
-local UPPER_UTF8 = {
-	["\195\161"] = "\195\129",
-	["\195\169"] = "\195\137",
-	["\195\173"] = "\195\141",
-	["\195\179"] = "\195\147",
-	["\195\186"] = "\195\154",
-	["\195\188"] = "\195\156",
-	["\195\177"] = "\195\145",
-}
+-- The capitals of the letters of the languages the addon translates (de, fr, it, pt, ru), in UTF-8. string.upper leaves
+-- every one of them alone. The Latin-1 accents are U+00E0 to U+00FE (the division sign U+00F7 has no capital; the German
+-- sharp s U+00DF stays as it is), then the y with diaeresis (U+00FF) and the oe ligature (U+0153), then the Cyrillic
+-- letters of U+0430 to U+045F, the yo included. Korean and Chinese have no case and no byte of their characters is a lead
+-- byte of this table, so they pass through unchanged.
+---@param cp integer a code point up to U+07FF
+---@return string its two UTF-8 bytes
+local function Utf8Pair(cp)
+	return string.char(0xC0 + math.floor(cp / 64), 0x80 + cp % 64)
+end
 
---- Uppercase of a text: ASCII, plus the Spanish accented letters (á é í ó ú ü ñ).
+local UPPER_UTF8 = {}
+for cp = 0xE0, 0xFE do
+	if cp ~= 0xF7 then
+		UPPER_UTF8[Utf8Pair(cp)] = Utf8Pair(cp - 0x20)
+	end
+end
+UPPER_UTF8[Utf8Pair(0xFF)] = Utf8Pair(0x178)
+UPPER_UTF8[Utf8Pair(0x153)] = Utf8Pair(0x152)
+for cp = 0x430, 0x45F do
+	UPPER_UTF8[Utf8Pair(cp)] = Utf8Pair(cp >= 0x450 and cp - 0x50 or cp - 0x20)
+end
+
+--- Uppercase of a text: ASCII, then the letters of the translated languages (the table above). A text with no lead byte
+--- of those letters is only upper-cased as ASCII.
 ---@param text any
 ---@return string
 function Text.Upper(text)
 	local s = string.upper(tostring(text or ""))
-	return (s:gsub("\195[\128-\191]", UPPER_UTF8))
+	if not s:find("[\195\197\208\209]") then
+		return s
+	end
+	return (s:gsub("[\195\197\208\209][\128-\191]", UPPER_UTF8))
 end
 
 --- A label (.lb) as the skins write it: always capitals.
