@@ -85,12 +85,12 @@ return function(Test, AssertEq, AssertTrue)
 		return nil
 	end
 
-	Test("UI language: the default is auto, and auto follows the client locale (esMX -> es, enUS -> en, deDE -> de, unknown -> en)", function()
+	Test("UI language: the default is auto, and auto follows the client locale (esMX -> es, enUS -> en, deDE -> en until de is complete, unknown -> en)", function()
 		AssertEq(Agio.ConfigSchema.BY_KEY.uiLanguage.default, "auto", "the schema default is auto")
 		WithPreference("auto", function()
 			WithLocale("esMX", function() AssertEq(Agio.Strings.Lang(), "es", "esMX reads as es") end)
 			WithLocale("enUS", function() AssertEq(Agio.Strings.Lang(), "en", "enUS reads as en") end)
-			WithLocale("deDE", function() AssertEq(Agio.Strings.Lang(), "de", "deDE reads as de") end)
+			WithLocale("deDE", function() AssertEq(Agio.Strings.Lang(), "en", "deDE reads as en: de is not complete") end)
 			WithLocale("xxXX", function() AssertEq(Agio.Strings.Lang(), "en", "unknown locale reads as en") end)
 		end)
 	end)
@@ -276,9 +276,12 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
-	Test("UI language select: ten more languages are all offered in the list, and the list fits a 768 px screen", function()
+	Test("UI language select: every complete translated language is offered in its own name, and the list fits a 768 px screen", function()
 		Stub.InstallClient()
 		Stub.Reset()
+		-- The eight translated languages, each complete with an empty table (its texts show in English): all of them offered.
+		local codes = { "de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW" }
+		local names = { "Deutsch", "Français", "Italiano", "Português", "Русский", "한국어", "简体中文", "繁體中文" }
 		local ok, err = pcall(function()
 			-- The same files as above; the list of languages is Agio.UI.ConfigPages.UI.LANGUAGES, read when the page is built.
 			for _, file in ipairs({ "ConfigStrings", "ConfigTooltips", "ConfigColumns", "ConfigAH", "ConfigMail",
@@ -291,21 +294,21 @@ return function(Test, AssertEq, AssertTrue)
 			LoadFresh("Agio_Farm/UI/ConfigFarmPage.lua")
 			LoadFresh("Agio/UI/Config/ConfigGame.lua")
 			LoadFresh("Agio/UI/ConfigWindow.lua")
-			local languages = Agio.UI.ConfigPages.UI.LANGUAGES
-			AssertEq(#languages, 3, "the built-in list has auto, es and en")
-			for i = 1, 10 do
-				local key = "cfg_lang_fake" .. i
-				Agio.Strings.Register("cfg", { [key] = { es = "Idioma falso " .. i, en = "Fake language " .. i } })
-				languages[#languages + 1] = { value = "fake" .. i, labelKey = key }
+			AssertEq(#Agio.UI.ConfigPages.UI.LANGUAGES, 3, "with no complete translation the list has auto, es and en")
+			for _, code in ipairs(codes) do
+				Agio.Strings.DefineLocale(code, true, function() return {} end)
 			end
+			-- The page reads the choices when it is built: it is built again here, with the complete languages.
+			LoadFresh("Agio/UI/Config/ConfigUI.lua")
+			AssertEq(#Agio.UI.ConfigPages.UI.LANGUAGES, 11, "auto, es, en and the eight complete languages")
 			WithLocale("enUS", function()
 				WithPreference("auto", function()
 					Agio.UI.OpenConfig("test")
 					Agio.UI.ConfigWindow.SelectPage("ui")
 					local cfg = Stub.FindFrame("AgioConfigFrame")
 					ClickableText(cfg, "Automatic (game language)"):Click()
-					for i = 1, 10 do
-						AssertTrue(MenuRow("Fake language " .. i) ~= nil, "the list offers fake language " .. i)
+					for _, name in ipairs(names) do
+						AssertTrue(MenuRow(name) ~= nil, "the list offers " .. name)
 					end
 					AssertTrue(MenuRow("English") ~= nil, "and the built-in languages")
 					local menu = Agio.Theme.Menu.Active()
@@ -314,6 +317,9 @@ return function(Test, AssertEq, AssertTrue)
 				end)
 			end)
 		end)
+		for _, code in ipairs(codes) do
+			Agio.Strings.DefineLocale(code, false)
+		end
 		Stub.RestoreGlobals()
 		Stub.Reset()
 		if not ok then error(err, 0) end

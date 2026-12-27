@@ -25,6 +25,14 @@ Core\Init.lua
 Core\Enums.lua
 Core\Types.lua
 Core\Log.lua
+Locales\de.lua
+Locales\fr.lua
+Locales\it.lua
+Locales\pt.lua
+Locales\ru.lua
+Locales\ko.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
 Core\Json.lua
 Core\Events.lua
 Core\Modules.lua

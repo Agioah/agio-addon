@@ -627,6 +627,7 @@ assert(loadfile("../tests/mail_queue_identity.lua"))()(Test, AssertEq, AssertTru
 assert(loadfile("../tests/chat_feedback.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sql_bag_filter.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/strings.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/i18n_locales.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_format.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_colour_rule.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_one_formatter.lua"))()(Test, AssertEq, AssertTrue)
