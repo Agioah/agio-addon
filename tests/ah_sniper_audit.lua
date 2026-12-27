@@ -42,8 +42,9 @@ return function(Test, AssertEq, AssertTrue)
 			getOffers = Query.GetSearchOffers,
 			priceEngine = Agio.PriceEngine, register = Agio.Events.RegisterWoWEvent,
 			createFrame = _G.CreateFrame, cTimer = _G.C_Timer, getTime = _G.GetTime,
-			db = Agio.db, agioDB = _G.AgioDB,
+			db = Agio.db, agioDB = _G.AgioDB, openHouse = Agio.AH.GetOpenHouseKey,
 		}
+		Agio.AH.GetOpenHouseKey = function() return "neutral" end
 		local env = { handlers = {}, timers = {}, browseCalls = {}, searchCalls = {}, tick = nil }
 		Api.IsAvailable = function() return true end
 		Api.Has = function() return true end
@@ -77,6 +78,8 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.PriceEngine = {
 			GetReference = function() return opts.market or 100 end,
+			GetMarketValue = function() return opts.market or 100, 0 end,
+			GetUsualPrice = function() return nil, 0 end,
 			GetBisLevelingItemIds = function() return nil end,
 		}
 		Agio.Events.RegisterWoWEvent = function(name, handler) env.handlers[name] = handler end
@@ -114,6 +117,7 @@ return function(Test, AssertEq, AssertTrue)
 		Query.GetCategories, Query.Browse, Query.GetBrowseItems, Query.GetSearchOffers =
 			saved.getCategories, saved.browse, saved.getBrowse, saved.getOffers
 		Agio.PriceEngine = saved.priceEngine
+		Agio.AH.GetOpenHouseKey = saved.openHouse
 		Agio.Events.RegisterWoWEvent = saved.register
 		_G.CreateFrame, _G.C_Timer, _G.GetTime = saved.createFrame, saved.cTimer, saved.getTime
 		Agio.db, _G.AgioDB = saved.db, saved.agioDB

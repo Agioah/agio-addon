@@ -2,8 +2,8 @@
 -- requests (Get and Prioritize send at once, the answers store, timeouts, name retries, failed answers), the throttled seeds
 -- (inventory captures, accounting movements, the login), the name index over the stored items (FindByName, SearchNames,
 -- IsIndexReady, and a failed build that does not leave the search waiting), and the stored-first rule of ItemInfo.IsStackable
--- and PriceEngine's vendor read. The client (C_Item, C_Timer, clock, frame profiler) and Agio.ItemIds are stand-ins, restored
--- afterwards. Loaded by tests/run.lua:
+-- and PriceEngine's vendor read. The client (C_Item, C_Timer, clock, frame profiler) is a stand-in, restored afterwards.
+-- Loaded by tests/run.lua:
 --   assert(loadfile("../tests/item_catalog.lua"))()(Test, AssertEq, AssertTrue)
 
 return function(Test, AssertEq, AssertTrue)
@@ -157,15 +157,12 @@ return function(Test, AssertEq, AssertTrue)
 		return true
 	end
 
-	-- Sets up a clean catalog: a stand-in Agio.ItemIds (opts.accountBound, opts.noDisenchant), the owned item keys of the
-	-- inventory (opts.owned), a fresh saved config, no history and an empty AgioItemDB. fn(client) runs against the
-	-- stand-in client. Everything is restored afterwards.
+	-- Sets up a clean catalog: the owned item keys of the inventory (opts.owned), a fresh saved config, no history and an
+	-- empty AgioItemDB. fn(client) runs against the stand-in client. Everything is restored afterwards.
 	local function Scenario(opts, fn)
 		opts = opts or {}
-		local savedIds = Agio.ItemIds
 		local inv = Agio.Inventory
 		local savedTotals = inv and inv.GetTotals
-		Agio.ItemIds = { accountBound = opts.accountBound or {}, noDisenchant = opts.noDisenchant or {} }
 		if inv then
 			inv.GetTotals = function()
 				local totals = {}
@@ -190,7 +187,6 @@ return function(Test, AssertEq, AssertTrue)
 				error(innerErr, 0)
 			end
 		end)
-		Agio.ItemIds = savedIds
 		if inv then
 			inv.GetTotals = savedTotals
 		end
@@ -297,18 +293,18 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("ItemCatalog rules: the account flag (set or bind 7-9) makes an item not auctionable", function()
-		Scenario({ accountBound = { [9003] = true } }, function()
+	Test("ItemCatalog rules: the account bind types 7, 8 and 9 make an item not auctionable", function()
+		Scenario({}, function()
 			Store({
-				[9003] = Item(9003, { name = "Warbound Ring", classID = 4, quality = 3, equipLoc = "INVTYPE_FINGER" }),
 				[9006] = Item(9006, { name = "Warbound Trinket", classID = 4, quality = 3, bindType = 7 }),
+				[9007] = Item(9007, { name = "Warbound Ring", classID = 4, quality = 3, bindType = 8 }),
+				[9009] = Item(9009, { name = "Warbound Charm", classID = 15, quality = 3, bindType = 9 }),
 			})
-			local a, reasonSet = Catalog.IsAuctionable(9003)
-			AssertEq(a, false, "account flag from the ItemIds set")
-			AssertEq(reasonSet, "account_bound", "reason account_bound")
-			local b, reasonBind = Catalog.IsAuctionable(9006)
-			AssertEq(b, false, "bind 7 is an account bind")
-			AssertEq(reasonBind, "account_bound", "reason account_bound for bind 7")
+			for _, id in ipairs({ 9006, 9007, 9009 }) do
+				local auctionable, reason = Catalog.IsAuctionable(id)
+				AssertEq(auctionable, false, "account bind is not auctionable: " .. id)
+				AssertEq(reason, "account_bound", "reason account_bound: " .. id)
+			end
 		end)
 	end)
 

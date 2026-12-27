@@ -363,11 +363,11 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Coord.GetButtonState(BV.OfferKey(offer)), State.IDLE, "the row is idle again")
 	end))
 
-	Test("AHModals: browsing refusal maps to its own ahnotice text, Notify keeps title, and ConfirmPrompt honors cancelText", Scenario(function()
+	Test("AHModals: browsing refusal maps to its own ahnotice text, Notify shows its one text, and ConfirmPrompt honors cancelText", Scenario(function()
 		Modals.ShowRefusal(Agio.Enums.PurchaseRefusal.BROWSING)
 		AssertEq(LastToastKey(), "browsing", "browsing refusal is not downgraded to call_failed")
-		Modals.Notify("warn", "Body text", "Header title")
-		AssertEq(toasts[#toasts].message, "Header title\nBody text", "Notify includes the title when provided")
+		Modals.Notify("warn", "Body text")
+		AssertEq(toasts[#toasts].message, "Body text", "Notify shows the text")
 		local handle = Modals.ConfirmPrompt({
 			severity = "warn",
 			title = "Cancel",

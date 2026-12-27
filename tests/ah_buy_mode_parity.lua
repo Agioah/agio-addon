@@ -1,5 +1,5 @@
 -- Parity of the two buy modes: Ask Mode and Quick (ahGoblinMode) run the same purchase and differ only in how the player
--- confirms it: Ask Mode in one modal, Quick with the row's own Confirmar button (a warning is a toast). Every check runs the
+-- confirms it: Ask Mode in one modal, Quick with the row's own Confirmar button (the red quote bar warns in both). Every check runs the
 -- same scenario in both modes and compares what the client, the presenter and the row see. Loaded by tests/run.lua:
 --   assert(loadfile("../tests/ah_buy_mode_parity.lua"))()(Test, AssertEq, AssertTrue)
 return function(Test, AssertEq, AssertTrue)
@@ -152,25 +152,25 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Parity: the only difference is the modal: the same question and warning reach the player in both modes", function()
-		-- A single listing 50 % over a market of 1000 is over the safe-buy ceiling (120 %): the warning is the same in both.
+	Test("Parity: over the price limit the modal is short, Quick opens no toast, and the red quote bar says the limit", function()
+		-- A single listing 50 % over a market of 1000 is over the safe-buy ceiling (120 %).
 		local single = Single(41, 5000)
-		local askText, quickText
 		InMode(false, 1000, function(env)
 			Coord.Click(item, single, nil, nil, 1)
 			AssertEq(#env.modals, 1, "Ask Mode: one modal")
-			askText = env.modals[1].prompt.message
+			AssertEq(env.modals[1].prompt.title, BV.Text("ask_market_title", 500), "the title says how far over the market it is")
+			AssertEq(env.modals[1].prompt.message, BV.Text("ask_question", item.name, 1, Agio.Money.Format(5000)), "the message is the question alone")
 			AssertEq(env.modals[1].prompt.severity, "warn", "as a warning")
 		end)
 		InMode(true, 1000, function(env)
 			Coord.Click(item, single, nil, nil, 1)
 			AssertEq(#env.modals, 0, "Quick: no modal")
-			AssertEq(#env.toasts, 1, "Quick: one warning toast")
-			quickText = env.toasts[1].message
-			AssertEq(env.toasts[1].severity, "warn", "as a warning")
+			AssertEq(#env.toasts, 0, "Quick: no toast")
+			local bar = Coord.PriceWarning(item, nil, 1, 5000)
+			AssertTrue(bar ~= nil and bar:find(BV.Text("bar_market", 500, 120), 1, true) ~= nil, "the bar says the price and the limit")
+			AssertEq(Coord.PriceWarning(item, nil, 1, 1100), nil, "110 % is under the limit: no warning")
+			AssertEq(Coord.PriceWarning(item, nil, 0, 0), nil, "nothing quoted: no warning")
 		end)
-		AssertEq(quickText, askText, "the toast carries the text the modal would show")
-		AssertTrue(askText:find(Agio.Money.Format(5000), 1, true) ~= nil, "and the question with its total")
 	end)
 
 	Test("Parity: a plain single listing under the ceiling waits for the row's Confirmar in Quick and is asked first in Ask Mode", function()

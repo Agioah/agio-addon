@@ -84,7 +84,7 @@ function Page.Create(ctx)
 		elseif not Agio.Modules.Has("accounting") then
 			keepKey = "cfg_ret_keep_farm"
 		end
-		b.Section(CT("cfg_sec_retention"))
+		b.Section(CT("cfg_sec_retention"), nil, "cfg_sec_retention")
 		b.Seg(CT(keepKey), "dataRetention", options,
 			function() return Agio.Config.Get("dataRetention") end,
 			function(v) Agio.Config.Set("dataRetention", v) end,
@@ -111,7 +111,7 @@ function Page.Create(ctx)
 			itemOptions[i] = { value = o.value, label = CT(o.labelKey) }
 		end
 
-		b.Section(CT("cfg_sec_price_download"))
+		b.Section(CT("cfg_sec_price_download"), nil, "cfg_sec_price_download")
 		b.Select(CT("cfg_pd_history"), "priceDownload", ranges, function(v) return rangeLabels[v] end,
 			function() return Agio.Config.Get("priceDownload").historyRange end,
 			function(v) WritePriceDownload(function(t) t.historyRange = v end) end,
@@ -236,6 +236,10 @@ function Page.Create(ctx)
 		end
 		if av.provider == true then
 			local age = MarketAgePhrase(av.providerAgeDays)
+			if av.providerSource == "web_prices" then
+				local label = (Agio and Agio.PriceEngine and Agio.PriceEngine.SourceLabel and Agio.PriceEngine.SourceLabel("web_prices")) or "Web download"
+				return age and CT("cfg_mkt_web_yes", label, age) or CT("cfg_mkt_web_yes_plain", label)
+			end
 			local base = age and CT("cfg_mkt_provider_yes", age) or CT("cfg_mkt_provider_yes_plain")
 			return base .. appTag
 		end
@@ -248,7 +252,7 @@ function Page.Create(ctx)
 	-- Market data block (Datos page): read-only status, re-measured on every size and font change
 	-- =========================================================================
 	local function BuildMarketStatusBlock(b, page, key, tracked)
-		b.Section(CT("cfg_sec_market"))
+		b.Section(CT("cfg_sec_market"), nil, "cfg_sec_market")
 		-- provider, history, one note per missing source, the explanation
 		local specs = { { "text", 11 }, { "text", 11 } }
 		for _ = 1, #MARKET_NOTES do
@@ -267,7 +271,12 @@ function Page.Create(ctx)
 			local av = ReadMarketAvailability()
 			providerFS:SetText(ProviderLine(av))
 			if av.pricebookHistory == true then
-				historyFS:SetText(CT("cfg_mkt_history_yes"))
+				if av.historySource == "web_prices" then
+					local label = (Agio and Agio.PriceEngine and Agio.PriceEngine.SourceLabel and Agio.PriceEngine.SourceLabel("web_prices")) or "Web download"
+					historyFS:SetText(CT("cfg_mkt_history_web", label))
+				else
+					historyFS:SetText(CT("cfg_mkt_history_yes"))
+				end
 			else
 				historyFS:SetText(CT("cfg_mkt_history_no"))
 			end
@@ -296,7 +305,7 @@ function Page.Create(ctx)
 		local Learning = Agio.DisenchantLearning
 		local EVENTS = (Agio.Contracts and Agio.Contracts.EVENTS) or {}
 
-		b.Section(CT("cfg_dis_title"))
+		b.Section(CT("cfg_dis_title"), nil, "cfg_dis_title")
 		local clearBtn
 		local r = b.ControlRow(CT("cfg_dis_groups", 0), function(row)
 			clearBtn = ctx.SmallButton(row, CT("cfg_dis_clear"), function()
@@ -413,7 +422,7 @@ function Page.Create(ctx)
 			Agio.Config.Set("inventorySources", sources)
 		end
 
-		b.Section(CT("cfg_sec_inventory"))
+		b.Section(CT("cfg_sec_inventory"), nil, "cfg_sec_inventory")
 		local items = {}
 		for i, src in ipairs(INVENTORY_SOURCES) do
 			items[i] = {
@@ -440,13 +449,14 @@ function Page.Create(ctx)
 			BuildMarketStatusBlock(api, page, key, tracked)
 		end, CT("cfg_sec_market"), nil)
 
-		-- The log settings and tools of a development build (Agio.DEV_MODE): a player build has none (DevMode.lua).
+		-- The log section: the debug mode in every build (off by default); the log viewer (its rows and the box of the lines)
+		-- in a development build only (Agio.DEV_MODE, DevMode.lua).
+		b.Section(CT("cfg_sec_log"), nil, "cfg_sec_log")
+		b.Toggle(CT("cfg_debug_title"), "debugLogEnabled",
+			function() return Agio.Config.Get("debugLogEnabled") == true end,
+			function(v) Agio.Config.Set("debugLogEnabled", v == true) end,
+			{ hint = CT("cfg_debug_desc") })
 		if Agio.DEV_MODE == true then
-			b.Section(CT("cfg_sec_dev"))
-			b.Toggle(CT("cfg_debug_title"), "debugLogEnabled",
-				function() return Agio.Config.Get("debugLogEnabled") == true end,
-				function(v) Agio.Config.Set("debugLogEnabled", v == true) end,
-				{ hint = CT("cfg_debug_desc") })
 			b.Custom(function(api)
 				BuildLogBlock(api, page, key)
 			end, CT("cfg_log_tools"), nil)

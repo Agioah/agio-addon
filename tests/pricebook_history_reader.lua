@@ -9,7 +9,6 @@ local H = Agio.History365
 
 local function Fresh()
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 	Agio.MarketProvider.ResetForTests()
 end

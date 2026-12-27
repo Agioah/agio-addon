@@ -679,7 +679,7 @@ function Fixtures.ShoppingLists()
 	local leatherGroup = cloth and BL.CreateGroup(cloth, Loc({ es = "Cueros", en = "Leather" }))
 	Add(leatherGroup, "cuero")
 	if cloth then
-		BL.KeepUnresolved(cloth, BL.TermRecord(Loc({ es = "Hilo de Ocaso", en = "Dusk thread" }), nil, nil))
+		BL.KeepUnresolved(cloth, BL.TermRecord(Loc({ es = "Hilo de Ocaso", en = "Dusk thread" })))
 	end
 	local gems = BL.CreateList(Loc({ es = "Gemas", en = "Gems" }))
 	Add(gems, "zafiro")

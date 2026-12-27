@@ -236,21 +236,10 @@ function Bridge.Install()
 	function v1.ConvertToSearchString(_, term)
 		return Api.ConvertTerm(nil, term)
 	end
-	--- Auctionator.API.v1.CreateShoppingList contract: creates or replaces a named shopping list.
-	function v1.CreateShoppingList(caller, name, terms)
-		local ok, result = Api.CreateShoppingList(caller, name, terms)
-		if not ok then
-			error(tostring(result or "shopping list refused"), 2)
-		end
-		return true
-	end
-	--- Auctionator.API.v1.DeleteShoppingList contract: removes a shopping list by name.
-	function v1.DeleteShoppingList(caller, name)
-		return Api.DeleteShoppingList(caller, name)
-	end
-	--- Auctionator.API.v1.MultiSearch contract: searches a list of item names.
-	function v1.MultiSearch(caller, names)
-		return Api.MultiSearch(caller, names)
+	-- No CreateShoppingList and no DeleteShoppingList: only the player changes the buy lists (docs/spec/03, locked by the owner).
+	--- Auctionator.API.v1.MultiSearch contract: searches a list of item names. It never writes a buy list.
+	function v1.MultiSearch(_, names)
+		return Api.SearchTerms(names)
 	end
 	--- Auctionator.API.v1.MultiSearchAdvanced contract: searches a list of structured terms.
 	function v1.MultiSearchAdvanced(_, searches)

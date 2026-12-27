@@ -702,7 +702,7 @@ end
 
 ---@return number lastBag highest bag index to scan (backpack, bags and the reagent bag)
 function Api.LastBagIndex()
-	return _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
+	return Agio.Client.LastBagIndex(_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4)
 end
 
 ---@param bag number

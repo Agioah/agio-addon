@@ -212,6 +212,7 @@ end
 ---@class FarmTabRoot: Frame
 ---@field Refresh fun(self: FarmTabRoot)
 ---@field Subtitle fun(self: FarmTabRoot): string
+---@field tourParts table<string, Frame|Frame[]> the zones the guided tour lights (kpis, grid, body)
 ---@field Count fun(self: FarmTabRoot): number
 
 -- A session or item row of the grid (built by AcquireRow).
@@ -779,6 +780,8 @@ function FarmTab.Create(parent, opts)
 		end)
 	end
 
+	-- The zones the guided tour lights (Agio.Tour): the four cards, the sessions grid and its open rows.
+	root.tourParts = { kpis = kpi, grid = gridPanel, body = body }
 	return root
 end
 

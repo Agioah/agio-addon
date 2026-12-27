@@ -56,9 +56,9 @@ end
 -- The core's fields: always declared. The fields of the optional modules are added to them (see below).
 local CORE_FIELDS = {
 	F("logLevel", Kind.STRING, Page.DATA, "info"),
-	-- Development builds only (Agio.DEV_MODE, see DevMode.lua): both log preferences are ignored by a player build and
-	-- have no control there. Debug mode: when on, the log keeps the logLevel preference in AgioLogDB; when off, only
-	-- warn and error are saved (Core/Log.lua).
+	-- Debug mode, in both builds, off by default: when on, the measures run (Auction House timing, search timing) and the
+	-- log keeps the logLevel preference in AgioLogDB; when off, only warn and error are saved (Core/Log.lua, Agio.LogDebugOn).
+	-- logLevel is set by the log viewer, which exists in a development build only (DevMode.lua).
 	F("debugLogEnabled", Kind.BOOLEAN, Page.DATA, false),
 
 	-- Auction House
@@ -186,6 +186,10 @@ local CORE_FIELDS = {
 	F("inventory", Kind.TABLE, Page.STATE, nil),
 	-- Account-wide: the first-run welcome (UI/Welcome.lua) has been shown on this account. Not a preference.
 	F("welcomeStatus", Kind.TABLE, Page.STATE, nil),
+	-- Account-wide: the guided tours (UI/Tour.lua). tourSeen[window][section] = true once a section's tour reached its last
+	-- step; tourSilenced[window] = true once the player left a window's tour (Leave, Escape or closing the window). Not preferences.
+	F("tourSeen", Kind.TABLE, Page.STATE, nil),
+	F("tourSilenced", Kind.TABLE, Page.STATE, nil),
 }
 
 -- The constructor of a field, for a module's schema: Agio.ConfigSchema.Field(key, kind, page, default, extra).

@@ -321,6 +321,34 @@ function PriceEngine.ProviderAgeDays()
 	return AgeDaysSince(stats and stats.downloadTime)
 end
 
+-- Age in whole days of the provider row of an item (nil when unknown). A desktop-app row (fromApp) with a date is aged by
+-- that date: asOfHour, else asOfDay. Any other row, and a desktop-app row with no date (the price API), is aged by the Agio
+-- Sync sync (ProviderAgeDays).
+---@param provider table|nil
+---@param today number
+---@return number|nil
+local function ProviderRowAgeDays(provider, today)
+	if provider and (provider.fromApp or provider.fromWeb) then
+		if provider.asOfHour then
+			return AgeDaysSince(provider.asOfHour * 3600)
+		end
+		if provider.asOfDay then
+			return math.max(0, today - provider.asOfDay)
+		end
+	end
+	return PriceEngine.ProviderAgeDays()
+end
+
+--- Localized source label for a price provenance tag (currently "web_prices" -> "Descarga web" / "Web download").
+---@param source string|nil
+---@return string|nil
+function PriceEngine.SourceLabel(source)
+	if source == "web_prices" and Agio.WebPrices and type(Agio.WebPrices.SourceLabel) == "function" then
+		return Agio.WebPrices.SourceLabel()
+	end
+	return nil
+end
+
 --- Whether each real data source can be used right now. `typical` is true when the provider or the pricebook history
 --- is present; `demand` and `longTerm` come from the provider only (the history holds neither).
 --- `pricebookHistory` is true when the history on request holds at least one item of the active series.
@@ -330,10 +358,13 @@ function PriceEngine.GetAvailability()
 	local provider = stats ~= nil and (tonumber(stats.rows) or 0) > 0
 	local adapter = ProviderAdapter()
 	local history = adapter ~= nil and type(adapter.HasHistory) == "function" and adapter.HasHistory() or false
+	local webHistory = adapter ~= nil and type(adapter.HasWebHistory) == "function" and adapter.HasWebHistory() or false
 	return {
 		provider = provider,
+		providerSource = provider and (stats and stats.source or "provider") or nil,
 		providerAgeDays = provider and PriceEngine.ProviderAgeDays() or nil,
 		pricebookHistory = history,
+		historySource = webHistory and "web_prices" or (history and "provider" or nil),
 		typical = provider or history,
 		demand = provider,
 		longTerm = provider,
@@ -351,7 +382,8 @@ function PriceEngine.GetExtraDataset(key)
 	return adapter.GetExtraDataset(key)
 end
 
---- Deduplicated item IDs of the `bis_leveling` dataset, or nil when Agio Sync never wrote the dataset or it is empty.
+--- Every item ID of the BiS list: the shipped level 55-60 list (Data/BisShort.lua) joined with the Agio Sync `bis_leveling`
+--- dataset when Agio Sync wrote one, each ID once, sorted. nil when both are empty. Read-only.
 ---@return integer[]|nil
 function PriceEngine.GetBisLevelingItemIds()
 	local adapter = ProviderAdapter()
@@ -361,7 +393,8 @@ function PriceEngine.GetBisLevelingItemIds()
 	return adapter.GetBisLevelingItemIds()
 end
 
---- Classes of the `bis_leveling` dataset with their item IDs, or nil when the provider publishes no class metadata.
+--- Classes of the BiS list with their item IDs (the shipped classes joined with the Agio Sync ones), or nil when neither
+--- has class metadata. Read-only.
 ---@return table[]|nil
 function PriceEngine.GetBisLevelingClasses()
 	local adapter = ProviderAdapter()
@@ -371,7 +404,7 @@ function PriceEngine.GetBisLevelingClasses()
 	return adapter.GetBisLevelingClasses()
 end
 
---- Item IDs of the classes not explicitly disabled in `denyMap` (nil falls back to the flat dataset).
+--- Item IDs of the BiS classes not explicitly disabled in `denyMap` (token -> false), sorted; nil when there are no classes.
 ---@param denyMap table|nil
 ---@return integer[]|nil
 function PriceEngine.GetBisLevelingItemIdsForClasses(denyMap)
@@ -380,6 +413,16 @@ function PriceEngine.GetBisLevelingItemIdsForClasses(denyMap)
 		return nil
 	end
 	return adapter.GetBisLevelingItemIdsForClasses(denyMap)
+end
+
+--- True when Agio Sync published the BiS list. The BiS category is named "BiS Leveling" then, and "BiS nivel 55-60" otherwise.
+---@return boolean
+function PriceEngine.HasBisSyncList()
+	local adapter = ProviderAdapter()
+	if not adapter or type(adapter.HasBisSyncList) ~= "function" then
+		return false
+	end
+	return adapter.HasBisSyncList() == true
 end
 
 --- Whether selling `qty` units to an NPC pays more than listing them on the auction house at `unitPrice`, once the
@@ -443,7 +486,7 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		end
 	end
 	local provider = ReadProvider(key)
-	local providerAge = PriceEngine.ProviderAgeDays()
+	local providerAge = ProviderRowAgeDays(provider, today)
 	local recentAge = nil
 	if recentEntry then
 		recentAge = math.max(0, today - recentEntry.day)
@@ -636,6 +679,73 @@ function PriceEngine.GetReference(itemKey, opts)
 		return nil, nil, nil
 	end
 	return copper, age, tag
+end
+
+--- The market value of an item in a house: the typical (market) price only, never the lowest. opts.house is read as GetReference
+--- does (another house from its houses file, else the faction's GetPrice). nil when there is no market value.
+---@param itemKey string|number|table
+---@param opts table|nil  house, nowDay
+---@return number|nil copper
+---@return number|nil ageDays  age of the typical value
+function PriceEngine.GetMarketValue(itemKey, opts)
+	local o = opts or {}
+	local pe = nil
+	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
+		pe = HousePriceEntry(itemKey, o.house)
+	else
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
+	end
+	if type(pe) == "table" and Positive(pe.typical) then
+		return pe.typical, pe.typicalAgeDays
+	end
+	return nil, nil
+end
+
+--- The usual price of an item in a house (Agio_History/UsualPrice.lua): the median of its lowest unit buyout over the days of the last
+--- 14 with a complete Full Scan of that house. opts.house is required. Returns copper and the number of days it is the median of;
+--- nil and 0 without a day.
+---@param itemKey string|number|table
+---@param opts table|nil  { house = "horde" | "alliance" | "neutral" }
+---@return number|nil copper
+---@return integer days
+function PriceEngine.GetUsualPrice(itemKey, opts)
+	local house = opts and opts.house
+	if not house or not Agio.UsualPrice then
+		return nil, 0
+	end
+	return Agio.UsualPrice.Get(house, itemKey)
+end
+
+--- How many of the last 14 days had a complete Full Scan of a house (0 to 14). Reads one short string.
+---@param house string
+---@return integer days
+function PriceEngine.GetScanDays(house)
+	if not Agio.UsualPrice then
+		return 0
+	end
+	return Agio.UsualPrice.ScanDays(house)
+end
+
+--- Whether a real market source covers a house now: the desktop-app data of the house, the Agio Sync houses file (another house),
+--- or the Agio Sync pricebook (the player's own house). The player's own scans never count.
+---@param house string|nil
+---@return boolean
+function PriceEngine.HasMarketData(house)
+	local adapter = ProviderAdapter()
+	if not house or not adapter then
+		return false
+	end
+	if type(adapter.HasExternalHouse) == "function" and adapter.HasExternalHouse(house) then
+		return true
+	end
+	if type(adapter.HasWebHouse) == "function" and adapter.HasWebHouse(house) then
+		return true
+	end
+	if house == Agio.AH.PlayerHouseKey() then
+		return PriceEngine.GetAvailability().provider == true
+	end
+	local ids = type(adapter.GetHouseItemIds) == "function" and adapter.GetHouseItemIds(house) or nil
+	return type(ids) == "table" and #ids > 0
 end
 
 -- The player's own house: its reference price (GetPrice: the latest lowest, else the market), with the source the value
@@ -1334,28 +1444,82 @@ function PriceEngine.WarmTopSellers(onDone)
 	StartWarmUp(adapter, version, callbacks)
 end
 
---- The item keys ("i:<id>") the player's data knows: the Agio Sync pricebook and the latest prices of the realm series, each
---- once, sorted. It lists the items only (the browse mode's offline index); every price is still read through this engine.
----@return string[]
-function PriceEngine.GetKnownItemKeys()
-	local seen, out = {}, {}
-	local function Add(keys)
-		for i = 1, #keys do
-			local key = NormalizeKey(keys[i])
-			if key and not seen[key] then
-				seen[key] = true
-				out[#out + 1] = key
+-- The normalized keys of a list, sorted and without a repeat: the keys are normalized once, the list is sorted in full only when
+-- it is not already in order, and the repeats (next to each other once sorted) are dropped in place. No table of its own.
+local function SortedUniqueKeys(list)
+	local out, inOrder = {}, true
+	for i = 1, #list do
+		local key = NormalizeKey(list[i])
+		if key then
+			local last = out[#out]
+			if last ~= nil and key < last then
+				inOrder = false
 			end
+			out[#out + 1] = key
 		end
 	end
+	if not inOrder then
+		table.sort(out)
+	end
+	local n, prev = 0, nil
+	for i = 1, #out do
+		local key = out[i]
+		if key ~= prev then
+			n = n + 1
+			out[n] = key
+			prev = key
+		end
+	end
+	for i = #out, n + 1, -1 do
+		out[i] = nil
+	end
+	return out
+end
+
+-- The union of two sorted lists without a repeat, as one sorted list (no sort of the whole).
+local function MergeSortedUnique(a, b)
+	local out, i, j = {}, 1, 1
+	while i <= #a and j <= #b do
+		local x, y = a[i], b[j]
+		if x < y then
+			out[#out + 1] = x
+			i = i + 1
+		elseif y < x then
+			out[#out + 1] = y
+			j = j + 1
+		else
+			out[#out + 1] = x
+			i = i + 1
+			j = j + 1
+		end
+	end
+	for k = i, #a do out[#out + 1] = a[k] end
+	for k = j, #b do out[#out + 1] = b[k] end
+	return out
+end
+
+-- The last union, with the two lists it was made of: the same lists give the same array (BrowseIndex reads it on each join).
+local knownKeysCache = nil ---@type { provider: string[], latest: string[], out: string[] }|nil
+
+--- The item keys ("i:<id>") the player's data knows: the Agio Sync pricebook and the latest prices of the realm series, each
+--- once, sorted. It lists the items only (the browse mode's offline index); every price is still read through this engine.
+--- The array is shared while the two lists it is made of do not change: callers read it and do not change it.
+---@return string[]
+function PriceEngine.GetKnownItemKeys()
+	local provider = {}
 	local adapter = ProviderAdapter()
 	if adapter and type(adapter.GetAllItemKeys) == "function" then
-		Add(adapter.GetAllItemKeys() or {})
+		provider = adapter.GetAllItemKeys() or {}
 	end
+	local latest = {}
 	if Agio.PriceLatest and type(Agio.PriceLatest.Keys) == "function" then
-		Add(Agio.PriceLatest.Keys())
+		latest = Agio.PriceLatest.Keys() or {}
 	end
-	table.sort(out)
+	if knownKeysCache and knownKeysCache.provider == provider and knownKeysCache.latest == latest then
+		return knownKeysCache.out
+	end
+	local out = MergeSortedUnique(SortedUniqueKeys(provider), SortedUniqueKeys(latest))
+	knownKeysCache = { provider = provider, latest = latest, out = out }
 	return out
 end
 
@@ -1381,6 +1545,30 @@ function PriceEngine.GetTopSellers()
 	local callbacks = warmUp and warmUp.callbacks or {}
 	warmUp = nil
 	return BuildTopSellers(adapter, version, callbacks)
+end
+
+--- Whether the provider has units sold per day for at least one item (Agio Sync or the desktop app): the question the
+--- "Más vendidos" view asks before it is offered. It is answered from the ranking cached for the current provider data
+--- version, whose entries are exactly those items, so the answer is a yes or a no at once. While that ranking is not built
+--- yet, the chunked warm-up builds it (WarmTopSellers), and the answer is nil until then: onReady runs when the ranking is
+--- ready, and the question is asked again. Without a provider the answer is false.
+---@param onReady fun()|nil
+---@return boolean|nil
+function PriceEngine.HasSalesData(onReady)
+	local adapter = ProviderAdapter()
+	if not adapter or type(adapter.GetAllItemKeys) ~= "function" or type(adapter.GetDataVersion) ~= "function" then
+		return false
+	end
+	adapter.GetAllItemKeys()
+	local version = adapter.GetDataVersion()
+	if not (topSellers and topSellers.version == version) then
+		PriceEngine.WarmTopSellers(onReady)
+	end
+	-- A synchronous warm-up (the offline tests, a client without the timer) has built the ranking by now.
+	if topSellers and topSellers.version == version then
+		return #topSellers.list > 0
+	end
+	return nil
 end
 
 

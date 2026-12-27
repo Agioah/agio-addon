@@ -1,9 +1,10 @@
 # Contributing
 
-Thank you for helping. This is Agio, an addon for World of Warcraft: Forever. The folders are explained in
-`docs/README.md`.
+Thank you for helping. This is Agio, an addon for World of Warcraft: Forever.
 
 ## How to run it
+
+You need [mise](https://mise.jdx.dev). It installs the tools of `mise.toml`.
 
 ```sh
 mise install        # the tools of mise.toml
@@ -14,6 +15,18 @@ mise run dev        # copies a development build into your game
 
 `mise run dev` needs the environment variable `AGIO_WOW_DIR` with the `Interface/AddOns` folder of your game. The scripts
 that copy and package use PowerShell 7 (`pwsh`), on any system.
+
+## Where things are
+
+| Folder     | What it holds                                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `addons/`  | The addon, one folder per module. `Agio_QA` is a development tool and is never released.                                     |
+| `tests/`   | The offline tests, with invented data.                                                                                       |
+| `scripts/` | The checks, the package, the copy into the game and the release.                                                             |
+| `types/`   | The types of the game's API, for the Lua language server.                                                                    |
+| `docs/`    | The front page, the [changelog](../docs/CHANGELOG.md), the [releases](../docs/release.md) and how each part works (`spec/`). |
+
+The visual design, the desktop app (Agio Sync) and the server are in projects of their own. Agio works without them.
 
 ## What is accepted
 
@@ -26,7 +39,7 @@ Only the owner validates design. A change to how a window looks or behaves is no
 ## Rules
 
 - Open a pull request against `dev`, in a branch of its own, one change per pull request.
-- Read `AGENTS.md`: it holds the rules of the code. The tests check most of them.
+- Read [AGENTS.md](../AGENTS.md): it holds the rules of the code. The tests check most of them.
 - Commits and pull requests in English, following Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, ...).
 - A change of behaviour comes with its test. Say in the pull request what you tested in the game.
 - Never add a key, a token, an e-mail, a personal path, a character name or a real SavedVariables file.

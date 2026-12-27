@@ -153,20 +153,22 @@ function Choice.CreateMinimalPicker(parent, items, activeId, onSelect, opts)
   return btn
 end
 
---- A square check box (the prototype's .ck): a plain box when off, an accent box with a check mark when on.
+--- A square check box (the prototype's .ck): a plain box when off, an accent box with a check mark when on. Its side is 16 px
+--- unless `size` asks for another (a tight row); the mark is the side less 4 px.
 ---@param parent Frame
----@param opts table|nil { checked, enabled, onChange = fun(checked: boolean) }
+---@param opts table|nil { checked, enabled, size = number, onChange = fun(checked: boolean) }
 ---@return AgioThemeCheck
 function Choice.CreateCheck(parent, opts)
   opts = type(opts) == "table" and opts or {}
+  local side = tonumber(opts.size) or 16
   ---@class AgioThemeCheck: Button
   ---@field SetChecked fun(self: AgioThemeCheck, checked: boolean)
   ---@field GetChecked fun(self: AgioThemeCheck): boolean
   local box = _G.CreateFrame("Button", nil, parent)
-  box:SetSize(16, 16)
+  box:SetSize(side, side)
   local checked, enabled = opts.checked == true, opts.enabled ~= false
   local mark = box:CreateTexture(nil, "OVERLAY")
-  mark:SetSize(12, 12)
+  mark:SetSize(side - 4, side - 4)
   mark:SetPoint("CENTER", box, "CENTER", 0, 0)
   Theme.Icons.Bind(mark, "check", "on")
 

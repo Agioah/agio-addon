@@ -5,6 +5,15 @@ local GridHScroll = Agio.UI.GridHScroll
 local AuctionsView = {}
 Agio.UI.AuctionsView = AuctionsView
 
+-- The zones the guided tour lights (UI/Tours/Auctions.lua), of the view built last: one My Auctions view per window.
+local lastTourParts = nil
+
+--- The zones of the view built last for the guided tour, or nil before it is built.
+---@return table|nil
+function AuctionsView.GetTourParts()
+	return lastTourParts
+end
+
 local ROW_HEIGHT = 26
 -- Left edge of the pinned item name, and its minimum width when the columns scroll.
 local ITEM_LEFT = 34
@@ -46,8 +55,8 @@ if Agio.Strings and Agio.Strings.Register then
 		scan_start = { es = "Undercuts", en = "Undercuts" },
 		scan_stop = { es = "Detener", en = "Stop" },
 		scan_done = {
-			es = "Escaneo terminado: %d escaneados, %d sin datos. Revisa los undercuts en rojo.",
-			en = "Scan finished: %d scanned, %d without data. Check the undercuts in red.",
+			es = "Escaneo terminado: %d escaneados, %d sin datos.",
+			en = "Scan finished: %d scanned, %d without data.",
 		},
 		status_undercut = { es = "Undercut", en = "Undercut" },
 		status_cheapest = { es = "Más barato", en = "Cheapest" },
@@ -429,10 +438,32 @@ function AuctionsView.Create(parent)
 		return w
 	end
 
+	local lastListW = -1
+	local renderFont = nil -- the cell font the last render measured the row names at
+	local layoutBusy = false
+	local function CurrentFontKey()
+		local path, size = cItem:GetFont()
+		return tostring(path or "") .. ":" .. tostring(size or "")
+	end
+	-- Runs fn with the layout flag set and always clears it: an error is raised again, and it never leaves the layout blocked.
+	local function GuardedLayout(fn)
+		if layoutBusy then
+			return
+		end
+		layoutBusy = true
+		local ok, err = pcall(fn)
+		layoutBusy = false
+		if not ok then
+			error(err, 0)
+		end
+	end
 	local function LayoutColumns()
 		-- The columns are laid out on the width a row keeps when the vertical bar shows (rows stop SCROLL_GUTTER px short of the
 		-- list's right edge then): the last column is never clipped by a row's view, with or without the bar.
-		local w = (listBox:GetWidth() or 720) - SCROLL_GUTTER
+		local boxW = listBox:GetWidth() or 720
+		local widthChanged = math.abs(boxW - lastListW) > 0.5
+		lastListW = boxW
+		local w = boxW - SCROLL_GUTTER
 		local compact = w < 620
 		local gap = compact and 10 or 14
 		local align = Agio.Kit.GetGridTextAlign()
@@ -521,13 +552,22 @@ function AuctionsView.Create(parent)
 			row._name:SetPoint("LEFT", row, "LEFT", ITEM_LEFT, 0)
 			row._name:SetWidth(itemW)
 		end
+		return widthChanged
 	end
 	if Theme.OnFontsChanged then
-		Theme.OnFontsChanged(LayoutColumns)
+		Theme.OnFontsChanged(function()
+			GuardedLayout(function()
+				LayoutColumns()
+				-- A size change reported while the new font was being applied may already have redrawn the rows.
+				if renderFont ~= CurrentFontKey() then
+					Render()
+				end
+			end)
+		end)
 	end
 
 	local shownActive = nil
-	Render = function()
+	local function RenderNow()
 		ownedList = Agio.AH.Query.GetOwnedList()
 		PreloadItemData()
 
@@ -592,6 +632,7 @@ function AuctionsView.Create(parent)
 
 		if #visibleList == 0 then
 			LayoutColumns()
+			renderFont = CurrentFontKey()
 			local caption = AText("empty_all")
 			if filterKey == "sold" then
 				caption = AText("empty_sold")
@@ -728,14 +769,18 @@ function AuctionsView.Create(parent)
 			row:Show()
 		end
 		LayoutColumns()
+		renderFont = CurrentFontKey()
 	end
+	Render = RenderNow
 
 	listBox:SetScript("OnSizeChanged", function()
-		local prev = visibleRows
-		LayoutColumns()
-		if visibleRows ~= prev then
-			Render()
-		end
+		GuardedLayout(function()
+			local prev = visibleRows
+			local widthChanged = LayoutColumns()
+			if visibleRows ~= prev or widthChanged then
+				Render()
+			end
+		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.
 	hBar = GridHScroll.CreateBar(root, {
@@ -1022,6 +1067,28 @@ function AuctionsView.Create(parent)
 		Step()
 	end)
 
+	-- Item names come from Api.GetItemKeyInfo (ITEM_KEY_ITEM_INFO_RECEIVED) and the client item cache
+	-- (GET_ITEM_INFO_RECEIVED): a burst of answers redraws the shown view once on the next frame. No request is sent.
+	local itemInfoFlushScheduled = false
+	local function ScheduleItemInfoRender()
+		if not root:IsShown() or itemInfoFlushScheduled then
+			return
+		end
+		itemInfoFlushScheduled = true
+		local function Flush()
+			itemInfoFlushScheduled = false
+			if root:IsShown() then
+				Render()
+			end
+		end
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0, function()
+				Agio.SafeCall("ah.auctions", "iteminfo.flush", Flush)
+			end)
+		else
+			Flush()
+		end
+	end
 	if Agio.Events and Agio.Events.RegisterWoWEvent then
 		Agio.Events.RegisterWoWEvent("OWNED_AUCTIONS_UPDATED", function()
 			if root:IsShown() then
@@ -1051,11 +1118,8 @@ function AuctionsView.Create(parent)
 				Refresh()
 			end
 		end)
-		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
-			if root:IsShown() then
-				Render()
-			end
-		end)
+		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", ScheduleItemInfoRender)
+		Agio.Events.RegisterWoWEvent("ITEM_KEY_ITEM_INFO_RECEIVED", ScheduleItemInfoRender)
 		-- The answer to the item search in flight. A result of another item is ignored; the step's own answer is read
 		-- once. A priced read moves the scan on at once; any other read fails the step (OnStepFailed).
 		local function HandleScanResult(_, arg)
@@ -1125,6 +1189,25 @@ function AuctionsView.Create(parent)
 		RequestOwned("refresh")
 		Render()
 	end
+
+	-- The zones the guided tour lights. `firstCancel` looks the Cancel button of the first active row up when a step
+	-- shows (the rows are pooled), so no button is kept here.
+	lastTourParts = {
+		totals = subRow,
+		filters = filterControl and filterControl.frame or nil,
+		undercut = scanBtn,
+		list = { hdr, listBox },
+		empty = emptyState.frame,
+		firstCancel = function()
+			for i = 1, #rows do
+				local row = rows[i]
+				if row:IsShown() and row._cancel and row._cancel:IsShown() then
+					return row._cancel
+				end
+			end
+			return nil
+		end,
+	}
 
 	return root
 end

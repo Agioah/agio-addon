@@ -422,6 +422,7 @@ SideChart.ICON_FALLBACK_ID = ICON_FALLBACK_ID
 
 --- The side chart panel of the Auction House Buy and Sell tabs and of the Sniper (SideChart.Create).
 ---@class AHSideChartPanel: Frame
+---@field tourParts table<string, Frame> the frames of the guided tour's zones: header, houses, range, chart, legend, stats, metrics
 ---@field SetHostAllowed fun(self: AHSideChartPanel, allowed: boolean|nil)
 ---@field SetBrowseLayout fun(self: AHSideChartPanel, on: boolean)
 ---@field HasItem fun(self: AHSideChartPanel): boolean
@@ -1193,11 +1194,12 @@ function SideChart.Create(parent)
 		end
 	end
 
-	-- The request button and its status for the item. The button is hidden when the history of every item is downloaded.
+	-- The request button and its status for the item. The row is hidden when Agio Sync is not active or when the history
+	-- of every item is downloaded.
 	local function RefreshRequest(key)
 		local allItems = Agio.PriceEngine ~= nil and type(Agio.PriceEngine.IsHistoryAllItems) == "function"
 			and Agio.PriceEngine.IsHistoryAllItems() == true
-		if allItems then
+		if not syncOn or allItems then
 			requestRow:Hide()
 			requestBtn:Hide()
 			requestStatus:SetText("")
@@ -1321,6 +1323,9 @@ function SideChart.Create(parent)
 			scrollWrap:Hide()
 			npcLine:Hide()
 			requestRow:Hide()
+			requestBtn:Hide()
+			requestStatus:SetText("")
+			requestStatus:Hide()
 			metricsFrame:Hide()
 			-- The panel itself stays shown (its tab decides that): only the empty-state message is drawn in it.
 			emptyLbl:SetText(Text("chart_pick_item"))
@@ -1585,6 +1590,18 @@ function SideChart.Create(parent)
 	function panel:Refresh()
 		Refresh()
 	end
+
+	-- The zones of the guided tour (Agio.Tour, UI/Tours/*.lua of the windows that show this panel): the frames of its parts,
+	-- read only. A tour lights them and never changes them; a zone that is not drawn now is hidden, and its step is skipped.
+	panel.tourParts = {
+		header = header,
+		houses = houseRow,
+		range = rangeBar,
+		chart = chart,
+		legend = legend,
+		stats = statsFrame,
+		metrics = metricsFrame,
+	}
 
 	Refresh()
 	return panel

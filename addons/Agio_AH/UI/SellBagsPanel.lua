@@ -26,6 +26,8 @@ local GEOMETRY = { left = 0, bottom = 0, width = 262 }
 local TOOLS_H = 42
 local UNDO_H = 41 -- the banner: its top rule, 8 px, a 24 px button, 8 px
 local ROW_EYE = 28 -- the eye button of a bag row (SellView)
+local ICON_GAP = 4 -- the gap between the header icon buttons (matches BuyNavPanel)
+local REFRESH_BUSY_ALPHA = 0.35 -- dimmed while a price refresh runs (matches BuyNavPanel)
 
 ---@class TWSellBagsPanel
 local SellBagsPanel = {}
@@ -76,7 +78,9 @@ function SellBagsPanel.Create(root, S)
 
 	local function SetOrderText()
 		orderBtn._label:SetText(Agio.MODULES.ItemListSort.OrderText(orderKey))
-		local labelW = Theme.MeasureText(orderBtn._label, 120)
+		local room = (N.left:GetWidth() or GEOMETRY.width) - 10 - 10 - ROW_EYE - ICON_GAP - ROW_EYE - 6
+		local maxLabelW = math.max(24, room - ORDER_GAP - ORDER_CHEV)
+		local labelW = math.min(Theme.MeasureText(orderBtn._label, 120), maxLabelW)
 		orderBtn:SetWidth(labelW + ORDER_GAP + ORDER_CHEV)
 	end
 
@@ -129,6 +133,22 @@ function SellBagsPanel.Create(root, S)
 
 	N.backFromHiddenBtn = Agio.Kit.CreateIgnoreButton(hiddenBar, ROW_EYE, T("back"), nil, { iconName = "eye", iconSize = 16, restAlpha = 0.8 })
 	N.backFromHiddenBtn:SetPoint("RIGHT", hiddenBar, "RIGHT", -10, 0)
+	-- The refresh of the bag list's prices: the same icon-only control as the Buy tab, directly left of the hidden icon.
+	-- Created after the two eye controls so the existing creation order stays unchanged.
+	N.refreshBtn = Agio.Kit.CreateIgnoreButton(N.left, ROW_EYE, Agio.Strings.T("ahnav", "refresh_tip"), nil, {
+		iconName = "refresh", iconSize = 16, restAlpha = 0.7,
+	})
+	N.refreshBtn:SetPoint("RIGHT", N.hiddenToggleBtn, "LEFT", -ICON_GAP, 0)
+	-- While a refresh runs the icon is dimmed (a second click stops it).
+	function N.SetRefreshBusy(busy)
+		N.refreshBtn:SetAlpha(busy and REFRESH_BUSY_ALPHA or 1)
+	end
+	if Theme.OnFontsChanged then
+		Theme.OnFontsChanged(SetOrderText)
+	end
+	if N.left.HookScript then
+		N.left:HookScript("OnSizeChanged", SetOrderText)
+	end
 	local function PaintBackIcon()
 		Theme.Color(N.backFromHiddenBtn._icon, "accent")
 	end
@@ -180,6 +200,7 @@ function SellBagsPanel.Create(root, S)
 	function N.UpdateHiddenControls()
 		local hiddenList = (Agio.Config and Agio.Config.GetHiddenSellItems and Agio.Config.GetHiddenSellItems()) or {}
 		N.hiddenToggleBtn:SetShown(not S.ShowHidden())
+		N.refreshBtn:SetShown(not S.ShowHidden())
 		N.orderBtn:SetShown(not S.ShowHidden())
 		hiddenBar:SetShown(S.ShowHidden())
 		leftHdr:SetText(S.ShowHidden() and T("header_hidden") or "")

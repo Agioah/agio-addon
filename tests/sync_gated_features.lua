@@ -1,6 +1,6 @@
 -- Offline tests: no feature is closed without Agio Sync (Agio.Sync.IsPresent, Core/Sync.lua):
 --   a) the per-house price row of the Auction House side chart;
---   b) the BiS Leveling category of the Sniper, which needs its item list and not a running app;
+--   b) the BiS Leveling category of the Sniper: it works without Agio Sync (the shipped list), and Agio Sync adds to it;
 --   c) the Deals module: its /agio deals command, its window and its configuration page.
 -- A live SYNC_STATE_CHANGED only draws them again.
 -- Loaded by tests/run.lua after the arbitrage and configuration files. Every global and Agio field the tests replace is
@@ -352,18 +352,25 @@ Test("Sync gate b) BiS: with Agio Sync the Sniper lists the BiS category, and it
 	end)
 end)
 
-Test("Sync gate b) BiS: without Agio Sync the stored list still works; without a list nothing is scanned", function()
+Test("Sync gate b) BiS: without Agio Sync the shipped list is scanned; the Sync list adds to it, each id once", function()
 	StartWith(false)
 	local engine = Agio.MODULES.SniperEngine
-	WithBisDataset(function()
-		FreshSniperConfig()
-		Agio.Config.Set("sniperCategories", { bis_leveling = true })
-		AssertEq(HasBisCategory(engine), true, "the category is listed")
-		AssertEq(#Agio.PriceEngine.GetBisLevelingItemIds(), #BIS_IDS, "its list is read with the app closed")
-	end)
 	FreshSniperConfig()
-	AssertEq(HasBisCategory(engine), true, "the category stays visible without its list")
-	AssertEq(#engine.ResolveBisItemIdsForTests(), 0, "and scans nothing")
+	Agio.Config.Set("sniperCategories", { bis_leveling = true })
+	AssertEq(HasBisCategory(engine), true, "the category is listed without Agio Sync")
+	local shipped = Agio.PriceEngine.GetBisLevelingItemIds()
+	AssertTrue(shipped ~= nil and #shipped > 0, "the shipped list is read with the app closed")
+	AssertEq(#engine.ResolveBisItemIdsForTests(), #shipped, "and the scan takes it")
+	WithBisDataset(function()
+		local joined = Agio.PriceEngine.GetBisLevelingItemIds()
+		local present = {}
+		for i = 1, #joined do
+			present[joined[i]] = (present[joined[i]] or 0) + 1
+		end
+		AssertEq(present[111], 1, "the Sync id is in the joined list, once")
+		AssertEq(present[222], 1, "the second Sync id is in the joined list, once")
+		AssertEq(#joined, #shipped + #BIS_IDS, "the shipped ids and the Sync ids, no repeats")
+	end)
 end)
 
 Test("Sync gate b) BiS: a live change to absent redraws the Sniper and keeps the category visible", function()

@@ -551,4 +551,117 @@ function Modules.RestoreForTests(snap)
 	Agio.Config.RestoreModuleSchemasForTests(snap.config)
 end
 
+-- ---------------------------------------------------------------------------
+-- Reload requests: the one place where Agio asks the client to reload the interface (Agio.RequestReload).
+-- ---------------------------------------------------------------------------
+
+if Agio.Strings and Agio.Strings.Register then
+	Agio.Strings.Register("core", {
+		reload_refused = {
+			es = "WoW no permitió recargar. Escribe /reload en el chat.",
+			en = "WoW did not allow the reload. Type /reload in the chat.",
+		},
+	})
+end
+
+-- The open request: its reason and a token that a timer checks before it closes the request. The table lives on Agio, so a
+-- reload of this file keeps it.
+local reloadState = Agio.reloadState or { reason = nil, token = 0 }
+Agio.reloadState = reloadState
+
+-- A request stays open this long for the client's refusal, which comes during the call or just after it.
+local REFUSAL_WINDOW_SEC = 1
+local REFUSAL_EVENTS = { "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }
+
+--- A text of the client, or nil for a secret value (the client may give one) or a value that is not a string.
+local function PlainString(value)
+	if type(_G.issecretvalue) == "function" and _G.issecretvalue(value) == true then
+		return nil
+	end
+	if type(value) == "string" then
+		return value
+	end
+	return nil
+end
+
+--- True when a client refusal of an addon call is a refused reload of Agio: the addon is Agio and the function name contains
+--- "Reload". The Auction House listener uses it to leave a reload refusal out of its purchase log.
+---@param addonName any the addon of the refused call, as the client gives it
+---@param funcName any the function of the refused call
+---@return boolean
+function Agio.IsReloadRefusal(addonName, funcName)
+	local addon = PlainString(addonName)
+	local func = PlainString(funcName)
+	return addon == "Agio" and func ~= nil and string.find(func, "Reload", 1, true) ~= nil
+end
+
+--- Runs the work of a request through SafeCall (a failure is logged there and the request goes on).
+local function RunWork(work)
+	if type(work) == "function" then
+		Agio.SafeCall("core", "reload.work", work)
+	end
+end
+
+--- Closes the request after the refusal window, unless a newer request has replaced it. Without a timer the request closes now.
+local function CloseWindowLater(token)
+	if type(_G.C_Timer) ~= "table" or type(_G.C_Timer.After) ~= "function" then
+		reloadState.reason = nil
+		return
+	end
+	_G.C_Timer.After(REFUSAL_WINDOW_SEC, function()
+		if reloadState.token == token then
+			reloadState.reason = nil
+		end
+	end)
+end
+
+--- The client's refusal of a reload while a request is open: one warning and one toast for the request, then it is closed.
+--- Other refusals, of other addons or functions, and refusals with no request open are not this listener's.
+local function OnReloadRefused(_, addonName, funcName)
+	if reloadState.reason == nil or not Agio.IsReloadRefusal(addonName, funcName) then
+		return
+	end
+	local reason = reloadState.reason
+	reloadState.reason = nil
+	Agio.Log("warn", "core", "reload.refused", "WoW did not allow the reload", {
+		reason = reason,
+		func = PlainString(funcName),
+	})
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
+		Agio.Kit.Notify(Agio.Strings.T("core", "reload_refused"), "warn")
+	end
+end
+
+if not Agio.reloadListenersAttached and Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
+	Agio.reloadListenersAttached = true
+	for _, eventName in ipairs(REFUSAL_EVENTS) do
+		Agio.Events.RegisterWoWEvent(eventName, OnReloadRefused)
+	end
+end
+
+--- Asks the client to reload the interface. The one reload of Agio: the welcome's last step, the configuration's Reload UI
+--- button and the development key call it. ReloadUI is called first, before any other code of the request (no log and no
+--- protected call before it). The client reloads only when the click's code has ended, so `work` (optional) still runs
+--- after the request and its writes are saved; a caller that writes asks first and writes as the work. A refusal of the
+--- client is reported by the core listener. When ReloadUI is missing, `work` runs and false is returned: the caller shows its
+--- own notice.
+---@param reason string why the reload is asked (the reason of the log)
+---@param work function|nil what the player's click still has to do, run through Agio.SafeCall after the request
+---@return boolean requested false when the client has no ReloadUI
+function Agio.RequestReload(reason, work)
+	if type(_G.ReloadUI) ~= "function" then
+		RunWork(work)
+		Agio.Log("warn", "core", "reload.unavailable", "ReloadUI is not available: the reload was not asked", { reason = reason })
+		return false
+	end
+	reloadState.token = reloadState.token + 1
+	local token = reloadState.token
+	reloadState.reason = reason
+	_G.ReloadUI()
+	CloseWindowLater(token)
+	RunWork(work)
+	Agio.Log("info", "core", "reload.requested", "Reload asked", { reason = reason })
+	return true
+end
+
 return Modules

@@ -4,7 +4,8 @@
 -- The Buy view opens a record where a selected-item search starts (trigger select, r, purchase_reload or
 -- fullscan_reload), wraps the send with Wrap (it stamps when the query went out), calls Park when the gate holds the
 -- query, calls ResultsArrived on the first results event of that item and Drawn once the grid is drawn. A record ends in
--- exactly one line: `search.timing` (info) when it is drawn, or `search.timing.lost` (warn) with its reason.
+-- exactly one line: `search.timing` (info) when it is drawn, or `search.timing.lost` (warn) with its reason. The drawn line is
+-- written in debug mode only (Agio.LogDebugOn); the lost line is an error log and is always written.
 --
 -- Clock: GetTime (seconds) read in ms, every duration rounded to whole ms. A record waits at most LOST_AFTER_SEC for its
 -- results; the timer checks the record's token, so a timer of an earlier record does nothing.
@@ -155,6 +156,10 @@ function SearchTiming.Drawn(rec, info)
 		return
 	end
 	rec.closed = true
+	-- The success line is a measure: it is written in debug mode only (Agio.LogDebugOn). The record ends here either way.
+	if not Agio.LogDebugOn() then
+		return
+	end
 	local commodity = info.commodity == true
 	local full
 	if commodity then

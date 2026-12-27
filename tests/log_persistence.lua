@@ -1,6 +1,7 @@
--- Offline tests of the log (Agio/Core/Log.lua): the player build persists warn and error only, the debug
--- mode and the level preferences act in a development build only, the per-day cap keeps one summary line, the compact
--- line round-trips, saved days survive debug mode off, and 7 days are kept.
+-- Offline tests of the log (Agio/Core/Log.lua): with debug mode off (the default) a player build persists warn and error only,
+-- the debug mode (Agio.LogDebugOn) is the same switch in both builds and the logLevel preference applies with it on (in a
+-- development build it also applies with debug mode off), the per-day cap keeps one summary line, the compact line
+-- round-trips, saved days survive debug mode off, and 7 days are kept.
 -- The clock is a stand-in (_G.time), restored afterwards. Loaded by tests/run.lua.
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -40,10 +41,10 @@ return function(Test, AssertEq, AssertTrue)
 		return out
 	end
 
-	Test("Log: a player build persists only warn and error; info and debug stay in the session ring", function()
+	Test("Log: a player build with debug mode off (the default) persists only warn and error; info and debug stay in the session ring", function()
 		WithBuild(nil, function()
-			Agio.Config.Set("debugLogEnabled", true) -- a saved preference that a player build ignores
-			Agio.Config.Set("logLevel", "debug")
+			Agio.Config.Set("debugLogEnabled", false)
+			Agio.Config.Set("logLevel", "debug") -- ignored by a player build while debug mode is off
 			Agio.Log("debug", "t", "d", "debug line")
 			Agio.Log("info", "t", "i", "info line")
 			Agio.Log("warn", "t", "w", "warn line")
@@ -63,12 +64,44 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Log: the saved debug mode is ignored (not deleted) in a player build", function()
+	Test("Log: a player build with debug mode on saves the logLevel preference (info by default), and debug only at debug level", function()
 		WithBuild(nil, function()
 			Agio.Config.Set("debugLogEnabled", true)
-			Agio.Log("debug", "t", "dbg", "debug is not saved in a player build")
-			AssertEq(#SavedEvents(), 0, "no debug line is saved")
-			AssertEq(Agio.Config.Get("debugLogEnabled"), true, "the preference value is kept")
+			Agio.Config.Set("logLevel", "info")
+			Agio.Log("debug", "t", "dbg.info", "debug is not saved at the info level")
+			Agio.Log("info", "t", "info.on", "info is saved in a player build with debug mode on")
+			local saved = {}
+			for _, e in ipairs(SavedEvents()) do
+				if e ~= "config.change" then saved[#saved + 1] = e end
+			end
+			AssertEq(saved[#saved], "info.on", "the info line is saved")
+			for _, e in ipairs(saved) do
+				AssertTrue(e ~= "dbg.info", "debug is not saved at the info level")
+			end
+			local ring = 0
+			for _, e in ipairs(Agio.GetLogs()) do
+				if e.module == "t" then ring = ring + 1 end
+			end
+			AssertEq(ring, 2, "the session ring keeps debug too")
+
+			Agio.Config.Set("logLevel", "debug")
+			Agio.Log("debug", "t", "dbg.debug", "debug is saved at the debug level")
+			AssertEq(SavedEvents()[#SavedEvents()], "dbg.debug", "debug is saved at the chosen debug level")
+		end)
+	end)
+
+	Test("Log: a player build with debug mode off ignores the saved logLevel and writes no debug line", function()
+		WithBuild(nil, function()
+			Agio.Config.Set("debugLogEnabled", false)
+			Agio.Config.Set("logLevel", "debug")
+			Agio.Log("info", "t", "info.off", "info is not saved with debug mode off in a player build")
+			Agio.Log("warn", "t", "warn.off", "warn is saved with debug mode off in a player build")
+			local events = SavedEvents()
+			AssertEq(events[#events], "warn.off", "warn is saved")
+			for _, e in ipairs(events) do
+				AssertTrue(e ~= "info.off", "info is not saved, whatever the logLevel preference says")
+			end
+			AssertEq(Agio.Config.Get("logLevel"), "debug", "the preference value is kept")
 		end)
 	end)
 

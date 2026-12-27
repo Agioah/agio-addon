@@ -897,6 +897,35 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(found[5].name == nil, "and no item name")
 	end)
 
+	Test("Mail bag range: LastBagIndex falls back to Enum.BagIndex.ReagentBag when the bag count is missing", function()
+		Fresh()
+		local savedEnum, savedNum = _G.Enum, _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS
+		local ok, err = pcall(function()
+			_G.Enum = { BagIndex = { ReagentBag = 5 } }
+			_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+			AssertEq(Agio.MODULES.MailApi.MakeDefault().LastBagIndex(), 5, "MailApi includes the reagent bag")
+			NewClient({
+				mails = { { sender = "S", subject = "Item", money = 0, cod = 0, daysLeft = 20, hasItem = 1,
+					items = { [1] = { name = "Hilo de Lino", itemID = 1001, count = 1 } } } },
+				freeSlots = 0,
+			})
+			local free = FSM._api.GetContainerNumFreeSlots
+			FSM._api.GetContainerNumFreeSlots = function(bag)
+				if bag == 5 then
+					return 1, 0
+				end
+				return free(bag)
+			end
+			local okTake, why = FSM.ReadTakeItem(1, 1)
+			AssertEq(okTake, true, "MailFSM finds room in the reagent bag: " .. tostring(why))
+		end)
+		_G.Enum, _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = savedEnum, savedNum
+		FSM.ResetAPI()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	-- Static guard of the one door. The window never calls the send steps or SendMail; the client's SendMail is called
 	-- from MailApi only and the API's SendMail from MailFSM only; no Agio.Log of the mail module passes a recipient.
 	Test("MailFSM send: a second send while a send runs is refused busy, and the running send is not restarted", function()

@@ -46,7 +46,7 @@ function Page.Create(ctx)
 	local pages = {}
 
 	pages["ui"] = function(b, page)
-		b.Section(CT("cfg_sec_style"))
+		b.Section(CT("cfg_sec_style"), nil, "cfg_sec_style")
 		-- The look (SPEC §17.1): skin and colour, accent and navigation, picked on the shared look picker (the choices on the left, the
 		-- live preview on the right). A choice applies at once (CONFIG_CHANGED repaints the open windows, Theme.NotifyChange);
 		-- Cancelar undoes it like any other preference.
@@ -208,7 +208,7 @@ function Page.Create(ctx)
 			{ label = CT("cfg_skin_delete"), enabledFn = function() return Skins.IsImported(InUse()) end, fn = DeleteSkin },
 		}, { hint = CT("cfg_skin_help"), kw = "cfg_kw_skin" })
 		-- Motion has its own last section. Turning it on plays the opening fade of this window once: the only sample (no preview).
-		b.Section(CT("cfg_sec_motion"))
+		b.Section(CT("cfg_sec_motion"), nil, "cfg_sec_motion")
 		b.Toggle(CT("cfg_motion"), "uiAnimationsEnabled",
 			function() return Agio.Config.Get("uiAnimationsEnabled") == true end,
 			function(v)
@@ -233,7 +233,7 @@ function Page.Create(ctx)
 
 	-- The notifications page ("Avisos"): the toasts switch, the kinds shown and the position of the toast on screen.
 	pages["toasts"] = function(b)
-		b.Section(CT("cfg_sec_toasts"))
+		b.Section(CT("cfg_sec_toasts"), nil, "cfg_sec_toasts")
 		b.Toggle(CT("cfg_toasts"), "uiToastsEnabled",
 			function() return Agio.Config.Get("uiToastsEnabled") == true end,
 			function(v) Agio.Config.Set("uiToastsEnabled", v) end, { hint = CT("cfg_toasts_help"), kw = "cfg_kw_toasts" })

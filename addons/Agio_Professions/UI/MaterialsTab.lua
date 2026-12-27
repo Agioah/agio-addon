@@ -17,24 +17,9 @@ local NEED_W = 70
 local SOURCE_W = 60
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 
---- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule).
----@param fs FontString
----@param text string
-local function FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Agio.Theme.FitText(fs, text, w)
-	else
-		fs:SetText(text)
-	end
-end
+local FitCell = Agio.Theme.FitCell
 
---- The muted colour of a secondary grid cell (the prototype's .m), painted at each render.
----@param fs FontString
-local function MutedCell(fs)
-	local m = Agio.Theme.Token("muted")
-	Agio.Theme.SetTextColor(fs, m[1], m[2], m[3], m[4])
-end
+local MutedCell = Agio.Theme.MutedCell
 
 ---@class ProfMaterialRow: Button
 ---@field _bg Texture
@@ -394,6 +379,15 @@ function MaterialsTab.Create(host, ctx)
 		end
 	end
 
+	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
+	self.tourParts = {
+		detach = self.detachBtn,
+		filters = self.filters,
+		total = self.total,
+		head = head,
+		rows = box,
+		empty = empty,
+	}
 	return self
 end
 

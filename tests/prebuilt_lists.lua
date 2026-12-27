@@ -2,21 +2,75 @@ return function(Test, AssertEq, AssertTrue)
 	local Prebuilt = Agio.PrebuiltLists
 	local BuyLists = Agio.MODULES and Agio.MODULES.BuyLists
 
-	Test("PrebuiltLists: the catalog is the raid consumables only, with valid unique ItemIds", function()
-		local cat = Prebuilt.Catalog()
-		AssertEq(#cat, 1, "one prebuilt list")
-		AssertEq(cat[1].key, "raid_consumes", "the list is the raid consumables")
-		-- The item table is delta-encoded: Decode() gives the ids of this client build (#260).
-		if not (Agio.ItemIds and type(Agio.ItemIds.Decode) == "function") then
-			assert(loadfile("Agio/Data/ItemIds.lua"))()
+	-- The expected items of each list, in order (the issue's table for the dungeon lists).
+	local ORDER = { "raid_consumes", "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+	local DUNGEON = { "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+	local EXPECTED = {
+		raid_consumes = { 13510, 13511, 13512, 13452, 13454, 9155, 9264, 21546, 13445, 250334, 13447, 13442, 13446, 13444,
+			13457, 13456, 13458, 13459, 12404, 20452, 13928, 20520, 12820 },
+		dungeon_healer = { 13443, 6149, 20747, 9179, 13931, 3928, 14530 },
+		dungeon_tank = { 13445, 250334, 13927, 12404, 12643, 3928, 14530 },
+		dungeon_caster = { 9155, 20746, 13443, 13931, 3928, 14530 },
+		dungeon_ranged = { 9187, 13928, 6149, 18042, 15997, 3928, 14530 },
+		dungeon_melee = { 9187, 9206, 20452, 12404, 12643, 3928, 14530 },
+	}
+	-- The names of each list and role, in both languages (the strings of WelcomeStrings.lua).
+	local NAMES = {
+		raid_consumes = { "Consumibles de raid", "Raid consumables" },
+		dungeon_healer = { "Mazmorra: sanador", "Dungeon: healer" },
+		dungeon_tank = { "Mazmorra: tanque", "Dungeon: tank" },
+		dungeon_caster = { "Mazmorra: DPS mágico", "Dungeon: caster DPS" },
+		dungeon_ranged = { "Mazmorra: DPS a distancia", "Dungeon: ranged DPS" },
+		dungeon_melee = { "Mazmorra: DPS cuerpo a cuerpo", "Dungeon: melee DPS" },
+	}
+	local ROLES = {
+		dungeon_healer = { "Sanador", "Healer" },
+		dungeon_tank = { "Tanque", "Tank" },
+		dungeon_caster = { "DPS mágico", "Caster DPS" },
+		dungeon_ranged = { "DPS a distancia", "Ranged DPS" },
+		dungeon_melee = { "DPS cuerpo a cuerpo", "Melee DPS" },
+	}
+
+	local function Join(ids)
+		return table.concat(ids, ",")
+	end
+
+	-- The characters of a UTF-8 text (its continuation bytes are not counted).
+	local function Chars(text)
+		return #(text:gsub("[\128-\191]", ""))
+	end
+
+	local function FindById(store, id)
+		for _, list in ipairs(store.shoppingLists) do
+			if list.id == id then
+				return list
+			end
 		end
+		return nil
+	end
+
+	local function AllTicked()
+		local sel = {}
+		for _, key in ipairs(ORDER) do
+			sel[key] = true
+		end
+		return sel
+	end
+
+	Test("PrebuiltLists: the catalog holds the raid consumables and the five dungeon lists, in order", function()
+		local cat = Prebuilt.Catalog()
+		local keys = {}
+		for i, preset in ipairs(cat) do
+			keys[i] = preset.key
+		end
+		AssertEq(Join(keys), table.concat(ORDER, ","), "the keys in order")
+		-- The addon ships only the flag sets of the item table; the ids of this client build come from the test fixture.
 		local itemSet = {}
-		for _, id in ipairs(Agio.ItemIds.Decode()) do
+		for _, id in ipairs(assert(loadfile("../tests/fixtures/item_ids.lua"))().ids()) do
 			itemSet[id] = true
 		end
 		for _, preset in ipairs(cat) do
-			AssertTrue(type(preset.key) == "string" and preset.key ~= "", "preset key")
-			AssertTrue(#preset.items >= 10, "preset has items: " .. preset.key)
+			AssertEq(Join(preset.items), Join(EXPECTED[preset.key]), "the items of " .. preset.key)
 			local seen = {}
 			for _, id in ipairs(preset.items) do
 				AssertTrue(type(id) == "number" and id > 0 and math.floor(id) == id, "positive integer id")
@@ -24,6 +78,115 @@ return function(Test, AssertEq, AssertTrue)
 				seen[id] = true
 				AssertTrue(itemSet[id] == true, "id exists in the item table of this build: " .. tostring(id))
 			end
+		end
+		AssertTrue(Prebuilt.ByKey("dungeon_tank") ~= nil and Prebuilt.KeyFromListId("preset:dungeon_tank") == "dungeon_tank", "a dungeon list is a preset")
+		AssertEq(Prebuilt.KeyFromListId("preset:craft_mats"), nil, "a key the addon no longer ships is not a preset")
+		AssertEq(Prebuilt.ByKey("craft_mats"), nil, "and it is not in the catalog")
+	end)
+
+	Test("PrebuiltLists: the first run ticks the raid consumables and no dungeon list", function()
+		local sel = Prebuilt.DefaultSelection()
+		AssertEq(sel.raid_consumes, true, "the raid consumables are ticked")
+		AssertEq(sel.craft_mats, nil, "the removed list is not in the selection")
+		for _, key in ipairs(DUNGEON) do
+			AssertEq(sel[key], false, key .. " starts unticked")
+		end
+	end)
+
+	Test("PrebuiltLists: a list holds item ids only: no quantity and no price in the catalog or in a synced list", function()
+		local allowed = { key = true, nameKey = true, descKey = true, recommended = true, defaultSelected = true, card = true,
+			roleKey = true, items = true }
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			for field in pairs(preset) do
+				AssertTrue(allowed[field] == true, "no field " .. field .. " in " .. preset.key)
+			end
+			for _, id in ipairs(preset.items) do
+				AssertEq(type(id), "number", "an item of " .. preset.key .. " is a bare id")
+			end
+		end
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		Prebuilt.ApplySelection(store, AllTicked())
+		for _, list in ipairs(store.shoppingLists) do
+			for _, rec in ipairs(list.items) do
+				local fields = 0
+				for field in pairs(rec) do
+					fields = fields + 1
+					AssertEq(field, "id", "a record of " .. list.id .. " holds only its id")
+				end
+				AssertEq(fields, 1, "one field per record")
+			end
+		end
+	end)
+
+	Test("PrebuiltLists: every list and role has its names in both languages, and a list name is at most 30 characters", function()
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			local names = Agio.Strings.Entry("welcome", preset.nameKey)
+			AssertTrue(names ~= nil and names.es ~= "" and names.en ~= "", "both names of " .. preset.key)
+			AssertEq(names.es, NAMES[preset.key][1], "the Spanish name of " .. preset.key)
+			AssertEq(names.en, NAMES[preset.key][2], "the English name of " .. preset.key)
+			AssertTrue(Chars(names.es) <= 30 and Chars(names.en) <= 30, "at most 30 characters: " .. preset.key)
+			if preset.roleKey then
+				local role = Agio.Strings.Entry("welcome", preset.roleKey)
+				AssertEq(role.es, ROLES[preset.key][1], "the Spanish role of " .. preset.key)
+				AssertEq(role.en, ROLES[preset.key][2], "the English role of " .. preset.key)
+			end
+		end
+		for _, key in ipairs({ "s_lists_dungeon_title", "s_lists_dungeon_desc", "s_lists_dungeon_picked", "s_lists_roles_hint" }) do
+			local entry = Agio.Strings.Entry("welcome", key)
+			AssertTrue(entry ~= nil and entry.es ~= "" and entry.en ~= "", "both texts of " .. key)
+		end
+	end)
+
+	Test("PrebuiltLists: each dungeon role makes its own list, named in both languages, with its own items", function()
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		local res = Prebuilt.ApplySelection(store, { dungeon_healer = true, dungeon_melee = true })
+		AssertEq(res.created, 2, "two lists are created")
+		local healer = FindById(store, "preset:dungeon_healer")
+		local melee = FindById(store, "preset:dungeon_melee")
+		AssertTrue(healer ~= nil and melee ~= nil, "the two lists exist")
+		AssertEq(Join((function()
+			local ids = {}
+			for i, rec in ipairs(healer.items) do
+				ids[i] = rec.id
+			end
+			return ids
+		end)()), Join(EXPECTED.dungeon_healer), "the healer list holds the healer items")
+		AssertEq(healer.name, Agio.Strings.T("welcome", "preset_list_dungeon_healer_name"), "the list has its name in the language of the addon")
+		AssertEq(healer.names.es, NAMES.dungeon_healer[1], "the Spanish name is stored")
+		AssertEq(healer.names.en, NAMES.dungeon_healer[2], "the English name is stored")
+		AssertEq(melee.names.en, NAMES.dungeon_melee[2], "the melee list keeps its English name")
+		AssertEq(FindById(store, "preset:dungeon_tank"), nil, "an unpicked role creates no list")
+	end)
+
+	Test("PrebuiltLists: a dungeon list the player deleted is not created again, and reopening shows what exists", function()
+		local store = { shoppingLists = {}, shoppingListPresets = {} }
+		Prebuilt.ApplySelection(store, { raid_consumes = true, dungeon_healer = true, dungeon_tank = true })
+		-- The player deletes the list itself (BuyLists.DeleteNode takes it out of the store), then the tombstone is recorded.
+		for i, list in ipairs(store.shoppingLists) do
+			if list.id == "preset:dungeon_healer" then
+				table.remove(store.shoppingLists, i)
+				break
+			end
+		end
+		Prebuilt.RecordDeletedPreset(store, "dungeon_healer")
+		local sel = Prebuilt.CreatedSelection(store)
+		AssertEq(sel.raid_consumes, true, "the raid list exists")
+		AssertEq(sel.dungeon_tank, true, "the tank list exists")
+		AssertEq(sel.dungeon_healer, false, "the deleted healer list is not shown as created")
+		AssertEq(sel.craft_mats, nil, "a removed list is not in the selection at all")
+		local again = Prebuilt.ApplySelection(store, sel)
+		AssertEq(again.created, 0, "finishing the welcome again creates nothing")
+		AssertEq(FindById(store, "preset:dungeon_healer"), nil, "the deleted list does not come back")
+		local back = Prebuilt.ApplySelection(store, { dungeon_healer = true })
+		AssertEq(back.created, 1, "a list the player ticks again is created again")
+	end)
+
+	Test("PrebuiltLists: CreatedSelection reads an empty or missing store as nothing created", function()
+		local none = Prebuilt.CreatedSelection({})
+		local nilStore = Prebuilt.CreatedSelection(nil)
+		for _, key in ipairs(ORDER) do
+			AssertEq(none[key], false, "nothing created in a new store: " .. key)
+			AssertEq(nilStore[key], false, "nothing created without a store: " .. key)
 		end
 	end)
 
@@ -46,8 +209,6 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		AssertTrue(list ~= nil, "preset list created")
 		list.name = "My Flasks"
-		list.items[1].want = 10
-		list.items[1].maxPrice = 500
 		local removedId = list.items[2].id
 
 		if BuyLists and BuyLists.RemoveItem then
@@ -62,8 +223,6 @@ return function(Test, AssertEq, AssertTrue)
 		local syncRes = Prebuilt.Sync(store)
 		AssertEq(syncRes.merged, 0, "tombstoned item not re-added")
 		AssertEq(list.name, "My Flasks", "rename preserved")
-		AssertEq(list.items[1].want, 10, "want preserved")
-		AssertEq(list.items[1].maxPrice, 500, "maxPrice preserved")
 
 		-- Deleting the preset list records a preset tombstone
 		if BuyLists and BuyLists.DeleteNode then
@@ -82,25 +241,34 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db = savedDb
 	end)
 
-	-- Data safety (#260): a list loaded from one of the five removed presets stays as an ordinary list. Sync walks only the
-	-- catalog, so it neither re-creates the list nor adds to it; the edits, the deletion and the tombstones of the removed
-	-- keys raise no error and drop nothing; the list keeps its own name text (never a key).
-	Test("PrebuiltLists: a list from a removed preset stays an ordinary list through Sync, edits, deletion and Welcome", function()
+	-- Data safety (#260): a list loaded from a key the addon no longer ships (craft_mats) stays an ordinary list. Sync walks
+	-- only the catalog, so it neither re-creates the list nor adds to it; the edits, the deletion and the tombstones of the
+	-- removed key raise no error and drop nothing. The list keeps its own name text: its `name` and its `names` (issue #102)
+	-- were written when it was created, and LabelOf reads them from the list, never from the catalog.
+	Test("PrebuiltLists: a list from a removed preset stays an ordinary list through Sync, names, edits, deletion and Welcome", function()
 		local savedDb = Agio.db
 		local store = {
+			uiLanguage = "es",
 			shoppingLists = {
 				{ id = "favorites", items = {}, groups = {} },
 				{
-					id = "preset:enchant_mats",
-					name = "Mis encantos",
-					items = { { id = 10938, want = 5 }, { id = 10939 }, { id = 10940 } },
+					id = "preset:craft_mats",
+					name = "Telas, menas y hierbas",
+					names = { es = "Telas, menas y hierbas", en = "Cloths, ores and herbs" },
+					items = { { id = 2589, want = 5 }, { id = 2592 }, { id = 4306 } },
+					groups = {},
+				},
+				{
+					id = "preset:craft_mats_old",
+					name = "Telas antiguas",
+					items = { { id = 4338 } },
 					groups = {},
 				},
 			},
 			shoppingListPresets = {
-				enabled = { enchant_mats = true },
-				deletedPresets = { craft_mats = true },
-				deletedItems = { enchant_mats = { [16204] = true } },
+				enabled = { craft_mats = true },
+				deletedPresets = { enchant_mats = true },
+				deletedItems = { craft_mats = { [8170] = true } },
 			},
 		}
 		Agio.db = store
@@ -116,29 +284,42 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(res.created, 0, "a removed preset is not created again")
 		AssertEq(res.merged, 0, "a removed preset is not merged again")
 		local list = store.shoppingLists[2]
-		AssertEq(list.id, "preset:enchant_mats", "the list keeps its id")
-		AssertEq(list.name, "Mis encantos", "the list keeps its own name text")
-		AssertEq(ItemIds(list), "10938,10939,10940", "the items keep their order")
+		AssertEq(list.id, "preset:craft_mats", "the list keeps its id")
+		AssertEq(list.name, "Telas, menas y hierbas", "the list keeps its own name text")
+		AssertEq(ItemIds(list), "2589,2592,4306", "the items keep their order")
 		AssertEq(Prebuilt.KeyFromListId(list.id), nil, "a removed key is not a preset: no tombstone is recorded for it")
+
+		-- The name follows the language of Agio, as for any list of the addon (the name was stored with both texts).
+		if BuyLists then
+			store.uiLanguage = "en"
+			AssertEq(BuyLists.LabelOf(list), "Cloths, ores and herbs", "the stored English name shows in English")
+			store.uiLanguage = "es"
+			AssertEq(BuyLists.LabelOf(list), "Telas, menas y hierbas", "and the Spanish one in Spanish")
+			-- A list stored without names keeps its plain name in both languages.
+			AssertEq(BuyLists.LabelOf(store.shoppingLists[3]), "Telas antiguas", "a list stored before names keeps its plain name")
+			store.uiLanguage = "en"
+			AssertEq(BuyLists.LabelOf(store.shoppingLists[3]), "Telas antiguas", "and so in English")
+			store.uiLanguage = "es"
+		end
 
 		if BuyLists then
 			local okRename, whyRename = BuyLists.RenameNode(list, "Encantos")
 			AssertTrue(okRename, "the list renames: " .. tostring(whyRename))
 			AssertEq(BuyLists.LabelOf(list), "Encantos", "the renamed label reads the name")
-			AssertEq(BuyLists.RemoveItem(list, 10939), true, "an item is removed from the list")
-			AssertEq(ItemIds(list), "10938,10940", "the other items keep their order")
+			AssertEq(BuyLists.RemoveItem(list, 2592), true, "an item is removed from the list")
+			AssertEq(ItemIds(list), "2589,4306", "the other items keep their order")
 		else
 			list.name = "Encantos"
 			table.remove(list.items, 2)
 		end
 		AssertEq(Prebuilt.Sync(store).merged, 0, "a removed item is not merged back")
-		AssertEq(ItemIds(list), "10938,10940", "the edits survive Sync")
+		AssertEq(ItemIds(list), "2589,4306", "the edits survive Sync")
 
 		-- Welcome applies its selection of the current catalog only: the removed list is left as it is.
-		local restore = Prebuilt.ApplySelection(store, { raid_consumes = true, enchant_mats = true })
+		local restore = Prebuilt.ApplySelection(store, { raid_consumes = true, craft_mats = true })
 		AssertEq(restore.created, 1, "only the raid consumables are created")
 		AssertEq(store.shoppingLists[2], list, "the removed list keeps its place")
-		AssertEq(ItemIds(list), "10938,10940", "and its items")
+		AssertEq(ItemIds(list), "2589,4306", "and its items")
 
 		if BuyLists then
 			AssertEq(BuyLists.DeleteNode(list), true, "the list deletes like any other")
@@ -146,9 +327,9 @@ return function(Test, AssertEq, AssertTrue)
 			table.remove(store.shoppingLists, 2)
 		end
 		AssertEq(Prebuilt.Sync(store).created, 0, "a deleted removed list is not created again")
-		Prebuilt.RecordDeletedPreset(store, "enchant_mats")
-		Prebuilt.RecordDeletedItem(store, "enchant_mats", 10940)
-		AssertEq(store.shoppingListPresets.deletedItems.enchant_mats[16204], true, "the old item tombstone is kept")
+		Prebuilt.RecordDeletedPreset(store, "craft_mats")
+		Prebuilt.RecordDeletedItem(store, "craft_mats", 8170)
+		AssertEq(store.shoppingListPresets.deletedItems.craft_mats[8170], true, "the old item tombstone is kept")
 
 		Agio.db = savedDb
 	end)

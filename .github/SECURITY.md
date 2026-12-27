@@ -11,8 +11,9 @@ report: describe where it is.
 ## Scope
 
 This repository holds the addon, its tests and the scripts that release it. The website is in
-[agio-web](https://github.com/Agioah/agio-web). The desktop app and the server of Agio are not public, and the reports about
-them are handled the same way.
+[agio-web](https://github.com/Agioah/agio-web). The desktop app is in
+[agio-sync](https://github.com/Agioah/agio-sync). The server of Agio is not public, and the reports about it are handled the
+same way.
 
 Agio is published only in CurseForge and in the releases of this repository. A copy from another place is not from us.
 

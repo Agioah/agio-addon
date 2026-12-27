@@ -736,7 +736,7 @@ end
 ---@return boolean|nil auctionable true, or false with the reason "bind_on_pickup", "quest" or "account_bound"; nil when unknown
 ---@return string|nil reason the reason of a false
 function ItemCatalog.IsAuctionable(source)
-	local rec, id = Resolve(source)
+	local rec = Resolve(source)
 	if not rec then
 		return nil, nil
 	end
@@ -746,8 +746,7 @@ function ItemCatalog.IsAuctionable(source)
 	if rec.bindType == BIND_QUEST then
 		return false, "quest"
 	end
-	local accountSet = Agio.ItemIds and Agio.ItemIds.accountBound
-	if BIND_ACCOUNT[rec.bindType] or (type(accountSet) == "table" and accountSet[id] == true) then
+	if BIND_ACCOUNT[rec.bindType] then
 		return false, "account_bound"
 	end
 	return true, nil

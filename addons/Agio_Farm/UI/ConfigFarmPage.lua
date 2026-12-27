@@ -241,7 +241,7 @@ function Page.Create(ctx)
 	end
 
 	pages["farm"] = function(b)
-		b.Section(T("cfg_sec_farm_value"))
+		b.Section(T("cfg_sec_farm_value"), nil, "cfg_sec_farm_value")
 		local valueOptions = {}
 		for i, v in ipairs(VALUE_VALUES or {}) do
 			valueOptions[i] = { value = v, label = VALUE_LABELS[v] or VALUE_LABELS[Modes.BEST] }
@@ -253,14 +253,14 @@ function Page.Create(ctx)
 			function() return Agio.Config.Get("farmGreyAtVendor") ~= false end,
 			function(v) Agio.Config.Set("farmGreyAtVendor", v) end, { hint = T("cfg_farm_grey_help"), kw = "cfg_kw_grey" })
 
-		b.Section(T("cfg_sec_farm_session"))
+		b.Section(T("cfg_sec_farm_session"), nil, "cfg_sec_farm_session")
 		b.Toggle(T("cfg_farm_auto_start"), "farmAutoStart",
 			function() return Agio.Config.Get("farmAutoStart") == true end,
 			function(v) Agio.Config.Set("farmAutoStart", v) end, { hint = T("cfg_farm_auto_help") })
 
 		-- The valuable loot alert. The threshold and the sound are greyed out while the alert is off; they stay editable only
 		-- when it is on. Their syncers read the switch on every CONFIG_CHANGED.
-		b.Section(T("cfg_sec_farm_alert"))
+		b.Section(T("cfg_sec_farm_alert"), nil, "cfg_sec_farm_alert")
 		b.Toggle(T("cfg_farm_alert_enabled"), "farmLootAlertEnabled",
 			function() return Agio.Config.Get("farmLootAlertEnabled") == true end,
 			function(v) Agio.Config.Set("farmLootAlertEnabled", v) end, { kw = "cfg_kw_alert" })
@@ -374,7 +374,7 @@ function Page.Create(ctx)
 			end)
 		end, T("cfg_farm_alert_test"), nil, { kw = "cfg_kw_anim" })
 
-		b.Section(CT("cfg_sec_window"))
+		b.Section(CT("cfg_sec_window"), nil, "cfg_sec_window")
 		b.Slider(T("cfg_farm_alpha"), "farmWindowAlpha", ALPHA_MIN_PCT, ALPHA_MAX_PCT, ALPHA_STEP_PCT,
 			function()
 				local a = tonumber(Agio.Config.Get("farmWindowAlpha")) or 1.0

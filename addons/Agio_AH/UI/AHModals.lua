@@ -50,10 +50,8 @@ end
 --- Purchase outcomes are toasts: only the price-change notice uses the compact modal.
 ---@param severity string|nil
 ---@param message string
----@param title string|nil
-function AHModals.Notify(severity, message, title)
-	local text = (type(title) == "string" and title ~= "") and (title .. "\n" .. tostring(message or "")) or message
-	Agio.Kit.Notify(text, severity or "warn")
+function AHModals.Notify(severity, message)
+	Agio.Kit.Notify(message, severity or "warn")
 end
 
 --- Ask Mode: one modal both confirms the purchase and carries its warnings. The Confirmar click is the physical confirmation

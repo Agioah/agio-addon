@@ -191,6 +191,7 @@ local function ShowEmpty(d, text)
 	d.body:Hide()
 	d.empty:SetText(text or "")
 	d.empty:Show()
+	Agio.Theme.Text.OnContainerShown(d.empty)
 end
 
 --- Shows the empty text of the section (no item to show).
@@ -205,6 +206,7 @@ end
 function Detail.Show(d, item)
 	d.empty:Hide()
 	d.body:Show()
+	Agio.Theme.Text.OnContainerShown(d.body)
 	d._onFind = item.find
 	d._onMoves = item.moves
 	if item.id and Agio.ItemInfo then

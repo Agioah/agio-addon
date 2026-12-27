@@ -1,6 +1,6 @@
 -- Offline tests for the optional external desktop-app fallback inside Agio.MarketProvider.
 return function(ctx)
-	local Test, AssertEq = ctx.Test, ctx.AssertEq
+	local Test, AssertEq, AssertTrue = ctx.Test, ctx.AssertEq, ctx.AssertTrue
 	local Bridge = Agio.MarketProvider
 
 	local HOUSE, REGION = "Normal-Horde", "Forever-US"
@@ -43,6 +43,7 @@ return function(ctx)
 		for i = 1, #names do
 			before[names[i]] = rawget(_G, names[i])
 		end
+		local historyStore = rawget(_G, "AgioHistoryStore")
 		local getCurrent = Agio.Characters.GetCurrent
 		local known = true
 		local ok, err = pcall(function()
@@ -62,6 +63,7 @@ return function(ctx)
 		for i = 1, #names do
 			_G[names[i]] = before[names[i]]
 		end
+		_G.AgioHistoryStore = historyStore
 		Bridge.ResetForTests()
 		if not ok then
 			error(err, 0)
@@ -187,25 +189,19 @@ return function(ctx)
 		_G[surfaceKey] = prev
 		_G.IsAddOnLoaded = prevIsLoaded
 		_G.C_AddOns = prevCAddOns
-		if prevAhOpen and gate and gate.SetAHOpen then
-			gate.SetAHOpen(true)
-		end
 		if not ok then
 			error(err, 0)
 		end
 	end)
 
 	Test("External desktop-app keys feed GetAllItemKeys and RunPassiveScanSync into PriceLatest and History365", function()
-		local gate = Agio.AH and Agio.AH.Gate
-		local prevAhOpen = gate and gate.IsAHOpen and gate.IsAHOpen() or false
-		if gate and gate.SetAHOpen then
-			gate.SetAHOpen(false)
-		end
+		local gate = Agio.AH.Gate
+		AssertTrue(type(gate.IsAHOpen) == "function" and type(gate.SetAHOpen) == "function", "the Auction House gate is loaded")
+		local prevAhOpen = gate.IsAHOpen()
+		gate.SetAHOpen(false)
 		local ok, err = pcall(WithCharacter, function()
 			Bridge.ResetForTests()
-			if Agio.AuctionScanner and Agio.AuctionScanner.ResetForTests then
-				Agio.AuctionScanner.ResetForTests()
-			end
+			Agio.AuctionScanner.ResetForTests()
 			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(1727913600, DATA, { { 13468, 140000, 12, 150000 }, { 13464, 42000, 1, 42000 } }))
 			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_SCAN_STAT", HOUSE, Block(1727913600, { "marketValue" }, { { 13468, 155000 } }))
 			local keys = Bridge.GetAllItemKeys()
@@ -213,36 +209,29 @@ return function(ctx)
 			AssertEq(keys[1], "i:13464", "first sorted key")
 			AssertEq(keys[2], "i:13468", "second sorted key")
 
-			local series = Bridge.GetActiveSeriesId and Bridge.GetActiveSeriesId()
-			if series and Agio.AuctionScanner and Agio.AuctionScanner.RunPassiveScanForTests then
-				if Agio.History365 and Agio.History365.MarkViewed then
-					Agio.History365.MarkViewed("i:13468", 20000)
-				end
-				if Agio.HistoryStore and Agio.HistoryStore.MarkRelevant then
-					Agio.HistoryStore.MarkRelevant("i:13468")
-				end
-				local res = Agio.AuctionScanner.RunPassiveScanForTests(20005)
-				AssertEq(res and res.recorded, 0, "the passive scan never dates an old file with today")
-				local ingested = Agio.AuctionScanner.RunExternalIngestForTests()
-				AssertEq(ingested and ingested.recorded, 2, "the file's own day has both items")
-				AssertEq(ingested and ingested.day, 19999, "the day of the file")
-				if Agio.PriceLatest and Agio.PriceLatest.Get then
-					local latest = Agio.PriceLatest.Get("i:13468")
-					AssertEq(latest and latest.typical, 155000, "PriceLatest updated from external app")
-				end
-				if Agio.History365 and Agio.History365.GetSeries then
-					local hist = Agio.History365.GetSeries("i:13468", "14D", 20000)
-					AssertEq(type(hist) == "table" and #hist >= 1, true, "History365 recorded relevant external item")
-				end
-			end
+			AssertTrue(Bridge.GetActiveSeriesId() ~= nil, "a series is active under the test character")
+			AssertTrue(Agio.AuctionScanner.RunPassiveScanForTests ~= nil, "the passive scan test entry point is loaded")
+			AssertTrue(Agio.AuctionScanner.RunExternalIngestForTests ~= nil, "the external ingest test entry point is loaded")
+			AssertTrue(Agio.History365 ~= nil and Agio.History365.MarkViewed ~= nil, "History365.MarkViewed is loaded")
+			AssertTrue(Agio.HistoryStore ~= nil and Agio.HistoryStore.MarkRelevant ~= nil, "HistoryStore.MarkRelevant is loaded")
+			AssertTrue(Agio.PriceLatest ~= nil and Agio.PriceLatest.Get ~= nil, "PriceLatest.Get is loaded")
+			AssertTrue(Agio.History365.GetSeries ~= nil, "History365.GetSeries is loaded")
+
+			Agio.History365.MarkViewed("i:13468", 20000)
+			Agio.HistoryStore.MarkRelevant("i:13468")
+			local res = Agio.AuctionScanner.RunPassiveScanForTests(20005)
+			AssertEq(res and res.recorded, 0, "the passive scan never dates an old file with today")
+			local ingested = Agio.AuctionScanner.RunExternalIngestForTests()
+			AssertEq(ingested and ingested.recorded, 2, "the file's own day has both items")
+			AssertEq(ingested and ingested.day, 19999, "the day of the file")
+			local latest = Agio.PriceLatest.Get("i:13468")
+			AssertEq(latest and latest.typical, 155000, "PriceLatest updated from external app")
+			local hist = Agio.History365.GetSeries("i:13468", "14D", 20000)
+			AssertEq(type(hist) == "table" and #hist >= 1, true, "History365 recorded relevant external item")
 		end)
 		Bridge.ResetForTests()
-		if Agio.AuctionScanner and Agio.AuctionScanner.ResetForTests then
-			Agio.AuctionScanner.ResetForTests()
-		end
-		if prevAhOpen and gate and gate.SetAHOpen then
-			gate.SetAHOpen(true)
-		end
+		Agio.AuctionScanner.ResetForTests()
+		gate.SetAHOpen(prevAhOpen)
 		if not ok then
 			error(err, 0)
 		end
@@ -290,28 +279,44 @@ return function(ctx)
 		end)
 		_G[hookKey] = prev
 		Bridge.ResetForTests()
-		if prevAhOpen and gate and gate.SetAHOpen then
-			gate.SetAHOpen(true)
+		if not ok then
+			error(err, 0)
 		end
+	end)
+
+	Test("Global AppHelper hook is installed again when the external addon loads after Agio (its ADDON_LOADED)", function()
+		local hookKey = string.char(84, 83, 77) .. "_APPHELPER_LOAD_DATA"
+		local prev = rawget(_G, hookKey)
+		local ok, err = pcall(WithCharacter, function()
+			Bridge.ResetForTests()
+			Bridge.InstallExternalAppHook()
+			-- The external addon defines its own global when its files run, after Agio's hook: that replaces the hook.
+			_G[hookKey] = function() end
+			Agio.Events.FireWoWEventForTests("ADDON_LOADED", "Agio_Mail")
+			AssertEq(Bridge.GetItemPrices("i:13464"), nil, "another addon's ADDON_LOADED does not reinstall the hook")
+			Agio.Events.FireWoWEventForTests("ADDON_LOADED", string.char(84, 114, 97, 100, 101, 83, 107, 105, 108, 108, 77, 97, 115, 116, 101, 114))
+			_G[hookKey]("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde",
+				Block(1728003600, DATA, { { 13464, 100, 5, 180 } }))
+			local got = Bridge.GetItemPrices("i:13464")
+			AssertEq(got and got.lowest, 100, "the hook is back: the payload is ingested")
+		end)
+		_G[hookKey] = prev
+		Bridge.ResetForTests()
 		if not ok then
 			error(err, 0)
 		end
 	end)
 
 	Test("downloadTime-tracked ingestion deduplicates and coexists with user scans", function()
-		local gate = Agio.AH and Agio.AH.Gate
-		local prevAhOpen = gate and gate.IsAHOpen and gate.IsAHOpen() or false
-		if gate and gate.SetAHOpen then
-			gate.SetAHOpen(false)
-		end
+		local gate = Agio.AH.Gate
+		AssertTrue(type(gate.IsAHOpen) == "function" and type(gate.SetAHOpen) == "function", "the Auction House gate is loaded")
+		local prevAhOpen = gate.IsAHOpen()
+		gate.SetAHOpen(false)
 		local ok, err = pcall(WithCharacter, function()
 			Bridge.ResetForTests()
-			if Agio.AuctionScanner and Agio.AuctionScanner.ResetForTests then
-				Agio.AuctionScanner.ResetForTests()
-			end
-			if not (Agio.AuctionScanner and Agio.AuctionScanner.RunExternalIngestForTests and Agio.History365) then
-				return
-			end
+			Agio.AuctionScanner.ResetForTests()
+			AssertTrue(Agio.AuctionScanner.RunExternalIngestForTests ~= nil, "the external ingest test entry point is loaded")
+			AssertTrue(Agio.History365 ~= nil and Agio.History365.MarkViewed ~= nil, "History365.MarkViewed is loaded")
 
 			local dl1 = 1728000000 -- 2024-10-04 00:00:00 UTC -> day 20000, hour 480000
 			local day1 = math.floor(dl1 / 86400)
@@ -343,14 +348,339 @@ return function(ctx)
 			AssertEq(latest and latest.typical, tonumber("2500", 32), "newer marketValueRecent updated")
 		end)
 		Bridge.ResetForTests()
-		if Agio.AuctionScanner and Agio.AuctionScanner.ResetForTests then
-			Agio.AuctionScanner.ResetForTests()
-		end
-		if prevAhOpen and gate and gate.SetAHOpen then
-			gate.SetAHOpen(true)
-		end
+		Agio.AuctionScanner.ResetForTests()
+		gate.SetAHOpen(prevAhOpen)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	-- The price engine and the history of the tests below. Each item of these tests has its own id, so no other test reads it.
+	local PE = Agio.PriceEngine
+	local H = Agio.History365
+
+	-- Runs body with Agio Sync present: its pricebook holds `rows` (the Pricebook.Set shape) and its status says that it synced
+	-- `ageDays` days ago. Restored after, also after an error.
+	local function WithSyncBook(rows, ageDays, body)
+		TestPricebook.Set(TestAddonNs, rows)
+		TestAddonNs.PricebookClientStatus = { last_sync_unix = _G.time() - ageDays * 86400 }
+		local ok, err = pcall(body)
+		TestAddonNs.PricebookClientStatus = nil
+		TestPricebook.Clear(TestAddonNs)
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	-- A fresh history for the test body (WithCharacter restores the store of the others afterwards), as tests/price_local.lua
+	-- starts its own: a stored day is then read as the test writes it.
+	local function FreshHistory()
+		_G.AgioHistoryStore = nil
+		H.ResetLRU()
+	end
+
+	Test("Desktop-app market value is aged by its file: an old one is not fresh, without Agio Sync", function()
+		WithCharacter(function()
+			FreshHistory()
+			local today = H.TodayKey()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(_G.time() - 10 * 86400, DATA, { { 13471, 222, 2, 223 } }))
+			H.RecordSnapshot("i:13471", nil, 4500, 4200, today)
+			local pe = PE.GetPrice("i:13471", today)
+			AssertEq(pe.lowest, 222, "the lowest of the file")
+			AssertEq(pe.lowestAgeDays, 10, "the lowest is dated by the file")
+			AssertEq(pe.typical, 4500, "today's stored value wins over the 10-day-old file")
+			AssertEq(pe.typicalSource, "stored", "the stale file is not a fresh provider value")
+			AssertEq(pe.longTermSource, "stored", "the stale longTerm is not fresh either")
+		end)
+	end)
+
+	Test("Desktop-app market value without stored data: its file's age is the age of the market value", function()
+		WithCharacter(function()
+			FreshHistory()
+			local today = H.TodayKey()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(_G.time() - 10 * 86400, DATA, { { 13481, 222, 2, 223 } }))
+			local pe = PE.GetPrice("i:13481", today)
+			AssertEq(pe.typical, 223, "the file's market value is the last resort")
+			AssertEq(pe.typicalSource, "provider", "source")
+			AssertEq(pe.typicalAgeDays, 10, "aged by the file, without Agio Sync")
+		end)
+	end)
+
+	Test("Desktop-app market value is aged by its file: a file of 2 days is fresh and wins", function()
+		WithCharacter(function()
+			FreshHistory()
+			local today = H.TodayKey()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(_G.time() - 2 * 86400, DATA, { { 13472, 222, 2, 223 } }))
+			H.RecordSnapshot("i:13472", nil, 4500, 4200, today)
+			local pe = PE.GetPrice("i:13472", today)
+			AssertEq(pe.typicalAgeDays, 2, "the file's age")
+			AssertEq(pe.typical, 223, "a fresh file keeps the provider's market value")
+			AssertEq(pe.typicalSource, "provider", "the provider source")
+		end)
+	end)
+
+	Test("Desktop-app market value is aged by its file even when Agio Sync is present and synced more recently", function()
+		WithCharacter(function()
+			FreshHistory()
+			local today = H.TodayKey()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(_G.time() - 10 * 86400, DATA, { { 13473, 222, 2, 223 } }))
+			-- Agio Sync holds another item and synced 1 day ago: its age must not stand for the file's item.
+			WithSyncBook({ [99473] = { typical = 1024 } }, 1, function()
+				local pe = PE.GetPrice("i:13473", today)
+				AssertEq(pe.typical, 223, "the file's market value")
+				AssertEq(pe.typicalSource, "provider", "source")
+				AssertEq(pe.typicalAgeDays, 10, "the file's age, not the 1 day of Agio Sync")
+				AssertEq(pe.lowestAgeDays, 10, "the lowest is dated by the file too")
+			end)
+		end)
+	end)
+
+	Test("Desktop-app data without a date (price API) keeps the age of Agio Sync", function()
+		WithCharacter(function()
+			FreshHistory()
+			local today = H.TodayKey()
+			_G[API] = {
+				GetCustomPriceValue = function(source, item)
+					if item ~= "i:13477" then
+						return nil
+					end
+					return ({ DBMinBuyout = 900, DBMarket = 950 })[source]
+				end,
+			}
+			WithSyncBook({ [99477] = { typical = 1024 } }, 1, function()
+				local pe = PE.GetPrice("i:13477", today)
+				AssertEq(pe.typical, 950, "the API's market value")
+				AssertEq(pe.typicalAgeDays, 1, "no date in the API: the age of Agio Sync, as before")
+				AssertEq(pe.typicalSource, "provider", "fresh by that age")
+			end)
+		end)
+	end)
+
+	Test("Agio Sync with only demand for an item: the desktop-app prices fill it and Sync's demand is kept", function()
+		WithCharacter(function()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(1728003600, DATA, { { 13474, 222, 2, 223 } }))
+			WithSyncBook({ [13474] = { salesPerDay = 3 } }, 1, function()
+				local got = Bridge.GetItemPrices("i:13474")
+				AssertEq(got and got.lowest, 222, "the desktop-app lowest")
+				AssertEq(got and got.typical, 223, "the desktop-app market value")
+				AssertEq(got and got.fromApp, true, "the prices are the desktop app's")
+				AssertEq(got and got.source, "provider", "source")
+				AssertEq(got and got.asOfHour, 480001, "dated by the file")
+				AssertEq(got and got.salesPerDay, 3, "Agio Sync's demand is kept")
+				AssertEq(TestAddonNs.PricebookData.items.data[13474][4], 3, "the Agio Sync row is not changed")
+				AssertEq(TestAddonNs.PricebookData.items.data[13474][1], 0, "the Agio Sync row still has no lowest")
+			end)
+		end)
+	end)
+
+	Test("Agio Sync with a price wins as a whole: no price of the desktop app is mixed into it", function()
+		WithCharacter(function()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(1728003600, DATA, { { 13475, 222, 2, 223 } }))
+			WithSyncBook({ [13475] = { lowest = 5000 } }, 1, function()
+				local got = Bridge.GetItemPrices("i:13475")
+				AssertEq(got and got.lowest, 5000, "Agio Sync's lowest")
+				AssertEq(got and got.typical, nil, "no market value of the desktop app")
+				AssertEq(got and got.fromApp, nil, "not a desktop-app row")
+				AssertEq(got and got.source, "provider", "source")
+			end)
+		end)
+	end)
+
+	Test("The own house figures follow the same rule: a Sync row with only listings or demand does not hide the desktop-app prices", function()
+		WithCharacter(function()
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(1728003600, DATA, { { 13476, 222, 2, 223 }, { 13478, 333, 4, 334 } }))
+			WithSyncBook({ [13476] = { listings = 9 }, [13478] = { salesPerDay = 3 } }, 1, function()
+				local listed = Bridge.GetHouseItemPrices("horde", "i:13476")
+				AssertEq(listed and listed.lowest, 222, "the desktop-app lowest of the own house")
+				AssertEq(listed and listed.typical, 223, "the desktop-app market value")
+				AssertEq(listed and listed.listings, 2, "the listings of the desktop-app row, not Sync's 9")
+				AssertEq(listed and listed.asOfHour, 480001, "dated by the file")
+
+				local demand = Bridge.GetHouseItemPrices("horde", "i:13478")
+				AssertEq(demand and demand.lowest, 333, "the desktop-app lowest of the own house")
+				AssertEq(demand and demand.salesPerDay, 3, "Agio Sync's demand is kept")
+			end)
+		end)
+	end)
+
+	Test("The own house keeps an Agio Sync row with only listings when the desktop app has no price for the item", function()
+		WithCharacter(function()
+			WithSyncBook({ [13479] = { listings = 9 } }, 1, function()
+				local listed = Bridge.GetHouseItemPrices("horde", "i:13479")
+				AssertEq(listed and listed.listings, 9, "Agio Sync's listings stay when there is no other row")
+				AssertEq(listed and listed.lowest, nil, "no price")
+			end)
+		end)
+	end)
+
+	Test("Desktop-app price API: the sales per day are the API's own value, never divided", function()
+		WithCharacter(function()
+			_G[API] = {
+				GetCustomPriceValue = function(source, item)
+					if item ~= "i:13480" then
+						return nil
+					end
+					return ({ DBMinBuyout = 900, DBRegionSoldPerDay = 7.5 })[source]
+				end,
+			}
+			local got = Bridge.GetItemPrices("i:13480")
+			AssertEq(got and got.lowest, 900, "the API's lowest")
+			AssertEq(got and got.salesPerDay, 7.5, "units per day as the API gives them")
+			AssertEq(got and got.fromApp, true, "a desktop-app row")
+			AssertEq(got and got.asOfHour, nil, "undated")
+		end)
+	end)
+
+	Test("Sales data: Agio Sync's units sold per day alone answer true, and so do the desktop app's (TradeSkillMaster) alone", function()
+		local PE = Agio.PriceEngine
+		WithCharacter(function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "nothing loaded: no sales data")
+			WithSyncBook({ [13474] = { salesPerDay = 3 } }, 1, function()
+				Bridge.ResetForTests()
+				PE.ResetForTests()
+				AssertEq(PE.HasSalesData(), true, "Agio Sync alone")
+				AssertEq(#PE.GetTopSellers(), 1, "the ranking lists the item Sync sells")
+			end)
+			Bridge.ResetForTests()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), false, "Agio Sync taken away: no sales data")
+			Bridge.IngestExternalAppData("AUCTIONDB_REGION_SALE", REGION, Block(1728000000, SALE, { { 13464, 41000, 11410, 5 } }))
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(), true, "the desktop app alone")
+			AssertEq(PE.GetTopSellers()[1] and PE.GetTopSellers()[1].key, "i:13464", "the ranking lists the item the app sells")
+		end)
+	end)
+
+	-- The item key list (GetAllItemKeys): a build after a data change equals a full build. Added keys are merged into the last
+	-- list, a dropped key sorts the list in full, and unchanged data keeps the same list.
+	local function ReferenceKeys(rows)
+		local out, seen = {}, {}
+		for id in pairs(rows) do
+			local key = Agio.ItemKey.Normalize(id)
+			if key and not seen[key] then
+				seen[key] = true
+				out[#out + 1] = key
+			end
+		end
+		table.sort(out)
+		return out
+	end
+	local function SameList(a, b)
+		if #a ~= #b then
+			return false
+		end
+		for i = 1, #a do
+			if a[i] ~= b[i] then
+				return false
+			end
+		end
+		return true
+	end
+	local function PublishBook(rows)
+		TestPricebook.Set(TestAddonNs, rows)
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+	end
+
+	Test("Item keys: a build after a data change equals a full build, keys added, dropped or kept", function()
+		Bridge.ResetForTests()
+		local rows = {}
+		for id = 100, 299 do
+			rows[id] = { lowest = 10 }
+		end
+		PublishBook(rows)
+		local first = Bridge.GetAllItemKeys()
+		AssertTrue(SameList(first, ReferenceKeys(rows)), "the first build is the full list")
+		AssertTrue(Bridge.GetAllItemKeys() == first, "unchanged data: the same list, not built again")
+		for id = 150, 180 do
+			rows[id + 1000] = { lowest = 10 }
+		end
+		rows[5] = { lowest = 10 }
+		rows[9000] = { lowest = 10 }
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "keys added in the middle and at both ends are merged in order")
+		for id = 100, 120 do
+			rows[id] = nil
+		end
+		rows[7777] = { lowest = 10 }
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "dropped keys leave the list, the new one is in it")
+		rows[7777] = nil
+		PublishBook(rows)
+		AssertTrue(SameList(Bridge.GetAllItemKeys(), ReferenceKeys(rows)), "a drop alone")
+		TestPricebook.Clear(TestAddonNs)
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+		AssertEq(#Bridge.GetAllItemKeys(), 0, "no pricebook, no keys")
+		Bridge.ResetForTests()
+	end)
+
+	-- The known keys (PriceEngine.GetKnownItemKeys): the union of the pricebook keys and the latest-price keys, sorted once.
+	-- The same two lists give the same array; a write to either gives the union again (no stale list).
+	Test("Known keys: the union of the pricebook and the latest prices, sorted; a write to either gives the union again", function()
+		Bridge.ResetForTests()
+		local series = Bridge.GetActiveSeriesId and Agio.MarketProvider.GetActiveSeriesId()
+		local rows = {}
+		for id = 100, 199 do
+			rows[id] = { lowest = 10 }
+		end
+		PublishBook(rows)
+		local function Union(latest)
+			local all = {}
+			for _, k in ipairs(ReferenceKeys(rows)) do all[#all + 1] = k end
+			for _, k in ipairs(latest) do all[#all + 1] = k end
+			local out, seen = {}, {}
+			for _, k in ipairs(all) do
+				if not seen[k] then
+					seen[k] = true
+					out[#out + 1] = k
+				end
+			end
+			table.sort(out)
+			return out
+		end
+		local function Latest()
+			return Agio.PriceLatest.Keys()
+		end
+		Agio.PriceLatest.Put(series, "i:150", { day = 100, lowest = 10 })
+		Agio.PriceLatest.Put(series, "i:5000", { day = 100, lowest = 10 })
+		Agio.PriceLatest.Put(series, "i:99", { day = 100, lowest = 10 })
+		local first = PE.GetKnownItemKeys()
+		AssertTrue(SameList(first, Union(Latest())), "the union, sorted, with the shared key once")
+		AssertTrue(PE.GetKnownItemKeys() == first, "the same lists: the same array")
+		Agio.PriceLatest.Put(series, "i:4242", { day = 100, lowest = 10 })
+		local second = PE.GetKnownItemKeys()
+		AssertTrue(second ~= first, "a new latest price: a new union")
+		AssertTrue(SameList(second, Union(Latest())), "the new key is in the union, in order")
+		Agio.PriceLatest.Put(series, "i:99", nil)
+		AssertTrue(SameList(PE.GetKnownItemKeys(), Union(Latest())), "a removed latest price leaves the union")
+		rows = {}
+		PublishBook(rows)
+		AssertTrue(SameList(PE.GetKnownItemKeys(), Union(Latest())), "an empty pricebook: the latest prices alone")
+		Agio.PriceLatest.Reset(series)
+		AssertEq(#PE.GetKnownItemKeys(), 0, "nothing known after a reset")
+		Bridge.ResetForTests()
+	end)
+
+	-- ItemKey.Normalize keeps the results of string keys (a repaint reads each row several times): a memo hit is the same
+	-- answer as a fresh parse, nil stays nil, and the memo empties itself when it is full.
+	Test("Item key normalization: a repeated string gives the same key as a fresh parse; nil and names stay nil", function()
+		local ItemKey = Agio.ItemKey
+		local inputs = { "i:920001", "i:920001:7", "p:4411", "name:Synthetic Ore", "i:920001", "junk", 920002, "920002" }
+		for round = 1, 3 do
+			for _, raw in ipairs(inputs) do
+				local first = ItemKey.Normalize(raw)
+				AssertEq(ItemKey.Normalize(raw), first, "the same answer on every read: " .. tostring(raw) .. " round " .. round)
+			end
+		end
+		AssertEq(ItemKey.Normalize("i:920001"), "i:920001", "a plain key")
+		AssertEq(ItemKey.Normalize("i:920001:7"), "i:920001:7", "a random-enchant key keeps its suffix")
+		AssertEq(ItemKey.Normalize("p:4411"), "p:4411", "a pet key")
+		AssertEq(ItemKey.Normalize("name:Synthetic Ore"), nil, "a name is not a key")
+		AssertEq(ItemKey.Normalize("junk"), nil, "junk is nil, and stays nil on the next read")
+		AssertEq(ItemKey.Normalize("junk"), nil, "junk again")
+		for i = 1, 4200 do
+			ItemKey.Normalize("i:" .. tostring(930000 + i))
+		end
+		AssertEq(ItemKey.Normalize("i:920001"), "i:920001", "after the memo was emptied the answer is the same")
 	end)
 end

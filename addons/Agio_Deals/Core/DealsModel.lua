@@ -2,7 +2,7 @@
 -- house cut. Pure: no frames, nothing is written to saved data, and every price is read through Agio.PriceEngine.
 --   Directions: neutral -> own (buy at the neutral house, resell at the player's faction house) and own -> neutral.
 --   Current listing (HasCurrentListing): a house side counts only when it has a real listing price (lowest) that is a positive
---     number, seen within the last 3 h (MAX_AGE_SEC), not gone in a later Full Scan or empty search (noListings), and not a
+--     number, seen within the last 10 h (MAX_AGE_SEC), not gone in a later Full Scan or empty search (noListings), and not a
 --     provider row that reports 0 listings. A house with only a typical (market value) and no current lowest has no listing.
 --   Buy: the lowest of the source house, which must be a current listing. No current lowest, no row.
 --   Sell: in the destination house, which must have a current listing: min(lowest, typical) when the house has a typical,
@@ -10,7 +10,7 @@
 --   Net: the sell price after the destination's cut (Money.CutPctFor / Money.NetAfterCut). The deposit is not deducted.
 --   Profit: net - buy. Margin: profit / buy. Only rows with profit > 0 are listed by StartBuild.
 --   Current: a row is listed only when both its sides are current listings (BuildRow returns nil otherwise), so both prices
---     have an exact age of 3 h or less (IsCurrent).
+--     have an exact age of 10 h or less (IsCurrent).
 -- The job that builds the rows runs in chunks (C_Timer) and runs at once when the client has no timer (offline tests).
 
 local Agio = _G.Agio or {}
@@ -105,10 +105,10 @@ local function Quote(itemKey, houseKey)
 	return pe.GetHouseQuote(itemKey, houseKey)
 end
 
--- A row is listed only while both of its prices are current: at most 3 hours old, each one.
-Model.MAX_AGE_SEC = 3 * 3600
+-- A row is listed only while both of its prices are current: at most 10 hours old, each one.
+Model.MAX_AGE_SEC = 10 * 3600
 
---- True when a house quote is a current listing: its lowest is a positive price, seen within MAX_AGE_SEC (3 h) with an exact
+--- True when a house quote is a current listing: its lowest is a positive price, seen within MAX_AGE_SEC (10 h) with an exact
 --- age, the house has not been seen without the item since (noListings), and a provider row does not report 0 listings.
 ---@param q table|nil  a quote of Agio.PriceEngine.GetHouseQuote
 ---@return boolean
@@ -310,7 +310,7 @@ function Model.BuildRow(itemKey, fromHouse, toHouse)
 end
 
 --- True when the row's prices are current: the buy lowest and the sell price (lowest or typical) both have an exact age,
---- and each is MAX_AGE_SEC (3 h) or less. A price with no exact time (only a day, or no date) is not current.
+--- and each is MAX_AGE_SEC (10 h) or less. A price with no exact time (only a day, or no date) is not current.
 ---@param row DealsRow
 ---@return boolean
 function Model.IsCurrent(row)

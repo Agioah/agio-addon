@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Optional Deals addon: the profit of buying an item in one auction house and reselling it in the other, on the Agio house prices; it never buys
-## Version: 0.18.0-beta2
+## Version: 0.18.0
 ## X-Agio-Module: deals
 ## X-Agio-Order: 60
 ## X-Agio-UsesSync: 1
@@ -28,3 +28,4 @@ Core\DealsModel.lua
 UI\DealsWindow.lua
 UI\ConfigDealsPage.lua
 Deals.lua
+UI\Tours\Deals.lua

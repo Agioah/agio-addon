@@ -6,13 +6,16 @@
 **Cooldowns** sections), the floating **Material list** widget, the craft queue and its **Craft Next** action, the live profit
 overlay and reagent search inside Blizzard's profession window, and the Professions page of the configuration window.
 
-The window is docked to the right of Blizzard's profession window and opens and closes with it. Escape does not close
+The window is docked to the right of Blizzard's profession window. It never opens by itself: the player opens it from the
+minimap menu or from the profession icon on the game's window, and it closes with that window. Escape does not close
 the Professions window (`escape = false`, no `UISpecialFrames` entry); the floating material list is its own window and
 stays open when the profession window closes. Crafting still happens in Blizzard's window, and also one item at a time
 with **Craft Next** (D9), which the player starts with a click.
 
 Target client: WoW Forever (`wowf`, `## Interface: 16001`, Lua 5.1). Every client call is guarded with
 `Agio.SafeCall`; an empty or uncached client value is shown as an empty value (`—`, empty list), never invented.
+
+- **Guided tour:** the Professions window (`advisor`) and the floating Material list (`matlist`) have tours covering their main sections. Each starts by itself once after the welcome is finished and can be run again from the title bar `?` button; see "Guided tour" in `01-CORE-API.md`.
 
 ## 2. Runtime files and load order
 
@@ -59,17 +62,37 @@ Design rules:
 - Built on the shared window shell `Theme.Window.Create` (key `advisor`, layout key `profAdvisor`, frame
   `AgioProfitAdvisor`). Its size comes from `Theme.Window.SIZES.advisor`: default 860x580, minimum 700x420, maximum
   1200x900. The shell makes it movable and resizable and saves it under `windowLayout.profAdvisor`.
-- Four navigation sections: **Profit** (`profit`, icon `coin`), **Crafting** (`recipes`, short label `Craft`, icon
-  `hammer`), **Materials** (`materials`, rail label `Mats.`, icon `bag`, no aside), and **Cooldowns** (`alts`, icon `users`;
-  the visible tab label is `Cooldowns` in es and en).
+- Five navigation sections: **Profit** (`profit`, icon `coin`), **Crafting** (`recipes`, short label `Craft`, icon
+  `hammer`), **Materials** (`materials`, rail label `Mats.`, icon `bag`, no aside), **Cooldowns** (`alts`, icon `users`;
+  the visible tab label is `Cooldowns` in es and en), and **Unknown** (`unknown`, es "Sin conocer", en "Unknown", icon
+  `search`; see section 4b).
   The sections follow the active navigation mode (`Theme.Nav`: bottom tabs, side bar or icon rail) and relayout live on
   a look or navigation change.
 - It docks with `TOPLEFT` to `ProfessionsFrame`'s `TOPRIGHT` plus `DOCK_OFFSET_X = 66`, clearing the native profession
   icon strip, at its default size. A saved position wins. "Reset size and position" in the configuration page clears
   it, restores the default size and docks again.
-- It opens on `TRADE_SKILL_SHOW` and closes on `TRADE_SKILL_CLOSE` and with its own close button. Escape does not close
-  it: it is not in `UISpecialFrames` and has no Escape registration. When Escape closes Blizzard's profession window,
-  the Advisor closes with it. Opening it shows the Profit section.
+- It never opens by itself: no profession event opens it (`TRADE_SKILL_SHOW` only captures data, see section 8). It opens
+  only when the player asks: the "Profesiones" entry of the minimap menu, or the profession icon on the game's profession
+  window (section 3b). Opening it shows the Profit section. Once open it follows a change of profession made by the player,
+  and its own profession picker keeps it open. It closes on `TRADE_SKILL_CLOSE` (the game's window closed), with its own
+  close button, and never comes back by itself. Escape does not close it: it is not in `UISpecialFrames` and has no Escape
+  registration. When Escape closes Blizzard's profession window, the Advisor closes with it.
+
+## 3b. Profession icon on the game's window (`UI/Advisor.lua`, shared piece `Agio.NativeReturn`)
+
+- The game's profession window (`ProfessionsFrame`, a Blizzard frame loaded on demand) shows an icon just left of its close
+  button, tooltip "Abrir Agio" / "Open Agio" (`prof_native_tip`). It is Agio's mark (`minimap_mark`, tinted with the accent). It sits left of the window's maximise/minimise button (`MaximizeMinimize`) while that button is shown, else left of the X, and follows the button when it shows or hides (read only). It
+  is built on the shared piece `Agio.NativeReturn` (`addons/Agio/UI/NativeReturn.lua`, specified in
+  `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`, "Back to Agio").
+- The icon shows only while `ProfessionsFrame` is on screen and the module `Agio_Professions` is on. The game's window is
+  never parked or moved, and the icon never hides or replaces it.
+- A click opens the Advisor for the profession that is open, when it is closed. When the Advisor is already open, a click
+  brings it to the front and does nothing else (it keeps its section, rows and place).
+- When the window cannot open (no advisor model, or the client names no open profession: a character or a view with no
+  profession data), a toast says so (`prof_native_no_data`, es "Agio no tiene datos de esta profesión.", en "Agio has no data
+  for this profession."). Nothing happens in silence.
+- The icon is created when the profession window exists: at `TRADE_SKILL_SHOW` and after `ADDON_LOADED` of
+  `Blizzard_Professions`.
 - Title: the profession name from `C_TradeSkillUI.GetBaseProfessionInfo().professionName` (`adv_title_prof`). Each section
   has its own header title and subtitle:
   - Profit: "Profit" and the price mode (`profHubPriceMode`: Minimum by default, `adv_prices_min`; Market, `adv_prices_market`) with the active AH cut.
@@ -126,6 +149,28 @@ Design rules:
 - Row tooltip `TooltipNetLine(row)`: for an auction sale it adds the net at Blackwater (15 %) using
   `Agio.Money.CutPctFor("neutral")`.
 
+## 4b. Unknown recipes (`UI/UnknownTab.lua`, "Sin conocer")
+
+- The section lists the recipes of the open profession that the character has not learned (`AdvisorModel`, unknown recipes).
+  One row per recipe: its recipe icon, name, skill, source, the price of its teaching item and the search of the recipe. The
+  icon shows the tooltip of the crafted item, or the recipe's own spell tooltip when nothing is crafted (enchants).
+- Columns (es / en): `RECETA` / `RECIPE`, `SKILL`, `ORIGEN` / `SOURCE`, `PRECIO` / `PRICE`. Every column fits the list's width,
+  with no horizontal scroll: the name takes the rest and is cut with an ellipsis, the source is cut before the price, and the
+  row action goes first when the name would be too narrow.
+- Search box (`Buscar receta sin conocer...` / `Search unknown recipe...`) and a **Filtros** button for the source: `Todas` /
+  `All`, `En subasta` / `On AH`, `Vendedor / Rep` / `Vendor / Rep`. The subtitle counts the recipes and the tradeable ones
+  (`%d recetas · %d comerciables en subasta`).
+- A recipe's price is that of its teaching item: the cheapest tradeable item with a known price, else the lowest id. A recipe
+  whose teaching item is not tradeable shows `No comerciable` / `Not tradeable`, and a bound item shows `Ligada` / `Bound`.
+- **Search all on AH** (`Buscar todas en subasta` / `Search all on AH`) sends the teaching items of the listed tradeable recipes,
+  without duplicates, to the Auction House reagent search (`PROFESSION_REAGENTS_SEARCH`). With the Auction House closed the section says
+  `Abre la casa de subastas para buscar en ella.` (en: "Open the Auction House to search it."); with no tradeable recipe in the
+  list it says `Ninguna receta de la lista se vende en la subasta.` (en: "No recipe in the list is sold on the Auction House.").
+- The list is built in slices of a time budget (`AdvisorModel.StartUnknownBuild`, then `StepUnknownBuild` once per frame), so a
+  profession with many recipes never freezes the game. Selecting another section cancels the build. The result is kept while
+  the profession, the character and its unlearned recipes are unchanged; a live price reprices only the rows whose teaching item
+  moved. There is no craft tree here: the gain and the payback are not shown.
+
 ## 5. Craft queue (`UI/QueueTab.lua` and `Core/CraftQueue.lua`)
 
 - Queue storage (D23): per character in `Agio.db.profQueue[<character key>]` (saved state key `profQueue`, declared in
@@ -133,6 +178,9 @@ Design rules:
   `CraftQueue` API: `GetQueue`, `GetNext`, `RecipeCount`, `TotalCount`, `Add(recipeID, count)`, `Remove(recipeID, count)`,
   `SetCount(recipeID, count)`, `Clear`, `CraftNext(queue)` and `ConfirmCraft()`. Every mutation emits
   `PROFESSIONS_QUEUE_CHANGED` (with `{ reason, recipeID }`) so the Craft queue, Materials and the Material list follow live.
+- Count limit: one recipe holds at most `CraftQueue.MAX_COUNT` = 999 crafts, whatever the materials in the bags are. `Add` and
+  `SetCount` stop at 999, and a saved count above it is brought down to 999 when the queue is read. The queue cell's Max is the
+  bags' count, which is never above 999.
 - Without a current character key nothing is written: `Add`, `Remove`, `SetCount`, `Clear`, `SetMaterialChecked` and
   `CraftNext` refuse, log a warning and store nothing under a guessed key. Reads see an empty queue.
 - First row of the section: the profession picker and the "known / all recipes" scope. The table below has columns
@@ -147,8 +195,10 @@ Design rules:
 - Aside: the queue entries `name xq` with their signed profit, the total cost and the total profit, and:
   - Primary **Craft Next** (`adv_craft_next`). Its click calls `CraftQueue.CraftNext(queue)` directly, from the hardware
     click, one craft per click, with the profession window open. `CraftNext` checks `C_TradeSkillUI.GetRecipeRequirements`
-    and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft and shows the client's own warning toast; with no
-    client template the missing tool is logged and no invented text is shown. When the tools are met it calls
+    and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft. When the client has the `PROFESSIONS_REQUIRED_TOOLS` text, the
+    warning toast is that text with the missing names (`CraftQueue.lua`). When it has none, the missing tool is logged
+    (`no_tools_template`, warn) and the warning toast is Agio's own text, `queue_missing_tools` ("Faltan herramientas o
+    requisitos para fabricar esta receta." / "Missing tools or requirements to craft this recipe."). When the tools are met it calls
     `C_TradeSkillUI.CraftRecipe(recipeID, 1)` and toasts that the craft was **sent** (`queue_craft_sent`, or
     `queue_craft_sent_done` for the last one). The queue entry is not changed yet.
   - The queue entry leaves only when the client confirms the craft: the `TRADE_SKILL_ITEM_CRAFTED_RESULT` event calls
@@ -190,7 +240,7 @@ Design rules:
 - It stays open when Blizzard's profession window closes (`TRADE_SKILL_CLOSE` closes only the Advisor). It follows the
   queue live through `PROFESSIONS_QUEUE_CHANGED` and exposes `Agio.UI.MaterialList.Open`, `Close`, `Refresh`, `IsShown`,
   `GetRows`.
-- Rows are the same material rows as Materials, with no source filter: a checkbox (`Kit.CreateRoundCheck`), item icon and
+- Rows are the same material rows as Materials, with no source filter: a square check box (`Theme.Choice.CreateCheck`, 16 px), item icon and
   name, `xN`, source tag and a search icon for AH rows. A checked row (bought) is saved per character in
   `Agio.db.profMatChecked[<character key>]` (saved state key `profMatChecked`, declared in `Core/ConfigSchema.lua`), keyed by
   `"<itemID>|<source>"`; only checked rows are stored. The checkbox writes the new state with
@@ -229,7 +279,7 @@ Design rules:
   entries. Changes emit `Characters.PROFESSIONS_EVENT` (`CHARACTER_PROFESSIONS_UPDATED`).
 - Alts section: characters with at least one profession, columns **CHARACTER** (class colour), **PROFESSION** (names),
   **SKILL** (bar and skill / maxSkill, 375 by default), **COOLDOWN** (`Ready` when ready, otherwise the remaining time in
-  minutes or hours) and **FOLLOW** (round checkbox that writes the core `follow` flag). A row click selects the character.
+  minutes or hours) and **FOLLOW** (square check box that writes the core `follow` flag). A row click selects the character.
   The aside shows the **READY** count (characters ready) and `N followed of M`, and the selected character's detail:
   class-coloured name, class and professions, skill bar, skill and cooldown. Empty states: no character with a profession,
   and the hint to click a character.
@@ -298,8 +348,8 @@ The Professions page of the configuration window is built from `Core/HubSettings
   `windowLayout.matlist` (window position and size). Both `profQueue` and `profMatChecked` are declared as state keys in
   `Core/ConfigSchema.lua`. The character professions data listed in section 8 lives in the core `accountCharacters` records
   (`professions`, `professionsUpdatedAt`, `cooldowns`, `follow`).
-- No slash command opens the Advisor: it opens with the profession window (`TRADE_SKILL_SHOW`); the minimap menu entry
-  for the professions also opens it.
+- No slash command opens the Advisor and no profession event opens it. Only the minimap menu entry for the professions and
+  the profession icon on the game's window (section 3b) open it.
 
 ## 12. Verification
 
@@ -313,8 +363,8 @@ The Professions page of the configuration window is built from `Core/HubSettings
     profession).
   - `tests/advisor_shell.lua`, `advisor_title_bar.lua`, `advisor_features.lua`, `advisor_ganancia.lua`,
     `prof_cut_auto.lua`, `prof_tabs.lua`: the Professions window and its sections.
-- `luajit scripts/ui_smoke.lua`: opens the Professions window with the profession event, checks its title bar and Escape
-  behaviour, the four sections, the Professions configuration page and every `prof` text in es and en.
+- `luajit scripts/ui_smoke.lua`: checks that the profession event does not open the Professions window, opens it from its
+  minimap entry, checks its title bar and Escape behaviour, the four sections, the Professions configuration page and every `prof` text in es and en.
 - In-game checklist: open a profession (the Advisor docks right), switch the four sections, use the known / all recipes
   scope, expand a recipe or sub-recipe, add recipes to the Craft queue, click Craft Next with and without tools (the toast
   says the craft was sent; the count goes down when the craft finishes), check the Materials rows and sources and Detach,

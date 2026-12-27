@@ -17,6 +17,20 @@ local function T(key)
 	return key
 end
 
+--- The names of a prebuilt list in both languages (issue #102): { es, en } from its string key, or nil when one is missing.
+---@param key string
+---@return { es: string, en: string }|nil
+local function NamesOf(key)
+	if not (Agio.Strings and type(Agio.Strings.Entry) == "function") then
+		return nil
+	end
+	local entry = Agio.Strings.Entry("welcome", key)
+	if not entry or type(entry.es) ~= "string" or entry.es == "" or type(entry.en) ~= "string" or entry.en == "" then
+		return nil
+	end
+	return { es = entry.es, en = entry.en }
+end
+
 local function CopyArray(src)
 	local out = {}
 	for i = 1, #src do
@@ -25,10 +39,11 @@ local function CopyArray(src)
 	return out
 end
 
--- Only the raid consumables are in the addon. The other five lists (enchanting materials, cloths, ores and herbs,
--- leveling BiS gear, PvP consumables, bags and utilities) are published on the website (agioah.com). A list a player
--- already loaded from one of them stays in `shoppingLists` as an ordinary list: Sync walks only CATALOG, and
--- KeyFromListId returns nil for a key that is not here, so the list records no tombstone and nothing is re-created.
+-- The addon ships six prebuilt lists: the raid consumables and five cheap dungeon lists, one per role (`card = "dungeon"`:
+-- the Welcome shows them on one card, a chip each). A list a player already loaded from a key that is no longer here stays in
+-- `shoppingLists` as an ordinary list: Sync walks only CATALOG, and KeyFromListId returns nil for a key that is not here, so
+-- the list records no tombstone, nothing is re-created, and its name (`name`, and `names` when it was stored with them) stays.
+-- The items are item ids only: a list holds no quantity and no price.
 local CATALOG = {
 	{
 		key = "raid_consumes",
@@ -60,6 +75,80 @@ local CATALOG = {
 			13928, -- Grilled Squid
 			20520, -- Dark Rune
 			12820, -- Winterfall Firewater
+		},
+	},
+	{
+		key = "dungeon_healer",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_healer_role",
+		nameKey = "preset_list_dungeon_healer_name",
+		items = {
+			13443, -- Superior Mana Potion
+			6149,  -- Greater Mana Potion
+			20747, -- Lesser Mana Oil
+			9179,  -- Elixir of Greater Intellect
+			13931, -- Nightfin Soup
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_tank",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_tank_role",
+		nameKey = "preset_list_dungeon_tank_name",
+		items = {
+			13445,  -- Elixir of Greater Defense
+			250334, -- Elixir of Fortitude
+			13927,  -- Cooked Glossy Mightfish
+			12404,  -- Dense Sharpening Stone
+			12643,  -- Dense Weightstone
+			3928,   -- Superior Healing Potion
+			14530,  -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_caster",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_caster_role",
+		nameKey = "preset_list_dungeon_caster_name",
+		items = {
+			9155,  -- Arcane Elixir
+			20746, -- Lesser Wizard Oil
+			13443, -- Superior Mana Potion
+			13931, -- Nightfin Soup
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_ranged",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_ranged_role",
+		nameKey = "preset_list_dungeon_ranged_name",
+		items = {
+			9187,  -- Elixir of Greater Agility
+			13928, -- Grilled Squid
+			6149,  -- Greater Mana Potion
+			18042, -- Thorium Headed Arrow
+			15997, -- Thorium Shells
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
+		},
+	},
+	{
+		key = "dungeon_melee",
+		card = "dungeon",
+		roleKey = "preset_list_dungeon_melee_role",
+		nameKey = "preset_list_dungeon_melee_name",
+		items = {
+			9187,  -- Elixir of Greater Agility
+			9206,  -- Elixir of Greater Strength
+			20452, -- Smoked Desert Dumplings
+			12404, -- Dense Sharpening Stone
+			12643, -- Dense Weightstone
+			3928,  -- Superior Healing Potion
+			14530, -- Heavy Runecloth Bandage
 		},
 	},
 }
@@ -242,6 +331,7 @@ function PrebuiltLists.Sync(store)
 				list = {
 					id = listId,
 					name = T(preset.nameKey),
+					names = NamesOf(preset.nameKey),
 					items = {},
 					groups = {},
 				}
@@ -287,6 +377,22 @@ function PrebuiltLists.ApplySelection(store, selection)
 		end
 	end
 	return PrebuiltLists.Sync(store)
+end
+
+--- The lists the player has now, by key: a list is `true` when it is ticked on this account (enabled) and the player has not
+--- deleted it. Reads the store only; a missing state means nothing is created.
+---@param store table|nil
+---@return table<string, boolean>
+function PrebuiltLists.CreatedSelection(store)
+	local sel = {}
+	local state = type(store) == "table" and store.shoppingListPresets or nil
+	for i = 1, #CATALOG do
+		local key = CATALOG[i].key
+		local enabled = type(state) == "table" and type(state.enabled) == "table" and state.enabled[key] == true
+		local deleted = type(state) == "table" and type(state.deletedPresets) == "table" and state.deletedPresets[key] == true
+		sel[key] = enabled and not deleted
+	end
+	return sel
 end
 
 ---@param key string

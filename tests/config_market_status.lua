@@ -529,6 +529,7 @@ Test("market status: every market data key has es and en text and the locale pic
 		.. ReadSource("Agio/UI/Config/ConfigData.lua"))
 	local keys = {
 		"cfg_sec_market", "cfg_mkt_provider_yes", "cfg_mkt_provider_yes_plain", "cfg_mkt_provider_no",
+		"cfg_mkt_web_yes", "cfg_mkt_web_yes_plain", "cfg_mkt_history_web",
 		"cfg_mkt_history_yes", "cfg_mkt_history_no", "cfg_mkt_age_today", "cfg_mkt_age_one",
 		"cfg_mkt_age_many", "cfg_mkt_market_na", "cfg_mkt_demand_na", "cfg_mkt_hist_na", "cfg_mkt_explain",
 		"cfg_mkt_app_running", "cfg_mkt_app_error", "cfg_mkt_app_stopped",

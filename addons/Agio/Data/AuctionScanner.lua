@@ -128,32 +128,33 @@ end
 -- The scanner's bookkeeping when the history store is not loaded: kept for this session only.
 local sessionMeta = {}
 
--- The bookkeeping (the store's meta: last full scan, passive days) without loading the history addon. nil while the
--- store is not loaded.
+-- The bookkeeping (the store's meta) of the bound store, read through the history addon on every call (nothing cached).
+-- nil while the store is not bound (the addon is not loaded, or its saved data is not loaded yet).
 ---@return table|nil
-local function PeekMeta()
-	local db = Agio.historyDB
-	return (type(db) == "table" and type(db.meta) == "table") and db.meta or nil
-end
-
--- The bookkeeping (the store's meta). It never loads the history addon: the Auction House loads it when it opens, and
--- the full scan (the only writer of the bookkeeping) runs inside that window. Without the loaded store the state is kept
--- for this session only.
----@return table
-local function EnsureMeta()
+local function StoreMeta()
 	local history = Agio.History365
-	if history then
-		-- Opens the store so the bookkeeping written now is the one read next time.
-		history.EnsureDB()
+	if not history or type(history.IsBound) ~= "function" or not history.IsBound() then
+		return nil
 	end
-	local db = Agio.historyDB
-	if type(db) ~= "table" then
-		return sessionMeta
-	end
+	local db = history.EnsureDB()
 	if type(db.meta) ~= "table" then
 		db.meta = {}
 	end
 	return db.meta
+end
+
+-- The bookkeeping (the store's meta) without loading the history addon: nil while the store is not bound.
+---@return table|nil
+local function PeekMeta()
+	return StoreMeta()
+end
+
+-- The bookkeeping (the store's meta). It never loads the history addon: the Auction House loads it when it opens, and
+-- the full scan (the only writer of the bookkeeping) runs inside that window. Without the bound store the state is kept
+-- for this session only.
+---@return table
+local function EnsureMeta()
+	return StoreMeta() or sessionMeta
 end
 
 -- Series of the active scopes (nil while unresolved): the passive snapshot runs once a day per series.
@@ -373,6 +374,10 @@ local function RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
 	if house and Agio.HouseLatest then
 		Agio.HouseLatest.RecordFor(house, key, row.min, stamp)
 	end
+	-- The usual price (Agio_History/UsualPrice.lua): only this complete scan writes it, one day per house and item.
+	if house and Agio.UsualPrice then
+		Agio.UsualPrice.RecordFor(house, key, row.min, stamp)
+	end
 	if history then
 		local provider = Agio.MarketProvider and Agio.MarketProvider.GetItemPrices and Agio.MarketProvider.GetItemPrices(key) or nil
 		history.RecordScan(key, row.min, row.totalQty, row.listings, todayKey, provider and provider.typical or nil, hourKey, house)
@@ -406,7 +411,10 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		end
 
 		fullState = "writing"
-		local history = WritesHistory(house) and HistoryNow("fullscan.write") or nil
+		-- The history addon is loaded before the first row: it holds the usual price too (Agio_History/UsualPrice.lua), and
+		-- the neutral house's scan does not load it otherwise.
+		local loaded = HistoryNow("fullscan.write")
+		local history = WritesHistory(house) and loaded or nil
 		local limit = math.min(idx + FULL_SCAN_CHUNK - 1, totalItems)
 		for i = idx, limit do
 			RecordScanRow(history, house, keys[i], byItem[keys[i]], todayKey, nil, stamp)
@@ -448,6 +456,9 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 			Agio.HouseLatest.MarkFullScan(house, stamp)
 			-- The house's readings changed: the listeners (the side panel, the Buy list) refresh from the store now.
 			Agio.HouseLatest.Notify(house, nil, "fullscan")
+		end
+		if house and Agio.UsualPrice then
+			Agio.UsualPrice.MarkScanDay(house, stamp)
 		end
 		EmitFullScanFinished("done", totalItems)
 	end
@@ -848,7 +859,8 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 	local todayKey = DayKey(stamp)
 	local hourKey = (Agio.HistoryStore and Agio.HistoryStore.HourKey) and Agio.HistoryStore.HourKey(stamp) or math.floor(stamp / 3600)
 	local updated = 0
-	local history = WritesHistory(house) and HistoryNow("fullscan.replicate") or nil
+	local loaded = HistoryNow("fullscan.replicate")
+	local history = WritesHistory(house) and loaded or nil
 	for id, row in pairs(byItem) do
 		RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
 		updated = updated + 1
@@ -859,6 +871,9 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 	if house and Agio.HouseLatest then
 		Agio.HouseLatest.MarkFullScan(house, stamp)
 		Agio.HouseLatest.Notify(house, nil, "fullscan")
+	end
+	if house and Agio.UsualPrice then
+		Agio.UsualPrice.MarkScanDay(house, stamp)
 	end
 
 	local meta = EnsureMeta()
@@ -926,62 +941,73 @@ function Scanner.StartPassiveScan(nowDay)
 		return false, "no_bridge"
 	end
 
-	local keys = Agio.MarketProvider.GetAllItemKeys()
-	if type(keys) ~= "table" or #keys == 0 then
-		return false, "empty"
-	end
-
 	passiveRunning = true
-	local op = Agio.NewOp and Agio.NewOp("passive") or nil
-	local t0 = NowMs()
-	local total = #keys
-	local idx = 1
-	local recorded = 0
+	-- The key list (cold, a sort of the whole pricebook) and the first chunk run on the next frame, after the opening of the
+	-- window that asked for them. The same keys and chunks as when they ran at once.
+	local function Begin()
+		local keys = Agio.MarketProvider.GetAllItemKeys()
+		if type(keys) ~= "table" or #keys == 0 then
+			passiveRunning = false
+			return
+		end
+		local op = Agio.NewOp and Agio.NewOp("passive") or nil
+		local t0 = NowMs()
+		local total = #keys
+		local idx = 1
+		local recorded = 0
 
-	local function Step()
-		if ShouldPausePassive() then
-			if _G.C_Timer and _G.C_Timer.After then
-				_G.C_Timer.After(PASSIVE_PAUSE_SEC, function()
-					Agio.SafeCall("scanner", "passive.resume", Step)
+		local function Step()
+			if ShouldPausePassive() then
+				if _G.C_Timer and _G.C_Timer.After then
+					_G.C_Timer.After(PASSIVE_PAUSE_SEC, function()
+						Agio.SafeCall("scanner", "passive.resume", Step)
+					end)
+				else
+					passiveRunning = false
+				end
+				return
+			end
+
+			local limit = math.min(idx + PASSIVE_SCAN_CHUNK - 1, total)
+			for i = idx, limit do
+				local key = keys[i]
+				local p = Agio.MarketProvider.GetItemPrices(key)
+				-- A desktop-app row has the age of its file: StartExternalIngest records it on that day, never on today.
+				if p and not p.fromApp and (p.lowest or p.typical or p.longTerm) then
+					RecordPassive(series, key, p.lowest, p.typical, p.longTerm, today)
+					recorded = recorded + 1
+				end
+			end
+			idx = limit + 1
+
+			if idx <= total and _G.C_Timer and _G.C_Timer.After then
+				_G.C_Timer.After(PASSIVE_TICK_SEC, function()
+					Agio.SafeCall("scanner", "passive.tick", Step)
 				end)
-			else
-				passiveRunning = false
+				return
 			end
-			return
+
+			passiveRunning = false
+			SetPassiveDay(series, today)
+			Scanner.StartExternalIngest()
+			local durMs = math.max(0, NowMs() - t0)
+			Agio.Log("info", "scanner", "passive.done", "Daily passive provider snapshot completed", {
+				day = today,
+				series = series,
+				scanned = total,
+				recorded = recorded,
+			}, durMs, op)
 		end
 
-		local limit = math.min(idx + PASSIVE_SCAN_CHUNK - 1, total)
-		for i = idx, limit do
-			local key = keys[i]
-			local p = Agio.MarketProvider.GetItemPrices(key)
-			-- A desktop-app row has the age of its file: StartExternalIngest records it on that day, never on today.
-			if p and not p.fromApp and (p.lowest or p.typical or p.longTerm) then
-				RecordPassive(series, key, p.lowest, p.typical, p.longTerm, today)
-				recorded = recorded + 1
-			end
-		end
-		idx = limit + 1
-
-		if idx <= total and _G.C_Timer and _G.C_Timer.After then
-			_G.C_Timer.After(PASSIVE_TICK_SEC, function()
-				Agio.SafeCall("scanner", "passive.tick", Step)
-			end)
-			return
-		end
-
-		passiveRunning = false
-		SetPassiveDay(series, today)
-		Scanner.StartExternalIngest()
-		local durMs = math.max(0, NowMs() - t0)
-		Agio.Log("info", "scanner", "passive.done", "Daily passive provider snapshot completed", {
-			day = today,
-			series = series,
-			scanned = total,
-			recorded = recorded,
-		}, durMs, op)
+		Step()
 	end
-
-	Step()
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, function()
+			Agio.SafeCall("scanner", "passive.begin", Begin)
+		end)
+	else
+		Begin()
+	end
 	return true, nil
 end
 

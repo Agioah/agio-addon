@@ -132,6 +132,9 @@ local function HouseName(houseKey)
 	return scope .. "." .. houseKey
 end
 
+-- The bucket name of a house in the active scope, shared with Agio_History/UsualPrice.lua (the same scope rule for both stores).
+HouseLatest.BucketName = HouseName
+
 -- The saved bucket of one house in the active scope. nil while the saved data is not loaded or the scope is unresolved;
 -- created on a write only. The first access of a bucket in a session prunes it.
 ---@param houseKey string

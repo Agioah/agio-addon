@@ -297,16 +297,21 @@ function Menu.Show(anchor, items)
   local c = CreateCatcher()
   c:Show()
   menu:Show()
+  Theme.Text.OnContainerShown(menu)
   Agio.Log("debug", "theme", "menu.shown", "Menu shown", { rows = visible })
 end
 
 --- Hides the menu and its outside-click catcher.
 function Menu.Hide()
+  local wasShown = activeMenu ~= nil and activeMenu:IsShown()
   if activeMenu then
     activeMenu:Hide()
   end
   if catcher then
     catcher:Hide()
+  end
+  if wasShown and Agio.Tour and Agio.Tour.OnBlockEnded then
+    Agio.Tour.OnBlockEnded()
   end
 end
 

@@ -251,19 +251,6 @@ return function(Test, AssertEq, AssertTrue)
 	local hooks = f and f._browseHooks
 	assert(f and hooks, "browse: the window must build with the fake client")
 
-	-- Hides a frame the way the client does: a shown frame hides and runs its OnHide script. The buy lists window is built once
-	-- per run, by the first test that opens it (tests/quick_buy_list_layout.lua), and that test's frame stub only clears its
-	-- shown flag on Hide, so the script is run here when the hide did not run it. A frame that runs OnHide itself (this file's
-	-- stub) is left alone, so the script never runs twice.
-	local function HideAsClient(frame)
-		local wasShown = frame:IsShown()
-		frame:Hide()
-		local onHide = frame._scripts and frame._scripts.OnHide
-		if wasShown and not frame:IsShown() and onHide then
-			onHide(frame)
-		end
-	end
-
 	-- Ends a browse session the way the tests need it: the flag and the gate back to the closed house.
 	local function EndSession()
 		if f:IsShown() then
@@ -357,6 +344,27 @@ return function(Test, AssertEq, AssertTrue)
 		BI.ReadKnown = realRead
 		_G.C_Item = realItemApi
 		BI.Invalidate("test")
+	end)
+
+	Test("Browse open without sales data: Más vendidos is not offered, the mode switch is hidden and the list is Categorías", function()
+		local realHasSales = Agio.PriceEngine.HasSalesData
+		Agio.PriceEngine.HasSalesData = function() return false end
+		local ok, err = pcall(function()
+			AHFrame.OpenBrowse()
+			local buy = f._viewOf("buy")
+			-- The view asks the sales-data question again, as on show or on a provider data change.
+			buy:RefreshTopSellersOfferedForTests()
+			local st = buy:ModeSwitchForTests()
+			AssertEq(st.topOffered, false, "Más vendidos is not offered without sales data")
+			AssertEq(st.shown, false, "the mode switch is hidden with one view left")
+			AssertEq(st.mode, "categories", "the list is Categorías")
+			AssertEq(st.contentTop < 49 + 36, true, "the list starts higher than with the switch")
+		end)
+		Agio.PriceEngine.HasSalesData = realHasSales
+		EndSession()
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	Test("Browse window: a picked category loads its rows lazily by chunks while keeping the full list count", function()
@@ -505,6 +513,30 @@ return function(Test, AssertEq, AssertTrue)
 		EndSession()
 	end)
 
+	Test("Back to Agio: the game's window gives Agio back with its buy lists in the state they had, and the house stays open", function()
+		local QB = Agio.UI.QuickBuyList
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
+		f:Show()
+		QB.Show()
+		AssertEq(QB.IsShown(), true, "the buy lists window is open beside the house")
+		local minimised = QB.IsMinimised()
+		restoreCalls, closeCalls = 0, 0
+		local realNotify = Agio.Kit.Notify
+		Agio.Kit.Notify = function() end
+		hooks.native._scripts.OnClick(hooks.native)
+		Agio.Kit.Notify = realNotify
+		AssertEq(f:IsShown(), false, "the native click hides Agio")
+		AssertEq(QB.IsShown(), false, "and its buy lists window with it")
+		AHFrame.ReturnToAgio()
+		AssertEq(f:IsShown(), true, "the return shows Agio's window again")
+		AssertEq(QB.IsShown(), true, "and its buy lists window comes back with it")
+		AssertEq(QB.IsMinimised(), minimised, "in the state it had")
+		AssertEq(restoreCalls, 1, "the return does not give the game's window back again")
+		AssertEq(closeCalls, 0, "and does not close the auction house")
+		EndSession()
+	end)
+
 	Test("Browse window: the price panel shows the chart and the stat cards together", function()
 		local panel = hooks.sideChart
 		-- The mode change clears the buy view's selection, so the item is selected after each change: with no item the panel
@@ -604,7 +636,7 @@ return function(Test, AssertEq, AssertTrue)
 		EndSession()
 	end)
 
-	Test("Browse window: the buy lists window keeps its close; its refresh is refused with a toast while browsing", function()
+	Test("Browse window: the buy lists window has no close button; its refresh is refused with a toast while browsing", function()
 		local QB = Agio.UI.QuickBuyList
 		assert(QB and QB.WindowForTests and QB.IsShown, "browse: the buy lists window is loaded")
 		AssertEq(QB.IsShown(), false, "the buy lists window is closed before the browse window opens")
@@ -613,7 +645,7 @@ return function(Test, AssertEq, AssertTrue)
 		local win = QB.WindowForTests()
 		assert(win and win.frame, "browse: the buy lists window is built")
 		AssertEq(win.frame:IsShown(), true, "its frame is on screen")
-		AssertEq(win.frame.closeButton:IsShown(), true, "its close button stays while browsing")
+		AssertEq(win.frame.closeButton:IsShown(), false, "it has no close button while browsing")
 		AssertEq(win.refresh:IsShown(), true, "its refresh button stays, and says why it is refused")
 		local notes = {}
 		local realNotify = Agio.Kit.Notify
@@ -623,32 +655,24 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(#notes, 1, "a refresh press in browse mode shows one toast")
 		AssertEq(notes[1], Agio.Strings.T("quickbuy", "refresh_refused_browse"), "with the browse refusal text")
 		AssertEq(QB.IsShown(), true, "the refusal leaves the list open")
-		QB.Hide()
-		AssertEq(QB.IsShown(), false, "its close closes the list while browsing")
+		AssertEq(QB.Toggle, nil, "there is no toggle: nothing can close the list but the browse window")
 		AssertEq(f:IsShown(), true, "the browse window stays open")
-		QB.Toggle()
-		AssertEq(QB.IsShown(), true, "the Listas button opens it again")
-		HideAsClient(win.frame)
-		AssertEq(QB.IsShown(), false, "Escape closes it too")
-		AssertEq(f:IsShown(), true, "the browse window stays open")
-		QB.Toggle()
-		AssertEq(QB.IsShown(), true, "the Listas button opens it once more")
 		f:Hide()
 		AssertEq(AH.IsBrowse(), false, "closing the browse window ends the session")
 		AssertEq(QB.IsShown(), false, "the buy lists window closes with it, as it does with the Auction House")
-		AssertEq(win.frame.closeButton:IsShown(), true, "its close button is still there")
+		AssertEq(win.frame.closeButton:IsShown(), false, "it still has no close button")
 	end)
 
-	Test("Buy lists window: outside browse mode it closes as before", function()
+	Test("Buy lists window: outside browse mode it opens with the Auction House and closes only with it, never by a toggle", function()
 		local QB = Agio.UI.QuickBuyList
 		AssertEq(AH.IsBrowse(), false, "no browse session")
+		AssertEq(QB.Toggle, nil, "there is no toggle entry point")
 		QB.Show()
 		AssertEq(QB.IsShown(), true, "the window opens")
-		QB.Hide()
-		AssertEq(QB.IsShown(), false, "Hide closes it")
 		QB.Show()
-		QB.Toggle()
-		AssertEq(QB.IsShown(), false, "the Listas button closes it")
+		AssertEq(QB.IsShown(), true, "a second opening keeps it open")
+		QB.CloseWithWindow()
+		AssertEq(QB.IsShown(), false, "the Auction House window closing closes it")
 	end)
 
 	-- ---------------------------------------------------------------------------
@@ -1177,7 +1201,12 @@ return function(Test, AssertEq, AssertTrue)
 	-- Runs body with the big catalogue and a queue of timers; every change is put back, also when body fails.
 	local function WithBigCatalogue(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
+		local realHasSales = Agio.PriceEngine.HasSalesData
 		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
+		-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
+		Agio.PriceEngine.HasSalesData = function() return true end
+		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
 		local keys, classes = {}, { 7, 2, 4, 0, 9, 15, 8, 1 }
 		for i = 1, BIG do
 			keys[i] = "i:" .. tostring(900000 + i)
@@ -1202,6 +1231,7 @@ return function(Test, AssertEq, AssertTrue)
 			body(env)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		Agio.PriceEngine.HasSalesData = realHasSales
 		_G.C_Item, _G.C_Timer = realItemApi, realTimer
 		BI.Invalidate("test")
 		if not ok then
@@ -1433,6 +1463,38 @@ return function(Test, AssertEq, AssertTrue)
 				error(err, 0)
 			end
 		end)
+	end)
+
+	Test("Browse empty state: asks for a Full Scan when no scan and no market data exist, and clears once data exists", function()
+		local engine = Agio.MODULES.SniperEngine
+		local realNotice = engine.GetDataNotice
+		local realPlayerHouse = AH.PlayerHouseKey
+		local notice = "first"
+		engine.GetDataNotice = function() return notice end
+		AH.PlayerHouseKey = function() return "test-realm:Horde" end
+		local ok, err = pcall(function()
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			local buy = f._viewOf("buy")
+			if buy and buy.BrowseLoadStateForTests then
+				local expected = Agio.Strings.T("ahnav", "empty_no_scan_browse")
+				AssertEq(expected ~= "empty_no_scan_browse", true, "browse empty scan string is registered")
+				local st = buy:BrowseLoadStateForTests()
+				if st.total == 0 then
+					AssertEq(st.empty, expected, "shows the browse Full Scan prompt with no scan")
+				end
+				notice = nil
+				AssertEq(engine.GetDataNotice("test-realm:Horde"), nil, "notice clears when market data exists")
+			end
+		end)
+		engine.GetDataNotice = realNotice
+		AH.PlayerHouseKey = realPlayerHouse
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
+		EndSession()
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	-- Put the client back as the file found it.

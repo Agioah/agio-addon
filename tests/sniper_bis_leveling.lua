@@ -29,8 +29,47 @@ return function(Test, AssertEq, AssertTrue)
 		Change(function(sel) return Rules.SetAllSubCategories(sel, Engine.GetCategories(), parentId, on) end)
 	end
 
+	-- The shipped level 55-60 list (Agio.BisShort) is empty unless a test gives it one (WithShipped): the Agio Sync tests below
+	-- then read the Sync list alone, as before the shipped list existed.
+	local EMPTY_SHIPPED = { classes = {}, class_item_ids = {} }
+	-- A small shipped list for the tests of the join: WARRIOR and PALADIN share 103.
+	local SHIPPED_FIXTURE = {
+		classes = { { id = 1, token = "WARRIOR" }, { id = 2, token = "PALADIN" } },
+		class_item_ids = { WARRIOR = { 101, 103 }, PALADIN = { 103, 104 } },
+	}
+
+	-- The generated file, read before the sandbox seals io (this file loads before the addon's files; the list itself is read
+	-- inside the tests, from Agio.BisShort).
+	local BIS_FILE_TEXT = (function()
+		local fh = io.open("Agio/Data/BisShort.lua", "r")
+		if not fh then
+			return nil
+		end
+		local text = fh:read("*a")
+		fh:close()
+		return text
+	end)()
+
+	-- The shipped list a test reads: the one WithShipped gives, else the empty one. Restored when the helper ends.
+	local shippedForTests = nil
+
+	local function WithShipped(shipped, fn)
+		local prevBis, prevOverride = Agio.BisShort, shippedForTests
+		shippedForTests = shipped
+		Agio.BisShort = shipped
+		MP.ResetForTests()
+		local ok, err = pcall(fn)
+		Agio.BisShort, shippedForTests = prevBis, prevOverride
+		MP.ResetForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end
+
 	local function WithBisExtras(status, pbItems, bisIds, fn)
 		MP.ResetForTests()
+		local prevShipped = Agio.BisShort
+		Agio.BisShort = shippedForTests or EMPTY_SHIPPED
 		local prevStatus = TestAddonNs.PricebookClientStatus
 		local prevExtras = TestAddonNs.PricebookExtras
 		TestAddonNs.PricebookClientStatus = status
@@ -54,6 +93,7 @@ return function(Test, AssertEq, AssertTrue)
 			datasets = dataset and { bis_leveling = dataset } or {},
 		}
 		local ok, err = pcall(fn)
+		Agio.BisShort = prevShipped
 		TestAddonNs.PricebookClientStatus = prevStatus
 		TestAddonNs.PricebookExtras = prevExtras
 		TestPricebook.Clear(TestAddonNs)
@@ -86,9 +126,9 @@ return function(Test, AssertEq, AssertTrue)
 			local ids = PE.GetBisLevelingItemIds()
 			AssertTrue(type(ids) == "table", "returns table when running")
 			AssertEq(#ids, 3, "deduplicates and drops invalid IDs")
-			AssertEq(ids[1], 200, "first unique ID")
-			AssertEq(ids[2], 100, "second unique ID")
-			AssertEq(ids[3], 300, "third unique ID")
+			AssertEq(ids[1], 100, "first unique ID, sorted")
+			AssertEq(ids[2], 200, "second unique ID, sorted")
+			AssertEq(ids[3], 300, "third unique ID, sorted")
 			local ds = PE.GetExtraDataset("bis_leveling")
 			AssertTrue(type(ds) == "table" and type(ds.item_ids) == "table", "GetExtraDataset exposes dataset")
 		end)
@@ -97,12 +137,12 @@ return function(Test, AssertEq, AssertTrue)
 		WithBisExtras({ state = "stopped", last_sync_unix = now - 3600 }, { [100] = { typical = 500 } }, { 401, 402, 401 }, function()
 			local ids = PE.GetBisLevelingItemIds()
 			AssertTrue(type(ids) == "table" and #ids == 2, "returns deduplicated list with fresh sync and active pricebook")
-			AssertEq(ids[1], 401, "first ID")
-			AssertEq(ids[2], 402, "second ID")
+			AssertEq(ids[1], 401, "first ID, sorted")
+			AssertEq(ids[2], 402, "second ID, sorted")
 		end)
 	end)
 
-	Test("Sniper categories: bis_leveling hidden when disconnected, inserted at position 3 (es/en) when connected", function()
+	Test("Sniper categories: the BiS category is always listed at position 3, named after the list it scans", function()
 		local origGetCats = Agio.AH.Query.GetCategories
 		local origLocale = _G.GetLocale
 		local baseCats = {
@@ -115,33 +155,45 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local now = _G.time()
 		local ok, err = pcall(function()
-			-- Without its list: stays visible at position 3 marked missingList
-			WithBisExtras(nil, nil, {}, function()
-				local cats = Engine.GetCategories()
-				AssertEq(#cats, 4, "virtual category stays visible without its list")
-				AssertEq(cats[3].id, "bis_leveling", "third category is bis_leveling")
-				AssertEq(cats[3].missingList, true, "bis_leveling is marked missingList")
+			-- Without Agio Sync: the shipped list is the scan's, so the category is usable and named "BiS nivel 55-60"
+			WithShipped(SHIPPED_FIXTURE, function()
+				WithBisExtras(nil, nil, {}, function()
+					_G.GetLocale = function() return "esMX" end
+					local cats = Engine.GetCategories()
+					AssertEq(#cats, 4, "the BiS category is listed without Agio Sync")
+					AssertEq(cats[3].id, "bis_leveling", "third category is bis_leveling")
+					AssertEq(cats[3].name, "BiS nivel 55-60", "without Agio Sync it is named after the shipped list (es)")
+					AssertEq(cats[3].missingList, nil, "the category has no missing-list state")
+					AssertEq(#cats[3].itemIds, 3, "the shipped IDs are the category's items")
+					_G.GetLocale = function() return "enUS" end
+					AssertEq(Engine.GetCategories()[3].name, "BiS level 55-60", "without Agio Sync it is named after the shipped list (en)")
+				end)
 			end)
 
-			-- Connected (es): inserted at position 3 with Spanish name
+			-- With Agio Sync: the joined list, named "BiS Leveling" (es) at position 3, right under Armas and Armaduras
 			_G.GetLocale = function() return "esMX" end
-			WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111, 222 }, function()
-				local cats = Engine.GetCategories()
-				AssertEq(#cats, 4, "virtual category added when connected")
-				AssertEq(cats[1].id, "1", "pos 1 Armas")
-				AssertEq(cats[2].id, "2", "pos 2 Armaduras")
-				AssertEq(cats[3].id, "bis_leveling", "pos 3 is bis_leveling right under Armas and Armaduras")
-				AssertEq(cats[3].kind, "item_keys", "kind is item_keys")
-				AssertEq(cats[3].name, "BiS Leveling", "es label")
-				AssertEq(cats[4].id, "3", "pos 4 Contenedores shifted down")
+			WithShipped(SHIPPED_FIXTURE, function()
+				WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111, 222 }, function()
+					local cats = Engine.GetCategories()
+					AssertEq(#cats, 4, "virtual category added when connected")
+					AssertEq(cats[1].id, "1", "pos 1 Armas")
+					AssertEq(cats[2].id, "2", "pos 2 Armaduras")
+					AssertEq(cats[3].id, "bis_leveling", "pos 3 is bis_leveling right under Armas and Armaduras")
+					AssertEq(cats[3].kind, "item_keys", "kind is item_keys")
+					AssertEq(cats[3].name, "BiS Leveling", "es label")
+					AssertEq(#cats[3].itemIds, 5, "the shipped and the Sync IDs, each once")
+					AssertEq(cats[4].id, "3", "pos 4 Contenedores shifted down")
+				end)
 			end)
 
 			-- Connected (en): English name
 			_G.GetLocale = function() return "enUS" end
-			WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111 }, function()
-				local cats = Engine.GetCategories()
-				AssertEq(cats[3].id, "bis_leveling", "pos 3 in English locale")
-				AssertEq(cats[3].name, "Leveling BiS", "en label")
+			WithShipped(SHIPPED_FIXTURE, function()
+				WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111 }, function()
+					local cats = Engine.GetCategories()
+					AssertEq(cats[3].id, "bis_leveling", "pos 3 in English locale")
+					AssertEq(cats[3].name, "Leveling BiS", "en label")
+				end)
 			end)
 		end)
 		Agio.AH.Query.GetCategories = origGetCats
@@ -151,7 +203,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("SniperView: renders BiS Leveling in row 3 when connected and hides it when disconnected", function()
+	Test("SniperView: renders the BiS category in row 3 with or without Agio Sync, named after its list", function()
 		if not (Agio.UI and Agio.UI.SniperView and Agio.UI.SniperView.Create) then
 			assert(loadfile("Agio_AH/UI/SniperView.lua"))()
 		end
@@ -209,32 +261,34 @@ return function(Test, AssertEq, AssertTrue)
 		local ok, err = pcall(function()
 			local view = Agio.UI.SniperView.Create(MakeWidget("Frame"), MakeWidget("Frame"), function() end)
 			capturedTexts = {}
-			WithBisExtras(nil, nil, {}, function()
-				view:Refresh()
+			WithShipped(SHIPPED_FIXTURE, function()
+				WithBisExtras(nil, nil, {}, function()
+					view:Refresh()
+				end)
 			end)
-			local sawBisChip, sawSyncBadge, sawBracketed = false, false, false
+			local sawBisChip, sawSyncBadge = false, false
 			for _, t in ipairs(capturedTexts) do
-				if t == "BiS Leveling" then sawBisChip = true end
+				if t == "BiS nivel 55-60" then sawBisChip = true end
 				if t == "SYNC" then sawSyncBadge = true end
-				if t == "BiS Leveling [SYNC]" then sawBracketed = true end
 			end
-			AssertEq(sawBisChip, true, "BiS Leveling is shown without its list")
-			AssertEq(sawSyncBadge, true, "its SYNC badge is shown beside the chip")
-			AssertEq(sawBracketed, false, "the SYNC text is not part of the chip label")
+			AssertEq(sawBisChip, true, "BiS nivel 55-60 is shown without Agio Sync")
+			AssertEq(sawSyncBadge, false, "no SYNC badge: the category works without Agio Sync")
 
 			capturedTexts = {}
-			WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111 }, function()
-				view:Refresh()
+			WithShipped(SHIPPED_FIXTURE, function()
+				WithBisExtras({ state = "running", last_sync_unix = now }, nil, { 111 }, function()
+					view:Refresh()
+				end)
 			end)
 			local catNames = {}
 			for _, t in ipairs(capturedTexts) do
-				if t == "Armas" or t == "Armaduras" or t == "BiS Leveling" or t == "Contenedores" then
+				if t == "Armas" or t == "Armaduras" or t == "BiS Leveling" or t == "BiS nivel 55-60" or t == "Contenedores" then
 					catNames[#catNames + 1] = t
 				end
 			end
 			AssertEq(catNames[1], "Armas", "row 1 Armas")
 			AssertEq(catNames[2], "Armaduras", "row 2 Armaduras")
-			AssertEq(catNames[3], "BiS Leveling", "row 3 BiS Leveling")
+			AssertEq(catNames[3], "BiS Leveling", "row 3 BiS Leveling with Agio Sync")
 			AssertEq(catNames[4], "Contenedores", "row 4 Contenedores")
 		end)
 
@@ -263,6 +317,8 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		local origPrice, origEvents, origCreate, origGetTime = Agio.PriceEngine, Agio.Events, _G.CreateFrame, _G.GetTime
+		local origOpenHouse = Agio.AH.GetOpenHouseKey
+		Agio.AH.GetOpenHouseKey = function() return "neutral" end
 		local handlers, tick = {}, nil
 		Agio.Events = {
 			RegisterWoWEvent = function(name, fn) handlers[name] = fn end,
@@ -341,6 +397,8 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.PriceEngine = {
 				GetPrice = function() return { typical = 10000 } end,
 				GetReference = function() return 10000, 0, "typical" end,
+				GetMarketValue = function() return 10000, 0 end,
+				GetUsualPrice = function() return nil, 0 end,
 				GetBisLevelingItemIds = function() return connectedIds end,
 			}
 
@@ -410,6 +468,7 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		Agio.PriceEngine, Agio.Events, _G.CreateFrame, _G.GetTime = origPrice, origEvents, origCreate, origGetTime
+		Agio.AH.GetOpenHouseKey = origOpenHouse
 		if not ok then
 			error(err, 0)
 		end
@@ -475,6 +534,8 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		Agio.PriceEngine = {
 			GetReference = function() return 100 end,
+			GetMarketValue = function() return 100, 0 end,
+			GetUsualPrice = function() return nil, 0 end,
 			GetBisLevelingItemIds = function() return { 101, 102, 103, 104 } end,
 			GetBisLevelingClasses = function() return classes end,
 			GetBisLevelingItemIdsForClasses = function(denyMap)
@@ -585,5 +646,174 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	local function Union(lists)
+		local seen, out = {}, {}
+		for _, list in ipairs(lists) do
+			for _, id in ipairs(list) do
+				if not seen[id] then
+					seen[id] = true
+					out[#out + 1] = id
+				end
+			end
+		end
+		table.sort(out)
+		return out
+	end
+
+	local function SameIds(a, b)
+		if a == nil or b == nil or #a ~= #b then
+			return false
+		end
+		for i = 1, #a do
+			if a[i] ~= b[i] then
+				return false
+			end
+		end
+		return true
+	end
+
+	Test("BiS data: the generated shipped list has nine classes in the game's ids, sorted unique ids and the credit line", function()
+		AssertTrue(BIS_FILE_TEXT ~= nil, "Agio/Data/BisShort.lua is read")
+		AssertEq(BIS_FILE_TEXT:find("-- Data: ForeverDB.net (https://foreverdb.net)", 1, true), 1, "the credit is the first line")
+		AssertTrue(BIS_FILE_TEXT:find("gen-bis-short.py", 1, true) ~= nil, "the file says how it was generated")
+		local data = Agio.BisShort
+		AssertTrue(type(data) == "table" and type(data.classes) == "table", "Agio.BisShort is loaded")
+		local wantIds = { 1, 2, 3, 4, 5, 7, 8, 9, 11 }
+		AssertEq(#data.classes, #wantIds, "nine classes")
+		local lists = {}
+		for i, cls in ipairs(data.classes) do
+			AssertEq(cls.id, wantIds[i], "class id of " .. tostring(cls.token))
+			local ids = data.class_item_ids[cls.token]
+			AssertTrue(type(ids) == "table" and #ids > 0, "the class has items: " .. tostring(cls.token))
+			local prev = 0
+			for _, id in ipairs(ids) do
+				AssertTrue(math.floor(id) == id and id > 0, "a positive integer id in " .. cls.token)
+				AssertTrue(id > prev, "sorted and unique within " .. cls.token)
+				prev = id
+			end
+			lists[#lists + 1] = ids
+		end
+		AssertTrue(#Union(lists) <= 200, "at most 200 ids in the union")
+	end)
+
+	Test("BiS list: without Agio Sync the real shipped list is read: its nine classes and its union, and the Sync list is absent", function()
+		WithShipped(Agio.BisShort, function()
+			WithBisExtras(nil, nil, {}, function()
+				local classes = PE.GetBisLevelingClasses()
+				AssertEq(#classes, 9, "the nine shipped classes")
+				local lists = {}
+				for i, cls in ipairs(classes) do
+					lists[i] = cls.itemIds
+				end
+				AssertTrue(SameIds(PE.GetBisLevelingItemIds(), Union(lists)), "the ids are the union of the classes")
+				AssertEq(PE.HasBisSyncList(), false, "no Agio Sync list")
+			end)
+		end)
+	end)
+
+	Test("BiS list: a class turned off in the deny map drops its ids; a shared id stays with the other class", function()
+		WithShipped(SHIPPED_FIXTURE, function()
+			WithBisExtras(nil, nil, {}, function()
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses(nil), { 101, 103, 104 }), "no map: every class")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({}), { 101, 103, 104 }), "an empty map: every class")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ PALADIN = false }), { 101, 103 }), "paladin off")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ WARRIOR = false }), { 103, 104 }), "warrior off")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ WARRIOR = false, PALADIN = false }), {}),
+					"both off gives no id")
+			end)
+		end)
+	end)
+
+	Test("BiS list: the Agio Sync list joins the shipped one, each id once, classes merged by token", function()
+		WithShipped(SHIPPED_FIXTURE, function()
+			WithBisExtras({ state = "running", last_sync_unix = _G.time() }, nil, {
+				classes = { { id = 1, token = "WARRIOR" }, { id = 5, token = "PRIEST" } },
+				class_item_ids = { WARRIOR = { 101, 105 }, PRIEST = { 106 } },
+			}, function()
+				local classes = PE.GetBisLevelingClasses()
+				AssertEq(#classes, 3, "shipped and Sync classes, merged by token")
+				AssertEq(classes[1].token, "WARRIOR", "the shipped order comes first")
+				AssertEq(classes[1].id, 1, "the class id")
+				AssertTrue(SameIds(classes[1].itemIds, { 101, 103, 105 }), "WARRIOR has the union of both lists")
+				AssertEq(classes[2].token, "PALADIN", "the shipped class without Sync stays")
+				AssertEq(classes[3].token, "PRIEST", "the Sync-only class comes last")
+				AssertEq(classes[3].id, 5, "its id comes from the Sync list")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIds(), { 101, 103, 104, 105, 106 }), "every id once, sorted")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ WARRIOR = false }), { 103, 104, 106 }),
+					"the deny map drops WARRIOR, and 103 stays with PALADIN")
+				AssertEq(PE.HasBisSyncList(), true, "the Sync list is there")
+			end)
+		end)
+	end)
+
+	Test("BiS list: a flat Agio Sync list adds its ids with no class, and the shipped class selection still works", function()
+		WithShipped(SHIPPED_FIXTURE, function()
+			WithBisExtras({ state = "running", last_sync_unix = _G.time() }, nil, { 201, 103 }, function()
+				AssertEq(#PE.GetBisLevelingClasses(), 2, "the shipped classes are kept")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIds(), { 101, 103, 104, 201 }), "the flat ids join, each once")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ PALADIN = false }), { 101, 103, 201 }),
+					"the paladin is off; the id with no class stays")
+				AssertTrue(SameIds(PE.GetBisLevelingItemIdsForClasses({ WARRIOR = false, PALADIN = false }), { 201 }),
+					"every class off keeps only the id with no class")
+				AssertEq(PE.HasBisSyncList(), true, "the flat Sync list counts as the Sync list")
+			end)
+		end)
+	end)
+
+	Test("BiS list: nothing shipped and no Agio Sync list is no list, and the category stays listed but empty", function()
+		WithShipped(EMPTY_SHIPPED, function()
+			WithBisExtras(nil, nil, {}, function()
+				AssertEq(PE.GetBisLevelingItemIds(), nil, "no ids")
+				AssertEq(PE.GetBisLevelingClasses(), nil, "no classes")
+				AssertEq(PE.GetBisLevelingItemIdsForClasses({}), nil, "no class selection: the caller falls back")
+				AssertEq(PE.HasBisSyncList(), false, "no Sync list")
+			end)
+		end)
+	end)
+
+	Test("BiS list: the joined list is cached while its tables stay the same, and rebuilt when a pricebook is published", function()
+		WithShipped(SHIPPED_FIXTURE, function()
+			WithBisExtras({ state = "running", last_sync_unix = _G.time() }, nil, { 201 }, function()
+				local first = PE.GetBisLevelingItemIds()
+				AssertEq(rawequal(first, PE.GetBisLevelingItemIds()), true, "the same table on the next call")
+				AssertEq(rawequal(PE.GetBisLevelingClasses(), PE.GetBisLevelingClasses()), true, "the classes are cached too")
+				Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "extras" })
+				local rebuilt = PE.GetBisLevelingItemIds()
+				AssertEq(rawequal(first, rebuilt), false, "a published pricebook rebuilds the list")
+				AssertTrue(SameIds(first, rebuilt), "with the same content")
+			end)
+		end)
+	end)
+
+	Test("BiS list: the Sniper category takes its classes and IDs from the joined list, filtered by the class selection", function()
+		_G.TestAddonNs.PricebookClientStatus = { state = "running", last_sync_unix = _G.time() }
+		WithShipped(SHIPPED_FIXTURE, function()
+			WithBisExtras({ state = "running", last_sync_unix = _G.time() }, nil, {
+				classes = { { id = 2, token = "PALADIN" } },
+				class_item_ids = { PALADIN = { 105 } },
+			}, function()
+				_G.AgioDB = nil
+				Agio.db = nil
+				Agio.Config.Init()
+				Agio.Config.Set("sniperCategories", { bis_leveling = true })
+				local cats = Engine.GetCategories()
+				local bis = nil
+				for _, c in ipairs(cats) do
+					if c.id == "bis_leveling" then
+						bis = c
+					end
+				end
+				AssertTrue(bis ~= nil, "the BiS category is listed")
+				AssertEq(#bis.classes, 2, "two classes listed")
+				AssertEq(bis.classes[2].itemCount, 3, "the paladin has its shipped and Sync ids")
+				SetBisClass("PALADIN", false)
+				AssertTrue(SameIds(Engine.ResolveBisItemIdsForTests(), { 101, 103 }), "the scan takes the warrior ids only")
+				SetBisClass("PALADIN", true)
+			end)
+		end)
+		Engine.ResetForTests()
+		Engine.ClearResults()
 	end)
 end

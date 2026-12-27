@@ -65,5 +65,6 @@ function Toast.Create(parent, kind, text)
   f.text:SetText(text or "")
   f._msg = f.text
   f._kind = kindName
+  Theme.Text.OnContainerShown(f)
   return f
 end

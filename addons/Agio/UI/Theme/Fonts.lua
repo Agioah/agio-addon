@@ -111,21 +111,20 @@ local function resolveFile(family, weight)
 end
 
 ---@param role string|nil
----@return string, number, string, boolean
-function Theme.FontFor(role)
+---@return string family
+---@return number weight
+---@return number finalSize
+function Theme.FontMetaOf(role)
   local spec = ROLES[role or "body"] or ROLES.body
   local vdata = Theme.VariationData and Theme.VariationData() or {}
   local fonts = vdata.fonts or {}
   local family = fonts[spec.kind] or fonts.font or "Inter"
-
   local size = spec.size
-  local weight = spec.weight
   if role == "title" then
     size = Theme.Num("tfs") > 0 and Theme.Num("tfs") or size
   elseif role == "h2" then
     size = Theme.Num("hfs") > 0 and Theme.Num("hfs") or size
   end
-
   local offset = 1
   if ns.Config and ns.Config.Get then
     local v = ns.Config.Get("uiFontOffset")
@@ -133,8 +132,15 @@ function Theme.FontFor(role)
       offset = v
     end
   end
-  -- D5: base size = prototype px - 1, so default offset 1 renders prototype size.
   local finalSize = math.max(8, math.floor((size - 1 + offset) + 0.5))
+  return family, spec.weight, finalSize
+end
+
+---@param role string|nil
+---@return string, number, string, boolean
+function Theme.FontFor(role)
+  local spec = ROLES[role or "body"] or ROLES.body
+  local family, weight, finalSize = Theme.FontMetaOf(role)
   local tracked = TrackedFile(role, family, weight)
   if tracked then
     return tracked, finalSize, "", false

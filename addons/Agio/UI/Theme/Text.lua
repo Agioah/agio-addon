@@ -39,9 +39,589 @@ local FONT_OFFSET_DEFAULT = 1
 ---@field _twSource table|nil
 ---@field _twSourceText string|nil
 ---@field _twRender (fun(): string)|nil
+---@field _twReplay boolean|nil
 
-local texts = setmetatable({}, { __mode = "k" }) -- FontString -> { role, size, token, colour }
+---@class AgioThemeContainerFrame: Frame
+---@field _twShownOnce boolean|nil
+
+local texts = setmetatable({}, { __mode = "k" }) -- FontString -> { role, size, token, colour, applied* }
 local fontSubs = {}
+
+local MAX_FONT_RETRIES = 5
+local ADDON_FONT_PREFIX = "Interface\\AddOns\\"
+local pendingRetries = setmetatable({}, { __mode = "k" }) -- FontString -> retry entry
+local loggedFallbacks = {}
+local retryDriver = nil
+
+-- Cold-start re-text machinery: the texts waiting for a later frame and the batched passes.
+local enabled = type(_G.CreateFrame) == "function"
+local pending = setmetatable({}, { __mode = "k" })
+local showNext = setmetatable({}, { __mode = "k" })
+local showQuarter = setmetatable({}, { __mode = "k" })
+local showOneSecond = setmetatable({}, { __mode = "k" })
+local nextArmed = false
+local quarterArmed = false
+local oneSecondArmed = false
+local loadingGeneration = 0
+local retrySameAt = nil
+local retrySameCount = 0
+local MAX_SAME_TIME_RETRIES = 3
+
+local Composing
+local FontFlags
+local QueueFontRetry
+local ScheduleNext
+local RunShowPass
+
+local function NowSeconds()
+	if type(_G.GetTime) == "function" then
+		local ok, now = pcall(_G.GetTime)
+		if ok and type(now) == "number" then
+			return now
+		end
+	end
+	return 0
+end
+
+local function IsAddonFont(path)
+	return type(path) == "string" and path:sub(1, #ADDON_FONT_PREFIX) == ADDON_FONT_PREFIX
+end
+
+local function IsFontString(fs)
+	if type(fs) ~= "table" then
+		return false
+	end
+	if type(fs.GetObjectType) ~= "function" then
+		return true
+	end
+	local ok, kind = pcall(fs.GetObjectType, fs)
+	if not ok then
+		return false
+	end
+	if kind == nil then
+		return true
+	end
+	return kind == "FontString"
+end
+
+local function SamePath(a, b)
+	if a == b then
+		return true
+	end
+	if type(a) ~= "string" or type(b) ~= "string" then
+		return false
+	end
+	return a:lower():gsub("\\", "/") == b:lower():gsub("\\", "/")
+end
+
+local function SameFace(path, size, flags, otherPath, otherSize, otherFlags)
+	return SamePath(path, otherPath)
+		and type(size) == "number" and type(otherSize) == "number" and math.abs(size - otherSize) < 0.01
+		and tostring(flags or "") == tostring(otherFlags or "")
+end
+
+local function ReadRealFont(fs)
+	if type(fs.GetFont) ~= "function" then
+		return false, nil
+	end
+	local ok, path, size, flags = Agio.SafeCall("theme", "text.getfont", fs.GetFont, fs)
+	if not ok or type(path) ~= "string" or path == "" then
+		return true, nil
+	end
+	return true, { path = path, size = size, flags = flags or "" }
+end
+
+local function RememberFont(fs, spec, path, size, flags)
+	spec.appliedPath = path
+	spec.appliedSize = size
+	spec.appliedFlags = flags
+	spec.appliedOk = true
+	spec.fontSetAt = NowSeconds()
+	local available, real = ReadRealFont(fs)
+	if available then
+		spec.realFont = real
+	end
+end
+
+local function NeedsFont(fs, spec, path, size, flags)
+	local sameWanted = spec.appliedOk == true
+		and SamePath(spec.appliedPath, path)
+		and SameFace(spec.appliedPath, spec.appliedSize, spec.appliedFlags, path, size, flags)
+	if not sameWanted then
+		return true
+	end
+	if type(fs.GetFont) ~= "function" then
+		return false
+	end
+	local available, real = ReadRealFont(fs)
+	if not available or real == nil then
+		return false
+	end
+	if SameFace(real.path, real.size, real.flags, path, size, flags) then
+		return false
+	end
+	local remembered = spec.realFont
+	if remembered and SameFace(real.path, real.size, real.flags, remembered.path, remembered.size, remembered.flags) then
+		return false
+	end
+	return true
+end
+
+local function RetextLater(spec)
+	return not spec or not spec.fontSetAt or NowSeconds() > spec.fontSetAt + 1e-6
+end
+
+local function IsEffectivelyShown(fs)
+	local f = fs
+	local depth = 0
+	while type(f) == "table" and depth < 32 do
+		if type(f.IsShown) == "function" then
+			local ok, shown = pcall(f.IsShown, f)
+			if ok and shown == false then
+				return false
+			end
+		elseif type(f.IsVisible) == "function" then
+			local ok, shown = pcall(f.IsVisible, f)
+			if ok and shown == false then
+				return false
+			end
+		end
+		local parent = type(f.GetParent) == "function" and f:GetParent() or nil
+		if parent == f or type(parent) ~= "table" then
+			break
+		end
+		f = parent
+		depth = depth + 1
+	end
+	return true
+end
+
+local function After(delay, fn)
+	local timer = _G.C_Timer
+	if type(timer) == "table" and type(timer.After) == "function" then
+		timer.After(delay or 0, function()
+			Agio.SafeCall("theme", "text.timer", fn)
+		end)
+	end
+end
+
+local function CurrentTextOf(fs)
+	if type(fs.GetText) ~= "function" or type(fs.SetText) ~= "function" then
+		return nil
+	end
+	local ok, current = pcall(fs.GetText, fs)
+	if not ok or type(current) ~= "string" or current == "" then
+		return nil
+	end
+	return current
+end
+
+local function Retext(fs, current)
+	Composing(fs, function()
+		fs:SetText(current .. " ")
+		local saved = fs._twReplay
+		fs._twReplay = true
+		local setOk, setErr = pcall(fs.SetText, fs, current)
+		fs._twReplay = saved
+		if not setOk then
+			error(setErr, 0)
+		end
+	end)
+end
+
+--- Re-texts a visible, non-empty registered text with a trailing space and then its exact text, inside Composing: the
+--- i18n source, the render function and the language refresh stay. It never calls SetFont, and only acts on FontStrings.
+---@param fs FontString
+---@return boolean retexted
+function Text.RetextNow(fs)
+	---@cast fs AgioThemeFontString
+	if not fs or not texts[fs] or not IsFontString(fs) then
+		return false
+	end
+	if not IsEffectivelyShown(fs) then
+		return false
+	end
+	local current = CurrentTextOf(fs)
+	if not current then
+		return false
+	end
+	Retext(fs, current)
+	return true
+end
+
+local function AllowTooEarlyRetry()
+	local now = NowSeconds()
+	if retrySameAt == now then
+		if retrySameCount >= MAX_SAME_TIME_RETRIES then
+			return false
+		end
+		retrySameCount = retrySameCount + 1
+	else
+		retrySameAt = now
+		retrySameCount = 1
+	end
+	return true
+end
+
+-- One pass over every registered text for the whole batch of containers: the parent chain is climbed once per text.
+local function RewriteInContainers(containers)
+	local needsRetry = false
+	for fs, spec in pairs(texts) do
+		if spec and IsFontString(fs) then
+			local matched, visible = false, true
+			local f = fs
+			local depth = 0
+			while type(f) == "table" and depth < 32 do
+				if containers[f] then
+					matched = true
+				end
+				if type(f.IsShown) == "function" then
+					local ok, shown = pcall(f.IsShown, f)
+					if ok and shown == false then
+						visible = false
+						break
+					end
+				elseif type(f.IsVisible) == "function" then
+					local ok, shown = pcall(f.IsVisible, f)
+					if ok and shown == false then
+						visible = false
+						break
+					end
+				end
+				local parent = type(f.GetParent) == "function" and f:GetParent() or nil
+				if parent == f or type(parent) ~= "table" then
+					break
+				end
+				f = parent
+				depth = depth + 1
+			end
+			if matched and visible then
+				local current = CurrentTextOf(fs)
+				if current then
+					if RetextLater(spec) then
+						Retext(fs, current)
+						pending[fs] = nil
+					else
+						pending[fs] = true
+						needsRetry = true
+					end
+				end
+			end
+		end
+	end
+	return needsRetry
+end
+
+local function FlushPending()
+	local batch = {}
+	for fs in pairs(pending) do
+		batch[#batch + 1] = fs
+	end
+	local needsRetry = false
+	for i = 1, #batch do
+		local fs = batch[i]
+		local spec = texts[fs]
+		if not spec or not IsFontString(fs) then
+			pending[fs] = nil
+		elseif IsEffectivelyShown(fs) then
+			local current = CurrentTextOf(fs)
+			if current then
+				if RetextLater(spec) then
+					Retext(fs, current)
+					pending[fs] = nil
+				else
+					needsRetry = true
+				end
+			end
+		end
+	end
+	return needsRetry
+end
+
+RunShowPass = function(batch)
+	local containers = {}
+	for container in pairs(batch) do
+		containers[container] = true
+		batch[container] = nil
+	end
+	if next(containers) == nil then
+		return
+	end
+	if RewriteInContainers(containers) and AllowTooEarlyRetry() then
+		ScheduleNext(true)
+	end
+end
+
+local function RunNext()
+	nextArmed = false
+	local needsRetry = FlushPending()
+	local containers = {}
+	for container in pairs(showNext) do
+		containers[container] = true
+		showNext[container] = nil
+	end
+	if next(containers) ~= nil and RewriteInContainers(containers) then
+		needsRetry = true
+	end
+	if needsRetry and AllowTooEarlyRetry() then
+		ScheduleNext(true)
+	end
+end
+
+ScheduleNext = function(force)
+	if not enabled or nextArmed then
+		return
+	end
+	if not force and next(pending) == nil and next(showNext) == nil then
+		return
+	end
+	nextArmed = true
+	After(0, RunNext)
+end
+
+--- Re-texts the visible texts under a shown container one frame after the show, and once more at 0.25 s and 1 s the
+--- first time that container is shown in the session. Calls in the same frame are batched.
+---@param container Frame|nil
+function Text.OnContainerShown(container)
+	if not enabled then
+		return
+	end
+	if not container or type(container) ~= "table" then
+		return
+	end
+	if not IsEffectivelyShown(container) then
+		return
+	end
+	---@cast container AgioThemeContainerFrame
+	showNext[container] = true
+	ScheduleNext()
+	if not container._twShownOnce then
+		container._twShownOnce = true
+		showQuarter[container] = true
+		if not quarterArmed then
+			quarterArmed = true
+			After(0.25, function()
+				quarterArmed = false
+				RunShowPass(showQuarter)
+			end)
+		end
+		showOneSecond[container] = true
+		if not oneSecondArmed then
+			oneSecondArmed = true
+			After(1, function()
+				oneSecondArmed = false
+				RunShowPass(showOneSecond)
+			end)
+		end
+	end
+end
+
+local function LoadingPass()
+	local needsRetry = FlushPending()
+	for fs, spec in pairs(texts) do
+		if spec and IsFontString(fs) and IsAddonFont(spec.appliedPath) and IsEffectivelyShown(fs) then
+			local current = CurrentTextOf(fs)
+			if current then
+				if RetextLater(spec) then
+					Retext(fs, current)
+					pending[fs] = nil
+				else
+					pending[fs] = true
+					needsRetry = true
+				end
+			end
+		end
+	end
+	if needsRetry and AllowTooEarlyRetry() then
+		ScheduleNext(true)
+	end
+end
+
+local function OnLoadingScreenDisabled()
+	if not enabled then
+		return
+	end
+	loadingGeneration = loadingGeneration + 1
+	local gen = loadingGeneration
+	local function pass()
+		if gen ~= loadingGeneration then
+			return
+		end
+		LoadingPass()
+	end
+	After(0, pass)
+	After(1, pass)
+	After(3, pass)
+end
+
+--- Offline tests: forgets registered texts, the cold-start state (pending re-texts and batched passes) and the retry state.
+function Text.ResetForTests()
+	enabled = type(_G.CreateFrame) == "function"
+	texts = setmetatable({}, { __mode = "k" })
+	pending = setmetatable({}, { __mode = "k" })
+	showNext = setmetatable({}, { __mode = "k" })
+	showQuarter = setmetatable({}, { __mode = "k" })
+	showOneSecond = setmetatable({}, { __mode = "k" })
+	nextArmed = false
+	quarterArmed = false
+	oneSecondArmed = false
+	loadingGeneration = loadingGeneration + 1
+	retrySameAt = nil
+	retrySameCount = 0
+	pendingRetries = setmetatable({}, { __mode = "k" })
+	loggedFallbacks = {}
+	if retryDriver then
+		if retryDriver.SetScript then
+			retryDriver:SetScript("OnUpdate", nil)
+		end
+		if retryDriver.Hide then
+			retryDriver:Hide()
+		end
+	end
+	retryDriver = nil
+end
+
+local function StopRetryDriver()
+	if retryDriver then
+		if retryDriver.SetScript then
+			retryDriver:SetScript("OnUpdate", nil)
+		end
+		if retryDriver.Hide then
+			retryDriver:Hide()
+		end
+	end
+end
+
+local function LogFallbackOnce(entry)
+	local family = tostring(entry.family or "unknown")
+	local weight = tostring(entry.weight or "unknown")
+	local size = tostring(entry.size or "unknown")
+	local key = family .. "|" .. weight .. "|" .. size
+	if loggedFallbacks[key] then
+		return
+	end
+	loggedFallbacks[key] = true
+	if type(Agio.Log) == "function" then
+		Agio.Log("warn", "theme", "text.font_fallback", "Falling back to default font after retries failed", {
+			family = family,
+			weight = entry.weight,
+			size = entry.size,
+		})
+	end
+end
+
+local function ApplyLastResortFallback(fs, entry)
+	local fallbackPath = _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+	local ok = false
+	if fs.SetFont then
+		local called, fontSet = Agio.SafeCall("theme", "text.fallback_font", fs.SetFont, fs, fallbackPath, entry.size, entry.flags)
+		ok = called == true and fontSet ~= false
+	end
+	if ok then
+		RememberFont(fs, entry.spec, fallbackPath, entry.size, entry.flags)
+	elseif fs.SetFontObject then
+		Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
+	end
+	if enabled and IsFontString(fs) then
+		pending[fs] = true
+		ScheduleNext()
+	end
+	LogFallbackOnce(entry)
+end
+
+--- Retries failed SetFont calls on pending texts up to MAX_FONT_RETRIES attempts, then applies a fallback font.
+function Text.ProcessRetries()
+	if next(pendingRetries) == nil then
+		StopRetryDriver()
+		return
+	end
+	local batch = {}
+	for fs, entry in pairs(pendingRetries) do
+		batch[#batch + 1] = { fs = fs, entry = entry }
+	end
+	for i = 1, #batch do
+		local fs = batch[i].fs
+		local entry = batch[i].entry
+		if texts[fs] ~= entry.spec then
+			pendingRetries[fs] = nil
+		else
+			local ok = false
+			if fs.SetFont then
+				local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, entry.path, entry.size, entry.flags)
+				ok = called == true and fontSet ~= false
+			end
+			if ok then
+				RememberFont(fs, entry.spec, entry.path, entry.size, entry.flags)
+				pendingRetries[fs] = nil
+				if enabled and IsFontString(fs) then
+					pending[fs] = true
+					ScheduleNext()
+				end
+			else
+				entry.attempts = entry.attempts + 1
+				if entry.attempts >= MAX_FONT_RETRIES then
+					pendingRetries[fs] = nil
+					ApplyLastResortFallback(fs, entry)
+				end
+			end
+		end
+	end
+	if next(pendingRetries) == nil then
+		StopRetryDriver()
+	end
+end
+
+---@return number
+function Text.PendingRetryCount()
+	local n = 0
+	for _ in pairs(pendingRetries) do
+		n = n + 1
+	end
+	return n
+end
+
+local function EnsureRetryDriver()
+	if next(pendingRetries) == nil then
+		return
+	end
+	if not retryDriver and type(_G.CreateFrame) == "function" then
+		local ok, f = pcall(_G.CreateFrame, "Frame")
+		if ok and f then
+			retryDriver = f
+		end
+	end
+	if retryDriver then
+		if retryDriver.SetScript then
+			retryDriver:SetScript("OnUpdate", Text.ProcessRetries)
+		end
+		if retryDriver.Show then
+			retryDriver:Show()
+		end
+	end
+end
+
+--- Hands a text whose exact SetFont failed to the retry path: a fallback font object replaces it and the exact font is
+--- retried on later frames.
+QueueFontRetry = function(fs, spec, path, size, flags, family, weight)
+	spec.appliedOk = false
+	pending[fs] = nil
+	if fs.SetFontObject then
+		Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
+	end
+	if family == nil and type(Theme.FontMetaOf) == "function" then
+		family, weight = Theme.FontMetaOf(spec.fontRole)
+	end
+	pendingRetries[fs] = {
+		spec = spec,
+		path = path,
+		size = size,
+		flags = flags,
+		attempts = 1,
+		family = family,
+		weight = weight,
+	}
+	EnsureRetryDriver()
+end
 
 local function ClampFontOffset(val)
 	local n = tonumber(val)
@@ -112,11 +692,24 @@ local function HookSetText(fs)
 				self._twSourceText = self._twSource and value or nil
 			end
 		end
-		return setText(self, value)
+		local result = setText(self, value)
+		if enabled and pending[self] and not self._twComposing then
+			local text = value == nil and "" or tostring(value)
+			if text ~= "" and IsEffectivelyShown(self) then
+				ScheduleNext()
+			end
+		end
+		return result
 	end
 end
 
-local function Composing(fs, fn, ...)
+local function ScheduleIfPending(fs)
+	if enabled and pending[fs] then
+		ScheduleNext()
+	end
+end
+
+function Composing(fs, fn, ...)
 	local saved = fs._twComposing
 	fs._twComposing = true
 	local ok, a, b = pcall(fn, ...)
@@ -144,6 +737,7 @@ function Text.SetComposed(fs, render)
 	Composing(fs, fs.SetText, fs, text)
 	fs._twSource, fs._twSourceText = nil, nil
 	fs._twRender = render
+	ScheduleIfPending(fs)
 	return text
 end
 
@@ -151,7 +745,7 @@ end
 ---@param flags string|nil
 ---@param italic boolean|nil
 ---@return string
-local function FontFlags(flags, italic)
+function FontFlags(flags, italic)
 	local base = flags or ""
 	if italic ~= true then
 		return base
@@ -162,25 +756,40 @@ local function FontFlags(flags, italic)
 	return base .. ", ITALIC"
 end
 
---- Paints the font, the size and the colour of a registered text from its spec.
+--- Paints the font, the size and the colour of a registered text from its spec. SetFont is called only when the font the
+--- client reports differs from the wanted one; a repaint with the same font never touches the font or the text.
 ---@param fs AgioThemeFontString
 ---@param spec table
 local function Paint(fs, spec)
 	local fontRole = spec.fontRole
 	local path, baseSize, flags, shadow = Theme.FontFor(fontRole)
+	local family, weight
+	if type(Theme.FontMetaOf) == "function" then
+		family, weight = Theme.FontMetaOf(fontRole)
+	end
 	local size
 	if spec.size then
 		size = math.max(6, spec.size + Text.FontOffset())
 	else
 		size = baseSize
 	end
-	local ok = false
-	if fs.SetFont then
-		local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, FontFlags(flags, spec.italic))
-		ok = called == true and fontSet ~= false
-	end
-	if not ok and fs.SetFontObject then
-		Agio.SafeCall("theme", "text.fallback", fs.SetFontObject, fs, "GameFontHighlightSmall")
+	local finalFlags = FontFlags(flags, spec.italic)
+	if NeedsFont(fs, spec, path, size, finalFlags) then
+		local ok = false
+		if fs.SetFont then
+			local called, fontSet = Agio.SafeCall("theme", "text.setfont", fs.SetFont, fs, path, size, finalFlags)
+			ok = called == true and fontSet ~= false
+		end
+		if ok then
+			RememberFont(fs, spec, path, size, finalFlags)
+			pendingRetries[fs] = nil
+			if enabled and IsFontString(fs) then
+				pending[fs] = true
+				ScheduleNext()
+			end
+		else
+			QueueFontRetry(fs, spec, path, size, finalFlags, family, weight)
+		end
 	end
 	if fs.SetShadowOffset then
 		if shadow then
@@ -222,6 +831,12 @@ function Text.Apply(fs, role, sizeOrToken)
 	local prev = texts[fs]
 	if prev then
 		spec.italic = prev.italic
+		spec.appliedPath = prev.appliedPath
+		spec.appliedSize = prev.appliedSize
+		spec.appliedFlags = prev.appliedFlags
+		spec.appliedOk = prev.appliedOk
+		spec.fontSetAt = prev.fontSetAt
+		spec.realFont = prev.realFont
 	end
 	texts[fs] = spec
 	Paint(fs, spec)
@@ -358,6 +973,7 @@ function Text.Fit(fs, text, maxW)
 	else
 		fs._twRender = nil
 	end
+	ScheduleIfPending(fs)
 	return shown, width
 end
 
@@ -385,6 +1001,26 @@ end
 ---@return string
 function Text.Caps(text)
 	return Text.Upper(text)
+end
+
+--- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule). A cell with no width
+--- yet (before its first layout) takes the text whole.
+---@param fs FontString
+---@param text string
+function Text.FitCell(fs, text)
+	local w = fs:GetWidth() or 0
+	if w > 0 then
+		Text.Fit(fs, text, w)
+	else
+		fs:SetText(text)
+	end
+end
+
+--- The muted colour of a secondary grid cell (the prototype's .m), painted at each render from the muted token.
+---@param fs FontString
+function Text.MutedCell(fs)
+	local m = Agio.Theme.Token("muted")
+	Agio.Theme.SetTextColor(fs, m[1], m[2], m[3], m[4])
 end
 
 --- Sizes a button to its label (measured, plus a margin), never narrower than `minW`.
@@ -419,7 +1055,7 @@ function Text.RunLayouts()
 	end
 end
 
---- A font or theme change: every text is painted again, then the layouts re-measure.
+--- A font or theme change: paints every text once, then the layouts re-measure.
 function Text.Refresh()
 	Text.ApplyAll()
 	Text.RunLayouts()
@@ -443,6 +1079,7 @@ function Text.RefreshLanguage()
 				if source then
 					fs._twSourceText = now
 				end
+				ScheduleIfPending(fs)
 				updated = updated + 1
 			end
 		end
@@ -457,6 +1094,10 @@ if Agio.Events and Agio.Events.On then
 	Agio.Events.On(langEvent, function()
 		Text.RefreshLanguage()
 	end)
+end
+
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("LOADING_SCREEN_DISABLED", OnLoadingScreenDisabled)
 end
 
 --- Applies the global text size (0-4) to every text. The theme never writes a preference: the configuration saves uiFontOffset
@@ -509,6 +1150,8 @@ Theme.CreateText = Text.Create
 Theme.OnFontsChanged = Text.OnFontsChanged
 Theme.MeasureText = Text.Measure
 Theme.FitText = Text.Fit
+Theme.FitCell = Text.FitCell
+Theme.MutedCell = Text.MutedCell
 Theme.FitButton = Text.FitButton
 Theme.RefreshFonts = Text.Refresh
 Theme.SetFontOffset = Text.SetOffset

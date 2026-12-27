@@ -175,7 +175,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- ---------------------------------------------------------------- the ranking is built in memory, never saved
 	Test("Top sellers: built in memory when the Auction House opens, never written to the saved data", function()
-		local db = Agio.historyDB or {}
+		local db = Agio.History365.EnsureDB() or {}
 		WithoutTimer(function()
 			local first = Provider(Rows(), 100)
 			local built = nil

@@ -928,6 +928,48 @@ function Alts.IsSuggestionIgnored(alt, kind, v)
 	return EnsureState().ignored[IgnoreKey(alt, kind, v)] == true
 end
 
+--- The suggestions the player ignored, one per alt, kind and item or category, sorted by alt, kind and value. An item id
+--- comes back as a number. The map keys are "alt|kind|v" (IgnoreKey), so the value is the rest of the key after two bars.
+---@return { alt: string, kind: string, v: any }[]
+function Alts.IgnoredSuggestions()
+	local st = EnsureState()
+	local out = {}
+	for key, on in pairs(st.ignored) do
+		if on == true then
+			local alt, kind, v = tostring(key):match("^([^|]*)|([^|]*)|(.*)$")
+			if alt and alt ~= "" and kind and kind ~= "" then
+				out[#out + 1] = { alt = alt, kind = kind, v = (kind == "item" and tonumber(v)) or v }
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.alt ~= b.alt then return a.alt < b.alt end
+		if a.kind ~= b.kind then return a.kind < b.kind end
+		return tostring(a.v) < tostring(b.v)
+	end)
+	return out
+end
+
+--- Restores one ignored suggestion, so Suggestions offers it again. An item is kept under its id and under its string key
+--- (Suggestions checks both); both forms resolve to the same map key.
+---@param alt string
+---@param kind string
+---@param v any
+---@return boolean removed
+function Alts.RestoreSuggestion(alt, kind, v)
+	local st = EnsureState()
+	local removed = false
+	local forms = { tonumber(v) or v, tostring(v) }
+	for i = 1, #forms do
+		local key = IgnoreKey(alt, kind, forms[i])
+		if st.ignored[key] ~= nil then
+			st.ignored[key] = nil
+			removed = true
+		end
+	end
+	return removed
+end
+
 --- The name an item had when it was last sent (kept by Learn), or nil.
 ---@param itemID any
 ---@return string|nil

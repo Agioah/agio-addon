@@ -57,7 +57,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Core without the history addon: the latest prices and NPC prices work; the charts stay empty", function()
 		local realHistory = Agio.History365
-		local realStore = Agio.historyDB
+		local realStore = rawget(_G, "AgioHistoryStore")
 		local realLatest = Agio.db and Agio.db.latestPrices
 		local item = "i:7771"
 		-- The core's latest record of the item, written while the addon is loaded (as the addon does on every change).
@@ -65,7 +65,7 @@ return function(Test, AssertEq, AssertTrue)
 			day = DAY, lowest = 1234, typical = 1300, longTerm = 1100, totalQty = 4, listings = 2,
 		})
 		Agio.History365 = nil
-		Agio.historyDB = nil
+		_G.AgioHistoryStore = nil
 		local ok, err = pcall(function()
 			local pe = PE.GetPrice(item, DAY)
 			AssertEq(pe.lowest, 1234, "the minimum is the latest price, with no addon")
@@ -77,7 +77,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Agio.HistoryStore.IsLoaded(), false, "the addon is not loaded")
 		end)
 		Agio.History365 = realHistory
-		Agio.historyDB = realStore
+		_G.AgioHistoryStore = realStore
 		if Agio.db then
 			Agio.db.latestPrices = realLatest
 		end

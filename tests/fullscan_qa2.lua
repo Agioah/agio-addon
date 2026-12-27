@@ -123,7 +123,7 @@ return function(Test, AssertEq, AssertTrue)
 	local function WithScan(fn)
 		Scanner.ResetForTests()
 		Scanner.GetFullScanStatus()
-		Agio.historyDB.meta.lastFullScanAt = nil
+		Agio.History365.EnsureDB().meta.lastFullScanAt = nil
 		Gate.SetStateForTests(true, false)
 		seen, finished, barLogs, timers = {}, {}, {}, {}
 		Agio.Kit.Notify = function() end

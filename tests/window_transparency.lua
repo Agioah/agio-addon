@@ -224,27 +224,79 @@ Test("transparency: repeated toggles and theme changes do not accumulate the fac
 	end)
 end)
 
-Test("transparency: a window's gradient takes the factor on both colours (medianoche has one)", function()
+Test("transparency: a translucent window paints no gradient (one flat fill); an opaque one keeps it (medianoche has one)", function()
 	WithPrefs(function()
 		Agio.Config.Set("uiVariation", "medianoche")
 		local gradient = Theme.Gradient("win")
 		AssertTrue(type(gradient) == "table", "medianoche has a window gradient")
-		Transparent(true, 15)
 		local savedCreate = _G.CreateColor
 		_G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 		local ok, err = pcall(function()
+			Transparent(true, 15)
 			local win = NewFrame(nil)
 			Theme.Paint(win, "window")
-			local g = win._agioGradient.gradient
-			AssertTrue(g ~= nil, "the gradient is painted")
-			-- VERTICAL: the bottom (lo) is the `to` colour, the top (hi) the `from` colour.
-			Near(g.lo.a, (gradient.to.a or 1) * 0.85, "the bottom colour of the gradient takes the factor")
-			Near(g.hi.a, (gradient.from.a or 1) * 0.85, "the top colour of the gradient takes the factor")
-			Near(g.hi.r, gradient.from.r, "the colour itself is kept")
+			-- On: the gradient is hidden, the flat fill is the whole window at the window's factor.
+			AssertTrue(win._agioGradient.shown == false, "on: the window has no gradient")
+			Near(BgAlpha(win), select(4, Theme.Get("win")) * 0.85, "on: the one flat fill takes the factor")
+			-- The opaque window (a window that is not see-through) keeps its gradient at the token's own colours.
+			local opaque = NewFrame(nil)
+			Theme.Paint(opaque, "window", { opaque = true })
+			AssertTrue(opaque._agioGradient.shown == true, "opaque: the gradient is painted")
+			Near(opaque._agioGradient.gradient.hi.a, gradient.from.a or 1, "opaque: the gradient is the token's own")
+			Near(opaque._agioGradient.gradient.lo.a, gradient.to.a or 1, "opaque: the bottom colour is the token's own")
+			-- Off: the gradient comes back at the token's own colours.
 			Transparent(false, 15)
 			Theme.Paint(win, "window")
-			local off = win._agioGradient.gradient
-			Near(off.hi.a, gradient.from.a or 1, "off: the gradient is the token's own")
+			AssertTrue(win._agioGradient.shown == true, "off: the gradient is painted")
+			Near(win._agioGradient.gradient.hi.a, gradient.from.a or 1, "off: the gradient is the token's own")
+		end)
+		_G.CreateColor = savedCreate
+		if not ok then error(err, 0) end
+	end)
+end)
+
+Test("transparency: the title bar of a translucent window has the flat fill (no gradient); an opaque window keeps its gradient, and so does its bar", function()
+	WithPrefs(function()
+		Agio.Config.Set("uiVariation", "medianoche")
+		local _, _, _, own = Theme.Get("win")
+		local savedCreate = _G.CreateColor
+		_G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+		local ok, err = pcall(function()
+			-- On, the bar is painted before its window (its first paint has no window mark yet): the window's first paint
+			-- repaints the bar with the mark, so the bar takes the window's flat fill at the frame share.
+			Transparent(true, 15)
+			local win = NewFrame(nil)
+			local bar = NewFrame(win)
+			Theme.Paint(bar, "titlebar")
+			Theme.Paint(win, "window")
+			AssertTrue(win._agioGradient.shown == false, "translucent: the window has no gradient")
+			AssertTrue(bar._agioBg.shown == true, "translucent: the bar has a fill")
+			-- The frame share over the window: 1 - (25 % of p) / p = 0.75 of the bar's own alpha.
+			Near(BgAlpha(bar), own * 0.75, "translucent: the bar's fill is the frame share")
+
+			-- An opaque window keeps its gradient, and its bar shows it (no fill of its own).
+			local owin = NewFrame(nil)
+			local obar = NewFrame(owin)
+			Theme.Paint(owin, "window", { opaque = true })
+			Theme.Paint(obar, "titlebar")
+			AssertTrue(owin._agioGradient.shown == true, "opaque window: the gradient is painted")
+			AssertTrue(not (obar._agioBg and obar._agioBg.shown), "opaque window: its bar has no fill, the gradient shows through")
+
+			-- The session suppression (SetOpaque) paints the translucent window opaque, with its gradient and no bar fill.
+			Theme.SetOpaque(true)
+			Theme.Paint(win, "window")
+			Theme.Paint(bar, "titlebar")
+			AssertTrue(win._agioGradient.shown == true, "SetOpaque: the window has its gradient")
+			AssertTrue(not (bar._agioBg and bar._agioBg.shown), "SetOpaque: the bar shows the gradient")
+			Theme.SetOpaque(false)
+
+			-- Off: the window and its bar are as they are without the transparency (the bar has no fill over the gradient).
+			Transparent(false, 15)
+			Theme.Paint(win, "window")
+			Theme.Paint(bar, "titlebar")
+			AssertTrue(win._agioGradient.shown == true, "off: the window has its gradient")
+			AssertTrue(not (bar._agioBg and bar._agioBg.shown), "off: the bar shows the gradient, as in the start")
+			Near(BgAlpha(win), own, "off: the window's flat fill is the token's own")
 		end)
 		_G.CreateColor = savedCreate
 		if not ok then error(err, 0) end

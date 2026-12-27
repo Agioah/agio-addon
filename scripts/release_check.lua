@@ -1144,7 +1144,7 @@ local function RunRuntime(phaseId, model)
 
 	local report = {
 		windows = {}, pagesListed = {}, pagesNotListed = {}, ahTabs = {}, tooltip = {}, help = {},
-		houseRow = nil, bisUsable = false, bisDimmed = false, bisDataset = nil,
+		houseRow = nil, bisUsable = false, bisSyncList = nil,
 	}
 
 	-- The side chart panel of the Auction House is captured as the window creates it (the login may already build the window).
@@ -1155,9 +1155,11 @@ local function RunRuntime(phaseId, model)
 		return sideChart
 	end
 
-	-- The login: the core's boot frame, then PLAYER_LOGIN, as the client fires them.
+	-- The login: ADDON_LOADED of every module whose files ran (the core first), then PLAYER_LOGIN, as the client fires them.
 	Step("login", function()
-		stub.FireEvent("ADDON_LOADED", "Agio")
+		for _, mod in ipairs(model.release) do
+			stub.FireEvent("ADDON_LOADED", mod.name)
+		end
 		stub.FireEvent("PLAYER_LOGIN")
 	end)
 
@@ -1239,27 +1241,16 @@ local function RunRuntime(phaseId, model)
 		end
 	end)
 
-	-- The Sniper tab: the dataset check is the reliable one. Without Agio Sync the BiS category is still shown, dimmed with the
-	-- SYNC badge (its click asks for Agio Sync, and the scan leaves it out): that is not a finding. It is a finding only when
-	-- it can be used, which is the category's own state: its list is there and it has classes or items.
+	-- The Sniper tab: the BiS category is usable without Agio Sync (it scans the shipped level 55-60 list), so it must be listed
+	-- and have items in every run. Its name is the one of its list: "BiS Leveling" with the Agio Sync list, else "BiS nivel 55-60".
 	Step("sniper tab", function()
 		local label = Agio.Strings.T("ah", "ah_tab_sniper")
 		ClickTab(label)
 		Record("sniper tab", ahFrame)
-		-- The BiS category is listed only when its dataset exists: the data-level answer is the reliable one here.
+		-- Whether Agio Sync published its own BiS list (the data-level answer, whether or not the app runs now).
 		local PE = Agio.PriceEngine
-		if PE and type(PE.GetBisLevelingClasses) == "function" then
-			report.bisDataset = PE.GetBisLevelingClasses() ~= nil
-		end
-		local bisLabel = Agio.Strings.T("ah_sniper", "cat_bis_leveling")
-		local shown = false
-		for _, v in ipairs(VisibleTexts(stub, ahFrame)) do
-			if v.text == bisLabel then
-				shown = true
-			end
-		end
-		if not shown then
-			return
+		if PE and type(PE.HasBisSyncList) == "function" then
+			report.bisSyncList = PE.HasBisSyncList() == true
 		end
 		local bisCat = nil
 		local SE = Agio.MODULES and Agio.MODULES.SniperEngine
@@ -1270,10 +1261,18 @@ local function RunRuntime(phaseId, model)
 				end
 			end
 		end
-		local hasData = bisCat ~= nil and ((type(bisCat.itemIds) == "table" and #bisCat.itemIds > 0)
-			or (type(bisCat.classes) == "table" and #bisCat.classes > 0))
-		report.bisUsable = bisCat ~= nil and bisCat.missingList ~= true and hasData
-		report.bisDimmed = not report.bisUsable
+		local shown = false
+		for _, v in ipairs(VisibleTexts(stub, ahFrame)) do
+			if bisCat and v.text == bisCat.name then
+				shown = true
+			end
+		end
+		if not shown then
+			return
+		end
+		local hasData = (type(bisCat.itemIds) == "table" and #bisCat.itemIds > 0)
+			or (type(bisCat.classes) == "table" and #bisCat.classes > 0)
+		report.bisUsable = hasData
 	end)
 
 	-- The side chart's house row, for an item with no Sync data in the no-sync run.
@@ -1332,7 +1331,7 @@ local function RunRuntime(phaseId, model)
 end
 
 -- The findings of a runtime phase, from what the release showed: texts of the other modules, their commands and pages,
--- and (no-sync run) the Sync-gated features. The Sniper is part of Agio_AH and ships with it; only its BiS is gated.
+-- and (no-sync run) the Sync-gated features. The Sniper is part of Agio_AH and ships with it; its BiS category works without Sync.
 local function RuntimeFindings(run, phaseId, model)
 	local findings = {}
 	local seen = {}
@@ -1418,11 +1417,11 @@ local function RuntimeFindings(run, phaseId, model)
 			Add(string.format("Sync-gated feature visible without Sync data: per-house price row in the Auction House side chart (%d cells, %d with a price)",
 				run.report.houseRow.cells, run.report.houseRow.priced))
 		end
-		if run.report.bisUsable then
-			Add("Sync-gated feature usable without Sync data: BiS category in the Sniper tab")
+		if not run.report.bisUsable then
+			Add("BiS category in the Sniper tab is not usable without Sync data: it must scan the shipped list")
 		end
-		if run.report.bisDataset then
-			Add("Sync-gated data present without Sync data: the BiS leveling dataset (PriceEngine.GetBisLevelingClasses)")
+		if run.report.bisSyncList then
+			Add("Sync-gated data present without Sync data: the BiS list of Agio Sync (PriceEngine.HasBisSyncList)")
 		end
 	end
 	return findings
@@ -1462,9 +1461,9 @@ local function PrintRuntime(run, phaseId, findings)
 	if phaseId == "sync" then
 		print("Sync-gated features: visible with the synthetic set (expected); the no-sync run reports them")
 	else
-		print("Sync-gated features: BiS leveling dataset " .. (r.bisDataset and "present" or "absent")
-			.. " (PriceEngine.GetBisLevelingClasses); BiS category in the Sniper tab: "
-			.. (r.bisUsable and "usable" or (r.bisDimmed and "shown dimmed (Agio Sync badge)" or "not shown"))
+		print("BiS list of Agio Sync: " .. (r.bisSyncList and "present" or "absent")
+			.. " (PriceEngine.HasBisSyncList); BiS category in the Sniper tab: "
+			.. (r.bisUsable and "usable" or "not usable")
 			.. "; Arbitrage is not in the release, so its window, configuration page and minimap entry are absent")
 	end
 	print("Findings: " .. #findings)
@@ -1513,7 +1512,9 @@ local function RunChild(phaseId)
 	local interp = (arg and arg[-1]) or "luajit"
 	local script = (arg and arg[0]) or "../scripts/release_check.lua"
 	-- cmd.exe drops the first and last quote of a command that starts with a quote, so the whole command gets one more pair.
-	local p = ioPopen('""' .. interp .. '" "' .. script .. '" --runtime=' .. phaseId .. ' 2>&1"')
+	local command = '"' .. interp .. '" "' .. script .. '" --runtime=' .. phaseId .. ' 2>&1'
+	-- cmd.exe drops the first and the last quote of the line; sh keeps them.
+	local p = ioPopen(IS_WINDOWS and '"' .. command .. '"' or command)
 	if not p then
 		return nil, "could not start the runtime part " .. phaseId
 	end

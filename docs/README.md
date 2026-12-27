@@ -14,7 +14,7 @@
 An addon for World of Warcraft: Forever that brings the auction house, mail, professions, farming and accounting into one
 place, in Spanish and English. Every action needs your click.
 
-![The Buy tab of the auction house](assets/screenshot-buy.png)
+![Offers of an item in the Buy and the Sell windows, with their profit](assets/screenshot-buy.png)
 
 |                                                   |                                                 |
 | ------------------------------------------------- | ----------------------------------------------- |
@@ -32,34 +32,14 @@ place, in Spanish and English. Every action needs your click.
 
 ## Install it
 
-From [CurseForge](https://www.curseforge.com/wow/addons/agio), or with the ZIP of the
-[latest release](https://github.com/Agioah/agio-addon/releases): unpack it into `Interface/AddOns` of your game.
+**[Get Agio on CurseForge](https://www.curseforge.com/wow/addons/agio)**: install it with the CurseForge app and it stays up
+to date.
 
-This repository is part of [Agio on GitHub](https://github.com/Agioah). Only its owner approves and publishes changes.
+By hand: download the ZIP of the [latest release](https://github.com/Agioah/agio-addon/releases) and unpack it into the
+`Interface/AddOns` folder of your game.
 
-## Work on it
-
-You need [mise](https://mise.jdx.dev). It installs the tools of `mise.toml`.
-
-```sh
-mise install            # the tools
-mise run install        # the locked dependencies and the git hooks
-mise run check          # every check that CI runs
-mise run dev            # copies a development build into your game (set AGIO_WOW_DIR)
-```
-
-| Folder     | What it holds                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------- |
-| `addons/`  | The addon, one folder per module. `Agio_QA` is a development tool and is never released.                |
-| `tests/`   | The offline tests, with invented data.                                                                  |
-| `scripts/` | The checks, the package, the copy into the game and the release.                                        |
-| `types/`   | The types of the game's API, for the Lua language server.                                               |
-| `docs/`    | This page, the [changelog](CHANGELOG.md), the [releases](release.md) and how each part works (`spec/`). |
-
-The rules for contributors and coding agents are in [AGENTS.md](../AGENTS.md); how to contribute is in
-[CONTRIBUTING.md](../.github/CONTRIBUTING.md).
-
-The visual design, the desktop app (Agio Sync) and the server are in projects of their own. Agio works without them.
+In the game, `/agio config` opens the configuration and `/agio welcome` the first steps. What changed in each version is in
+the [changelog](CHANGELOG.md).
 
 ## Report a problem
 
@@ -67,6 +47,13 @@ Use the forms in the [issues](https://github.com/Agioah/agio-addon/issues/new/ch
 [report page](https://agioah.com/report). Questions and ideas go in the
 [discussions](https://github.com/Agioah/agio-addon/discussions). Security problems: see
 [SECURITY.md](../.github/SECURITY.md).
+
+## Contribute
+
+Fixes, texts in Spanish or English and ideas are welcome. [CONTRIBUTING.md](../.github/CONTRIBUTING.md) explains how to run
+the project, where things are and what is accepted.
+
+This repository is part of [Agio on GitHub](https://github.com/Agioah). Only its owner approves and publishes changes.
 
 ## License
 

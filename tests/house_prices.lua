@@ -227,13 +227,13 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("History: a scan in the neutral house writes HouseLatest and not the player's price history", function()
-		local savedHistory = Agio.historyDB
-		Agio.historyDB = {}
+		local savedHistory = rawget(_G, "AgioHistoryStore")
+		_G.AgioHistoryStore = {}
 		WithDb(function()
 			WithScope("us.normal", function()
 				WithFaction("Horde", function()
 					History.EnsureDB()
-					local db = Agio.historyDB
+					local db = Agio.History365.EnsureDB()
 					AssertEq(db.prices[SERIES] and db.prices[SERIES][KEY_HIST], nil, "no history before the scan")
 					AssertEq(Agio.PriceLatest.Get(KEY_HIST), nil, "no latest price before the scan")
 
@@ -257,7 +257,7 @@ return function(Test, AssertEq, AssertTrue)
 				end)
 			end)
 		end)
-		Agio.historyDB = savedHistory
+		_G.AgioHistoryStore = savedHistory
 	end)
 
 	-- The Agio Sync houses file ---------------------------------------------------------------------------------

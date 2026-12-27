@@ -2,7 +2,8 @@
 -- the config) decide the same things with the same texts: the question, the blocking warnings (the safe-buy ceiling, the
 -- wallet share, a quote above the list price) and whether a warning needs the player's confirmation. The modes differ only
 -- in how that confirmation is shown: Ask Mode asks in one modal, Quick asks with the row's own Confirmar button for every
--- purchase (a warning is a toast there). Pure: no frames, no client calls.
+-- purchase. The prompt is short: its title names the warning and its message is the question alone; the limit is in the red
+-- quote bar above the offers (PriceWarningText). Pure: no frames, no client calls.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.MODULES = Agio.MODULES or {}
@@ -31,27 +32,43 @@ Agio.MODULES.BuyPolicy = BuyPolicy
 ---@field guard string? The guard that raised the warning (log only).
 ---@field prompt AHBuyPolicyPrompt
 
+--- The price warning of the quote bar, one short red line, or nil when the price is under the limit.
+---@param safe table { needsConfirm, reason, info } of the safe-buy check
+---@return string|nil
+function BuyPolicy.PriceWarningText(safe)
+	local info = safe.info
+	if safe.needsConfirm ~= true or not info then
+		return nil
+	end
+	local text
+	if safe.reason == "flip_ceiling" then
+		text = BV.Text("bar_ceiling", Agio.Money.FormatCompact(info.netTarget))
+	else
+		text = BV.Text("bar_market", info.pct, info.limitPct)
+	end
+	return "  |cffFF4D4D" .. text .. "|r"
+end
+
 --- Decides how a purchase is confirmed.
 --- ctx = { item, offer, qty, totalPrice?, money, ask (boolean: Ask Mode), stacks? = { count, size },
 ---   safe = { needsConfirm, reason, info } }; `stacks` words the question in stacks (count stacks = qty units)
---- - ask = true: confirm = PROMPT, the modal always asks (its message carries every warning).
---- - ask = false (Quick): confirm = GUARD, always: the row's Confirmar click confirms (a warning, when one applies, is a
----   toast). A commodity is confirmed by the row too (the caller's quote path).
---- `warning` is true when a blocking warning applies; `prompt` = { severity, title, message } carries the question and the
---- warnings, and it is the one text both modes show.
+--- - ask = true: confirm = PROMPT, the modal always asks (its title names the warning).
+--- - ask = false (Quick): confirm = GUARD, always: the row's Confirmar click confirms. A commodity is confirmed by the row
+---   too (the caller's quote path).
+--- `warning` is true when a blocking warning applies; `prompt` = { severity, title, message }: the title names the warning
+--- and the message is the question.
 ---@param ctx table
 ---@return AHBuyPolicyDecision
 function BuyPolicy.Decide(ctx)
 	local offer, item = ctx.offer, ctx.item
 	local qty = math.max(1, math.floor(tonumber(ctx.qty) or 1))
 	local total = tonumber(ctx.totalPrice) or BV.TotalCost(offer, qty)
-	local unit = math.floor(total / qty)
 	local safe = ctx.safe or {}
 	local info = safe.info
 	local money = Agio.Money.Format
 	local ask = ctx.ask == true
 
-	-- The question (item, quantity and the total) always stays in the prompt, under any warning. A stacks purchase names its
+	-- The question (item, quantity and the total) is the whole message of the prompt. A stacks purchase names its
 	-- stacks first and the units they make in brackets (ctx.stacks = { count, size }, set by the coordinator).
 	local name = tostring(item and item.name or "")
 	local question
@@ -66,30 +83,21 @@ function BuyPolicy.Decide(ctx)
 	end
 	local prompt = { severity = "info", title = BV.Text("ask_title"), message = question }
 	local guard = nil
-	local warning = nil
 	if safe.needsConfirm == true then
 		guard = "safe_buy_ceiling"
 		if info and safe.reason == "flip_ceiling" then
 			prompt.title = BV.Text("ask_ceiling_title")
-			warning = BV.Text("ask_ceiling", money(info.unitPrice), money(info.netTarget))
 		elseif info then
-			prompt.title = BV.Text("ask_market_title")
-			warning = BV.Text("ask_market", money(info.unitPrice), info.pct, info.limitPct)
+			prompt.title = BV.Text("ask_market_title", info.pct)
 		end
 	elseif BuyLot.ExceedsWalletShare(total, ctx.money) then
 		guard = "wallet_share_25"
-		prompt.title = BV.Text("guard_title")
-		warning = BV.Text("guard_wallet", money(total), tostring(BuyLot.SpendPct(total, ctx.money)))
-			.. "\n" .. BV.Text("guard_estimate", tostring(qty), money(unit), money(total))
+		prompt.title = BV.Text("ask_wallet_title", BuyLot.SpendPct(total, ctx.money))
 	end
-	local message = question
-	if warning then
-		prompt.severity = "warn"
-		message = warning .. "\n" .. question
-	end
-	prompt.message = message
-
 	local warned = guard ~= nil
+	if warned then
+		prompt.severity = "warn"
+	end
 	-- Every purchase is confirmed: Ask Mode in its modal, Quick with the row's Confirmar click (owner rule, #57), with or
 	-- without a warning. Only a Sniper lot is bought directly, and the coordinator decides that before asking here.
 	local confirm = ask and Enums.BuyConfirm.PROMPT or Enums.BuyConfirm.GUARD

@@ -20,7 +20,6 @@ return function(Test, AssertEq, AssertTrue)
 	end
 	local function Fresh()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 		H.ResetLRU()
 		S.InvalidateRelevance()
 	end

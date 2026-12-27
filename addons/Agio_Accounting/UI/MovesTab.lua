@@ -26,6 +26,20 @@ if Agio.Strings and Agio.Strings.Register then
 		col_qty = { es = "Cant.", en = "Qty" },
 		col_unit = { es = "Precio u.", en = "Unit price" },
 		col_total = { es = "Total", en = "Total" },
+		moves_col_time_name = { es = "Hora", en = "Time" },
+		moves_col_time_help = { es = "Cuándo ocurrió el movimiento.", en = "When the movement happened." },
+		moves_col_type_name = { es = "Tipo", en = "Type" },
+		moves_col_type_help = { es = "Venta, compra, correo, gasto o subasta vencida.", en = "Sale, purchase, mail, expense or expired auction." },
+		moves_col_item_name = { es = "Objeto", en = "Item" },
+		moves_col_item_help = { es = "El objeto del movimiento.", en = "The item of the movement." },
+		moves_col_qty_name = { es = "Cantidad", en = "Quantity" },
+		moves_col_qty_help = { es = "Unidades del movimiento.", en = "Units in the movement." },
+		moves_col_unit_name = { es = "Precio unitario", en = "Unit price" },
+		moves_col_unit_help = { es = "Precio de cada unidad del movimiento.", en = "Price of each unit in the movement." },
+		moves_col_total_name = { es = "Total", en = "Total" },
+		moves_col_total_help = { es = "Importe total del movimiento.", en = "Total amount of the movement." },
+		moves_col_char_name = { es = "Personaje", en = "Character" },
+		moves_col_char_help = { es = "El personaje que hizo el movimiento.", en = "The character that made the movement." },
 		type_sale = { es = "Venta", en = "Sale" },
 		type_buy = { es = "Compra", en = "Purchase" },
 		type_mail = { es = "Correo", en = "Mail" },
@@ -126,26 +140,40 @@ local function MutedDash(value)
 	return value == nil and "muted" or "neutral"
 end
 
+-- The header tooltip of a Movimientos column: its full name and what it means (moves_col_<key>_name and _help).
+local function MovesTip(key)
+	return function()
+		return Agio.Kit.ColumnTipText(T("moves_col_" .. key .. "_name"), T("moves_col_" .. key .. "_help"))
+	end
+end
+
 local COLUMNS = {
 	{ key = "ts", align = ALIGN.LEFT,
+		tip = MovesTip("time"),
 		label = function() return T("col_time") end, text = function(r) return WhenText(r.ts, Now()) end,
 		tone = function() return "muted" end },
 	{ key = "type", align = ALIGN.LEFT,
+		tip = MovesTip("type"),
 		label = function() return T("col_type") end, text = function(r) return T(TYPE_LABEL[r.cat] or "type_other") end,
 		badge = function(r) return TYPE_TONE[r.cat] end, sortValue = function(r) return T(TYPE_LABEL[r.cat] or "type_other") end },
 	{ key = "name", align = ALIGN.LEFT,
+		tip = MovesTip("item"),
 		label = function() return T("col_item") end, text = function(r) return r.name end, rgb = NameRgb, strong = true },
 	{ key = "qty", align = ALIGN.RIGHT,
+		tip = MovesTip("qty"),
 		label = function() return T("col_qty") end, text = function(r) return r.qty and tostring(r.qty) or DASH end,
 		tone = function(r) return MutedDash(r.qty) end, strong = true },
 	{ key = "unit", align = ALIGN.RIGHT,
+		tip = MovesTip("unit"),
 		label = function() return T("col_unit") end, text = function(r) return Money(r.unit) end,
 		tone = function(r) return MutedDash(r.unit) end, sortValue = function(r) return r.unit end, strong = true },
 	{ key = "total", align = ALIGN.RIGHT,
+		tip = MovesTip("total"),
 		label = function() return T("col_total") end, text = function(r) return Money(r.total, true) end,
 		tone = function(r) if r.total and r.total > 0 then return "good" elseif r.total and r.total < 0 then return "bad" end return MutedDash(r.total) end,
 		sortValue = function(r) return r.total end, strong = true },
 	{ key = "char", align = ALIGN.LEFT,
+		tip = MovesTip("char"),
 		label = function() return T("col_character") end, text = function(r) return CharacterName(r.char) end,
 		tone = function() return "muted" end },
 }
@@ -233,6 +261,11 @@ function Moves.Create(host, ctx)
 	-- The aside: the item of the selected movement.
 	local detail = Agio.UI.AccountingItemDetail.Create(ctx.aside)
 	view._detail = detail
+	-- The zones the guided tour lights (Agio.Tour): the filter, the search, the table and the aside.
+	view.tourParts = {
+		filter = filter, search = box, filters = { filter, box }, table = tbl.frame,
+		asideBody = detail.body, asideEmpty = detail.empty, actions = { detail.findBtn, detail.movesBtn },
+	}
 
 	-- The rows the category and the search keep, in the order of the period (newest first).
 	local function Filtered()

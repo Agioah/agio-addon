@@ -46,12 +46,12 @@ if Agio.Strings and Agio.Strings.Register then
 		start_sniper = { es = "Detén el Sniper antes de iniciar un Full Scan.", en = "Stop the Sniper before starting a Full Scan." },
 		start_ah_closed = { es = "Abre la Casa de Subastas para iniciar un Full Scan.", en = "Open the Auction House to start a Full Scan." },
 		start_busy = {
-			es = "Hay una compra o publicación en curso en la Subasta. Espera a que termine.",
-			en = "A purchase or posting is in progress in the Auction House. Wait for it to finish.",
+			es = "Espera a que termine la compra o publicación.",
+			en = "Wait for the purchase or posting to finish.",
 		},
 		start_throttled = {
-			es = "La Subasta está ocupada con otra petición del cliente. Inténtalo de nuevo en unos segundos.",
-			en = "The Auction House is busy with another client request. Try again in a few seconds.",
+			es = "La subasta está ocupada. Inténtalo en un momento.",
+			en = "The Auction House is busy. Try again in a moment.",
 		},
 		start_running = { es = "Ya hay un Full Scan en curso.", en = "A Full Scan is already running." },
 		start_unsupported = { es = "Full Scan no está disponible en este cliente.", en = "Full Scan is not available on this client." },
@@ -65,13 +65,13 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Full Scan finished: the server returned no auctions",
 		},
 		notice_timeout = {
-			es = "El servidor no entregó el Full Scan (%d s sin respuesta); inténtalo más tarde",
-			en = "The server did not deliver the Full Scan (no answer in %d s); try again later",
+			es = "Full Scan sin respuesta en %d s. Inténtalo más tarde.",
+			en = "Full Scan: no answer in %d s. Try again later.",
 		},
 		notice_failed = { es = "No se pudo iniciar el Full Scan", en = "The Full Scan could not be started" },
 		notice_cancelled = {
-			es = "Full Scan cancelado: cerraste la casa de subastas antes de recibir los datos.",
-			en = "Full Scan cancelled: you closed the Auction House before the data arrived.",
+			es = "Full Scan cancelado: cerraste la subasta.",
+			en = "Full Scan cancelled: you closed the Auction House.",
 		},
 	})
 end

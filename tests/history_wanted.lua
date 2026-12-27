@@ -14,7 +14,6 @@ local function Fresh()
 	Agio.db = nil
 	Agio.Config.Init()
 	_G.AgioHistoryStore = nil
-	Agio.historyDB = nil
 	H.ResetLRU()
 end
 
@@ -82,7 +81,6 @@ Test("Relevance sources: each source adds its items, and an excluded source adds
 	end, undo = function()
 		H.ResetLRU()
 		_G.AgioHistoryStore = nil
-		Agio.historyDB = nil
 	end }
 
 	for _, c in ipairs(cases) do

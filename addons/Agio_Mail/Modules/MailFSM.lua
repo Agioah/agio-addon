@@ -169,7 +169,8 @@ end
 
 local function LastBagIndex()
 	local fn = MailFSM._api and MailFSM._api.LastBagIndex
-	return (type(fn) == "function" and fn()) or _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
+	local last = (type(fn) == "function" and fn()) or _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
+	return Agio.Client.LastBagIndex(last)
 end
 
 local function HasFreeBagSlot()

@@ -40,7 +40,7 @@ function Page.Create(ctx)
 			return
 		end
 		for _, sec in ipairs(HS.SECTIONS) do
-			b.Section(PL(sec.titleKey))
+			b.Section(PL(sec.titleKey), nil, sec.titleKey)
 			for _, spec in ipairs(sec.rows) do
 				local helpKey = PROF_HELP[spec.labelKey]
 				local rowOpts = helpKey and { hint = PL(helpKey) } or nil
@@ -82,7 +82,7 @@ function Page.Create(ctx)
 
 	-- The block's height is the track's height of its row; a font change re-stacks the page ("prof").
 	local function ColumnsSection(b, page)
-		b.Section(CT("cfg_sec_columns"), true)
+		b.Section(CT("cfg_sec_columns"), true, "cfg_sec_columns")
 		b.Custom(function(api)
 			local entry
 			local spec = AdvisorGridSpec()

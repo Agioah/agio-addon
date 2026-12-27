@@ -143,6 +143,17 @@ local function NewFrameStub(frameType)
 	end
 	function Methods.IsShown(self) return self.__shown == true end
 	function Methods.SetScript(self, event, fn) self.__scripts[event] = fn end
+	function Methods.HookScript(self, event, fn)
+		local prev = self.__scripts[event]
+		if not prev then
+			self.__scripts[event] = fn
+		else
+			self.__scripts[event] = function(...)
+				prev(...)
+				fn(...)
+			end
+		end
+	end
 	function Methods.GetScript(self, event) return self.__scripts[event] end
 	function Methods.GetFontString() return nil end
 	function Methods.GetName() return nil end
@@ -359,6 +370,608 @@ Test("Welcome: a module choice needs the reload only when it differs from what r
 		Agio.db.welcomeStatus = nil
 		Welcome.ForTests.reset()
 	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- The last step's reload (Agio.RequestReload): asked first in the click, the save and the close as its work
+-- ---------------------------------------------------------------------------
+
+-- Opens the welcome (its status done, so the draft equals what runs), optionally switches one module in the draft, and runs
+-- the last step (Finish) with the client stubs of `opts`: combat, a ReloadUI that exists, and a ReloadUI the client refuses.
+-- Every write of the last step is recorded in ctx.order in the order it happens: a module switch, a preference, the close
+-- and the reload. ctx.toasts holds the notices. Every stub is restored afterwards, also when the body fails.
+local function FinishRun(opts, body)
+	local ctx = { order = {}, toasts = {}, recording = false, changed = nil }
+	local inCombat = false
+	local order = ctx.order
+	local realSet = Agio.Config.Set
+	local frameHideRestore = nil
+	local reloadUI = nil
+	if opts.reloadUI then
+		reloadUI = function()
+			order[#order + 1] = "ReloadUI"
+			if opts.refuse then
+				Agio.Events.FireWoWEventForTests("ADDON_ACTION_BLOCKED", "Agio", "Reload()")
+			end
+		end
+	end
+	local enabled = { Agio_Farm = true }
+	local stubs = {
+		owners = {
+			[_G] = {
+				CreateFrame = function(frameType) return NewFrameStub(frameType) end,
+				InCombatLockdown = function() return inCombat end,
+				ReloadUI = reloadUI,
+			},
+			[Agio.Kit] = { Notify = function(text) ctx.toasts[#ctx.toasts + 1] = text end },
+			[Modules] = {
+				Installed = ModulesStub(enabled).Installed,
+				Enabled = ModulesStub(enabled).Enabled,
+				SetEnabled = function(addon) if ctx.recording then order[#order + 1] = "SetEnabled:" .. addon end end,
+			},
+			[Agio.Config] = {
+				Set = function(key, value)
+					if ctx.recording then order[#order + 1] = "Set:" .. key end
+					return realSet(key, value)
+				end,
+			},
+		},
+	}
+	WithStubs(stubs, function()
+		Welcome.ForTests.reset()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Welcome.Open("command")
+		local frame = Welcome.ForTests.frame()
+		local realHide = frame.Hide
+		frame.Hide = function(self)
+			if ctx.recording then order[#order + 1] = "Hide" end
+			return realHide(self)
+		end
+		frameHideRestore = function() frame.Hide = nil end
+		local ok, err = pcall(function()
+			local d = Welcome.ForTests.freshDraft()
+			if opts.change then
+				for addon, on in pairs(d.modules) do
+					d.modules[addon] = not on
+					ctx.changed = addon
+					break
+				end
+				AssertTrue(ctx.changed ~= nil, "the draft has a module to switch")
+			end
+			d.retention = "60D"
+			d.pct = 150
+			Welcome.ForTests.setDraft(d)
+			ctx.recording = true
+			inCombat = opts.combat == true
+			Welcome.ForTests.finish()
+			ctx.recording = false
+			body(ctx)
+		end)
+		frameHideRestore()
+		Welcome.ForTests.reset()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end
+
+local function CountOf(list, what)
+	local n = 0
+	for _, item in ipairs(list) do
+		if item == what then n = n + 1 end
+	end
+	return n
+end
+
+Test("Welcome: the last step asks the reload first, before any save, module switch or close, and still saves everything", function()
+	FinishRun({ change = true, reloadUI = true }, function(ctx)
+		AssertEq(ctx.order[1], "ReloadUI", "the reload is asked first in the click (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 1, "the reload is asked once")
+		AssertEq(CountOf(ctx.order, "SetEnabled:" .. ctx.changed), 1, "the module switch is still made")
+		AssertTrue(CountOf(ctx.order, "Hide") == 1, "the window still closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention is saved after the reload was asked")
+		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 150, "the safe maximum is saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is saved")
+	end)
+end)
+
+Test("Welcome: a reload the client refuses shows its refusal toast once and keeps the saved choices", function()
+	FinishRun({ change = true, reloadUI = true, refuse = true }, function(ctx)
+		local refusal = Agio.Strings.T("core", "reload_refused")
+		AssertEq(CountOf(ctx.toasts, refusal), 1, "the refusal is shown once")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is still shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the retention stays saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status stays done")
+		AssertEq(Welcome.IsShown(), false, "the window is closed")
+	end)
+end)
+
+Test("Welcome: in combat a pending reload is refused before anything is written, as before", function()
+	FinishRun({ change = true, reloadUI = true, combat = true }, function(ctx)
+		AssertEq(#ctx.order, 0, "nothing is written, switched, closed or reloaded in combat (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(Welcome.IsShown(), true, "the window stays open, so the player can finish after the combat")
+		AssertEq(Agio.Config.Get("welcomeStatus").at, 1, "the status is not saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_combat")), 1, "the combat notice is shown once")
+	end)
+end)
+
+Test("Welcome: with no module changed the last step asks no reload and only saves and closes", function()
+	FinishRun({ change = false, reloadUI = true }, function(ctx)
+		AssertEq(CountOf(ctx.order, "ReloadUI"), 0, "no module changed: no reload (order: " .. table.concat(ctx.order, ", ") .. ")")
+		AssertEq(CountOf(ctx.order, "Hide"), 1, "the window closes")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "toast_done")), 1, "the finish notice is shown")
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("core", "reload_refused")), 0, "no refusal notice")
+	end)
+end)
+
+Test("Welcome: a missing ReloadUI saves the choices and shows the welcome's notice", function()
+	FinishRun({ change = true, reloadUI = false }, function(ctx)
+		AssertEq(CountOf(ctx.toasts, Agio.Strings.T("welcome", "reload_unavailable")), 1, "the notice is shown")
+		AssertEq(Agio.Config.Get("dataRetention"), "60D", "the choices are saved")
+		AssertEq(Agio.Config.Get("welcomeStatus").state, "done", "the status is done")
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Shopping lists step: the cards, the dungeon chips, the names, the reopening (issue #103)
+-- ---------------------------------------------------------------------------
+
+local DUNGEON_KEYS = { "dungeon_healer", "dungeon_tank", "dungeon_caster", "dungeon_ranged", "dungeon_melee" }
+
+-- Opens the welcome on the lists step (step 7, index 7 of the nine).
+local function OpenListsStep()
+	Welcome.ForTests.reset()
+	Welcome.Open("command")
+	Welcome.ForTests.goTo(7)
+	return Welcome.ForTests.listRoles()
+end
+
+-- The keys of the lists a store holds, in the order of its shoppingLists (the dungeon ones and the rest).
+local function PresetIds(store)
+	local ids = {}
+	for _, list in ipairs(store.shoppingLists) do
+		if type(list.id) == "string" and list.id:sub(1, 7) == "preset:" then
+			ids[#ids + 1] = list.id
+		end
+	end
+	return table.concat(ids, ",")
+end
+
+Test("Welcome lists: a first run ticks the raid consumables and no dungeon list", function()
+	WindowStubs({}, function()
+		Welcome.ForTests.reset()
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid consumables are ticked")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft")
+		for _, key in ipairs(DUNGEON_KEYS) do
+			AssertEq(d.lists[key], false, key .. " starts unticked")
+		end
+	end)
+end)
+
+Test("Welcome lists: the dungeon card has five role chips in order, none on at the start", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		AssertEq(#roles, 5, "five chips")
+		for i, role in ipairs(roles) do
+			AssertEq(role.preset.key, DUNGEON_KEYS[i], "chip " .. i .. " is " .. DUNGEON_KEYS[i])
+			AssertTrue(not role.chip._active, "chip " .. i .. " starts off")
+		end
+	end)
+end)
+
+Test("Welcome lists: zero, one and several picked roles make the lists they name, and no others", function()
+	-- Zero: no chip clicked, the commit creates no dungeon list.
+	WindowStubs({}, function()
+		OpenListsStep()
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes", "only the ticked raid card is created")
+	end)
+	-- One: the healer chip only.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, true, "the healer chip is on")
+		AssertEq(roles[2].chip._active, false, "the tank chip stays off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_healer", "one dungeon list")
+	end)
+	-- Several: the tank and the melee chips; a second click on a chip switches it off again.
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[2].chip:GetScript("OnClick")()
+		roles[5].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		roles[1].chip:GetScript("OnClick")()
+		AssertEq(roles[1].chip._active, false, "a second click switches the healer off")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:raid_consumes,preset:dungeon_tank,preset:dungeon_melee", "two dungeon lists")
+	end)
+end)
+
+Test("Welcome lists: the lists the step creates carry their names in both languages", function()
+	WindowStubs({}, function()
+		local roles = OpenListsStep()
+		roles[3].chip:GetScript("OnClick")()
+		Welcome.ForTests.commit()
+		local caster = nil
+		for _, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_caster" then
+				caster = list
+			end
+		end
+		AssertTrue(caster ~= nil, "the caster list is created")
+		AssertEq(caster.names.es, "Mazmorra: DPS mágico", "its Spanish name")
+		AssertEq(caster.names.en, "Dungeon: caster DPS", "its English name")
+	end)
+end)
+
+Test("Welcome lists: the step's texts never show a price or a quantity", function()
+	local keys = { "s_lists_kicker", "s_lists_title", "s_lists_sub", "s_lists_has", "s_lists_badge", "s_lists_more",
+		"s_lists_dungeon_title", "s_lists_dungeon_desc", "s_lists_dungeon_picked", "s_lists_roles_hint" }
+	for _, preset in ipairs(Agio.PrebuiltLists.Catalog()) do
+		keys[#keys + 1] = preset.nameKey
+		keys[#keys + 1] = preset.descKey or preset.nameKey
+		if preset.roleKey then
+			keys[#keys + 1] = preset.roleKey
+		end
+	end
+	for _, key in ipairs(keys) do
+		local entry = Agio.Strings.Entry("welcome", key)
+		AssertTrue(entry ~= nil, "the text " .. key .. " exists")
+		for _, lang in ipairs({ "es", "en" }) do
+			local text = string.lower(entry[lang] or "")
+			AssertTrue(not text:find("precio", 1, true) and not text:find("price", 1, true), "no price in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("cantidad", 1, true) and not text:find("quantity", 1, true), "no quantity in " .. key .. " (" .. lang .. ")")
+			AssertTrue(not text:find("%f[%a]oro%f[^%a]") and not text:find("%f[%a]gold%f[^%a]"), "no gold amount in " .. key .. " (" .. lang .. ")")
+		end
+	end
+end)
+
+Test("Welcome lists: a dungeon list the player deleted is not ticked on reopening, and finishing does not create it", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { dungeon_healer = true, dungeon_tank = true })
+		-- The player deletes the healer list (BuyLists.DeleteNode takes it out of the store), then its tombstone is recorded.
+		for i, list in ipairs(Agio.db.shoppingLists) do
+			if list.id == "preset:dungeon_healer" then
+				table.remove(Agio.db.shoppingLists, i)
+				break
+			end
+		end
+		Agio.PrebuiltLists.RecordDeletedPreset(Agio.db, "dungeon_healer")
+		local roles = OpenListsStep()
+		AssertEq(roles[1].chip._active, false, "the deleted healer chip is off")
+		AssertEq(roles[2].chip._active, true, "the tank chip is on: its list exists")
+		Welcome.ForTests.commit()
+		AssertEq(PresetIds(Agio.db), "preset:dungeon_tank", "finishing keeps the tank list and does not create the deleted one")
+	end)
+end)
+
+Test("Welcome lists: reopening shows the lists that exist now, and the first run's defaults are not used", function()
+	WindowStubs({}, function()
+		Agio.Config.Set("welcomeStatus", { state = "skipped", at = 1 })
+		Agio.PrebuiltLists.ApplySelection(Agio.db, { raid_consumes = true, dungeon_caster = true })
+		local d = Welcome.ForTests.freshDraft()
+		AssertEq(d.lists.raid_consumes, true, "the raid list exists: ticked")
+		AssertEq(d.lists.craft_mats, nil, "the removed list is not in the draft on reopening")
+		AssertEq(d.lists.dungeon_caster, true, "the caster list exists: ticked")
+		AssertEq(d.lists.dungeon_tank, false, "a role never picked stays off")
+		local roles = OpenListsStep()
+		AssertEq(roles[3].chip._active, true, "the caster chip shows what exists")
+		AssertEq(roles[1].chip._active, false, "the healer chip does not")
+	end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Prices step: the note without Agio Sync (issue #144)
+-- ---------------------------------------------------------------------------
+
+-- A measured frame stub with recorded anchors, sizes and wrapped text height. The text measure grows with the font size
+-- and wraps at the width the layout gives it, so the layout checks see the same arithmetic as a client at any uiFontOffset.
+local function NewMeasuredClient()
+	local client = { frames = {} }
+	local function Plain(text)
+		return (tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+	end
+	local function NewStub(kind, parent)
+		local f = {
+			__type = kind,
+			__parent = parent,
+			__shown = true,
+			__scripts = {},
+			__points = {},
+			__children = {},
+			_text = "",
+			_w = 0,
+			_h = 0,
+		}
+		if type(parent) == "table" and parent.__children then
+			parent.__children[#parent.__children + 1] = f
+		end
+		local Methods = {}
+		function Methods.Show(self)
+			self.__shown = true
+			if self.__scripts.OnShow then self.__scripts.OnShow(self) end
+		end
+		function Methods.Hide(self)
+			local was = self.__shown
+			self.__shown = false
+			if was and self.__scripts.OnHide then self.__scripts.OnHide(self) end
+		end
+		function Methods.SetShown(self, on)
+			if on then self:Show() else self:Hide() end
+		end
+		function Methods.IsShown(self)
+			if self.__shown == false then return false end
+			local p = self.__parent
+			if type(p) == "table" and type(p.IsShown) == "function" then return p:IsShown() end
+			return true
+		end
+		function Methods.IsVisible(self) return self:IsShown() end
+		function Methods.SetScript(self, event, fn) self.__scripts[event] = fn end
+		function Methods.GetScript(self, event) return self.__scripts[event] end
+		function Methods.HookScript(self, event, fn)
+			local prev = self.__scripts[event]
+			if not prev then
+				self.__scripts[event] = fn
+			else
+				self.__scripts[event] = function(...)
+					prev(...)
+					fn(...)
+				end
+			end
+		end
+		function Methods.GetParent(self) return self.__parent end
+		function Methods.GetName() return nil end
+		function Methods.GetObjectType(self) return self.__type or "Frame" end
+		function Methods.IsObjectType(self, kind) return self.__type == kind end
+		function Methods.SetPoint(self, point, rel, relPoint, x, y)
+			if type(rel) == "number" then
+				x, y = rel, relPoint
+			end
+			self.__points[#self.__points + 1] = { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 }
+			return self
+		end
+		function Methods.ClearAllPoints(self)
+			self.__points = {}
+			return self
+		end
+		function Methods.SetSize(self, w, h)
+			self._w, self._h = w, h
+			return self
+		end
+		function Methods.SetWidth(self, w)
+			self._w = w
+			return self
+		end
+		function Methods.SetHeight(self, h)
+			self._h = h
+			return self
+		end
+		function Methods.GetWidth(self) return self._w end
+		function Methods.GetHeight(self) return self._h end
+		function Methods.GetFrameLevel() return 0 end
+		function Methods.GetEffectiveScale() return 1 end
+		function Methods.GetScale() return 1 end
+		function Methods.GetAlpha() return 1 end
+		function Methods.GetLeft() return 0 end
+		function Methods.GetTop() return 0 end
+		function Methods.GetRight() return 0 end
+		function Methods.GetBottom() return 0 end
+		function Methods.SetText(self, value)
+			self._text = value == nil and "" or tostring(value)
+			return self
+		end
+		function Methods.GetText(self) return self._text end
+		function Methods.SetWordWrap(self, on)
+			self._wrap = on ~= false
+			return self
+		end
+		function Methods.SetJustifyH(self, justify)
+			self._justify = justify
+			return self
+		end
+		function Methods.SetFont(self, path, size, flags)
+			self._font = { path = path, size = size, flags = flags or "" }
+			return true
+		end
+		function Methods.SetFontObject(self, obj)
+			self._fontObject = obj
+			return self
+		end
+		function Methods.GetFont(self)
+			if not self._font then return nil end
+			return self._font.path, self._font.size, self._font.flags
+		end
+		function Methods.SetTextColor() return self end
+		function Methods.SetShadowOffset() return self end
+		function Methods.SetShadowColor() return self end
+		function Methods.GetFontString() return nil end
+		function Methods.CreateFontString(self) return NewStub("FontString", self) end
+		function Methods.CreateTexture(self) return NewStub("Texture", self) end
+		function Methods.CreateMaskTexture(self) return NewStub("MaskTexture", self) end
+		function Methods.CreateAnimationGroup(self) return NewStub("AnimationGroup", self) end
+		function Methods.CreateAnimation(self) return NewStub("Animation", self) end
+		-- The wrapped text measure: 0.55 of the font size per character and a 1.4 line, like a plain text face.
+		function Methods.GetStringWidth(self)
+			if self.__type ~= "FontString" then return 0 end
+			local size = self._font and self._font.size or 12
+			return #Plain(self._text) * size * 0.55
+		end
+		function Methods.GetNumLines(self)
+			if self.__type ~= "FontString" then return 1 end
+			if not self._w or self._w <= 0 then return 1 end
+			return math.max(1, math.ceil(self:GetStringWidth() / self._w))
+		end
+		function Methods.GetStringHeight(self)
+			if self.__type ~= "FontString" then return 0 end
+			local size = self._font and self._font.size or 12
+			return self:GetNumLines() * size * 1.4
+		end
+		return setmetatable(f, {
+			__index = function(_, k)
+				if Methods[k] ~= nil then return Methods[k] end
+				if type(k) ~= "string" then return nil end
+				if k == "CloseButton" then return nil end
+				if not k:match("^%u") then return nil end
+				return function(s) return s end
+			end,
+		})
+	end
+	client.CreateFrame = function(kind, _, parent)
+		local frame = NewStub(kind, parent)
+		client.frames[#client.frames + 1] = frame
+		return frame
+	end
+	return client
+end
+
+local function WithMeasuredWelcome(syncPresent, body)
+	local client = NewMeasuredClient()
+	WithStubs({
+		owners = {
+			[_G] = {
+				CreateFrame = client.CreateFrame,
+				InCombatLockdown = function() return false end,
+			},
+			[Agio.Kit] = { Notify = function() end },
+			[Agio.Sync] = { IsPresent = function() return syncPresent == true end },
+			[Modules] = {
+				Installed = ModulesStub({}).Installed,
+				Enabled = ModulesStub({}).Enabled,
+			},
+		},
+	}, function()
+		body(client)
+	end)
+end
+
+local function FindFontByText(owner, text)
+	if owner.__type == "FontString" and owner._text == text then
+		return owner
+	end
+	for _, child in ipairs(owner.__children or {}) do
+		local found = FindFontByText(child, text)
+		if found then return found end
+	end
+	return nil
+end
+
+local function TopOf(fs)
+	local point = fs.__points[1]
+	assert(point, "the text has no anchor")
+	return -point.y
+end
+
+-- The visible height of the welcome step (620 px window, title bar and padding, footer, kicker bleed).
+local function PricesViewHeight()
+	return 620 - (Agio.Theme.TitleBar.Bottom() + 18 - 4) - 58 - 4
+end
+
+local function RestoreLook(savedLang, savedOffset)
+	Agio.Config.Set("uiLanguage", savedLang)
+	Agio.Config.Set("uiFontOffset", savedOffset)
+	Agio.Theme.SetFontOffset(savedOffset)
+	Welcome.ForTests.reset()
+	Welcome.ForTests.forgetFrame()
+end
+
+Test("Welcome prices: the note without Agio Sync has the owner's texts, shows no web address and is no link", function()
+	local entry = Agio.Strings.Entry("welcome", "sp_no_sync")
+	AssertTrue(entry ~= nil, "the text exists")
+	AssertEq(entry.es, "¿Sin Agio Sync? Escanea varios días o descarga el historial ya listo desde la web de Agio.", "the Spanish text")
+	AssertEq(entry.en, "No Agio Sync? Scan for several days, or download ready-made history from Agio's website.", "the English text")
+	for _, lang in ipairs({ "es", "en" }) do
+		local text = entry[lang]
+		for _, banned in ipairs({ "http", "www.", ".com", "agioah", "|H", "|h" }) do
+			AssertTrue(not text:find(banned, 1, true), lang .. ": no web address or link in the note (" .. banned .. ")")
+		end
+	end
+end)
+
+Test("Welcome prices: the note shows only without Agio Sync and the existing note stays visible with it", function()
+	local savedLang = Agio.Config.Get("uiLanguage")
+	local savedOffset = Agio.Config.Get("uiFontOffset")
+	local ok, err = pcall(function()
+		for _, present in ipairs({ false, true }) do
+			WithMeasuredWelcome(present, function()
+				Agio.Config.Set("uiLanguage", "es")
+				Agio.Config.Set("uiFontOffset", 1)
+				Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+				Welcome.ForTests.reset()
+				Welcome.ForTests.forgetFrame()
+				AssertTrue(Welcome.Open("command"), "the welcome opens")
+				Welcome.ForTests.goTo(4)
+				local root = Welcome.ForTests.frame()
+				local newText = Agio.Strings.T("welcome", "sp_no_sync")
+				local laterText = Agio.Strings.T("welcome", "sp_later")
+				local noSync = FindFontByText(root, newText)
+				local later = FindFontByText(root, laterText)
+				AssertTrue(noSync ~= nil, "the no-Sync note is built")
+				AssertTrue(later ~= nil, "the existing note is built")
+				if present then
+					AssertEq(noSync.__shown, false, "the note is hidden when Agio Sync is present")
+				else
+					AssertTrue(noSync.__shown ~= false, "the note is shown without Agio Sync")
+				end
+				AssertTrue(later.__shown ~= false, "the existing note stays visible")
+				AssertEq(noSync.__type, "FontString", "the note is a plain text, not a link control")
+				AssertTrue(noSync.__scripts.OnClick == nil and noSync.__scripts.OnMouseDown == nil, "the note has no click handler")
+				AssertTrue(not newText:find(laterText, 1, true) and not laterText:find(newText, 1, true), "neither note repeats the other")
+			end)
+		end
+	end)
+	RestoreLook(savedLang, savedOffset)
+	if not ok then error(err, 0) end
+end)
+
+Test("Welcome prices: both notes fit under the presets with no overlap or cut at default and largest text size, in es and en", function()
+	local savedLang = Agio.Config.Get("uiLanguage")
+	local savedOffset = Agio.Config.Get("uiFontOffset")
+	local ok, err = pcall(function()
+		for _, lang in ipairs({ "es", "en" }) do
+			for _, offset in ipairs({ 1, 4 }) do
+				WithMeasuredWelcome(false, function()
+					Agio.Config.Set("uiLanguage", lang)
+					Agio.Config.Set("uiFontOffset", offset)
+					Agio.Theme.SetFontOffset(offset)
+					Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+					Welcome.ForTests.reset()
+					Welcome.ForTests.forgetFrame()
+					AssertTrue(Welcome.Open("command"), "the welcome opens")
+					Welcome.ForTests.goTo(4)
+					local root = Welcome.ForTests.frame()
+					local newText = Agio.Strings.T("welcome", "sp_no_sync")
+					local laterText = Agio.Strings.T("welcome", "sp_later")
+					local noSync = FindFontByText(root, newText)
+					local later = FindFontByText(root, laterText)
+					AssertTrue(noSync ~= nil and later ~= nil, "both notes are built")
+					AssertTrue(noSync.__shown ~= false and later.__shown ~= false, "both notes are visible")
+					AssertEq(noSync.__parent, later.__parent, "both notes belong to the prices page")
+					local page = noSync.__parent
+					local cards, cardsBottom = 0, 0
+					for _, child in ipairs(page.__children) do
+						if child.__type ~= "FontString" and child.title and child.body then
+							cards = cards + 1
+							cardsBottom = math.max(cardsBottom, TopOf(child) + child._h)
+						end
+					end
+					AssertEq(cards, 3, "the three preset cards are on the page")
+					local noSyncTop, laterTop = TopOf(noSync), TopOf(later)
+					local noSyncH, laterH = noSync:GetStringHeight(), later:GetStringHeight()
+					local label = lang .. " at text size " .. offset
+					AssertTrue(noSyncTop >= cardsBottom, label .. ": the note starts under the presets")
+					AssertTrue(laterTop >= noSyncTop + noSyncH, label .. ": the two notes do not overlap")
+					AssertTrue(laterTop + laterH <= PricesViewHeight(), label .. ": both notes fit inside the step")
+					AssertTrue(noSync._w > 0 and noSync._w <= 714 and later._w <= 714, label .. ": the notes use the step's content width")
+				end)
+			end
+		end
+	end)
+	RestoreLook(savedLang, savedOffset)
+	if not ok then error(err, 0) end
 end)
 
 end

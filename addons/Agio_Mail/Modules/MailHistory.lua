@@ -433,6 +433,41 @@ function History.CurrentVisible(liveHasContent)
 	return History.VisibleList(History.Entries(nil, false), Now(), liveHasContent)
 end
 
+--- Letters of every character that are still inside the 7-day window (the count of the configuration's Mailbox page).
+---@param now number|nil
+---@return integer
+function History.CountAll(now)
+	local store = EnsureStore()
+	local t = tonumber(now) or Now()
+	local window = History.HISTORY_DAYS * History.DAY_SEC
+	local count = 0
+	for _, list in pairs(store) do
+		if type(list) == "table" then
+			for i = 1, #list do
+				local at = tonumber(list[i].at) or 0
+				if t <= 0 or (t - at) <= window then
+					count = count + 1
+				end
+			end
+		end
+	end
+	return count
+end
+
+--- Deletes the history of every character (the configuration's Mailbox page, Clear). Returns the letters removed.
+---@return integer removed
+function History.ClearAll()
+	local store = EnsureStore()
+	local removed = 0
+	for key, list in pairs(store) do
+		if type(list) == "table" then
+			removed = removed + #list
+		end
+		store[key] = nil
+	end
+	return removed
+end
+
 local function OnLogin()
 	Agio.SafeCall("mail", "history.prune", function()
 		local removed = History.PruneAll()
