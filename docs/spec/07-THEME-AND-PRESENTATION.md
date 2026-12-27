@@ -178,6 +178,12 @@ colours; the default accent follows the active variation's `acc` token.
   bundled icon path is generated; `tests/theme_tokens.lua` checks that every path exists.
 - **Fonts:** Inter, Barlow Semi Condensed, Manrope and Marcellus TTF files in `addons/Agio/Media/Fonts/`; `Fonts.lua`
   maps each text role to family, weight and size per variation. Text renders through `Agio.Theme.Text`.
+- **Fonts of the translated languages (issue #147):** the sizes never change. Russian uses the full Bold file of its family
+  (Inter-Bold, Manrope-Bold) instead of the spaced subsets (Inter-Bold-Caps, Inter-Bold-Title, Inter-Bold-Wide,
+  Manrope-Bold-Caps), which have no Cyrillic. Korean and Chinese (`ko`, `zhCN`, `zhTW`) have no bundled font: their texts use
+  the client's own font for the script, that is the client's standard font when the client itself runs in that language,
+  else the file the client ships for it (`Fonts\2002.TTF`, `Fonts\ARKai_C.ttf`, `Fonts\bLEI00D.ttf`). A file the client
+  lacks is retried and then falls back to the standard font, as any text (Text.lua).
 
 ## 6. Windows, title bars and navigation
 

@@ -113,15 +113,45 @@
   (`Agio.ItemCatalog.IsAuctionable`) answers first when it stores the item, with the same bind rule plus the account-bound
   bind types 7, 8 and 9. `nil` while neither the catalog nor the client template knows the item: the item is requested
   and judged on the next call. Client verdicts are cached per item ID.
+- `Agio.ItemInfo.ClientName(source)`: the item's name as the client gives it, never a name Agio ships: the catalog's stored
+  client name, then `C_Item.GetItemNameByID`, then the client's cache (`C_Item.GetItemInfo`). nil while the client has none.
+  A caller that keeps the name beyond the current frame reads this one.
+- `Agio.ItemInfo.Name(source)`: the name in the language shown: `ClientName` first. While the client has none, the
+  disenchant materials show the name Agio ships (`Agio.ItemInfo.KnownName`, Spanish or English, English for the other
+  languages) and the item is requested (`ItemInfo.Request`); the client's answer (`ITEM_INFO_LOADED`) makes the windows read
+  the name again. A shipped name is never stored in the catalog. An item with no name answers nil.
 - `ITEM_INFO_LOADED` (`Agio.Contracts.EVENTS`, payload `itemID`): emitted when the client reports an item that
   `ItemInfo.Request` asked for (`ITEM_DATA_LOAD_RESULT` with success), so a window that showed a placeholder reads the
   name, icon and quality again.
-- `Agio.Strings`: `T(namespace, key, ...)` resolves a registered text in the client language (`GetLocale`: es or en,
-  the other language as fallback). Every visible text is a registered key, including the default auction name
+- `Agio.Strings`: `T(namespace, key, ...)` resolves a registered text in the language shown: `uiLanguage` when it is a
+  language Agio can show, else the client language (`GetLocale`), else English. Spanish and English are written in the
+  sources. A text with no translation in the language shown is English, and nothing ever shows a key (the fallback of
+  `T` is the English, then the Spanish). Every visible text is a registered key, including the default auction name
   (`auction_adapter.default_auction_name`). Client texts (chat and system messages, mail subjects, error texts) are never
   written out in English or Spanish: `ClientText(globalName)` returns the client's own GlobalStrings text, and
   `ClientPattern(globalName)` turns its format string (`%s`, `%d`, positional) into a Lua pattern for the whole message.
   A missing global matches nothing and is logged once (`strings.client_missing`, warn).
+- **Translated languages** (issue #147): `de`, `fr`, `it`, `pt`, `ru`, `ko`, `zhCN` and `zhTW`, one file each.
+  - Source of truth: `locales/<lang>.json` (an object of English text -> translation). `addons/Agio/Locales/<lang>.lua` is
+    generated from it by `mise run texts:build`, one file per language, loaded right after `Core/Strings.lua`. It calls
+    `Agio.Strings.DefineLocale(lang, complete, build)`: a language is registered complete only when its file has every
+    text; `build` returns its table, built on the first use of that language and kept.
+  - `Agio.Strings.LanguageChoices()` lists `es`, `en` and each complete translated language, in that order. The choices of
+    `uiLanguage` (ConfigSchema, the Appearance page) come from it, so an incomplete language is never a choice. A saved
+    value that is not a choice reads as `auto`.
+  - `Agio.Strings.Localized(en)` gives the translation of an English text in the language shown (nil when none).
+    `Agio.Strings.Pick(tbl)` reads an inline `{ es = ..., en = ... }` table in the language shown: its own entry for that
+    language, else its translation, else English, else Spanish. Inline tables read directly by a window go through `Pick`.
+  - The language is read at each text, so a change of `uiLanguage` applies at once, with no reload.
+  - Tooling (`scripts/texts/`, mise tasks `texts:list`, `texts:import`, `texts:check`, `texts:build`, and `texts:check` in
+    `mise run check`): `list` writes the numbered English texts to translate (`collect.lua` reads them from the live
+    registry and the module sources, not the QA addon, and leaves out the search keywords `cfg_kw_*` and the disenchant
+    material names); `import` writes a language's JSON from a translator's answer (`number|translation` per line, a line
+    break written `\n`) and writes nothing when a number is missing or repeated, or when a translation breaks a rule;
+    `check` requires every text in every language file that exists, not empty, with the same format placeholders
+    (`%s`, `%d`, `%1$s`), the same colour and texture codes (`|cAARRGGBB`, `|r`, `|T...|t`, `|H...|h`), the same line
+    breaks and the same spaces at the start and the end; a language with no file is listed as not started.
+  - Names of the languages are written in their own language in the sources (`cfg_lang_<code>`).
 - `Agio.Config`: schema-validated defaults in `AgioDB` (see "Preferences" below) (`safeBuyMaxPctMarket = 120`, `windowLayout`, `shoppingLists`, `mailAlts`, `mailHistory`).
 - `Agio.LocalTime`: the client's local calendar (`OffsetSec`, `DayOf`, `Midnight`, `DateText`, `TimeText`).
   `DurationText(seconds)` formats a running time as `hh:mm:ss` (hours are not capped at 24; a negative or missing value counts as 0).

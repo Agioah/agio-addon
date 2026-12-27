@@ -307,8 +307,10 @@ One section, **STYLE** (`cfg_sec_style`), with these rows:
   `docs/spec/07-THEME-AND-PRESENTATION.md`, section 3.2). The two accents as round swatches (**Default accent** by default, which
   uses the colour's own accent, and **Class colour**), and the navigation as three tiles with a sketch (**Bottom tabs**,
   **Sidebar**, **Icon rail**). Each choice applies at once; Cancel restores the saved look.
-- **Language** (`uiLanguage`): one segmented control, **Automatic (game language)** (default), **Español** or **English**. Automatic
-  follows the game client. A manual choice overrides it, and the texts on screen change at once.
+- **Language** (`uiLanguage`): a select with **Automatic (game language)** (default), **Español**, **English** and each
+  translated language whose translation is complete (issue #147: Deutsch, Français, Italiano, Português, Русский, 한국어,
+  简体中文, 繁體中文), each in its own name. Automatic follows the game client (a client language without a complete
+  translation shows English). A manual choice overrides it, and the texts on screen change at once.
 - **Text size** (`uiFontOffset`, 0 to 4, shown as `+0` to `+4`): scales the text of every Agio window.
 - **Minimap button** (`minimapHide`, row "Minimap button"): shows or hides `AgioMinimapButton` (its clicks are in "Minimap button and menu").
 - **Animations** (`uiAnimationsEnabled`, default on): when off, every motion of the interface is shown at its final state at once:

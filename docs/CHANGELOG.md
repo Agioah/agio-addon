@@ -14,6 +14,13 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - The names of the lists that come with Agio follow the language you choose.
 - The welcome tells you how to start with a price history: scan for several days, or download it from the Agio website.
 
+### Languages
+
+- Agio can be shown in German, French, Italian, Portuguese, Russian, Korean, Simplified and Traditional Chinese, besides
+  Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
+- Korean and Chinese texts use the game's own font for those characters.
+- Item names come from the game in your language; Agio's own names show only until the game gives the name.
+
 ### Performance
 
 - The auction house does much less work when it opens, above all after new prices arrive.
