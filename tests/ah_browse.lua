@@ -274,6 +274,9 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(normal.starInList, false, "the star is on the offers title")
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		-- The Categorías tab is the one this test is about. Browse with no category yet opens on Más vendidos when the market
+		-- has sales data (ApplyBrowseMode), so the test picks the tab itself rather than depend on the saved tab.
+		buy:SelectModeForTests("categories")
 		local browse = buy:BrowseLayoutForTests()
 		AssertEq(browse.centerShown, false, "browse mode has no offers column")
 		AssertEq(browse.leftWidth, 262, "the left list keeps the prototype's 262 px; the price panel takes the rest")
@@ -298,8 +301,12 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		BI.Invalidate("test")
 		BI.Get()
+		-- Starts outside browse: a browse window left by the test before would keep its tab (SetBrowse(true) changes nothing).
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		f._viewOf("buy"):SelectModeForTests("categories")
 		local browse = f._viewOf("buy"):BrowseLayoutForTests()
 		AssertEq(browse.categories, 2, "classes 0 and 7 have a named item; the item without a name adds none")
 		AssertEq(browse.categoriesShown, true, "the Categories tab is offered")
@@ -1828,6 +1835,43 @@ return function(Test, AssertEq, AssertTrue)
 			AH.SetBrowse(true)
 			AHFrame.ApplyMode()
 			AssertEq(f._viewOf("buy"):BrowseLayoutForTests().searchText, "", "and Buy's text does not reach browse")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse opened before its index is built: when the index fills, the Categorías tab comes back without reopening, and its box shows once picked", function()
+		WithPriceFeed(function(env)
+			-- The market has sales data, so an empty browse window opens on Más vendidos (no categories to show yet).
+			local realSales = Agio.PriceEngine.HasSalesData
+			-- No client category list yet (the login before the client has it): the categories come from the index alone.
+			_G.AuctionCategories = nil
+			Agio.PriceEngine.HasSalesData = function() return true end
+			local ok, err = pcall(function()
+				AH.SetBrowse(false)
+				AHFrame.ApplyMode()
+				BI.Invalidate("test")
+				AssertEq(AHFrame.OpenBrowse(), true, "the window opens in browse mode")
+				-- Its own view in browse mode: the window's view may lose its index listener in the harness (see OwnBuyView).
+				local buy = OwnBuyView()
+				buy:ApplyBrowseMode(true)
+				local early = buy:BrowseLayoutForTests()
+				AssertEq(early.categoriesShown, false, "the index is still being built: no Categorías tab yet")
+				RunQueue(env)
+				Scan(env, 10)
+				RunQueue(env)
+				local late = buy:BrowseLayoutForTests()
+				AssertTrue(late.categories > 0, "the index has its categories once the items arrive")
+				AssertEq(late.categoriesShown, true, "the Categorías tab comes back without reopening the window")
+				-- The window stays on Más vendidos (its fallback is not undone by itself): the player picks the tab, and the box shows.
+				AssertEq(late.searchShown, false, "on Más vendidos the box is hidden")
+				buy:SelectModeForTests("categories")
+				AssertEq(buy:BrowseLayoutForTests().searchShown, true, "on Categorías the search box is shown")
+			end)
+			Agio.PriceEngine.HasSalesData = realSales
+			if not ok then
+				EndSession()
+				error(err, 0)
+			end
 			EndSession()
 		end)
 	end)
