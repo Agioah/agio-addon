@@ -995,7 +995,7 @@
   "Need": "需要",
   "Neon": "霓虹",
   "Net": "淨得",
-  "Net (%d%% cut)": "淨收入（扣%d%%手續費）",
+  "Net (%d%% cut)": "淨得 (-%d%%)",
   "Net after %d%%": "扣%d%%後淨得",
   "Net after cut": "扣費後淨得",
   "Net at Blackwater (%d%%): %s": "黑水拍賣場淨得（%d%%）：%s",

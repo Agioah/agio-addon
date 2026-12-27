@@ -990,7 +990,7 @@ Agio.Strings.DefineLocale("zhCN", true, function()
 		["Need"] = "需要",
 		["Neon"] = "霓虹",
 		["Net"] = "净得",
-		["Net (%d%% cut)"] = "净收入（扣%d%%手续费）",
+		["Net (%d%% cut)"] = "净得 (-%d%%)",
 		["Net after %d%%"] = "扣%d%%后净得",
 		["Net after cut"] = "扣费后净得",
 		["Net at Blackwater (%d%%): %s"] = "黑水拍卖行净得（%d%%）：%s",
