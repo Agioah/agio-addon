@@ -156,7 +156,7 @@ local COLUMNS = {
 		tip = MovesTip("type"),
 		label = function() return T("col_type") end, text = function(r) return T(TYPE_LABEL[r.cat] or "type_other") end,
 		badge = function(r) return TYPE_TONE[r.cat] end, sortValue = function(r) return T(TYPE_LABEL[r.cat] or "type_other") end },
-	{ key = "name", align = ALIGN.LEFT,
+	{ key = "name", align = ALIGN.LEFT, minWidth = 120, -- the item gives way first, so the character column stays in view
 		tip = MovesTip("item"),
 		label = function() return T("col_item") end, text = function(r) return r.name end, rgb = NameRgb, strong = true },
 	{ key = "qty", align = ALIGN.RIGHT,
