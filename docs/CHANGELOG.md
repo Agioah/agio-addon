@@ -2,6 +2,15 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.18.1
+
+### Languages
+
+- Agio can be shown in German, French, Italian, Portuguese, Russian, Korean, Simplified and Traditional Chinese, besides
+  Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
+- Korean and Chinese texts use the game's own font for those characters.
+- Item names come from the game in your language; Agio's own names show only until the game gives the name.
+
 ## 0.18.0
 
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.
@@ -13,13 +22,6 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - The welcome offers ready-made shopping lists: raid consumables and cheap dungeon consumables for the roles you pick.
 - The names of the lists that come with Agio follow the language you choose.
 - The welcome tells you how to start with a price history: scan for several days, or download it from the Agio website.
-
-### Languages
-
-- Agio can be shown in German, French, Italian, Portuguese, Russian, Korean, Simplified and Traditional Chinese, besides
-  Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
-- Korean and Chinese texts use the game's own font for those characters.
-- Item names come from the game in your language; Agio's own names show only until the game gives the name.
 
 ### Performance
 

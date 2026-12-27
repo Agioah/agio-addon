@@ -240,14 +240,14 @@ return function(Test, AssertEq, AssertTrue)
 
 					-- The select shows the chosen language: the automatic one while the preference is auto.
 					local UI = _G.UIParent
-					AssertTrue(Stub.FindText(cfg, "Automatic (game language)") ~= nil, "the select shows the automatic choice")
+					AssertTrue(Stub.FindText(cfg, "Automatic") ~= nil, "the select shows the automatic choice")
 					AssertTrue(Stub.FindText(cfg, "Text size") ~= nil, "the page is in English on an enUS client")
 
 					-- Opening the select lists the three languages, each in its own name.
-					ClickableText(cfg, "Automatic (game language)"):Click()
+					ClickableText(cfg, "Automatic"):Click()
 					AssertTrue(MenuRow("English") ~= nil, "the list offers English")
 					AssertTrue(MenuRow("Español") ~= nil, "the list offers Español")
-					AssertTrue(MenuRow("Automatic (game language)") ~= nil, "the list offers the automatic choice")
+					AssertTrue(MenuRow("Automatic") ~= nil, "the list offers the automatic choice")
 
 					-- Español writes es, the page is redrawn in Spanish and the select shows Español.
 					MenuRow("Español"):Click()
@@ -265,9 +265,9 @@ return function(Test, AssertEq, AssertTrue)
 
 					-- Automatic writes auto again, and the select shows the automatic choice.
 					ClickableText(cfg, "English"):Click()
-					MenuRow("Automatic (game language)"):Click()
+					MenuRow("Automatic"):Click()
 					AssertEq(Agio.Config.Get("uiLanguage"), "auto", "the automatic choice writes auto")
-					AssertTrue(Stub.FindText(cfg, "Automatic (game language)") ~= nil, "the select shows it again")
+					AssertTrue(Stub.FindText(cfg, "Automatic") ~= nil, "the select shows it again")
 				end)
 			end)
 		end)
@@ -306,7 +306,7 @@ return function(Test, AssertEq, AssertTrue)
 					Agio.UI.OpenConfig("test")
 					Agio.UI.ConfigWindow.SelectPage("ui")
 					local cfg = Stub.FindFrame("AgioConfigFrame")
-					ClickableText(cfg, "Automatic (game language)"):Click()
+					ClickableText(cfg, "Automatic"):Click()
 					for _, name in ipairs(names) do
 						AssertTrue(MenuRow(name) ~= nil, "the list offers " .. name)
 					end

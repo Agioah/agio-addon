@@ -116,10 +116,12 @@
 - `Agio.ItemInfo.ClientName(source)`: the item's name as the client gives it, never a name Agio ships: the catalog's stored
   client name, then `C_Item.GetItemNameByID`, then the client's cache (`C_Item.GetItemInfo`). nil while the client has none.
   A caller that keeps the name beyond the current frame reads this one.
-- `Agio.ItemInfo.Name(source)`: the name in the language shown: `ClientName` first. While the client has none, the
-  disenchant materials show the name Agio ships (`Agio.ItemInfo.KnownName`, Spanish or English, English for the other
-  languages) and the item is requested (`ItemInfo.Request`); the client's answer (`ITEM_INFO_LOADED`) makes the windows read
-  the name again. A shipped name is never stored in the catalog. An item with no name answers nil.
+- `Agio.ItemInfo.Shown(source)` returns the name in the language shown and whether it is the shipped one: `ClientName` first.
+  While the client has none, the disenchant materials show the name Agio ships (`Agio.ItemInfo.KnownName`, Spanish or English,
+  English for the other languages), marked shipped, and the item is requested (`ItemInfo.Request`). `Agio.ItemInfo.Name(source)`
+  is the name alone. The client's answer (`ITEM_INFO_LOADED`) makes the windows read the name again: the welcome rows and the
+  browse index (`BrowseIndex.ApplyNames`) keep a shipped name only until then and replace it by the client's one. A shipped
+  name is never stored in the catalog. An item with no name answers nil.
 - `ITEM_INFO_LOADED` (`Agio.Contracts.EVENTS`, payload `itemID`): emitted when the client reports an item that
   `ItemInfo.Request` asked for (`ITEM_DATA_LOAD_RESULT` with success), so a window that showed a placeholder reads the
   name, icon and quality again.
@@ -134,23 +136,30 @@
 - **Translated languages** (issue #147): `de`, `fr`, `it`, `pt`, `ru`, `ko`, `zhCN` and `zhTW`, one file each.
   - Source of truth: `locales/<lang>.json` (an object of English text -> translation). `addons/Agio/Locales/<lang>.lua` is
     generated from it by `mise run texts:build`, one file per language, loaded right after `Core/Strings.lua`. It calls
-    `Agio.Strings.DefineLocale(lang, complete, build)`: a language is registered complete only when its file has every
-    text; `build` returns its table, built on the first use of that language and kept.
+    `Agio.Strings.DefineLocale(lang, complete, build)`: a language is registered complete when at least 95 % of its texts
+    (pairs of English and Spanish text) have a translation, the same rule for `check` and `build`; `build` returns its table,
+    built on the first use of that language and kept. The texts with no translation show their English.
+  - A value of the table is the translation of an English text, or, when the same English text has several Spanish texts
+    that take different translations, an object `{ "<Spanish text>": "<translation>" }` (the first translation is also kept at
+    `[1]`, the fallback). The lookup takes the Spanish text of the same entry (`T`, `Pick`, the search keywords), then `[1]`.
   - `Agio.Strings.LanguageChoices()` lists `es`, `en` and each complete translated language, in that order. The choices of
     `uiLanguage` (ConfigSchema, the Appearance page) come from it, so an incomplete language is never a choice. A saved
     value that is not a choice reads as `auto`.
-  - `Agio.Strings.Localized(en)` gives the translation of an English text in the language shown (nil when none).
-    `Agio.Strings.Pick(tbl)` reads an inline `{ es = ..., en = ... }` table in the language shown: its own entry for that
-    language, else its translation, else English, else Spanish. Inline tables read directly by a window go through `Pick`.
+  - `Agio.Strings.Localized(en)` gives the translation of an English text in the language shown (nil when none; the first one
+    when there are several Spanish texts). `Agio.Strings.Pick(tbl)` reads an inline `{ es = ..., en = ... }` table in the
+    language shown: its own entry for that language, else its translation (of its Spanish text), else English, else Spanish.
+    Inline tables read directly by a window go through `Pick`. The settings search (`ConfigWindow.KeywordsOf`) matches the
+    keywords (`cfg_kw_*`) in Spanish, English and the language shown.
   - The language is read at each text, so a change of `uiLanguage` applies at once, with no reload.
   - Tooling (`scripts/texts/`, mise tasks `texts:list`, `texts:import`, `texts:check`, `texts:build`, and `texts:check` in
     `mise run check`): `list` writes the numbered English texts to translate (`collect.lua` reads them from the live
-    registry and the module sources, not the QA addon, and leaves out the search keywords `cfg_kw_*` and the disenchant
-    material names); `import` writes a language's JSON from a translator's answer (`number|translation` per line, a line
-    break written `\n`) and writes nothing when a number is missing or repeated, or when a translation breaks a rule;
-    `check` requires every text in every language file that exists, not empty, with the same format placeholders
-    (`%s`, `%d`, `%1$s`), the same colour and texture codes (`|cAARRGGBB`, `|r`, `|T...|t`, `|H...|h`), the same line
-    breaks and the same spaces at the start and the end; a language with no file is listed as not started.
+    registry and the module sources, not the QA addon, and leaves out the disenchant material names), and the search
+    keywords in a second file; `import` writes a language's JSON from a translator's answer (`number|translation` per line,
+    a line break written `\n`) and writes nothing when a number is missing or repeated, or when a translation has a failure;
+    `import --keywords` merges the keyword words into a language that already has its texts. `check` fails on an empty
+    text, an entry that is not a text of the sources, a wrong placeholder, percent sign count (`%s`, `%d`, `%1$s`, `%%`),
+    colour or texture code (`|cAARRGGBB`, `|r`, `|T...|t`, `|H...|h`), line break, or space at the start or the end. A text
+    with no translation is a printed warning only: the game shows its English. A language with no file is not started.
   - Names of the languages are written in their own language in the sources (`cfg_lang_<code>`).
 - `Agio.Config`: schema-validated defaults in `AgioDB` (see "Preferences" below) (`safeBuyMaxPctMarket = 120`, `windowLayout`, `shoppingLists`, `mailAlts`, `mailHistory`).
 - `Agio.LocalTime`: the client's local calendar (`OffsetSec`, `DayOf`, `Midnight`, `DateText`, `TimeText`).

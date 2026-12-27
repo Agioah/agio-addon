@@ -32,7 +32,7 @@ Agio.Strings.Register("cfg", {
 	cfg_nav_label = { es = "Navegación de las ventanas", en = "Window navigation" },
 	cfg_nav_help = { es = "Dónde aparecen las secciones de cada ventana.", en = "Where the sections of each window appear." },
 	cfg_lang_label = { es = "Idioma", en = "Language" },
-	cfg_lang_auto = { es = "Automático (idioma del juego)", en = "Automatic (game language)" },
+	cfg_lang_auto = { es = "Automático", en = "Automatic" },
 	cfg_lang_es = { es = "Español", en = "Español" },
 	cfg_lang_en = { es = "English", en = "English" },
 	-- The name of each translated language in its own language (the same in both entries: a name is never translated).

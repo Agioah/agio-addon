@@ -307,7 +307,7 @@ One section, **STYLE** (`cfg_sec_style`), with these rows:
   `docs/spec/07-THEME-AND-PRESENTATION.md`, section 3.2). The two accents as round swatches (**Default accent** by default, which
   uses the colour's own accent, and **Class colour**), and the navigation as three tiles with a sketch (**Bottom tabs**,
   **Sidebar**, **Icon rail**). Each choice applies at once; Cancel restores the saved look.
-- **Language** (`uiLanguage`): a select with **Automatic (game language)** (default), **Español**, **English** and each
+- **Language** (`uiLanguage`): a select with **Automatic** (default; its line under the option, `cfg_lang_help`, says it follows the game), **Español**, **English** and each
   translated language whose translation is complete (issue #147: Deutsch, Français, Italiano, Português, Русский, 한국어,
   简体中文, 繁體中文), each in its own name. Automatic follows the game client (a client language without a complete
   translation shows English). A manual choice overrides it, and the texts on screen change at once.
