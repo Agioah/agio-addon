@@ -20,7 +20,7 @@ the fonts and the live switch. Planned work is tracked in GitHub milestones and 
   `Theme.OnConfigChanged`, `Theme.Generation`).
 - `Fonts.lua`, `Text.lua`: font files per variation and weight; the scalable text (`Theme.Text.Create`,
   `Text.Register`, `Text.Apply`, `Text.Measure`, `Text.Fit`, `Text.FitButton`, `Text.OnFontsChanged`,
-  `Text.Refresh`, `Text.SetOffset`, `Text.Upper`, `Text.SetComposed`, `Text.RetextNow`, `Text.OnContainerShown`). Base
+  `Text.Refresh`, `Text.SetOffset`, `Text.Upper`, `Text.SetComposed`, `Text.RetextNow`, `Text.SetAlign`, `Text.OnContainerShown`). Base
   size is the prototype size minus one plus the `uiFontOffset` preference (default 1).
 - `Shape.lua`: the rounded rectangles, rings and soft shadow textures in `Agio/Media/Shapes/`.
 - `Paint.lua`: the one painter, `Theme.Paint(frame, role, opts)`, with the prototype roles; plus `Theme.Color`,
@@ -259,7 +259,11 @@ not a reason to set it again). The addon keeps no face readiness state: every re
 re-text in the next frame in one shared flush; if it is hidden or empty then, it stays pending until it is shown, and a
 visible text still too early for the later frame gets another pass in the next frame. `Text.RetextNow(fs)` re-texts a
 visible, non-empty registered FontString with `SetText(text .. " ")` then `SetText(text)` inside `Composing`, keeping its
-i18n source, its render function and the language refresh, and never calls `SetFont` or touches an EditBox. After
+i18n source, its render function and the language refresh, and never calls `SetFont` or touches an EditBox. `Text.SetAlign(fs, justify)` sets the justification of a text: the
+client keeps a drawn layout when only the justification changes, so a changed value re-texts the text (`RetextNow`, or
+when its container is shown if it is hidden), and the same value changes nothing. The configuration preview, the Auction House
+lists (buy, sell, auctions, sniper) and the accounting table set it this way; the other grids still set the justification
+directly. After
 `LOADING_SCREEN_DISABLED` the pending texts and every visible text in an addon font are re-texted at the next frame, at
 1 s and at 3 s, then the passes stop. `Text.OnContainerShown(frame)` re-texts the visible texts under a shown frame one
 frame after the show and, the first time that frame is shown in the session, at 0.25 s and again at 1 s; the batch is one

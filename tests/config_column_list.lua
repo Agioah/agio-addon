@@ -300,6 +300,74 @@ Test("Column list: the arrows move a column one step and are inert at the ends",
 	end)
 end)
 
+-- The all-columns alignment control (ConfigColumns: beside the Reset button, one Izq. | Centro | Der. for every movable column).
+Test("All columns: one control sets every movable column, the preview centres every header and cell, and none is marked while they differ", function()
+	WithClient(function()
+		local block = OpenOfferBlock()
+		local container = block.lines[1]:GetParent():GetParent()
+		local all = container._allSeg
+		AssertTrue(all ~= nil, "the block has the all-columns control")
+		local function ButtonOf(seg, key)
+			for _, b in ipairs(seg.buttons) do
+				if b.key == key then return b.button end
+			end
+			return nil
+		end
+		AssertEq(all.current, "r", "every column is right by default, so the control marks Der.")
+
+		ButtonOf(all, "c"):Click()
+		for _, entry in ipairs(OfferColumns.GetCatalog()) do
+			AssertEq(OfferColumns.AlignOf(entry.key), "c", "the control centres " .. entry.key)
+		end
+		AssertEq(all.current, "c", "every column centred: the control marks Centro")
+		local headers, cells = 0, 0
+		for _, w in ipairs(Subtree(container)) do
+			if w._colKey and w.__shown and w._lbl then
+				headers = headers + 1
+				AssertEq(w._lbl.__justify, "CENTER", "the preview header of " .. w._colKey .. " is centred")
+			end
+			if w._cells then
+				for j = 1, #w._cells do
+					if w._cells[j].__shown then
+						cells = cells + 1
+						AssertEq(w._cells[j].__justify, "CENTER", "a preview cell is centred")
+					end
+				end
+			end
+		end
+		AssertTrue(headers > 0 and cells > 0, "the preview has headers and cells to check")
+
+		-- One row back to Izq.: the columns differ, so no option of the control is marked.
+		local second = block.lines[2]
+		ButtonOf(second._seg, "l"):Click()
+		AssertEq(all.current, "", "the columns differ: no option of the control is marked")
+		AssertEq(OfferColumns.AlignOf(second._key), "l", "the row changed alone")
+
+		-- Reset puts every column back to right, and the control follows it.
+		local reset = nil
+		for _, w in ipairs(Subtree(container)) do
+			if w.__type == "Button" and w._label and w._label:GetText() == CT("cfg_reset") then reset = w end
+		end
+		AssertTrue(reset ~= nil, "the block has its Reset button")
+		reset:Click()
+		AssertEq(OfferColumns.AlignOf(second._key), "r", "Reset puts the row back to right")
+		AssertEq(all.current, "r", "after Reset every column is right and the control marks Der.")
+	end)
+end)
+
+Test("All columns: the real offer list takes the centre of a column, as the preview does", function()
+	OfferColumns.ResetDefaults()
+	OfferColumns.SetAlign("price", "c")
+	local result = OfferColumns.ComputeGridLayout(600, function() return 60 end, 60)
+	local found = nil
+	for _, c in ipairs(result.layout) do
+		if c.key == "price" then found = c end
+	end
+	AssertTrue(found ~= nil, "the price column is in the real offer grid while it is shown")
+	if found then AssertEq(found.align, "CENTER", "the real offer grid centres the column as the preview does") end
+	OfferColumns.ResetDefaults()
+end)
+
 -- The token the name of a line is written in: Theme.Text.Apply colours it with the token's own value.
 local function NameToken(line)
 	local c = line._name.__textColor

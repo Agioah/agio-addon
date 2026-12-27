@@ -57,7 +57,6 @@
 ---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
----@field InventoryStatus AgioInventoryStatus
 ---@field InventoryValue AgioInventoryValue
 ---@field IsNeutralAH function
 ---@field Client AgioClient
@@ -708,10 +707,6 @@ Agio = nil
 ---@field qty unknown
 ---@field unitPrice unknown
 
----@class AgioInventoryStatus
----@field Notes function
----@field SourceName function
-
 ---@class AgioInventoryValue
 ---@field Read AgioInventoryValueRead
 
@@ -1215,6 +1210,7 @@ Agio = nil
 ---@field Register function
 ---@field RetextNow fun(fs: FontString): boolean
 ---@field RunLayouts function
+---@field SetAlign fun(fs: FontString, justify: string): boolean
 ---@field SetComposed function
 ---@field SetItalic function
 ---@field SetOffset function

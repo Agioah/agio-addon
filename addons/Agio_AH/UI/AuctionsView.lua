@@ -524,14 +524,14 @@ function AuctionsView.Create(parent)
 		cItem:SetPoint("LEFT", hdr, "LEFT", ITEM_LEFT, 0)
 		cItem:SetWidth(itemW)
 		cItem:SetWordWrap(false)
-		cItem:SetJustifyH(headerAlign)
+		Agio.Theme.Text.SetAlign(cItem, headerAlign)
 		local headers = { cQty, cPerUnit, cUnit, cTime, cStatus }
 		for i = 1, #headers do
 			local fs = headers[i]
 			fs:ClearAllPoints()
 			fs:SetPoint("LEFT", hdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, hScrollOffset), 0)
 			fs:SetWidth(widths[i])
-			fs:SetJustifyH(headerAlign)
+			Agio.Theme.Text.SetAlign(fs, headerAlign)
 		end
 
 		for i = 1, #rows do
@@ -545,7 +545,7 @@ function AuctionsView.Create(parent)
 				cell:ClearAllPoints()
 				cell:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(colX[j], viewLeft, hScrollOffset), 0)
 				cell:SetWidth(widths[j])
-				cell:SetJustifyH(align)
+				Agio.Theme.Text.SetAlign(cell, align)
 			end
 			row._name:SetJustifyH("LEFT")
 			row._name:ClearAllPoints()

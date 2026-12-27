@@ -11,6 +11,14 @@ What changed for players in each version. The section of a version is also its t
 - Korean and Chinese texts use the game's own font for those characters.
 - Item names come from the game in your language; Agio's own names show only until the game gives the name.
 
+### Interface
+
+- The columns of the auction house offer list: one Left / Center / Right control at the top of the block sets the alignment of
+  every column at once, and the preview follows the alignment of each column.
+- The buy lists stay with the Auction House: when Deals is open, a click or a drag of the Auction House or of its lists brings
+  both over Deals, and Deals comes over both when you click it.
+- Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
+
 ## 0.18.0
 
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.

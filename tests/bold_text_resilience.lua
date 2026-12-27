@@ -279,6 +279,8 @@ local function NewFakeClient()
 			_setFontBehavior = nil,
 			_width = 0,
 			_height = 0,
+			_justify = nil,
+			_layoutJustify = nil,
 		}
 		if type(parent) == "table" and parent._children then
 			parent._children[#parent._children + 1] = fs
@@ -353,8 +355,14 @@ local function NewFakeClient()
 			client.faceReady[FaceKey(self._font)] = true
 			self._drawn = true
 			self._drawnText = nextValue
+			self._layoutJustify = self._justify
 		end
 		function fs:GetText() return self._text end
+		-- The client lays a drawn text out with the justification it has at that draw: a later SetJustifyH on the same
+		-- text and width keeps the old layout until the text is drawn again.
+		function fs:SetJustifyH(justify)
+			self._justify = justify
+		end
 		function fs:GetObjectType() return "FontString" end
 		function fs:IsObjectType(kind) return kind == "FontString" end
 		function fs:SetTextColor() end
@@ -1347,6 +1355,86 @@ Test("bold text #112: Theme.Window.Create hooks OnShow with HookScript so a late
 		window:Show()
 		client.Step(1 / 60)
 		AssertTrue(fs._drawn, "the hook survives every later SetScript")
+	end)
+	restore()
+end)
+
+-- Issue #148: the client keeps the layout of a drawn text when only its justification changes. Text.SetAlign re-texts the
+-- text when the alignment changes, keeping its source and render, and does nothing for the same alignment.
+Test("bold text #148: SetAlign re-lays out a drawn text only when the alignment changes", function()
+	local restore = SavePrefs({ "uiVariation" })
+	WithFake(function(client)
+		client.SetLoadingDone()
+		client.Advance(4, 1 / 60)
+		local root = client.NewFrame("Frame")
+		local fs = Text.Create(root, "text", 12)
+		fs:SetText("Ancho")
+		client.Step(1 / 60)
+		AssertTrue(fs._drawn, "the text is drawn")
+		fs:SetJustifyH("LEFT") -- a raw change: the drawn layout stays as it was
+		AssertEq(fs._layoutJustify, nil, "a raw SetJustifyH leaves the drawn layout")
+		local textCalls, fontCalls = fs._textCalls, fs._fontCalls
+		AssertTrue(Text.SetAlign(fs, "CENTER"), "a new alignment is applied")
+		AssertEq(fs._justify, "CENTER", "the justification is set")
+		AssertEq(fs._layoutJustify, "CENTER", "the drawn text is laid out again with the new justification")
+		AssertEq(fs._drawnText, "Ancho", "the text is drawn again with its text")
+		AssertTrue(fs._textCalls > textCalls, "the text is re-set")
+		AssertEq(fs._fontCalls, fontCalls, "SetAlign never calls SetFont")
+		textCalls = fs._textCalls
+		AssertTrue(not Text.SetAlign(fs, "CENTER"), "the same alignment changes nothing")
+		AssertEq(fs._textCalls, textCalls, "the text is not re-set for the same alignment")
+		AssertTrue(Text.SetAlign(fs, "RIGHT"), "the next alignment is applied")
+		AssertEq(fs._layoutJustify, "RIGHT", "the layout follows the next alignment")
+	end)
+	restore()
+end)
+
+Test("bold text #148: SetAlign keeps the i18n source and the render of a text", function()
+	local restore = SavePrefs({ "uiVariation" })
+	Agio.Strings.Register("text_align_test", { label = { es = "Etiqueta", en = "Label" } })
+	WithFake(function(client)
+		client.SetLoadingDone()
+		client.Advance(4, 1 / 60)
+		local root = client.NewFrame("Frame")
+		local sourced = Text.Create(root, "text", 12)
+		sourced:SetText(Agio.Strings.T("text_align_test", "label"))
+		local source = sourced._twSource
+		AssertTrue(source ~= nil, "a T text is bound to its source")
+		local composed = Text.Create(root, "text", 12)
+		local render = function() return "Compuesto" end
+		Text.SetComposed(composed, render)
+		client.Step(1 / 60)
+		AssertTrue(sourced._drawn and composed._drawn, "both texts are drawn")
+		Text.SetAlign(sourced, "CENTER")
+		Text.SetAlign(composed, "CENTER")
+		client.Step(1 / 60)
+		AssertTrue(sourced._twSource == source, "the source table survives the re-text")
+		AssertEq(sourced._drawnText, Agio.Strings.T("text_align_test", "label"), "the source text is drawn again")
+		AssertTrue(composed._twRender == render, "the render function survives the re-text")
+		AssertEq(composed._drawnText, "Compuesto", "the composed text is drawn again")
+	end)
+	restore()
+end)
+
+Test("bold text #148: SetAlign on a hidden text lays it out again when its container is shown", function()
+	local restore = SavePrefs({ "uiVariation" })
+	WithFake(function(client)
+		client.SetLoadingDone()
+		client.Advance(4, 1 / 60)
+		local root = client.NewFrame("Frame")
+		root:Hide()
+		local fs = Text.Create(root, "text", 12)
+		fs:SetText("Oculto")
+		client.Step(1 / 60)
+		AssertTrue(fs._drawn == false, "a hidden text is not drawn")
+		Text.SetAlign(fs, "CENTER")
+		client.Step(1 / 60)
+		AssertTrue(fs._layoutJustify ~= "CENTER", "a hidden text is not laid out while hidden")
+		root:Show()
+		Text.OnContainerShown(root)
+		client.Step(1 / 60)
+		AssertEq(fs._layoutJustify, "CENTER", "shown: the text is laid out with the new alignment")
+		AssertEq(fs._drawnText, "Oculto", "the text is drawn with its text")
 	end)
 	restore()
 end)

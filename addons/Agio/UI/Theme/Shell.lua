@@ -771,7 +771,8 @@ end
 Window.Regroup = Regroup
 
 --- Keeps two windows together in the stacking order: when a click, a drag or an opening raises one, the other rises too.
---- The client raises the clicked window by itself and tells nobody, so the order is checked after each mouse press.
+--- The client raises the clicked window by itself and tells nobody, so the order is checked after each mouse press and
+--- after each mouse release (the end of a drag of a docked list, which does not start one of the frame's own drags).
 ---@param leader Frame
 ---@param follower Frame
 function Window.KeepTogether(leader, follower)
@@ -784,11 +785,18 @@ function Window.KeepTogether(leader, follower)
   followers[follower] = true
   leader:HookScript("OnShow", Regroup)
   follower:HookScript("OnShow", Regroup)
+  -- A drag raises the window it moves: Shell raises it on OnDragStart, and that hook was added first, so it runs before this
+  -- one. The pair is checked right after that raise (and again when the drag ends), or the other one stays below a window.
+  leader:HookScript("OnDragStart", Regroup)
+  leader:HookScript("OnDragStop", Regroup)
+  follower:HookScript("OnDragStart", Regroup)
+  follower:HookScript("OnDragStop", Regroup)
   if togetherWatcher then
     return
   end
   togetherWatcher = _G.CreateFrame("Frame")
   togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
+  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_UP")
   togetherWatcher:SetScript("OnEvent", function()
     _G.C_Timer.After(0, function()
       Agio.SafeCall("theme", "window.regroup", Regroup)

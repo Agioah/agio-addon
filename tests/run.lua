@@ -279,7 +279,6 @@ do
 	end
 	assert(loadfile("Agio/Core/Inventory.lua"))()
 	assert(loadfile("Agio/Data/InventoryCapture.lua"))()
-assert(loadfile("Agio/UI/InventoryStatus.lua"))()
 assert(loadfile("Agio/Core/InventoryValue.lua"))()
 	_G.Agio.Events.RegisterWoWEvent = realRegister
 end

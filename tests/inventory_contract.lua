@@ -677,11 +677,13 @@ end)
 Test("Inventory 24: a character without some captures is reported missing, the sources in breakdown order", function()
 	Scenario(function()
 		Inv.WriteSource(ALT, "bags", { [F.ITEM_B] = 1 }, true)
-		local S = Agio.InventoryStatus
-		local notes = S.Notes(Inv.GetBreakdown(ITEM_B, { scope = "character", charKey = ALT }))
-		AssertEq(notes[#notes], Agio.Strings.T("inventory_status", "missing_line", table.concat({
-			S.SourceName("bank"), S.SourceName("mail"), S.SourceName("auction"),
-		}, ", ")), "the missing line names the sources never captured, in breakdown order")
+		local missing = {}
+		for _, row in ipairs(Inv.GetBreakdown(ITEM_B, { scope = "character", charKey = ALT })) do
+			if row.enabled and row.ts == nil then
+				missing[#missing + 1] = row.source
+			end
+		end
+		AssertEq(table.concat(missing, ", "), "bank, mail, auction", "the sources never captured are listed in breakdown order")
 	end)
 end)
 

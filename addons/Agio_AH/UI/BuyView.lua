@@ -1394,7 +1394,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					fs:SetPoint("LEFT", offerHeaderView, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, offerHScroll), 0)
 				end
 				fs:SetWidth(c.width)
-				fs:SetJustifyH(c.align)
+				Agio.Theme.Text.SetAlign(fs, c.align)
 				fs:SetText(c.label)
 				fs:Show()
 				OfferColumns.PlaceHeaderHit(headerHits, i, i == 1 and colHdr or offerHeaderView, fs, c.key)
@@ -1430,7 +1430,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 						cell:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(c.x, grid.viewLeft, offerHScroll), -1)
 					end
 					cell:SetWidth(c.width)
-					cell:SetJustifyH(c.align)
+					Agio.Theme.Text.SetAlign(cell, c.align)
 					cell:Show()
 				end
 			end

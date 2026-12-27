@@ -270,7 +270,6 @@ local state = {
 	rowPool = {},
 	headPool = {},
 	charPool = {}, -- the lines of the characters of the open item
-	notePool = {}, -- the notes under them (stale or incomplete sources)
 	rowY = {},
 	tops = {}, -- frame or text -> { top, height } as the last layout placed it (the tour scrolls to them)
 	refreshQueued = false,
@@ -648,14 +647,6 @@ local function WhereOf(rows)
 	return Finder.NamesText(Finder.CharacterLines(rows, CharacterInfo()).lines)
 end
 
---- The notes of an open row: the stale or incomplete sources, as the inventory status states them.
-local function NotesOf(rows)
-	if Agio.InventoryStatus and Agio.InventoryStatus.Notes then
-		return Agio.InventoryStatus.Notes(rows) or {}
-	end
-	return {}
-end
-
 -- ---------------------------------------------------------------------------
 -- Panel: the frame, the search box, the rows and the details.
 -- ---------------------------------------------------------------------------
@@ -732,18 +723,6 @@ local function NewCharCell(line)
 	return { label = label, count = count }
 end
 
---- A note under the lines of an open row (a stale or incomplete source): one line of muted text.
-local function NewNote(content)
-	---@class AgioItemFinderNote: Frame
-	---@field text FontString
-	local note = CreateFrame("Frame", nil, content)
-	note:SetHeight(CHAR_H)
-	note.text = Text.Create(note, "muted", 11)
-	note.text:SetPoint("LEFT", note, "LEFT", 0, 0)
-	note.text:SetWordWrap(false)
-	return note
-end
-
 local function Pooled(pool, index, make, parent)
 	local item = pool[index]
 	if not item then
@@ -808,7 +787,7 @@ local function LayoutCharLine(line, width, places)
 	Text.Fit(line.units, line.fullUnits, math.max(SUM_MIN, width - DETAIL_RIGHT - x))
 end
 
---- Positions the items the panel shows (the rows, their lines, the notes and the headers) and sizes the scroll child. Runs again
+--- Positions the items the panel shows (the rows, their lines and the headers) and sizes the scroll child. Runs again
 --- when the text scale changes: every text is fitted to the room its row leaves, so nothing overlaps at a larger size.
 Layout = function()
 	local content = state.content
@@ -848,21 +827,11 @@ Layout = function()
 			LayoutCharLine(line, width, line.places)
 			state.tops[line] = { top = y, height = CHAR_H }
 			y = y + CHAR_H
-		elseif it.kind == "note" then
-			local note = it.frame
-			note:ClearAllPoints()
-			note:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-			note:SetWidth(width)
-			note.text:ClearAllPoints()
-			note.text:SetPoint("LEFT", note, "LEFT", ROW_TEXT_LEFT, 0)
-			Text.Fit(note.text, note.fullText, width - ROW_TEXT_LEFT - DETAIL_RIGHT)
-			state.tops[note] = { top = y, height = CHAR_H }
-			y = y + CHAR_H
 		end
 		-- The lines of an open row end with the prototype's bottom padding (.fnd-ex).
-		if it.kind == "char" or it.kind == "note" then
+		if it.kind == "char" then
 			local nextItem = state.items[i + 1]
-			if not nextItem or (nextItem.kind ~= "char" and nextItem.kind ~= "note") then
+			if not nextItem or nextItem.kind ~= "char" then
 				y = y + DETAIL_PAD
 			end
 		end
@@ -928,7 +897,7 @@ Refresh = function()
 	end
 
 	local items = {}
-	local rowsUsed, headsUsed, charsUsed, notesUsed = 0, 0, 0, 0
+	local rowsUsed, headsUsed, charsUsed = 0, 0, 0
 	local function AddText(kind, pool, text)
 		headsUsed = headsUsed + 1
 		local fs = Pooled(pool, headsUsed, NewHead, state.content)
@@ -972,16 +941,6 @@ Refresh = function()
 		frame:Show()
 		items[#items + 1] = { kind = "char", frame = frame }
 	end
-	-- A note under the lines of an open row (a stale or incomplete source).
-	local function AddNote(text)
-		notesUsed = notesUsed + 1
-		local note = Pooled(state.notePool, notesUsed, NewNote, state.content)
-		note.fullText = text
-		note.text:SetText(text)
-		note:Show()
-		items[#items + 1] = { kind = "note", frame = note }
-	end
-
 	local function AddRows()
 		for index, e in ipairs(state.flat) do
 			rowsUsed = rowsUsed + 1
@@ -1017,9 +976,6 @@ Refresh = function()
 				for _, line in ipairs(detail.lines) do
 					AddCharLine(line, detail.places)
 				end
-				for _, note in ipairs(NotesOf(rows)) do
-					AddNote(note)
-				end
 			end
 		end
 	end
@@ -1039,9 +995,6 @@ Refresh = function()
 	end
 	for i = charsUsed + 1, #state.charPool do
 		state.charPool[i]:Hide()
-	end
-	for i = notesUsed + 1, #state.notePool do
-		state.notePool[i]:Hide()
 	end
 	state.items = items
 	Layout()

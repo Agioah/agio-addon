@@ -1013,6 +1013,9 @@ auction house.
 - **Always there (owner decision).** It opens by itself with the Auction House window and with browse mode, on every tab, and goes
   away only when that window closes. Nothing else opens or closes it: it has no close button, Escape does not close it on its
   own, and the Buy tab has no Listas icon.
+- **Stacking.** The lists window and the Auction House rise together: a click, a drag start or a drag end of either one raises
+  the other too, so no other Agio window is left between them. Another Agio window clicked later (such as Deals) goes over
+  both. While the lists window is not shown it behaves as any window.
 - **Minimise, as on the website.** The title bar has a minimise button: a chevron that points **to** the Auction House
   (docked right: `chevron_left`; docked left: `chevron_right`; tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
   Auction House. The strip shows a chevron that points **away** from the Auction House (docked right: `chevron_right`; docked left: `chevron_left`), at its top, and the number of items of the active list,

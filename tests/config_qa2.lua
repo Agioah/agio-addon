@@ -97,6 +97,7 @@ function M:GetWidth() return self.__w end
 function M:GetHeight() return self.__h end
 function M:GetText() return self.__text or "" end
 function M:SetText(t) self.__text = tostring(t or "") end
+function M:SetJustifyH(j) self.__justify = j end
 function M:GetObjectType() return self.__type end
 function M:IsObjectType(t) return self.__type == t end
 function M:GetParent() return self.__parent end
@@ -404,6 +405,93 @@ Test("QA2 cancel: Cancelar reverts every change made since the window opened, Ac
 		ClickButtons(root, CT("cfg_cancel"))
 		AssertEq(Agio.Config.Get("ahGoblinMode"), true, "a Cancelar after Aceptar keeps the accepted value")
 		Agio.Config.Set("ahGoblinMode", false)
+	end)
+end)
+
+-- The all-columns control of a column block (ConfigColumns: `_allSeg`), its preview and Cancelar (issue #148).
+local JUSTIFY_OF = { l = "LEFT", c = "CENTER", r = "RIGHT" }
+
+local function HasHeaderKey(container, key)
+	for _, w in ipairs(Subtree(container)) do
+		if w._colKey == key then return true end
+	end
+	return false
+end
+
+local function AllColumnsOf(root, key)
+	for _, w in ipairs(Subtree(root)) do
+		if w._allSeg and (key == nil or HasHeaderKey(w, key)) then return w end
+	end
+	return nil
+end
+
+local function ClickAllColumns(container, key)
+	for _, b in ipairs(container._allSeg.buttons) do
+		if b.key == key then
+			b.button:Click()
+			return
+		end
+	end
+	error("config_qa2: the all-columns control has no option " .. key)
+end
+
+-- Every preview header of the block as "key=justify", in the order the block draws them.
+local function PreviewHeaders(container)
+	local out = {}
+	for _, w in ipairs(Subtree(container)) do
+		if w._colKey and w._lbl then
+			out[#out + 1] = w._colKey .. "=" .. tostring(w._lbl.__justify)
+		end
+	end
+	return table.concat(out, ",")
+end
+
+Test("QA2 columns: Cancelar puts the saved all-columns alignment back, with the preview and the control", function()
+	WithWindow(function(root)
+		local container = AllColumnsOf(root)
+		AssertTrue(container ~= nil, "the Auction House block has the all-columns control")
+		local saved = container._allSeg.current
+		local savedHeaders = PreviewHeaders(container)
+		local want = saved == "c" and "l" or "c"
+
+		ClickAllColumns(container, want)
+		AssertEq(container._allSeg.current, want, "the control marks the new alignment")
+		for _, w in ipairs(Subtree(container)) do
+			if w._colKey and w._lbl then
+				AssertEq(w._lbl.__justify, JUSTIFY_OF[want], "the preview header of " .. w._colKey .. " follows the control")
+			end
+		end
+
+		ClickButtons(root, CT("cfg_cancel"))
+		container = AllColumnsOf(root)
+		AssertTrue(container ~= nil, "the block is drawn again after Cancelar")
+		AssertEq(container._allSeg.current, saved, "Cancelar returns the control to the saved alignment")
+		AssertEq(PreviewHeaders(container), savedHeaders, "Cancelar returns the preview to the saved alignment")
+	end)
+end)
+
+Test("QA2 columns: the Accounting all-columns control sets every movable column and its preview", function()
+	WithWindow(function(root)
+		AssertTrue(Agio.UI.ConfigWindow.SelectPage("accounting", "test"), "the Accounting page is selected")
+		local GC = Agio.GridColumns
+		local container = AllColumnsOf(root, "sold")
+		AssertTrue(container ~= nil, "the Accounting block has the all-columns control")
+
+		ClickAllColumns(container, "l")
+		for _, key in ipairs(GC.DefaultOrder("acc")) do
+			if key ~= GC.FixedKey("acc") then
+				AssertEq(GC.AlignOf("acc", key), "l", "the control sets " .. key .. " to Izq.")
+			end
+		end
+		AssertEq(container._allSeg.current, "l", "every movable column is Izq.: the control marks Izq.")
+		for _, w in ipairs(Subtree(container)) do
+			if w._colKey and w._lbl then
+				AssertEq(w._lbl.__justify, "LEFT", "the preview header of " .. w._colKey .. " is Izq.")
+			end
+		end
+
+		ClickAllColumns(container, "r") -- back to the defaults for the tests that follow
+		AssertEq(GC.AlignOf("acc", "sold"), "r", "the Accounting defaults are restored")
 	end)
 end)
 

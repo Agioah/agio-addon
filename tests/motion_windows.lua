@@ -385,6 +385,39 @@ Test("Window order: two windows kept together rise together, and the window clic
 	end)
 end)
 
+Test("Window order: a drag that starts or ends with a docked window raises its pair, with no window left between them", function()
+	WithStub(function()
+		local house, list, other = MakeWindow("AgioDragHouse"), MakeWindow("AgioDragList"), MakeWindow("AgioDragOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local function Fire(frame, event)
+			for _, fn in ipairs(frame._scripts[event] or {}) do
+				fn(frame)
+			end
+		end
+		-- The list is under the window between the two (the state a drag of the house left behind).
+		list:Raise()
+		other:Raise()
+		house:Raise()
+		Fire(house, "OnDragStart")
+		AssertTrue(list:GetFrameLevel() > other:GetFrameLevel(), "a drag start of the house brings the list over the window between them")
+		AssertTrue(house:GetFrameLevel() > other:GetFrameLevel(), "and the house stays over it")
+
+		list:Raise()
+		other:Raise()
+		house:Raise()
+		Fire(list, "OnDragStop")
+		AssertTrue(list:GetFrameLevel() > other:GetFrameLevel(), "a drop of the list checks the pair again")
+
+		other:Raise()
+		Fire(other, "OnDragStop")
+		AssertTrue(other:GetFrameLevel() > house:GetFrameLevel() and other:GetFrameLevel() > list:GetFrameLevel(),
+			"a window dropped over both stays over both")
+	end)
+end)
+
 Test("Window open: a window opened with the animations off is at its alpha at once", function()
 	WithStub(function()
 		Agio.Config.Set("uiAnimationsEnabled", false)
