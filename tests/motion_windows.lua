@@ -102,6 +102,12 @@ function Methods.SetPoint(self, ...) self._points[#self._points + 1] = { ... } e
 function Methods.ClearAllPoints(self) self._points = {} end
 function Methods.GetLeft() return 0 end
 local topLevel = 1
+-- The tests set levels of their own (ties, children): a raise after this one is above them.
+local function RaiseFloor(level)
+	if topLevel < level then
+		topLevel = level
+	end
+end
 function Methods.GetFrameLevel(self) return self._level or 1 end
 function Methods.Raise(self)
 	topLevel = topLevel + 10
@@ -110,7 +116,7 @@ end
 function Methods.GetTop() return 0 end
 function Methods.GetParent(self) return self._parent end
 function Methods.GetEffectiveScale() return 1 end
-function Methods.IsMouseOver() return false end
+function Methods.IsMouseOver(self) return self._mouse == true end
 function Methods.SetText(self, v) self._text = tostring(v or "") end
 function Methods.GetText(self) return self._text end
 function Methods.GetStringWidth(self) return 6 * #tostring(self._text or "") end
@@ -415,6 +421,135 @@ Test("Window order: a drag that starts or ends with a docked window raises its p
 		Fire(other, "OnDragStop")
 		AssertTrue(other:GetFrameLevel() > house:GetFrameLevel() and other:GetFrameLevel() > list:GetFrameLevel(),
 			"a window dropped over both stays over both")
+	end)
+end)
+
+-- What a frame draws over: the highest level of the frame and of its children (the stub's children keep their own levels, as
+-- the client's do; a raise of a frame does not move them).
+local function DrawLevel(frame)
+	local best = frame._level or 1
+	for _, child in ipairs(frame._children or {}) do
+		best = math.max(best, DrawLevel(child))
+	end
+	return best
+end
+
+-- A click on the window under the cursor: the client raises it (its own raise, no stamp), then the mouse watcher's check runs.
+local function ClickOn(frame)
+	frame._mouse = true
+	Methods.Raise(frame)
+	Theme.Window.RegroupAfterClick()
+	frame._mouse = nil
+end
+
+Test("Window order (#149): a list at the level of the window between it and the house rises with the house", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149TieHouse"), MakeWindow("Agio149TieList"), MakeWindow("Agio149TieOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The list and the window between them have the same level (windows that never rose share one); the house is above.
+		list._level, other._level, house._level = 50, 50, 60
+		ClickOn(house)
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list is over the window it shared a level with")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house is over it")
+	end)
+end)
+
+Test("Window order (#149): the house at the level of the window between it and the list rises with the list", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149TieHouseB"), MakeWindow("Agio149TieListB"), MakeWindow("Agio149TieOtherB")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The opposite direction: the house shares the level of the window between, and the list is under them.
+		list._level, other._level, house._level = 40, 50, 50
+		ClickOn(list)
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "the house is over the window it shared a level with")
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "and the list is over it")
+	end)
+end)
+
+Test("Window order (#149): a child drawn above the list's level does not keep the window between over the pair", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ChildHouse"), MakeWindow("Agio149ChildList"), MakeWindow("Agio149ChildOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, house._level, other._level = 20, 30, 10
+		-- The window between has a child at a higher level than the list: what it draws is over the list's own level.
+		local child = _G.CreateFrame("Frame", nil, other)
+		child._level = 500
+		ClickOn(house)
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list draws over the child of the window between")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house too")
+	end)
+end)
+
+Test("Window order (#149): a window raised from code (a toggle, the dashboard) with no mouse event checks the pair", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149CodeHouse"), MakeWindow("Agio149CodeList"), MakeWindow("Agio149CodeOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list:Raise()
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other),
+			"a list raised by code brings the pair over the window between")
+		other:Raise()
+		AssertTrue(DrawLevel(other) > DrawLevel(house) and DrawLevel(other) > DrawLevel(list),
+			"a window raised by code over the pair is not pulled back under it")
+	end)
+end)
+
+Test("Window order (#149): the pair is checked whichever of the two shows first", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ShowHouse"), MakeWindow("Agio149ShowList"), MakeWindow("Agio149ShowOther")
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The list opens first: its house is still hidden, so the pair is not checked yet.
+		list:Show()
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list opened on top")
+		house:Show()
+		AssertTrue(DrawLevel(house) > DrawLevel(other) and DrawLevel(list) > DrawLevel(other),
+			"the house opened after its list brings both over the window between")
+		other:Hide()
+		other:Show()
+		list:Hide()
+		list:Show()
+		AssertTrue(DrawLevel(list) > DrawLevel(house), "the list opened last is over its house")
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other),
+			"and both stay over the window reopened before them")
+	end)
+end)
+
+Test("Window order (#149): a third window clicked stays over the pair, and repeated checks change nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ThirdHouse"), MakeWindow("Agio149ThirdList"), MakeWindow("Agio149ThirdOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		ClickOn(house)
+		ClickOn(other)
+		local levels = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		AssertTrue(levels[3] > levels[1] and levels[3] > levels[2], "the window clicked last is over both")
+		for _ = 1, 3 do
+			Theme.Window.RegroupAfterClick()
+			Theme.Window.Regroup()
+		end
+		AssertEq(DrawLevel(house), levels[1], "the house is not raised again")
+		AssertEq(DrawLevel(list), levels[2], "nor the list")
+		AssertEq(DrawLevel(other), levels[3], "and the window over both is left on top")
 	end)
 end)
 
