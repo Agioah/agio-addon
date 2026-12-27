@@ -246,6 +246,7 @@ end
 ---@field SelectItemForTests fun(self: AHBuyView, item: table)
 ---@field QuantityBoxForTests fun(self: AHBuyView): AgioKitInlineField
 ---@field LayoutHeaderForTests fun(self: AHBuyView, width: number): table
+---@field CatalogCountForTests fun(self: AHBuyView): integer|nil
 ---@field SelectItemById fun(self: AHBuyView, id: number, source: string|nil): boolean
 ---@field SearchText fun(self: AHBuyView, text: string): boolean
 ---@field GetBrowseItems fun(self: AHBuyView): table
@@ -3609,12 +3610,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				refresh.Stop("fullscan_started")
 			end
 		end)
-		-- Names that arrived from the client: a browse list on screen is read again, so its rows show the names.
+		-- The index changed (a join: a scan or a price answer added items; or the names came). The header and the categories are
+		-- drawn again in the normal Buy view too (both count from the index); a browse list on screen is read again as well.
+		-- The normal list is not searched again: its rows come from the auction house's own answer.
 		Agio.Events.On("BROWSE_INDEX_CHANGED", function()
-			if browseMode and root:IsShown() then
-				Agio.SafeCall("ah", "browse.names", function()
+			if root:IsShown() then
+				Agio.SafeCall("ah", "buy.index", function()
+					page.Layout()
 					RenderNav(true)
-					TriggerLiveSearch()
+					if browseMode then
+						TriggerLiveSearch()
+					end
 				end)
 			end
 			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_index" then
@@ -4304,6 +4310,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			contentTop = N.contentTop,
 			topOffered = topSellersOffered == true,
 		}
+	end
+
+	--- Offline tests: the number the header shows as the catalogue count (nil when the text has none).
+	---@return integer|nil
+	function root:CatalogCountForTests()
+		return tonumber(tostring(page.sub:GetText()):match("(%d+)"))
 	end
 
 	-- Offline tests and the smoke run: lays the header out at `width` px (the client sizes centerTop by its anchors) and

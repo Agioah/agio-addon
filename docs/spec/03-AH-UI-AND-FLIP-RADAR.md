@@ -982,6 +982,9 @@ auction house.
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
+  The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
+  burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
+  (#154). The list of a category is read when it is picked, as before.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
