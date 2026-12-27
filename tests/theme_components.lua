@@ -317,7 +317,7 @@ end)
 
 Test("Theme.Window: sizes match DECISIONS, header/subtitle/aside/footer/status/titleExtra and Escape", function()
 	local expected = {
-		ah = { 1120, 680, 900, 560, 1500, 960 },
+		ah = { 1232, 680, 900, 560, 1500, 960 },
 		dashboard = { 1000, 620, 820, 520, 1400, 900 },
 		mail = { 980, 620, 800, 520, 1400, 900 },
 		config = { 1020, 640, 860, 540, 1280, 860 },

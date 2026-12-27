@@ -911,7 +911,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- The window's size, anchor and resize calls as the test sees them: SetSize keeps the size, GetWidth and GetHeight read it
 	-- back, GetPoint and SetPoint keep the anchor, and the counts show every call. Everything is put back when the body ends.
 	local function WithWindowSize(body)
-		local size = { w = 1120, h = 680, sets = 0, points = 0, bounds = nil, anchor = { "CENTER", nil, "CENTER", 0, 0 } }
+		local size = { w = 1232, h = 680, sets = 0, points = 0, bounds = nil, anchor = { "CENTER", nil, "CENTER", 0, 0 } }
 		local restores = {
 			OverrideMethod(f, "SetSize", function(_, w, h)
 				size.w, size.h = w, h
@@ -958,7 +958,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Browse window size: the normal mode keeps its own 1120 x 680 and bounds after a browse session", function()
+	Test("Browse window size: the normal mode keeps its own 1232 x 680 and bounds after a browse session", function()
 		WithStoredLayouts(function()
 			WithWindowSize(function(size)
 				Agio.db.windowLayout.ah = {}
@@ -967,7 +967,7 @@ return function(Test, AssertEq, AssertTrue)
 				f:Hide()
 				EndSession()
 				AssertEq(f._agioResizeKey, "ah", "the close of the session returns the normal layout")
-				AssertEq(size.w, 1120, "the normal mode keeps its 1120 px default")
+				AssertEq(size.w, 1232, "the normal mode keeps its 1232 px default")
 				AssertEq(size.h, 680, "and its 680 px height")
 				AssertEq(table.concat(f._agioResizeBounds, ","), NORMAL_BOUNDS, "the normal bounds are 900 x 560 to 1500 x 960")
 			end)
@@ -991,7 +991,7 @@ return function(Test, AssertEq, AssertTrue)
 				AH.SetBrowse(false)
 				AHFrame.ApplyMode()
 				AssertEq(f._agioResizeKey, "ah", "the switch to the normal mode")
-				AssertEq(size.w, 1120, "the normal mode has no size saved yet: its default width")
+				AssertEq(size.w, 1232, "the normal mode has no size saved yet: its default width")
 				AssertEq(size.h, 680, "and its default height")
 				size.w, size.h = 1300, 800
 				size.anchor = { "CENTER", nil, "CENTER", -30, 10 }

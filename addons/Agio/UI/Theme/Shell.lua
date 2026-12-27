@@ -11,7 +11,7 @@ local Window = {}
 Theme.Window = Window
 
 Window.SIZES = {
-  ah = { def = { 1120, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
+  ah = { def = { 1232, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
   -- The Auction House in browse mode (Ver subasta): its own size and place, saved under windowLayout.ahView (see Window.UseLayout).
   ahView = { def = { 880, 642 }, min = { 800, 520 }, max = { 1500, 960 } },
   dashboard = { def = { 1000, 620 }, min = { 820, 520 }, max = { 1400, 900 } },
