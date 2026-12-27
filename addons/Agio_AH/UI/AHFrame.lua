@@ -257,7 +257,7 @@ local function BuildFrame()
 	local currentChartW = DEFAULT_COL3_W
 
 	local function ComputeColumnWidths(totalW)
-		local w = math.max(MIN_COL1 + MIN_COL2 + MIN_COL3 + COL_GAP, tonumber(totalW) or 1084)
+		local w = math.max(MIN_COL1 + MIN_COL2 + MIN_COL3 + COL_GAP, tonumber(totalW) or 1196)
 		local c1 = col1Ratio and math.floor(w * col1Ratio + 0.5) or DEFAULT_COL1_W
 		local c3 = col3Ratio and math.floor(w * col3Ratio + 0.5) or DEFAULT_COL3_W
 		local maxC1 = w - COL_GAP - MIN_COL2 - c3
@@ -271,7 +271,7 @@ local function BuildFrame()
 	-- the prototype's 262 px. It is kept between MIN_COL1 and the width that leaves the price panel MIN_BROWSE_ASIDE. The price
 	-- panel takes the rest of the body, so the gap between the two panes is the same at any width. Returns the list and the panel.
 	local function ComputeBrowseWidths(totalW, listW)
-		local w = tonumber(totalW) or 1084
+		local w = tonumber(totalW) or 1196
 		local c1 = listW or (browseCol1Ratio and math.floor(w * browseCol1Ratio + 0.5)) or BROWSE_LIST_W
 		local maxC1 = w - BROWSE_CHART_OFFSET - MIN_BROWSE_ASIDE + BROWSE_LIST_W
 		c1 = math.max(MIN_COL1, math.min(c1, maxC1))
@@ -351,7 +351,7 @@ local function BuildFrame()
 	local vSplit1, vSplit2
 
 	local function ApplyColumnLayout()
-		local totalW = body:GetWidth() or 1084
+		local totalW = body:GetWidth() or 1196
 		if InBrowse() then
 			-- Browse mode (Ver subasta): the list keeps its own width and the price panel takes the rest.
 			currentCol1W, currentChartW = ComputeBrowseWidths(totalW)

@@ -11,7 +11,9 @@ local Window = {}
 Theme.Window = Window
 
 Window.SIZES = {
-  ah = { def = { 1120, 680 }, min = { 900, 560 }, max = { 1500, 960 } },
+  -- fit: the Auction House's buy lists window (340 px and a 4 px gap, QuickBuyList.lua) docks beside it, so a centred default
+  -- leaves 344 px on each side of it; a screen narrower than that keeps the old 1120 px default (DefaultOf).
+  ah = { def = { 1232, 680 }, min = { 900, 560 }, max = { 1500, 960 }, fit = { beside = 344, floor = { 1120, 680 } } },
   -- The Auction House in browse mode (Ver subasta): its own size and place, saved under windowLayout.ahView (see Window.UseLayout).
   ahView = { def = { 880, 642 }, min = { 800, 520 }, max = { 1500, 960 } },
   dashboard = { def = { 1000, 620 }, min = { 820, 520 }, max = { 1400, 900 } },
@@ -27,6 +29,30 @@ Window.SIZES = {
   welcome = { def = { 760, 620 }, min = { 760, 620 }, max = { 760, 620 } },
   fallback = { def = { 720, 500 }, min = { 320, 220 }, max = { 1600, 1000 } },
 }
+
+--- The default size of a window's bounds: `def`, except that a `fit` narrows its width to the room a centred window leaves
+--- for the window docked beside it (the screen width less 2 x `fit.beside`), never below `fit.floor`. Without a screen width
+--- (no UIParent yet) the default stands. Only the default changes: a size the player saved is never narrowed.
+---@param sizes table a Window.SIZES entry
+---@return number w, number h
+local function DefaultOf(sizes)
+  local w, h = sizes.def[1], sizes.def[2]
+  local fit = sizes.fit
+  local up = _G.UIParent
+  local screen = fit and up and up.GetWidth and up:GetWidth() or nil
+  if type(screen) == "number" and screen > 0 then
+    local room = screen - 2 * fit.beside
+    if room < w then
+      w = math.max(fit.floor[1], room)
+      Agio.Log("debug", "theme", "window.default_fit", "Default width narrowed to leave room for the docked window", {
+        def = sizes.def[1],
+        width = w,
+        screen = screen,
+      })
+    end
+  end
+  return w, h
+end
 
 -- The prototype's heading (.hd): the title's line is 1.15 times its size, the subtitle's 1.4, 2 px between them and 10 px
 -- under the last one.
@@ -461,7 +487,7 @@ function Window.UseLayout(frame, layoutKey, sizeKey)
     frame:ClearAllPoints()
     frame:SetPoint(saved.point or "CENTER", UIParent, saved.relPoint or "CENTER", saved.x or 0, saved.y or 0)
   else
-    frame:SetSize(sizes.def[1], sizes.def[2])
+    frame:SetSize(DefaultOf(sizes))
     if not frame:GetPoint(1) then
       frame:ClearAllPoints()
       frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -902,8 +928,9 @@ function Window.Create(def)
   local minH = tonumber(def.minH or def.minHeight) or bounds.min[2]
   local maxW = tonumber(def.maxW or def.maxWidth) or bounds.max[1]
   local maxH = tonumber(def.maxH or def.maxHeight) or bounds.max[2]
-  local defW = tonumber(def.width) or bounds.def[1]
-  local defH = tonumber(def.height) or bounds.def[2]
+  local fitW, fitH = DefaultOf(bounds)
+  local defW = tonumber(def.width) or fitW
+  local defH = tonumber(def.height) or fitH
 
   ---@class AgioThemeWindowFrame: Frame
   ---@field titleReserve number|nil the room a window keeps at the right of its title bar
