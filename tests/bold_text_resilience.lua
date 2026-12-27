@@ -956,6 +956,51 @@ Test("bold text #112: cold start welcome opened 2 s after login draws every visi
 	restore()
 end)
 
+Test("bold text #112: the welcome prices note without Agio Sync draws on a cold start at the largest text size without another SetFont", function()
+	if not Agio.Welcome or not Agio.Welcome.Open then
+		return
+	end
+	local Welcome = Agio.Welcome
+	local restore = SavePrefs({ "uiVariation", "welcomeStatus", "uiLanguage", "uiFontOffset" })
+	local savedPresent = Agio.Sync.IsPresent
+	local ok, err = pcall(function()
+		WithFake(function(client)
+			Agio.Config.Set("uiVariation", "jade")
+			Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+			Agio.Config.Set("uiLanguage", "es")
+			Agio.Config.Set("uiFontOffset", 4)
+			Agio.Sync.IsPresent = function() return false end
+			Welcome.ForTests.reset()
+			Welcome.ForTests.forgetFrame()
+			client.SetLoadingDone()
+			client.Advance(2, 1 / 60)
+			AssertTrue(Welcome.Open("command"), "welcome opens on the cold start")
+			Welcome.ForTests.goTo(4)
+			local root = Welcome.ForTests.frame()
+			local expected = Agio.Strings.T("welcome", "sp_no_sync")
+			local note = FindVisibleWithText(client, root, expected)
+			AssertTrue(note ~= nil, "the no-Sync note is visible on the prices step")
+			local elapsed = 0
+			while elapsed < 0.3 - 1e-9 and not (note._drawn and note._drawnText == expected) do
+				client.Step(1 / 60)
+				elapsed = elapsed + 1 / 60
+			end
+			AssertTrue(note._drawn, "the note is drawn within 0.3 s")
+			AssertEq(note._drawnText, expected, "the note is drawn with its exact text")
+			local fontCalls = note._fontCalls
+			client.Advance(4, 1 / 60)
+			AssertTrue(note._drawn and note._drawnText == expected, "the note stays drawn after the passes")
+			AssertEq(note._fontCalls, fontCalls, "the note never sets its font again")
+			AssertEq(Agio.Sync.IsPresent(), false, "the note was decided with Agio.Sync.IsPresent")
+		end)
+	end)
+	Agio.Sync.IsPresent = savedPresent
+	Welcome.ForTests.reset()
+	Welcome.ForTests.forgetFrame()
+	restore()
+	if not ok then error(err, 0) end
+end)
+
 Test("bold text #112: a 5 s hitch in the first frame still draws the welcome texts that open inside it", function()
 	if not Agio.Welcome or not Agio.Welcome.Open then
 		return

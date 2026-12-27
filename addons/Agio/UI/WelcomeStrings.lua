@@ -93,6 +93,10 @@ Agio.Strings.Register("welcome", {
 	},
 	sp_badge = { es = "Recomendado", en = "Recommended" },
 	sp_mb = { es = "≈ %d MB", en = "≈ %d MB" },
+	sp_no_sync = {
+		es = "¿Sin Agio Sync? Escanea varios días o descarga el historial ya listo desde la web de Agio.",
+		en = "No Agio Sync? Scan for several days, or download ready-made history from Agio's website.",
+	},
 	sp_later = { es = "Puedes ajustarlo después en Configuración > Datos.", en = "You can fine-tune it later in Settings > Data." },
 
 	-- Step 5: data retention (the choices are the Data page's own; these are their descriptions)
