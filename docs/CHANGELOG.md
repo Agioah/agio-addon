@@ -12,6 +12,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - A short guided tour explains each window the first time you open it. The "?" in the title bar runs it again.
 - The welcome offers ready-made shopping lists: raid consumables and cheap dungeon consumables for the roles you pick.
 - The names of the lists that come with Agio follow the language you choose.
+- The welcome tells you how to start with a price history: scan for several days, or download it from the Agio website.
 
 ### Performance
 
@@ -30,18 +31,21 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 - Only the middle click calculates the profit. A batch of one row shows its quantity.
 - The buy bar turns red when a price is over your limit. The post button says what is missing.
 - A category without results no longer stops the window.
+- My Auctions shows the name of every item as soon as the game has it.
+- Titles, names and lists fit again at once when you change the size of the window or of the text.
 - New icon next to the X of the game's own auction house: it brings you back to Agio.
 - Best sellers needs sales data (Agio Sync or TradeSkillMaster), so it stays hidden without it.
 
 ### Shopping lists
 
 - The lists open with the auction house. Minimize them to a strip, or drag them to the other side.
+- The lists follow the auction house while you drag it, and stay whole on the screen when you drop it.
 - Other addons can no longer change your lists. List items no longer keep a quantity or a maximum price.
 
 ### Sniper and Deals
 
 - The Sniper works without Agio Sync. It compares each auction with your own usual price, from your Full Scans of the last
-  14 days, and tells you when there are too few days.
+  14 days, and tells you when there are too few days and how to get more history.
 - The BiS scan works without Agio Sync, with gear for levels 55 to 60. Agio Sync adds the complete list.
 - Deals: an item that nobody sells leaves the list. Refresh checks every item of the route, with no Full Scan.
 - Deals shows prices up to 10 hours old, and tells you to scan both auction houses when it has no prices.
@@ -55,6 +59,7 @@ Every action needs your click. Tell us what fails at agioah.com/report.
 
 ### Mail, professions and windows
 
+- Find item also finds what you keep in your bank and in your reagent bag. Open the bank once to read it.
 - The game's own mailbox and profession window have an icon next to the X that opens Agio.
 - New Mailbox page in the configuration. The gold you typed stays until you close the window.
 - Shorter notices, visible opening animations, the size of a window while you resize it, and clearer help texts.
