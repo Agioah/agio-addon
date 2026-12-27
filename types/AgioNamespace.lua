@@ -57,7 +57,6 @@
 ---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
----@field InventoryStatus AgioInventoryStatus
 ---@field InventoryValue AgioInventoryValue
 ---@field IsNeutralAH function
 ---@field Client AgioClient
@@ -707,10 +706,6 @@ Agio = nil
 ---@field key unknown
 ---@field qty unknown
 ---@field unitPrice unknown
-
----@class AgioInventoryStatus
----@field Notes function
----@field SourceName function
 
 ---@class AgioInventoryValue
 ---@field Read AgioInventoryValueRead

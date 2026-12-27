@@ -575,8 +575,8 @@ Readers. Each one reads counts through `Agio.Inventory` and nothing else:
 | Sell list counts, `Agio_AH/UI/SellView.lua` (`RenderBags`)                                          | `GetCount(itemKey, { scope = "character", sources = { "bags" } })` for the shown units; the rows and the posting still come from the sellable slots (`ScanSellableBags`) |
 | Craft cost with owned stock, `Agio_Professions/Modules/CraftProfit.lua` (`opts.owned`, `ownedSunk`) | not fed today; later                                                                                                                                                     |
 
-The status text of stale and missing sources is `Agio.InventoryStatus` (`Agio/UI/InventoryStatus.lua`, namespace
-`inventory_status`): one wording for the tooltip and the side chart.
+Stale and missing sources have no status text: the tooltip shows values only, and the item finder shows no note lines
+(#150). The module that wrote that text (`Agio/UI/InventoryStatus.lua`) is removed.
 
 Buy views (`Agio_AH/UI/BuyView.lua`) read no owned count; any future owned count there reads `Agio.Inventory`.
 

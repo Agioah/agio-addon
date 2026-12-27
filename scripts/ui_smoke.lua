@@ -723,7 +723,6 @@ local CORE = {
 	"Agio/UI/ItemDrag.lua",
 	"Agio/UI/GridHScroll.lua",
 	"Agio/UI/ChartWidget.lua",
-	"Agio/UI/InventoryStatus.lua",
 	"Agio/Core/InventoryValue.lua",
 	"Agio/UI/DashboardFrame.lua",
 	"Agio/UI/Config/ConfigStrings.lua",

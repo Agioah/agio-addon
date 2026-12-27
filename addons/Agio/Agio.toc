@@ -112,7 +112,6 @@ UI\Tour.lua
 UI\ItemDrag.lua
 UI\GridHScroll.lua
 UI\ChartWidget.lua
-UI\InventoryStatus.lua
 Core\InventoryValue.lua
 UI\DashboardFrame.lua
 UI\Config\ConfigStrings.lua

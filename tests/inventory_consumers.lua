@@ -9,7 +9,6 @@ return function(Test, AssertEq, AssertTrue)
 	local Inv = Agio.Inventory
 	local Chars = Agio.Characters
 	local PE = Agio.PriceEngine
-	local Status = Agio.InventoryStatus
 	local Dashboard = Agio.UI.DashboardFrame
 	local Accounting = Agio.Accounting
 	local F = assert(loadfile("../tests/fixtures/inventory_fixtures.lua"))()
@@ -229,14 +228,6 @@ return function(Test, AssertEq, AssertTrue)
 			WriteAt(NOW, ME, "bags", {})
 			AssertEq(StockLine(Agio.MODULES.ItemTooltip.BuildLines(F.ITEM_A)).right, "—", "no units: the dash, the line stays")
 		end)
-	end)
-
-	-- Test C6: the status text states the age in the units of the age; the helpers are the same everywhere.
-	Test("Consumers 6: the age text uses minutes, hours and days", function()
-		AssertEq(Status.AgeText(5 * 60), Agio.Strings.T("inventory_status", "age_minutes", 5), "minutes")
-		AssertEq(Status.AgeText(3 * 3600), Agio.Strings.T("inventory_status", "age_hours", 3), "hours")
-		AssertEq(Status.AgeText(DAY), Agio.Strings.T("inventory_status", "age_day"), "one day")
-		AssertEq(Status.AgeText(5 * DAY), Agio.Strings.T("inventory_status", "age_days", 5), "days")
 	end)
 
 	-- Runs fn as another character of the account: the client name, realm and GUID the registry reads.
