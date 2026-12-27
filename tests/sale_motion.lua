@@ -430,7 +430,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(flightSites, 2, "both pending postings (client confirmation and direct accept) keep the place")
 		local motion = ReadSrc("Agio/UI/SaleMotion.lua")
 		AssertTrue(motion:find('f:SetFrameStrata("TOOLTIP")', 1, true) ~= nil,
-			"the copy is above the Auction House window (HIGH strata)")
+			"the copy is above the windows (TOOLTIP strata, over the MEDIUM windows)")
 		local frame = ReadSrc("Agio_AH/UI/AHFrame.lua")
 		AssertTrue(frame:find('navBar:ButtonFor("auctions")', 1, true) ~= nil, "the target is the Mis Subastas entry")
 		AssertTrue(frame:find("btn._count:IsShown()", 1, true) ~= nil, "the counter is the target when it shows")

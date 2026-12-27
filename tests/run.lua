@@ -279,7 +279,6 @@ do
 	end
 	assert(loadfile("Agio/Core/Inventory.lua"))()
 	assert(loadfile("Agio/Data/InventoryCapture.lua"))()
-assert(loadfile("Agio/UI/InventoryStatus.lua"))()
 assert(loadfile("Agio/Core/InventoryValue.lua"))()
 	_G.Agio.Events.RegisterWoWEvent = realRegister
 end
@@ -493,7 +492,7 @@ assert(loadfile("../tests/ah_answer_keys.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sniper_audit.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sniper_settings.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sniper_limit_selects.lua"))()(Test, AssertEq, AssertTrue)
-assert(loadfile("../tests/sell_recommend.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/sell_lowest_price.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sell_price_hint.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/favorite_ribbon.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sale_motion.lua"))()(Test, AssertEq, AssertTrue)
@@ -627,6 +626,9 @@ assert(loadfile("../tests/mail_queue_identity.lua"))()(Test, AssertEq, AssertTru
 assert(loadfile("../tests/chat_feedback.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sql_bag_filter.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/strings.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/i18n_locales.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/i18n_fonts.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/item_names_client.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_format.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_colour_rule.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/money_one_formatter.lua"))()(Test, AssertEq, AssertTrue)
@@ -645,6 +647,7 @@ assert(loadfile("../tests/provider_scopes.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/source_guard.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/demand_format.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ignore_buttons.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/text_upper.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/price_widgets.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/inventory_contract.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/inventory_consumers.lua"))()(Test, AssertEq, AssertTrue)
@@ -705,6 +708,8 @@ assert(loadfile("../tests/module_catalog.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio/UI/MinimapMenu.lua"))()
 assert(loadfile("Agio/UI/ItemFinder.lua"))()
 assert(loadfile("../tests/item_finder.lua"))()(Test, AssertEq, AssertTrue)
+-- The row tooltips of the item finder (the shared item tooltip, hidden on leave, scroll, search and close).
+assert(loadfile("../tests/item_finder_tooltip.lua"))()(Test, AssertEq, AssertTrue)
 -- The minimap menu entries the modules register (the left click of the minimap button): after every module file.
 assert(loadfile("../tests/minimap_menu.lua"))()(Test, AssertEq, AssertTrue)
 -- The module-owned configuration (keys and defaults registered with the module): after every module file.

@@ -4,9 +4,10 @@ Agio.UI = Agio.UI or {}
 
 -- QuickBuyDock: the two gestures of the buy lists window (QuickBuyList.lua) that do not touch its content.
 --   * The roll: minimising and opening the window slide its width in ROLL_SEC, with an ease-out end. The edge that is
---     anchored to the Auction House stays where it is, the content is clipped while it rolls, and nothing is laid out
---     per frame (the window lays itself out once, when the roll ends). A start during a roll turns it back from the
---     width it has now.
+--     anchored to the Auction House stays where it is, and nothing is laid out per frame (the window lays itself out
+--     once, when the roll ends). A start during a roll turns it back from the width it has now. The window is never
+--     clipped: the client keeps a clip area after a roll, which cut the window after a move. While it rolls, the content
+--     is hidden instead (onRoll), and the window shows it again when the roll ends.
 --   * The drag: a press on the title bar (or on the strip when minimised) that moves the cursor past DRAG_PX shows, in
 --     the accent colour, the side of the Auction House the window would dock to (the half under the cursor, with the
 --     size the window has now). Releasing docks it there; a press that never moves is a plain click.
@@ -41,6 +42,9 @@ end
 
 --- The roller of a window frame: Start(target) rolls its width to target; Cancel() stops it where it is (a window that
 --- hides). onEnd(target) runs when a roll reaches its target, once. A roll that is already at its target ends at once.
+--- onRoll() runs when a roll starts from rest (not when a running roll turns back, and not when it ends at once): the
+--- window hides its content there, because the frame itself is never clipped. A cancelled roll runs no onEnd and no
+--- onRoll again: the window shows its content when it is opened again.
 ---@class AgioQuickRoller
 ---@field Start fun(to: number)
 ---@field Cancel fun()
@@ -48,22 +52,16 @@ end
 
 ---@param frame Frame
 ---@param onEnd fun(target: number)
+---@param onRoll fun()|nil
 ---@return AgioQuickRoller roller
-function Dock.NewRoller(frame, onEnd)
+function Dock.NewRoller(frame, onEnd, onRoll)
 	local roller = {}
 	local running = false
 	local from, target, elapsed = 0, 0, 0
 
-	local function SetClips(on)
-		if frame.SetClipsChildren then
-			frame:SetClipsChildren(on)
-		end
-	end
-
 	local function Stop()
 		running = false
 		frame:SetScript("OnUpdate", nil)
-		SetClips(false)
 	end
 
 	local function Step(_, dt)
@@ -93,8 +91,10 @@ function Dock.NewRoller(frame, onEnd)
 		end
 		if not running then
 			running = true
-			SetClips(true)
 			frame:SetScript("OnUpdate", Step)
+			if onRoll then
+				onRoll()
+			end
 		end
 		Log("debug", "dock.roll.start", "Quick buy list roll started", { from = from, to = to })
 	end

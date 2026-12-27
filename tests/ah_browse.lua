@@ -274,10 +274,14 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(normal.starInList, false, "the star is on the offers title")
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		-- The Categorías tab is the one this test is about. Browse with no category yet opens on Más vendidos when the market
+		-- has sales data (ApplyBrowseMode), so the test picks the tab itself rather than depend on the saved tab.
+		buy:SelectModeForTests("categories")
 		local browse = buy:BrowseLayoutForTests()
 		AssertEq(browse.centerShown, false, "browse mode has no offers column")
 		AssertEq(browse.leftWidth, 262, "the left list keeps the prototype's 262 px; the price panel takes the rest")
-		AssertEq(browse.searchShown, false, "the search box is gone: the item finder covers the search")
+		AssertEq(browse.searchShown, true, "browse: the search box sits under the mode switch, on the Categorías tab")
+		AssertEq(browse.refreshShown, false, "browse: the search box takes the row, with no refresh icon")
 		AssertEq(browse.starInList, true, "the favourite star sits in the list column")
 		AssertEq(browse.categoriesShown, browse.categories > 0, "Categories shows only with a known category")
 		AH.SetBrowse(false)
@@ -297,8 +301,12 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		BI.Invalidate("test")
 		BI.Get()
+		-- Starts outside browse: a browse window left by the test before would keep its tab (SetBrowse(true) changes nothing).
+		AH.SetBrowse(false)
+		AHFrame.ApplyMode()
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		f._viewOf("buy"):SelectModeForTests("categories")
 		local browse = f._viewOf("buy"):BrowseLayoutForTests()
 		AssertEq(browse.categories, 2, "classes 0 and 7 have a named item; the item without a name adds none")
 		AssertEq(browse.categoriesShown, true, "the Categories tab is offered")
@@ -911,7 +919,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- The window's size, anchor and resize calls as the test sees them: SetSize keeps the size, GetWidth and GetHeight read it
 	-- back, GetPoint and SetPoint keep the anchor, and the counts show every call. Everything is put back when the body ends.
 	local function WithWindowSize(body)
-		local size = { w = 1120, h = 680, sets = 0, points = 0, bounds = nil, anchor = { "CENTER", nil, "CENTER", 0, 0 } }
+		local size = { w = 1232, h = 680, sets = 0, points = 0, bounds = nil, anchor = { "CENTER", nil, "CENTER", 0, 0 } }
 		local restores = {
 			OverrideMethod(f, "SetSize", function(_, w, h)
 				size.w, size.h = w, h
@@ -958,7 +966,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Browse window size: the normal mode keeps its own 1120 x 680 and bounds after a browse session", function()
+	Test("Browse window size: the normal mode keeps its own 1232 x 680 and bounds after a browse session", function()
 		WithStoredLayouts(function()
 			WithWindowSize(function(size)
 				Agio.db.windowLayout.ah = {}
@@ -967,7 +975,7 @@ return function(Test, AssertEq, AssertTrue)
 				f:Hide()
 				EndSession()
 				AssertEq(f._agioResizeKey, "ah", "the close of the session returns the normal layout")
-				AssertEq(size.w, 1120, "the normal mode keeps its 1120 px default")
+				AssertEq(size.w, 1232, "the normal mode keeps its 1232 px default")
 				AssertEq(size.h, 680, "and its 680 px height")
 				AssertEq(table.concat(f._agioResizeBounds, ","), NORMAL_BOUNDS, "the normal bounds are 900 x 560 to 1500 x 960")
 			end)
@@ -991,7 +999,7 @@ return function(Test, AssertEq, AssertTrue)
 				AH.SetBrowse(false)
 				AHFrame.ApplyMode()
 				AssertEq(f._agioResizeKey, "ah", "the switch to the normal mode")
-				AssertEq(size.w, 1120, "the normal mode has no size saved yet: its default width")
+				AssertEq(size.w, 1232, "the normal mode has no size saved yet: its default width")
 				AssertEq(size.h, 680, "and its default height")
 				size.w, size.h = 1300, 800
 				size.anchor = { "CENTER", nil, "CENTER", -30, 10 }
@@ -1322,12 +1330,13 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(env.reads - before, 5, "and only they were read")
 			AssertEq(changed.n, 1, "the window is told once that the index changed")
 			EndSession()
-			-- A join that comes due after the window closed is dropped: nothing is read with the window shut.
+			-- A join that comes due after the window closed still runs: the Buy tab counts from the index with the window shut.
 			env.keys[#env.keys + 1] = "i:" .. tostring(900000 + BIG + 6)
 			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
 			local closedAt = env.reads
 			Drain(env)
-			AssertEq(env.reads, closedAt, "a join due with the window closed reads nothing")
+			AssertEq(env.reads - closedAt, 1, "a join due with the window closed reads the one new item")
+			AssertEq(BI.Peek().count, BIG + 6, "and the index holds it")
 		end)
 	end)
 
@@ -1495,6 +1504,376 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- The Buy view's catalogue count after a scan (issue #154): the index is built at login with the prices known then (none
+	-- here), the scan adds its prices, and the Buy view (normal mode, no browse) shows them with no reload.
+	-- ---------------------------------------------------------------------------
+	local FEED_BASE = 920000
+	local FEED_CLASSES = { 7, 2, 4, 0, 9, 15, 8, 1 }
+
+	-- Runs body with a price feed that starts empty and a queue of timers; the real readers come back afterwards.
+	local function WithPriceFeed(body)
+		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
+		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		local realCategories, realCopy = _G.AuctionCategories, Agio.Config.GetCategoryCopy()
+		local keys = {}
+		local env = { keys = keys, queue = {}, reads = 0 }
+		-- The client's category list of the normal Buy tab: one category per class the feed uses.
+		local classes = {}
+		for i = 1, #FEED_CLASSES do
+			classes[i] = { name = "Clase " .. FEED_CLASSES[i], filters = { { classID = FEED_CLASSES[i] } } }
+		end
+		local ok, err = pcall(function()
+			_G.AuctionCategories = classes
+			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			BI.ReadKnown = function(id)
+				local i = id - FEED_BASE
+				if i < 1 or i > 5000 then
+					return nil
+				end
+				env.reads = env.reads + 1
+				return "Precio " .. i, FEED_CLASSES[(i % #FEED_CLASSES) + 1], (i % 7) + 1
+			end
+			_G.C_Item = {
+				GetItemClassInfo = function(c) return "Clase " .. tostring(c) end,
+				GetItemSubClassInfo = function(c, sub) return "Sub " .. c .. "." .. sub end,
+			}
+			_G.C_Timer = { After = function(_, fn) env.queue[#env.queue + 1] = fn end }
+			BI.Invalidate("test")
+			-- The login build: the index is built with the keys known at that moment, none here.
+			BI.Get()
+			body(env)
+		end)
+		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.AuctionCategories = realCategories
+		Agio.Config.SetCategoryCopy(realCopy)
+		BI.Invalidate("test")
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	-- A scan delivers `n` priced items: they join the feed and the house prices event is sent, as the scan does.
+	local function Scan(env, n)
+		for _ = 1, n do
+			env.keys[#env.keys + 1] = "i:" .. tostring(FEED_BASE + #env.keys + 1)
+		end
+		Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+	end
+
+	-- The sum of the category counts of the Buy view's tree (each item counts once: each feed class holds its own items).
+	local function CategoryCountSum(buy, env)
+		-- The first read starts the count pass (sliced over frames): the queue runs until it is done, then the rows are read.
+		buy:CategoryRowsForTests()
+		local guard = 0
+		while #env.queue > 0 and guard < 5000 do
+			table.remove(env.queue, 1)()
+			guard = guard + 1
+		end
+		local sum = 0
+		local rows = buy:CategoryRowsForTests()
+		for i = 1, #rows do
+			sum = sum + (rows[i].count or 0)
+		end
+		return sum
+	end
+
+	local function RunQueue(env)
+		local runs = 0
+		while #env.queue > 0 and runs < 5000 do
+			table.remove(env.queue, 1)()
+			runs = runs + 1
+		end
+		return runs
+	end
+
+	-- A Buy view this test makes itself, for the tests that count on its index listener. The window's own view can lose that
+	-- listener in the harness: tests/live_frames.lua keeps only the newest listener of each code place when a later file starts,
+	-- and an earlier file's Buy view then goes quiet on BROWSE_INDEX_CHANGED (the product redraws it; the harness drops it).
+	local function OwnBuyView()
+		local root = Agio.UI.BuyView.Create(f, { SetItem = function() end }, function() end)
+		root:Show()
+		-- The frame refreshes its Buy view when it shows it: the refresh draws the header (page.Layout) and the rows.
+		root:Refresh()
+		return root
+	end
+
+	Test("Buy count: a scan with the normal Buy view open updates the header and the category counts, with no reload", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = OwnBuyView()
+			AssertEq(buy:CatalogCountForTests(), 0, "at login no item has a price: the header says 0")
+			Scan(env, 5)
+			RunQueue(env)
+			AssertEq(BI.Peek().named, 5, "the index holds the five priced items")
+			AssertEq(buy:CatalogCountForTests(), 5, "the header counts them without a reload or the browse mode")
+			AssertEq(CategoryCountSum(buy, env), 5, "and the category counts add up to them")
+			EndSession()
+		end)
+	end)
+
+	Test("Buy count: a scan that ends with Buy closed is counted when Buy opens later", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			EndSession()
+			Scan(env, 5)
+			RunQueue(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			AssertEq(buy:CatalogCountForTests(), 5, "opened later, the header counts the scanned items")
+			AssertEq(CategoryCountSum(buy, env), 5, "and so do the categories")
+			EndSession()
+		end)
+	end)
+
+	Test("Buy count: a large scan joins in slices of at most one frame's items, one pass for a burst of events, and the window is told once", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = OwnBuyView()
+			local changed = CountEvents("BROWSE_INDEX_CHANGED")
+			Scan(env, 1200)
+			Scan(env, 0)
+			Scan(env, 0)
+			local before = env.reads
+			local most, runs = 0, 0
+			while #env.queue > 0 and runs < 5000 do
+				local readsBefore = env.reads
+				table.remove(env.queue, 1)()
+				runs = runs + 1
+				if env.reads - readsBefore > most then
+					most = env.reads - readsBefore
+				end
+			end
+			AssertEq(env.reads - before, 1200, "each new item is read once, though three events came")
+			AssertEq(most <= 150, true, "no frame reads more than 150 items (the largest slice was " .. most .. ")")
+			AssertEq(runs > 1200 / 150, true, "the join runs over many frames")
+			AssertEq(changed.n, 1, "the window is told once, at the end of the pass")
+			AssertEq(buy:CatalogCountForTests(), 1200, "the header shows the whole scan when the pass ends")
+			-- An event with no new key reads nothing and tells nobody.
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			local settled = env.reads
+			RunQueue(env)
+			AssertEq(env.reads, settled, "an event with no new key reads nothing")
+			AssertEq(changed.n, 1, "and tells nobody")
+			EndSession()
+		end)
+	end)
+
+	-- Issue #158: the text search of the browse categories. The box searches the whole browse index (the names by part of
+	-- the name, ";" for several), in slices, with no query to the client; an empty box brings the category back.
+	local function UserType(buy, text)
+		local box = buy:SearchBoxForTests()
+		box._text = text
+		box._scripts.OnTextChanged(box, true)
+	end
+
+	local function EmptySearchText()
+		return Agio.Strings.T("ahnav", "empty_search_none")
+	end
+
+	Test("Browse search #158: a part of the name searches the whole index, not only the picked category; ';' takes several", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			Scan(env, 40)
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			local rows = buy:CategoryRowsForTests()
+			AssertTrue(#rows > 0, "browse: the categories are built from the known items")
+			buy:PickCategoryForTests(rows[1].id)
+			RunQueue(env)
+			local inCategory = #buy:GetBrowseItems()
+			AssertTrue(inCategory < 11, "the picked category holds fewer than the search will find")
+			UserType(buy, "Precio 1")
+			RunQueue(env)
+			-- "Precio 1" is 1 and 10 to 19 of the forty items: eleven, from every category.
+			AssertEq(#buy:GetBrowseItems(), 11, "the search looks at all the known items, not at the picked category")
+			UserType(buy, "Precio 2; Precio 3")
+			RunQueue(env)
+			-- 2, 20 to 29 and 3, 30 to 39: twenty-two.
+			AssertEq(#buy:GetBrowseItems(), 22, "';' separates several names, as Buy's search does")
+			UserType(buy, "zzz")
+			RunQueue(env)
+			AssertEq(#buy:GetBrowseItems(), 0, "a text nothing matches gives no rows")
+			AssertEq(buy:BrowseLoadStateForTests().empty, EmptySearchText(), "and shows the existing no-match text")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse search #158: an empty box brings back the picked category; the search makes no query to the client", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			Scan(env, 40)
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			local rows = buy:CategoryRowsForTests()
+			buy:PickCategoryForTests(rows[1].id)
+			RunQueue(env)
+			local inCategory = #buy:GetBrowseItems()
+			-- Every call that reaches the client counts while the search runs: the sends and the result reads of the AH API and the
+			-- query service's browse and item searches.
+			local calls = 0
+			local wrapped = {}
+			local function Count(tbl, name)
+				local fn = tbl[name]
+				wrapped[#wrapped + 1] = { tbl = tbl, name = name, fn = fn }
+				tbl[name] = function(...)
+					calls = calls + 1
+					return fn(...)
+				end
+			end
+			local api, query = Agio.AH.Api, Agio.AH.Query
+			for _, name in ipairs({ "SendBrowseQuery", "SendSearchQuery", "SearchForItemKeys", "RequestMoreBrowseResults" }) do
+				Count(api, name)
+			end
+			Count(query, "Browse")
+			Count(query, "SearchItem")
+			local ok, err = pcall(function()
+				UserType(buy, "Precio 1")
+				RunQueue(env)
+				AssertEq(#buy:GetBrowseItems(), 11, "the search answers from the index")
+				UserType(buy, "")
+				RunQueue(env)
+			end)
+			for i = #wrapped, 1, -1 do
+				wrapped[i].tbl[wrapped[i].name] = wrapped[i].fn
+			end
+			if not ok then
+				error(err, 0)
+			end
+			AssertEq(calls, 0, "no query to the client, while the search runs and when it is emptied")
+			AssertEq(#buy:GetBrowseItems(), inCategory, "an empty box brings back the category that was shown")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse search #158: the results follow the index while they are shown", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			Scan(env, 40)
+			RunQueue(env)
+			-- Its own view in browse mode: the window's view may lose its index listener in the harness (see OwnBuyView).
+			local buy = OwnBuyView()
+			buy:ApplyBrowseMode(true)
+			UserType(buy, "Precio 4")
+			RunQueue(env)
+			-- 4 and 40: two of the forty items.
+			AssertEq(#buy:GetBrowseItems(), 2, "the search finds the two items of the first scan")
+			Scan(env, 10)
+			RunQueue(env)
+			-- Items 41 to 50 join the index: 41 to 49 hold "Precio 4", so the shown results grow to eleven.
+			AssertEq(#buy:GetBrowseItems(), 11, "the names the index gains while a search is shown join the results")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse search #158: the text stays across the tabs and is dropped when the window closes", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			Scan(env, 40)
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			UserType(buy, "Precio 4")
+			RunQueue(env)
+			AssertEq(#buy:GetBrowseItems(), 2, "the search finds the two items")
+			buy:SelectModeForTests("topsellers")
+			local layout = buy:BrowseLayoutForTests()
+			AssertEq(layout.searchShown, false, "on Más vendidos the box is hidden: the list takes its room")
+			AssertEq(layout.searchText, "Precio 4", "and the text is kept for when the Categorías tab comes back")
+			buy:SelectModeForTests("categories")
+			AssertEq(buy:BrowseLayoutForTests().searchText, "Precio 4", "back on Categorías the text is still there")
+			AssertEq(#buy:GetBrowseItems(), 2, "and the search shows its results again")
+			Agio.Events.Emit("AH_CLOSED")
+			AssertEq(buy:BrowseLayoutForTests().searchText, "", "closing the window drops the text")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse search #158: the text does not leak between Buy and browse; the list keeps its cap", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			Scan(env, 320)
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			UserType(buy, "Precio")
+			RunQueue(env)
+			AssertEq(#buy:GetBrowseItems(), BI.MAX_RESULTS, "the results are capped at the browse list's maximum")
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			AssertEq(f._viewOf("buy"):BrowseLayoutForTests().searchText, "", "the text typed in browse does not reach Buy")
+			AssertEq(f._viewOf("buy"):BrowseLayoutForTests().searchShown, true, "Buy keeps its search box")
+			f._viewOf("buy"):SearchBoxForTests()._text = "abc"
+			AH.SetBrowse(true)
+			AHFrame.ApplyMode()
+			AssertEq(f._viewOf("buy"):BrowseLayoutForTests().searchText, "", "and Buy's text does not reach browse")
+			EndSession()
+		end)
+	end)
+
+	Test("Browse opened before its index is built: when the index fills, the Categorías tab comes back without reopening, and its box shows once picked", function()
+		WithPriceFeed(function(env)
+			-- The market has sales data, so an empty browse window opens on Más vendidos (no categories to show yet).
+			local realSales = Agio.PriceEngine.HasSalesData
+			-- No client category list yet (the login before the client has it): the categories come from the index alone.
+			_G.AuctionCategories = nil
+			Agio.PriceEngine.HasSalesData = function() return true end
+			local ok, err = pcall(function()
+				AH.SetBrowse(false)
+				AHFrame.ApplyMode()
+				BI.Invalidate("test")
+				AssertEq(AHFrame.OpenBrowse(), true, "the window opens in browse mode")
+				-- Its own view in browse mode: the window's view may lose its index listener in the harness (see OwnBuyView).
+				local buy = OwnBuyView()
+				buy:ApplyBrowseMode(true)
+				local early = buy:BrowseLayoutForTests()
+				AssertEq(early.categoriesShown, false, "the index is still being built: no Categorías tab yet")
+				RunQueue(env)
+				Scan(env, 10)
+				RunQueue(env)
+				local late = buy:BrowseLayoutForTests()
+				AssertTrue(late.categories > 0, "the index has its categories once the items arrive")
+				AssertEq(late.categoriesShown, true, "the Categorías tab comes back without reopening the window")
+				-- The window stays on Más vendidos (its fallback is not undone by itself): the player picks the tab, and the box shows.
+				AssertEq(late.searchShown, false, "on Más vendidos the box is hidden")
+				buy:SelectModeForTests("categories")
+				AssertEq(buy:BrowseLayoutForTests().searchShown, true, "on Categorías the search box is shown")
+			end)
+			Agio.PriceEngine.HasSalesData = realSales
+			if not ok then
+				EndSession()
+				error(err, 0)
+			end
+			EndSession()
+		end)
 	end)
 
 	-- Put the client back as the file found it.

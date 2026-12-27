@@ -490,8 +490,15 @@ return function(Test, AssertEq, AssertTrue)
 		[920002] = { "Beta", 7, 5 },
 		[920003] = { "Gamma", 7, 5 },
 		[930001] = { "Delta", 2, 1 },
+		[920004] = { "Epsilon", 7, 5 },
+		[930002] = { "Zeta", 2, 1 },
 	}
 	local KEYS_ALL = { "i:920001", "i:920002", "i:920003", "i:930001" }
+	-- The known keys the index reads (a test grows them the way a scan does: a new table, as the price engine gives).
+	local keysNow = KEYS_ALL
+	-- Counts BROWSE_INDEX_CHANGED: the list is told once per index change; a price update alone tells nothing (issue #154).
+	local indexChanges = 0
+	Agio.Events.On("BROWSE_INDEX_CHANGED", function() indexChanges = indexChanges + 1 end)
 	local CATS = {
 		{ id = "b:7", name = "Armas", filters = { { classID = 7 } }, subCategories = {} },
 		{ id = "b:2", name = "Consumibles", filters = { { classID = 2 } }, subCategories = {} },
@@ -586,8 +593,12 @@ return function(Test, AssertEq, AssertTrue)
 
 		local builtViews = {} -- the views of the test: they stay subscribed to the events, so they are hidden and emptied at its end
 	local wasOpen = false -- the gate's state before a window test; the later test files rely on it
+	-- The kept category tree of the house (Agio.db.ahCategoryCopy) is written by an open Buy window: the later files of the suite
+	-- (the Browse window tests read the browse tree from it) get the tree the file last saw, so it is put back at the end.
+	local savedCategoryCopy = nil
 	local function Begin()
 		wasOpen = Gate.IsAHOpen()
+		savedCategoryCopy = Agio.db.ahCategoryCopy
 		Agio.Events.Emit("AH_CLOSED")
 		Gate.SetAHOpen(true)
 		client = { sent = {}, afters = {}, more = 0 }
@@ -624,7 +635,8 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return nil
 		end
-		Agio.PriceEngine.GetKnownItemKeys = function() return KEYS_ALL end
+		keysNow = KEYS_ALL
+		Agio.PriceEngine.GetKnownItemKeys = function() return keysNow end
 		BI.ReadKnown = function(id)
 			local n = NAMES[id]
 			if not n then
@@ -636,6 +648,7 @@ return function(Test, AssertEq, AssertTrue)
 	end
 
 	local function End()
+		Agio.db.ahCategoryCopy = savedCategoryCopy
 		for i = 1, #builtViews do
 			builtViews[i]:SelectItemForTests(nil)
 			builtViews[i]:Hide()
@@ -906,6 +919,158 @@ return function(Test, AssertEq, AssertTrue)
 			Answer(handlers, { Entry(920009, 800, 1) })
 			RunAfters()
 			AssertEq(IdsOf(root), "920009", "the answer replaces the list, as before")
+		end)
+	end)
+
+	-- Issue #154: the normal Buy list of a category follows the index it reads. A category picked while the index knew less (or
+	-- nothing) lists what a scan gives later, with no query; the rows, the selection and the list's place stay as they are.
+	Test("Known rows #154: a category picked while the index is empty lists the items a scan gives later, with no new query", function()
+		InWindow(function()
+			keysNow = {}
+			local root, handlers = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			AssertEq(IdsOf(root), "", "the index knows nothing yet: no row")
+			Answer(handlers, {}, true)
+			RunAfters()
+			keysNow = KEYS_ALL
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001,920002,920003", "the items the scan gave are listed")
+			AssertEq(#client.sent, 1, "only the category query went out: none for the new items")
+		end)
+	end)
+
+	Test("Known rows #154: a category picked when the index was complete lists its items at once", function()
+		InWindow(function()
+			local root = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001,920002,920003", "the known items are listed at once")
+		end)
+	end)
+
+	Test("Known rows #154: an item selected with its category highlighted keeps its row and its selection when the index gains items", function()
+		InWindow(function()
+			keysNow = { "i:920001" }
+			local root = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			local row = RowOf(root, 920001)
+			root:SelectItemForTests(row)
+			keysNow = KEYS_ALL
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001,920002,920003", "the gained items are listed after the selected one")
+			AssertEq(RowOf(root, 920001), row, "the selected row is the same object")
+			AssertEq(root:GetSelectedItemId(), 920001, "the selection is kept")
+		end)
+	end)
+
+	Test("Known rows #154: the rows of a house answer stay, with their prices, when the index gains items after it", function()
+		InWindow(function()
+			keysNow = {}
+			local root, handlers = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			Answer(handlers, { Entry(920001, 999, 2) }, true)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001", "the house row is listed")
+			keysNow = KEYS_ALL
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001,920002,920003", "the known items join it, after it")
+			AssertEq(RowOf(root, 920001).minPrice, 999, "the house row keeps its price")
+			AssertEq(#client.sent, 1, "no query is sent for them")
+		end)
+	end)
+
+	Test("Known rows #154: the items a category gains while its house answer is awaited join the list when the answer comes", function()
+		InWindow(function()
+			keysNow = {}
+			local root, handlers = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			keysNow = KEYS_ALL
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			RunAfters()
+			AssertEq(IdsOf(root), "", "the answer is still awaited: the list waits for it, no row is drawn over it")
+			Answer(handlers, { Entry(920001, 999, 2) }, true)
+			RunAfters()
+			AssertEq(IdsOf(root), "920001,920002,920003", "the answer's row and the items the index gained are listed")
+			AssertEq(RowOf(root, 920001).minPrice, 999, "the answer's price is kept")
+			AssertEq(#client.sent, 1, "no query is sent for the gained items")
+		end)
+	end)
+
+	Test("Known rows #154: a category that gains no items is not merged and its list is not drawn again", function()
+		InWindow(function()
+			keysNow = { "i:920001", "i:920002" }
+			local root = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			local row = RowOf(root, 920001)
+			local merged, changes = #Events("browse.index.merged"), indexChanges
+			keysNow = { "i:920001", "i:920002", "i:930001" }
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			RunAfters()
+			AssertEq(#Events("browse.index.joined") > 0, true, "the index did learn the item of the other category")
+			AssertEq(IdsOf(root), "920001,920002", "the list is unchanged")
+			AssertEq(RowOf(root, 920001), row, "the row object is the same")
+			AssertEq(#Events("browse.index.merged"), merged, "no merge is logged")
+			AssertEq(indexChanges, changes + 1, "the list is told of the index change, and nothing more")
+		end)
+	end)
+
+	Test("Known rows #154: a category with no row once the house answered shows the short message, and the loading state while it waits", function()
+		InWindow(function()
+			keysNow = {}
+			local root, handlers = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			AssertEq(root:BrowseLoadStateForTests().empty, nil, "while the answer is awaited the list shows no message (the loading label)")
+			Answer(handlers, {}, true)
+			RunAfters()
+			AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_category_none"), "then the category says nothing is for sale")
+		end)
+	end)
+
+	Test("Known rows #154: a search that only updates the prices of known items starts no join and does not tell the list", function()
+		InWindow(function()
+			local root, handlers = BuildBuy()
+			BI.Invalidate("test")
+			root:PickCategoryForTests("b:7", true)
+			RunAfters()
+			local row = RowOf(root, 920002)
+			local changes, joins, merged, listed = indexChanges, #Events("browse.index.joined"), #Events("browse.index.merged"), #Events("browse.known.listed")
+			Answer(handlers, { Entry(920002, 500, 2) })
+			-- The price event a search answer sends (HouseLatest): the known item's price changed, no key is new.
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			-- A join is due JOIN_DELAY_SEC (5) after an index event: the frames run one by one, and no such timer may be armed.
+			local armed = 0
+			local runs = 0
+			while #client.afters > 0 and runs < 400 do
+				local a = table.remove(client.afters, 1)
+				if a.sec == 5 then
+					armed = armed + 1
+				end
+				a.fn()
+				runs = runs + 1
+			end
+			AssertEq(armed, 0, "a price update with no new key arms no join")
+			AssertEq(RowOf(root, 920002).minPrice, 500, "the answer's price is merged into the known row")
+			AssertEq(indexChanges, changes, "the index did not change, so the list was not told")
+			AssertEq(#Events("browse.index.joined"), joins, "no join pass ran")
+			AssertEq(#Events("browse.index.merged"), merged, "no index merge ran")
+			AssertEq(#Events("browse.known.listed"), listed, "the list was not listed again")
+			AssertEq(RowOf(root, 920002), row, "the row object is kept")
 		end)
 	end)
 

@@ -24,8 +24,8 @@ local VISIBLE_ITEM_ROWS = 18
 local NAV_ROW_H = 24
 
 -- Vertical grid of the left column (prototype .pn with 10 px of padding and a 1 px border): the search row sits at
--- SEARCH_TOP, the mode switch under it at MODE_TOP, and the content under the switch. Browse mode (Ver subasta) has no
--- search row: the mode switch moves up to MODE_TOP_BROWSE, as the prototype's browse list does.
+-- SEARCH_TOP, the mode switch under it at MODE_TOP, and the content under the switch. Browse mode (Ver subasta) puts the mode
+-- switch at the top (MODE_TOP_BROWSE), the search box under it (Categorías only) and the content under both.
 local SEARCH_TOP = 11
 local SEARCH_H = 30 -- the search box: the prototype's .fd, 30 high
 local MODE_TOP = 49
@@ -100,27 +100,33 @@ Agio.Strings.Register("ahnav", {
 	empty_hidden = { es = "No hay objetos ignorados.", en = "No ignored items." },
 	empty_pick_category = { es = "Elige una categoría para ver sus objetos.", en = "Pick a category to see its items." },
 	empty_category_none = { es = "No hay objetos de esta categoría en subasta", en = "Nothing in this category is for sale" },
+	empty_search_none = { es = "Ningún objeto coincide con la búsqueda.", en = "No item matches the search." },
 })
 
 local function T(key, ...)
 	return Agio.Strings.T("ahnav", key, ...)
 end
 
---- Top of the mode switch from the panel's top edge: under the search row, or at the top in browse mode (no search row).
----@param toolbarOn boolean
----@return number
-local function ModeTopY(toolbarOn)
-	return toolbarOn and MODE_TOP or MODE_TOP_BROWSE
-end
-
 --- Top of the content under the mode tabs: the search mode has its strip above it. With the mode switch hidden (one tab
---- left) the content starts where the switch would have.
+--- left) the content starts where the switch would have. In browse mode the rows are the mode switch (when shown) and the
+--- search box (when shown); the content starts under them.
 ---@param mode string
----@param toolbarOn boolean
 ---@param switchOn boolean
+---@param browse boolean
+---@param searchOn boolean
 ---@return number
-local function ContentTopY(mode, toolbarOn, switchOn)
-	local top = ModeTopY(toolbarOn)
+local function ContentTopY(mode, switchOn, browse, searchOn)
+	if browse then
+		local y = MODE_TOP_BROWSE
+		if switchOn then
+			y = y + MODE_SWITCH_H + MODE_GAP
+		end
+		if searchOn then
+			y = y + SEARCH_H + MODE_GAP
+		end
+		return y
+	end
+	local top = MODE_TOP
 	if switchOn then
 		top = top + MODE_SWITCH_H + MODE_GAP
 	end
@@ -171,9 +177,6 @@ function BuyNavPanel.Create(root, S)
 	-- The item search is the prototype search box: its magnifier, clear button and placeholder. It takes the row up to the
 	-- refresh icon (SetPoint below).
 	N.searchBox = Theme.Fields.CreateSearchBox(N.left, { width = 220, height = SEARCH_H, placeholder = T("search_placeholder") })
-	-- Browse mode (Ver subasta) has no toolbar: the search row, its icons and the star are hidden (SetToolbarShown).
-	local toolbarOn = true
-
 	-- The refresh of the list's prices: an icon alone at the right edge of the search row. The view runs it.
 	N.refreshBtn = Agio.Kit.CreateIgnoreButton(N.left, ICON_SIZE, T("refresh_tip"), nil, {
 		iconName = "refresh", iconSize = ICON_GLYPH, restAlpha = 0.7,
@@ -207,17 +210,38 @@ function BuyNavPanel.Create(root, S)
 	N.modeSeg.frame:SetPoint("TOPLEFT", ROW_INSET, -MODE_TOP)
 	N.modeSeg.frame:SetPoint("TOPRIGHT", -ROW_INSET, -MODE_TOP)
 
-	--- Browse mode (Ver subasta) has no toolbar: the search row and the refresh icon go, and the mode switch moves
-	--- to the top (the prototype's browse list). The view calls it with false in browse mode and true otherwise.
-	---@param shown boolean
-	function N.SetToolbarShown(shown)
-		toolbarOn = shown and true or false
-		N.searchBox:SetShown(toolbarOn)
-		N.refreshBtn:SetShown(toolbarOn)
-		N.modeSeg.frame:ClearAllPoints()
-		N.modeSeg.frame:SetPoint("TOPLEFT", ROW_INSET, -ModeTopY(toolbarOn))
-		N.modeSeg.frame:SetPoint("TOPRIGHT", -ROW_INSET, -ModeTopY(toolbarOn))
+	local browseLayout = false -- browse mode (Ver subasta) of the left column, set by N.SetBrowseLayout
+
+	--- Browse mode (Ver subasta): the mode switch goes to the top, the search box under it (on the Categorías tab only, with
+	--- the same box and texts as Buy, the full row, no refresh icon); the lists go under them. The view calls it with its state.
+	---@param browse boolean
+	function N.SetBrowseLayout(browse)
+		browseLayout = browse and true or false
 		N.LayoutLeftPanels()
+	end
+
+	--- Places the search row and the mode switch for the current mode: normal Buy keeps the search row above the switch; browse
+	--- mode puts the switch first and the search box under it, and hides the box on the Más vendidos tab.
+	---@param switchOn boolean
+	---@param searchOn boolean
+	local function PlaceSearchRow(switchOn, searchOn)
+		N.refreshBtn:SetShown(not browseLayout)
+		N.searchBox:SetShown(searchOn)
+		local top = SEARCH_TOP
+		if browseLayout and switchOn then
+			top = MODE_TOP_BROWSE + MODE_SWITCH_H + MODE_GAP
+		end
+		N.searchBox:ClearAllPoints()
+		N.searchBox:SetPoint("TOPLEFT", ROW_INSET, -top)
+		if browseLayout then
+			N.searchBox:SetPoint("TOPRIGHT", N.left, "TOPRIGHT", -ROW_INSET, -top)
+		else
+			N.searchBox:SetPoint("TOPRIGHT", N.refreshBtn, "TOPLEFT", -ICON_GAP, 0)
+		end
+		local modeTop = browseLayout and MODE_TOP_BROWSE or MODE_TOP
+		N.modeSeg.frame:ClearAllPoints()
+		N.modeSeg.frame:SetPoint("TOPLEFT", ROW_INSET, -modeTop)
+		N.modeSeg.frame:SetPoint("TOPRIGHT", -ROW_INSET, -modeTop)
 	end
 
 	--- Whether the mode switch is shown: only with both tabs. With one tab left it is hidden and the list takes its room.
@@ -549,11 +573,14 @@ function BuyNavPanel.Create(root, S)
 		if not leftH or leftH < 120 then leftH = 520 end
 		local mode = S.NavMode()
 		local switchOn = ModeSwitchShown()
-		local navTop = ContentTopY(mode, toolbarOn, switchOn)
+		-- The box is searched on the Categorías tab only (browse mode): on the other tab it is hidden, its text kept.
+		local searchOn = not browseLayout or mode == "categories"
+		PlaceSearchRow(switchOn, searchOn)
+		local navTop = ContentTopY(mode, switchOn, browseLayout, searchOn)
 		N.contentTop = navTop
 		modeSubBar:ClearAllPoints()
-		modeSubBar:SetPoint("TOPLEFT", ROW_INSET, -ContentTopY("", toolbarOn, switchOn))
-		modeSubBar:SetPoint("TOPRIGHT", -ROW_INSET, -ContentTopY("", toolbarOn, switchOn))
+		modeSubBar:SetPoint("TOPLEFT", ROW_INSET, -ContentTopY("", switchOn, browseLayout, searchOn))
+		modeSubBar:SetPoint("TOPRIGHT", -ROW_INSET, -ContentTopY("", switchOn, browseLayout, searchOn))
 		if mode == "search" or mode == "topsellers" then
 			N.navBox:Hide()
 			splitHandle:Hide()

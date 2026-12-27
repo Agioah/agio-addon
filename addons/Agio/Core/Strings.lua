@@ -1,7 +1,13 @@
 -- Core string registry: every visible text of a module is registered once under a namespace with its es and en
--- entries, and resolved with Agio.Strings.T. The language is the preference uiLanguage ("es" or "en"); "auto" (the default)
--- and any other saved value follow the client (GetLocale). Every text T returns remembers its source, so a text already on
--- screen is re-resolved when the language changes (SourceOf and Resolve, used by Agio.Theme.Text.RefreshLanguage).
+-- entries, and resolved with Agio.Strings.T. The language is the preference uiLanguage ("es", "en" or one of the translated
+-- languages below); "auto" (the default) and any other saved value follow the client (GetLocale). Every text T returns
+-- remembers its source, so a text already on screen is re-resolved when the language changes (SourceOf and Resolve, used by
+-- Agio.Theme.Text.RefreshLanguage).
+--
+-- The translations: one file per language (addons/Agio/Locales/<lang>.lua, generated from locales/<lang>.json), loaded right
+-- after this file. It calls DefineLocale(lang, true, build) once, when the translation is complete; build returns the table
+-- English text -> translation, and that table is built only the first time the language is shown. A language whose file is
+-- not complete calls DefineLocale(lang, false), so it is not a choice. A text with no translation shows its English.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 
@@ -10,6 +16,13 @@ Agio.Strings = Strings
 
 -- namespace -> key -> { en = "...", es = "...", ... }
 local registry = {}
+
+-- The translated languages (the codes of the locale files), in the order of the choices of uiLanguage.
+local TRANSLATED_LANGS = { "de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW" }
+local TRANSLATED = {}
+for _, lang in ipairs(TRANSLATED_LANGS) do
+	TRANSLATED[lang] = true
+end
 
 local LOCALE_TO_LANG = {
 	enUS = "en",
@@ -43,16 +56,149 @@ local SUPPORTED_LANGS = {
 -- The language the texts are shown in, as last synced (SyncLanguage); nil before the first sync.
 local applied = nil
 
+-- The translations of the complete languages: lang -> build function (DefineLocale), and lang -> the built table (on first use).
+local builders = {}
+local tables = {}
+
+---@param lang string
+---@return boolean whether the language can be shown: English, Spanish, or a translated language that is complete
+local function Available(lang)
+	return lang == "en" or lang == "es" or builders[lang] ~= nil
+end
+
+--- Registers the translation of a language (called by the locale file, see the header). A language is complete only when
+--- `complete` is true and `build` is a function that returns its table (English text -> translation).
+---@param lang string one of the translated languages ("de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW")
+---@param complete boolean
+---@param build fun(): table<string, string>|nil
+function Strings.DefineLocale(lang, complete, build)
+	if not TRANSLATED[lang] then
+		return
+	end
+	tables[lang] = nil
+	if complete == true and type(build) == "function" then
+		builders[lang] = build
+	else
+		builders[lang] = nil
+	end
+end
+
+--- The table of a translated language, built on first use. A table that cannot be built is logged and shows English.
+---@return table<string, string>|nil
+local function TableOf(lang)
+	local built = tables[lang]
+	if built ~= nil then
+		return built
+	end
+	local build = builders[lang]
+	if not build then
+		return nil
+	end
+	local ok, result = pcall(build)
+	if not ok or type(result) ~= "table" then
+		Agio.Log("error", "core", "strings.locale.failed", "The translation could not be built; its texts show in English", {
+			language = lang,
+			reason = ok and "not a table" or tostring(result),
+		})
+		result = {}
+	end
+	tables[lang] = result
+	return result
+end
+
+--- The text of one value of a translation table: a string, or an object { Spanish text = translation } when the same English
+--- text has several Spanish texts that take different translations. The object gives the one of the Spanish text `es` when
+--- it has it, else its first translation at [1] (the fallback of the others).
+---@param value any
+---@param es string|nil
+---@return string|nil
+local function ValueOf(value, es)
+	if type(value) == "string" then
+		return value ~= "" and value or nil
+	end
+	if type(value) ~= "table" then
+		return nil
+	end
+	local own = type(es) == "string" and value[es] or nil
+	if type(own) == "string" and own ~= "" then
+		return own
+	end
+	local first = value[1]
+	if type(first) == "string" and first ~= "" then
+		return first
+	end
+	return nil
+end
+
+--- The translation of an English text in a language, or nil when there is none. `es` is the Spanish text of the same entry,
+--- which tells apart the English texts that have several translations (see ValueOf).
+---@param lang string
+---@param en any
+---@param es any
+---@return string|nil
+local function TranslationIn(lang, en, es)
+	if type(en) ~= "string" or lang == "en" or lang == "es" then
+		return nil
+	end
+	local table_ = TableOf(lang)
+	return ValueOf(table_ and table_[en] or nil, type(es) == "string" and es or nil)
+end
+
+--- The translation of an English text in the language shown, or nil (English and Spanish have none, and a text with no
+--- translation yet has none). Used for the texts of the client's own and of the inline `{ en = ... }` tables.
+---@param en any
+---@return string|nil
+function Strings.Localized(en)
+	return TranslationIn(Strings.Lang(), en)
+end
+
+--- The text of a { es = ..., en = ... } table (a table read directly, not through T) in the language shown: its own entry for
+--- that language, else the translation of its English text (the one of its Spanish text when there are several), else the
+--- English, else the Spanish. nil for a non-table.
+---@param tbl any
+---@return string|nil
+function Strings.Pick(tbl)
+	if type(tbl) ~= "table" then
+		return nil
+	end
+	local lang = Strings.Lang()
+	local own = tbl[lang]
+	if type(own) == "string" and own ~= "" then
+		return own
+	end
+	local translated = TranslationIn(lang, tbl.en, tbl.es)
+	if translated then
+		return translated
+	end
+	if type(tbl.en) == "string" then
+		return tbl.en
+	end
+	return tbl.es
+end
+
+--- The languages the player can choose for uiLanguage, after "auto": Spanish and English, then each translated language that
+--- is complete (the choices list does not show a language before its translation is complete).
+---@return string[]
+function Strings.LanguageChoices()
+	local out = { "es", "en" }
+	for _, lang in ipairs(TRANSLATED_LANGS) do
+		if builders[lang] then
+			out[#out + 1] = lang
+		end
+	end
+	return out
+end
+
 ---@return string language code ("en", "es", "de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW")
 function Strings.Lang()
 	local saved = (Agio.Config and Agio.Config.Get) and Agio.Config.Get("uiLanguage") or nil
-	if type(saved) == "string" and SUPPORTED_LANGS[saved] then
+	if type(saved) == "string" and SUPPORTED_LANGS[saved] and Available(saved) then
 		return saved
 	end
 	local locale = (type(_G.GetLocale) == "function") and _G.GetLocale() or nil
 	if type(locale) == "string" then
 		local mapped = LOCALE_TO_LANG[locale]
-		if mapped then
+		if mapped and Available(mapped) then
 			return mapped
 		end
 		if locale:sub(1, 2):lower() == "es" then
@@ -260,7 +406,7 @@ function Strings.T(namespace, key, ...)
 	local lang = Strings.Lang()
 	local text = entry[lang]
 	if type(text) ~= "string" then
-		text = entry.en or entry.es
+		text = TranslationIn(lang, entry.en, entry.es) or entry.en or entry.es
 	end
 	if type(text) ~= "string" then
 		return tostring(key)

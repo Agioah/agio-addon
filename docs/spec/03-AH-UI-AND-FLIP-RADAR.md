@@ -3,6 +3,7 @@
 ## Window Architecture (`Agio_AH`)
 
 - Resizable `AgioAHFrame`, built with `Theme.Window.Create` and painted from the generated tokens through `Agio.Theme.Paint` (see `docs/spec/07-THEME-AND-PRESENTATION.md`). No window calls a layer directly; its sections follow `uiNavigation` through `Theme.Nav`.
+- **Size:** the normal mode opens at 1232 x 680 for every player (owner, 2026-12-27: 10% wider than the former 1120 x 680), between 900 x 560 and 1500 x 960. Browse mode (Ver subasta) keeps its own size, 880 x 642, between 800 x 520 and 1500 x 960. A size the player saved under `windowLayout.ah` or `windowLayout.ahView` is kept as it is: no migration. Moving the window saves its size too, so a window the player has moved or resized keeps that size.
 - The title bar has a **native icon** just left of the close button (the shared `Theme.CreateNativeButton`, tooltip "Mostrar la casa de subastas de WoW" / "Show the WoW Auction House"). It hides Agio, shows an info toast "Mostrar la casa de subastas de WoW: Agio se oculta" / "Show the WoW Auction House: hiding Agio" (`ah_native_toast`) and shows Blizzard's native `AuctionHouseFrame` (zero taint, zero mutation of `AuctionHouseFrame.Tabs`). It is hidden in browse mode. There is no "WoW UI" text button.
 - **Back to Agio (return icon on the game's window).** While Blizzard's `AuctionHouseFrame` is on screen and not parked (after the native icon was clicked), the game's window shows an icon just left of its own close button, tooltip "Volver a Agio" / "Back to Agio". It is Agio's mark (`minimap_mark`, tinted with the accent, no new art). A click parks the game's window as Agio does (`NativePanels.Park`), shows Agio's window again and keeps the house session open: no close and no new query beyond what a normal show does. The show is the one function the opening of the house also uses (`AHFrame`'s `ShowHouseWindow`): Agio's window and the buy lists window come back in the state they had (minimised or open), and the tabs are laid out again. The tooltip is read on every hover, so a change of language applies at once. The icon shows only while the module `Agio_AH` is on, the game's window is on screen and it is not parked. Like the native icon, it has no combat or purchase gating, and the click always works, any number of times.
   - Shared piece: `Agio.NativeReturn` (`addons/Agio/UI/NativeReturn.lua`), the same one `Agio_Mail` (`docs/spec/04-FASTMAIL-SQL-AND-FSM.md`) and the profession window (`docs/spec/08-PROFESSIONS-HUB.md`, section 3b) use. It is an icon-only frame of Agio's own, a child of the game's window and anchored to its close button, so it moves, scales and hides with that window. It never writes a field on a Blizzard frame, never hooks or replaces its scripts, and it is not protected. The close button is the window's `CloseButton` field, else the global `<FrameName>CloseButton`. If another addon removed or replaced it, the icon is not drawn and one warning is logged (module `native`, event `return.degraded`); a close button that another addon only moved keeps the icon beside it. A window's own maximise/minimise button (`MaximizeMinimize`, when this client has it) is read only: while it is shown the icon sits left of it, and it follows that button when it shows or hides.
@@ -645,16 +646,17 @@ with the source and the number of offers.
   competition search goes out. When some are known and the search is sent or parked, the footer's loading label reads
   "Updating...". It is not shown when the search is skipped (the tab hidden, the item already listed or pending). The
   label is cleared by the answer, by the view hiding, by the Auction House closing or after 4 s, and only when this tab
-  set it. The price box is set to the recommended price (see **Recommended price** below)
+  set it. The price box is set to the lowest price for sale (see **Lowest price for sale** below)
   unless the player has typed a price for the item. The flag is reset on every bag pick and when the post bar hides.
-- **Recommended price (#245).** The price box opens on the recommendation of `SellPlanner.RecommendPrice` (shown by
-  `Agio.UI.SellPriceHint`): 99 % of the market price when nobody else sells the item; the cheapest other offer when it sits
-  between 90 % and 100 % of the market; 99 % of the market when it is under that; one silver under the lot with the most units
-  up to 150 % of the market (the wall) when a cheaper lot is over the market; 150 % of the market when every lot is dearer.
-  When waiting is better (the vendor pays more than the auction nets, or the cheapest other offer is the reference), the box
-  opens on that offer and a line says why. `Usar` puts the recommendation back. The `Tu precio` line marks where the posting
-  lands in the competition list and slides there (0.22 s) when a row is clicked. A dot marks the wall lot's quantity cell and
-  the bag items with a recommendation; both use only the offers already known in the visit (no request is sent).
+- **Lowest price for sale (#160).** The price box opens on the lowest price for sale of the item, the player's own lots
+  included, by unit price (a stack's total is never the price), and only among the offers of the item's own variant (level
+  and suffix). No undercut and no rounding: the price is that offer's exact unit price. The rule is `SellPlanner.CheapestUnit`
+  and `SellPlanner.OpeningPrice`. While the answer is on its way the box shows the lowest price known in the visit; when the
+  answer is in with no offer, the market price; with no market price, the last lowest known of the visit, then the list's own
+  price. A price typed by the player is never replaced by an answer; a row click on the competition list copies its exact
+  price. The vendor warning (`Confirmar`, the NPC tag) does not move the box: it is the second step on Publicar. The
+  `Tu precio` line marks where the posting lands in the competition list and slides there (0.22 s) when a row is clicked.
+  Publicar's tooltip shows its reason only while it is disabled. Nothing is shown on the bag icons or the quantities.
 - **Posting feedback (#256).** An accepted posting flies a copy of its bag icon to `Mis Subastas` (0.45 s) and the entry
   jumps once. Nothing moves with the animations off or the entry hidden (see `design/DECISIONS.md`, Animations).
 
@@ -836,7 +838,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   header of its tooltip reads `Indica un precio por unidad.`), or when the typed quantity is not a whole number from 1 to the
   most one posting of that item carries (`Indica una cantidad entre 1 y N.`, N that maximum). The price is checked first. The
   reason is the first line of the advice tooltip of `Publicar`. The button repaints at once on every change of the price, the
-  quantity or the selection: the typed boxes, `Máx`, `Usar`, a clicked offer, another item and a market price that arrives. The
+  quantity or the selection: the typed boxes, `Máx`, a clicked offer, another item and a market price that arrives. The
   posting quote line (`N uds | cotización X`) is hidden while the quantity is not valid. Without an item selected `Publicar`
   behaves as before.
 - **A held or armed posting is never disabled by these rules.** A typed quantity that stops being valid drops the posting the
@@ -974,13 +976,27 @@ auction house.
 - **Left: the lists.** The Buy list has two modes in browse, the same as the Buy tab's navigation: **Categorías** (shown only
   when the known named items form categories; built by `BrowseIndex.BuildCategories`, with the category filters of the Buy tab)
   and **Más vendidos** (the top sellers ranking of `Agio.PriceEngine.GetTopSellers`, the same rules as the Buy tab, shown only
-  with sales data; see "Buy tab: `Más vendidos`"). The search box is hidden and the text typed before the browse starts is dropped: the browse list
-  has no text search.
+  with sales data; see "Buy tab: `Más vendidos`"). The mode switch is at the top and the search box sits under it, on the Categorías
+  tab only (no refresh icon); on Más vendidos the box is hidden and the list takes its room. With one tab only, the switch is hidden
+  and the box is at the top.
+- **Text search (#158).** The box searches the browse index, not the picked category: every known item whose name holds the text
+  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), at most 300 rows, in
+  slices of 400 index entries per frame so the list does not stall, debounced while typing. It sends no query to the client. The
+  results use the list's sort and price columns and take the same clicks as a category row. An empty box (or its clear button)
+  brings back the category or Más vendidos that was shown; a text nothing matches shows "No item matches the search." (es:
+  "Ningún objeto coincide con la búsqueda."). The names the index gains while a search is shown join its results. The text stays
+  when the tab changes to Más vendidos and back; it is dropped when the window closes and when Buy and browse switch.
 - **Known items only.** The index holds the items Agio already knows (`PriceEngine.GetKnownItemKeys`: the keys of the price
   provider and the latest prices of the realm). It stores no price; every price is read through `Agio.PriceEngine` when a row is drawn. A row
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
+  The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
+  burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
+  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its
+  rows (no query; the rows, the selection, the scroll and the sort stay). A category with no row once its answer is in shows
+  "Nothing in this category is for sale" (es: "No hay objetos de esta categoría en subasta"), and the loading state while it waits.
+  A price update with no new item starts no join.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
@@ -1013,6 +1029,9 @@ auction house.
 - **Always there (owner decision).** It opens by itself with the Auction House window and with browse mode, on every tab, and goes
   away only when that window closes. Nothing else opens or closes it: it has no close button, Escape does not close it on its
   own, and the Buy tab has no Listas icon.
+- **Stacking.** The lists window and the Auction House rise together: a click, a drag start or a drag end of either one raises
+  the other too, so no other Agio window is left between them. Another Agio window clicked later (such as Deals) goes over
+  both. While the lists window is not shown it behaves as any window.
 - **Minimise, as on the website.** The title bar has a minimise button: a chevron that points **to** the Auction House
   (docked right: `chevron_left`; docked left: `chevron_right`; tooltip "Minimizar listas" / "Minimize lists"). Minimised, the window is a 44 px strip on the same side with the height of the
   Auction House. The strip shows a chevron that points **away** from the Auction House (docked right: `chevron_right`; docked left: `chevron_left`), at its top, and the number of items of the active list,
@@ -1020,8 +1039,9 @@ auction house.
   it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
 - **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
-  end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each
-  frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
+  end. The edge next to the Auction House does not move. The window itself is never clipped (the client keeps a clip area after a
+  roll and cut the window after a move, #141): the content is hidden while it rolls and drawn again when the roll ends, and it is
+  not laid out again on each frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
   remembered state with no animation.
 - **Change side by dragging.** There are no side arrows. The player drags the window by its title bar, or by the strip when it is
   minimised. While it is dragged, the place where it would dock (left or right of the Auction House, with the size the window has

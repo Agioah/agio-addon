@@ -51,6 +51,8 @@ local function NewFrame(kind, name, parent)
 end
 
 function Methods.SetAlpha(self, a) self._alpha = a end
+function Methods.SetFrameStrata(self, strata) self._strata = strata end
+function Methods.GetFrameStrata(self) return self._strata end
 function Methods.GetAlpha(self) return self._alpha end
 function Methods.Show(self)
 	if not self._shown then
@@ -102,15 +104,24 @@ function Methods.SetPoint(self, ...) self._points[#self._points + 1] = { ... } e
 function Methods.ClearAllPoints(self) self._points = {} end
 function Methods.GetLeft() return 0 end
 local topLevel = 1
+-- The tests set levels of their own (ties, children): a raise after this one is above them.
+local function RaiseFloor(level)
+	if topLevel < level then
+		topLevel = level
+	end
+end
 function Methods.GetFrameLevel(self) return self._level or 1 end
+-- Every raise of the stub counts (the client's and the windows' own), so a test can count the raises of a press.
+local raiseCalls = 0
 function Methods.Raise(self)
+	raiseCalls = raiseCalls + 1
 	topLevel = topLevel + 10
 	self._level = topLevel
 end
 function Methods.GetTop() return 0 end
 function Methods.GetParent(self) return self._parent end
 function Methods.GetEffectiveScale() return 1 end
-function Methods.IsMouseOver() return false end
+function Methods.IsMouseOver(self) return self._mouse == true end
 function Methods.SetText(self, v) self._text = tostring(v or "") end
 function Methods.GetText(self) return self._text end
 function Methods.GetStringWidth(self) return 6 * #tostring(self._text or "") end
@@ -137,6 +148,16 @@ function Methods.CreateAnimationGroup()
 	return group
 end
 
+-- The stub client's mouse focus (GetMouseFoci, topmost first) and the C_Timer callbacks, run by FlushTimers.
+local stubFoci, timerQueue = {}, {}
+local function FlushTimers()
+	local queued = timerQueue
+	timerQueue = {}
+	for _, fn in ipairs(queued) do
+		fn()
+	end
+end
+
 -- Runs fn with the stub client: CreateFrame, UIParent, the combat lockdown and the special frames. Every progress run is
 -- ended at the end, so no run leaks into the next test.
 local function WithStub(fn)
@@ -146,7 +167,14 @@ local function WithStub(fn)
 		special = _G.UISpecialFrames,
 		combat = _G.InCombatLockdown,
 		tooltip = _G.GameTooltip,
+		foci = _G.GetMouseFoci,
+		focus = _G.GetMouseFocus,
+		timer = _G.C_Timer,
 	}
+	stubFoci, timerQueue = {}, {}
+	_G.GetMouseFoci = function() return stubFoci end
+	_G.GetMouseFocus = nil
+	_G.C_Timer = { After = function(_, fn) timerQueue[#timerQueue + 1] = fn end }
 	local uiparent = NewFrame("Frame", "UIParent")
 	_G.UIParent = uiparent
 	_G.UISpecialFrames = {}
@@ -163,6 +191,9 @@ local function WithStub(fn)
 	_G.UISpecialFrames = saved.special
 	_G.InCombatLockdown = saved.combat
 	_G.GameTooltip = saved.tooltip
+	_G.GetMouseFoci = saved.foci
+	_G.GetMouseFocus = saved.focus
+	_G.C_Timer = saved.timer
 	if not ok then
 		error(err, 0)
 	end
@@ -382,6 +413,336 @@ Test("Window order: two windows kept together rise together, and the window clic
 		local level = list:GetFrameLevel()
 		Theme.Window.Regroup()
 		AssertEq(list:GetFrameLevel(), level, "a hidden list is left alone")
+	end)
+end)
+
+Test("Window order: a drag that starts or ends with a docked window raises its pair, with no window left between them", function()
+	WithStub(function()
+		local house, list, other = MakeWindow("AgioDragHouse"), MakeWindow("AgioDragList"), MakeWindow("AgioDragOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local function Fire(frame, event)
+			for _, fn in ipairs(frame._scripts[event] or {}) do
+				fn(frame)
+			end
+		end
+		-- The list is under the window between the two (the state a drag of the house left behind).
+		list:Raise()
+		other:Raise()
+		house:Raise()
+		Fire(house, "OnDragStart")
+		AssertTrue(list:GetFrameLevel() > other:GetFrameLevel(), "a drag start of the house brings the list over the window between them")
+		AssertTrue(house:GetFrameLevel() > other:GetFrameLevel(), "and the house stays over it")
+
+		list:Raise()
+		other:Raise()
+		house:Raise()
+		Fire(list, "OnDragStop")
+		AssertTrue(list:GetFrameLevel() > other:GetFrameLevel(), "a drop of the list checks the pair again")
+
+		other:Raise()
+		Fire(other, "OnDragStop")
+		AssertTrue(other:GetFrameLevel() > house:GetFrameLevel() and other:GetFrameLevel() > list:GetFrameLevel(),
+			"a window dropped over both stays over both")
+	end)
+end)
+
+-- What a frame draws over: the highest level of the frame and of its children (the stub's children keep their own levels, as
+-- the client's do; a raise of a frame does not move them).
+local function DrawLevel(frame)
+	local best = frame._level or 1
+	for _, child in ipairs(frame._children or {}) do
+		best = math.max(best, DrawLevel(child))
+	end
+	return best
+end
+
+-- A press on the frames under the cursor (topmost first): the mouse watcher reads them at the event, and the check runs one
+-- frame later. The client has raised a pressed window already (Methods.Raise, its own raise).
+local function Press(foci)
+	stubFoci = foci
+	Theme.Window.OnMouseDown()
+	stubFoci = {}
+	FlushTimers()
+end
+
+local function ClickOn(frame)
+	Methods.Raise(frame)
+	Press({ frame })
+end
+
+-- The raises of the stub so far (the client's and the windows' own): reset before a press to count what the press did.
+local function Raises()
+	return raiseCalls
+end
+local function ResetRaises()
+	raiseCalls = 0
+end
+
+Test("Window order (#149): a list at the level of the window between it and the house rises with the house", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149TieHouse"), MakeWindow("Agio149TieList"), MakeWindow("Agio149TieOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The list and the window between them have the same level (windows that never rose share one); the house is above.
+		list._level, other._level, house._level = 50, 50, 60
+		ClickOn(house)
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list is over the window it shared a level with")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house is over it")
+	end)
+end)
+
+Test("Window order (#149): the house at the level of the window between it and the list rises with the list", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149TieHouseB"), MakeWindow("Agio149TieListB"), MakeWindow("Agio149TieOtherB")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The opposite direction: the house shares the level of the window between, and the list is under them.
+		list._level, other._level, house._level = 40, 50, 50
+		ClickOn(list)
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "the house is over the window it shared a level with")
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "and the list is over it")
+	end)
+end)
+
+Test("Window order (#149): a child drawn above the list's level does not keep the window between over the pair", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ChildHouse"), MakeWindow("Agio149ChildList"), MakeWindow("Agio149ChildOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, house._level, other._level = 20, 30, 10
+		-- The window between has a child at a higher level than the list: what it draws is over the list's own level.
+		local child = _G.CreateFrame("Frame", nil, other)
+		child._level = 500
+		ClickOn(house)
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list draws over the child of the window between")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house too")
+	end)
+end)
+
+Test("Window order (#149): a window raised from code (a toggle, the dashboard) with no mouse event checks the pair", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149CodeHouse"), MakeWindow("Agio149CodeList"), MakeWindow("Agio149CodeOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list:Raise()
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other),
+			"a list raised by code brings the pair over the window between")
+		other:Raise()
+		AssertTrue(DrawLevel(other) > DrawLevel(house) and DrawLevel(other) > DrawLevel(list),
+			"a window raised by code over the pair is not pulled back under it")
+	end)
+end)
+
+Test("Window order (#149): the pair is checked whichever of the two shows first", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ShowHouse"), MakeWindow("Agio149ShowList"), MakeWindow("Agio149ShowOther")
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- The list opens first: its house is still hidden, so the pair is not checked yet.
+		list:Show()
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list opened on top")
+		house:Show()
+		AssertTrue(DrawLevel(house) > DrawLevel(other) and DrawLevel(list) > DrawLevel(other),
+			"the house opened after its list brings both over the window between")
+		other:Hide()
+		other:Show()
+		list:Hide()
+		list:Show()
+		AssertTrue(DrawLevel(list) > DrawLevel(house), "the list opened last is over its house")
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other),
+			"and both stay over the window reopened before them")
+	end)
+end)
+
+Test("Window order (#149): a third window clicked stays over the pair, and repeated checks change nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ThirdHouse"), MakeWindow("Agio149ThirdList"), MakeWindow("Agio149ThirdOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		ClickOn(house)
+		ClickOn(other)
+		local levels = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		AssertTrue(levels[3] > levels[1] and levels[3] > levels[2], "the window clicked last is over both")
+		for _ = 1, 3 do
+			Press({ other })
+			Theme.Window.Regroup()
+		end
+		AssertEq(DrawLevel(house), levels[1], "the house is not raised again")
+		AssertEq(DrawLevel(list), levels[2], "nor the list")
+		AssertEq(DrawLevel(other), levels[3], "and the window over both is left on top")
+	end)
+end)
+
+Test("Window order (#149): a press on a frame of another addon over the house raises nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ForeignHouse"), MakeWindow("Agio149ForeignList"), MakeWindow("Agio149ForeignOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local foreign = _G.CreateFrame("Frame", nil, _G.UIParent)
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		ResetRaises()
+		Press({ foreign, house })
+		AssertEq(Raises(), 0, "a frame that is not a window of Agio gets the press: nothing is raised")
+		AssertEq(DrawLevel(house), before[1], "the house is not raised over the window between")
+		AssertEq(DrawLevel(list), before[2], "nor the list")
+	end)
+end)
+
+Test("Window order (#149): a menu of Accounting over the house, a choice in it, does not bring the house over Accounting", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149MenuHouse"), MakeWindow("Agio149MenuList"), MakeWindow("Agio149MenuOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- A dropdown of Accounting that reaches over the house: a frame of Accounting, not a window of its own.
+		local menu = _G.CreateFrame("Frame", nil, other)
+		menu._level = 900
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		Press({ menu, house })
+		AssertEq(DrawLevel(house), before[1], "the house stays where it was")
+		AssertEq(DrawLevel(list), before[2], "and so does the list")
+		AssertTrue(DrawLevel(other) > DrawLevel(house), "Accounting, the window the menu belongs to, stays over the house")
+	end)
+end)
+
+Test("Window order (#149): an item dropped on the house from a bag changes no order", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149DropHouse"), MakeWindow("Agio149DropList"), MakeWindow("Agio149DropOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local bagItem = _G.CreateFrame("Button", nil, _G.UIParent)
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		-- The press on the bag starts the drag: nothing of ours. The drop over the house is a release, which no check reads.
+		ResetRaises()
+		Press({ bagItem })
+		AssertEq(Raises(), 0, "a press on a bag's item raises nothing")
+		AssertEq(DrawLevel(other), before[3], "Accounting stays on top")
+		AssertEq(DrawLevel(house), before[1], "the house is not raised by the drop")
+		AssertEq(DrawLevel(list), before[2], "nor the list")
+	end)
+end)
+
+Test("Window order (#149): a press outside every window changes no order and makes no check", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149OutHouse"), MakeWindow("Agio149OutList"), MakeWindow("Agio149OutOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		ResetRaises()
+		Press({})
+		AssertEq(Raises(), 0, "no frame under the cursor: no raise")
+		AssertEq(DrawLevel(other), before[3], "the window on top stays on top")
+	end)
+end)
+
+Test("Window order (#149): a press on the pair with the pair already in front raises nothing more than the client's raise", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149FrontHouse"), MakeWindow("Agio149FrontList"), MakeWindow("Agio149FrontOther")
+		house:Show()
+		other:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		house:Show()
+		-- The pair is over the window between: the house pressed again is the client's raise only.
+		local front = { house, list }
+		AssertTrue(DrawLevel(house) > DrawLevel(other) and DrawLevel(list) > DrawLevel(other), "the pair starts over the window between")
+		ResetRaises()
+		ClickOn(house)
+		AssertEq(Raises(), 1, "the press raises the house once (the client's raise) and nothing else")
+		AssertTrue(DrawLevel(house) > DrawLevel(list) and DrawLevel(list) > DrawLevel(other), "the order of the pair stays")
+		AssertTrue(front[1] == house, "the house is still the window pressed")
+	end)
+end)
+
+Test("Window order (#149): a press on the pair raises the partner once, with ties, and both end over the window between", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149PressHouse"), MakeWindow("Agio149PressList"), MakeWindow("Agio149PressOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		ResetRaises()
+		ClickOn(house)
+		-- One raise by the client for the house, and one for the list (the older member, under the window between).
+		AssertEq(Raises(), 2, "the press costs two raises: the client's and the partner's")
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list is over the window it shared a level with")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house is over it")
+	end)
+end)
+
+Test("Window order (#149): the press is read at the event, not after the frame", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149LateHouse"), MakeWindow("Agio149LateList"), MakeWindow("Agio149LateOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		Methods.Raise(house)
+		stubFoci = { house }
+		Theme.Window.OnMouseDown()
+		-- The cursor moves onto the other window before the frame ends: the press is still on the house.
+		stubFoci = { other }
+		FlushTimers()
+		stubFoci = {}
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the house was pressed, so its partner rises over the window between")
+	end)
+end)
+
+Test("Window order (#149): a client without GetMouseFoci reads GetMouseFocus, and a client with neither changes nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149FallHouse"), MakeWindow("Agio149FallList"), MakeWindow("Agio149FallOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		_G.GetMouseFoci = nil
+		_G.GetMouseFocus = function() return house end
+		Methods.Raise(house)
+		Theme.Window.OnMouseDown()
+		FlushTimers()
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the focus of the older client is read")
+		_G.GetMouseFocus = nil
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		Theme.Window.OnMouseDown()
+		FlushTimers()
+		AssertEq(DrawLevel(other), before[3], "no focus function: no press is read, nothing changes")
 	end)
 end)
 
@@ -872,6 +1233,142 @@ Test("QA tester: opening and dismissing the window hold and release the suppress
 		QA.Dismiss()
 		AssertEq(Motion.IsSuppressed(), false, "a dismiss releases it")
 		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), true, "the preference is never written")
+	end)
+end)
+
+
+-- Every window of the shell, one per key of Theme.Window.SIZES (the windows of the addon: each one a key of its own).
+local function WindowPerKey()
+	local keys = {}
+	for key in pairs(Theme.Window.SIZES) do
+		keys[#keys + 1] = key
+	end
+	table.sort(keys)
+	local out = {}
+	for i, key in ipairs(keys) do
+		local f = Theme.Window.Create({ key = key, name = "Agio155Win" .. i, title = "Prueba" })
+		f:Hide()
+		out[#out + 1] = f
+	end
+	return out
+end
+
+-- The raise of a frame by the client (a press on it) and the press read by the watcher, as the game does it.
+local function Pressed(frame)
+	Methods.Raise(frame)
+	Press({ frame })
+end
+
+Test("Window strata (#155): every window of the shell is MEDIUM, as the game's panels, and a click raises it over them", function()
+	WithStub(function()
+		for _, f in ipairs(WindowPerKey()) do
+			AssertEq(f:GetFrameStrata(), "MEDIUM", "a window of key " .. tostring(f._agioWindowKey) .. " is MEDIUM")
+		end
+	end)
+end)
+
+Test("Window order (#155): a press on any window, in both directions, puts it over every other window and the game's MEDIUM frame", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		local game = _G.CreateFrame("Frame", "GameBags", _G.UIParent)
+		game:SetFrameStrata("MEDIUM")
+		game:SetToplevel(true)
+		for _, a in ipairs(windows) do
+			a:Show()
+		end
+		for _, a in ipairs(windows) do
+			for _, b in ipairs(windows) do
+				if a ~= b then
+					Pressed(a)
+					AssertTrue(DrawLevel(a) > DrawLevel(b), "a press on " .. a._agioWindowKey .. " puts it over " .. b._agioWindowKey)
+					AssertTrue(DrawLevel(a) > DrawLevel(game), "and over the game's MEDIUM frame")
+				end
+			end
+		end
+	end)
+end)
+
+Test("Window order (#155): a press on a child that takes the mouse raises its window, in both directions", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local a, b = MakeWindow("Agio155ChildA"), MakeWindow("Agio155ChildB")
+		a:Show()
+		b:Show()
+		local childA = _G.CreateFrame("Button", nil, a)
+		local childB = _G.CreateFrame("Button", nil, b)
+		Methods.Raise(childA)
+		Press({ childA })
+		AssertTrue(DrawLevel(a) > DrawLevel(b), "a button of the first window raises it over the second")
+		Methods.Raise(childB)
+		Press({ childB })
+		AssertTrue(DrawLevel(b) > DrawLevel(a), "a button of the second window raises it over the first")
+	end)
+end)
+
+Test("Window order (#155): a window of the game's or another addon's MEDIUM toplevel frame goes over Agio's, and a press on Agio's brings it back", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		for _, f in ipairs(windows) do
+			f:Show()
+		end
+		local bag = _G.CreateFrame("Frame", "GameBag", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		for _, a in ipairs(windows) do
+			Pressed(a)
+			Methods.Raise(bag)
+			Press({ bag })
+			AssertTrue(DrawLevel(bag) > DrawLevel(a), "the bag clicked over " .. a._agioWindowKey)
+			Pressed(a)
+			AssertTrue(DrawLevel(a) > DrawLevel(bag), "and the window clicked back over the bag")
+		end
+	end)
+end)
+
+Test("Window order (#155): a bag over the docked pair is not pulled back by a check; a press on the pair brings both over it", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio155BagHouse"), MakeWindow("Agio155BagList"), MakeWindow("Agio155BagOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local bag = _G.CreateFrame("Frame", "GameBagPair", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		Methods.Raise(bag)
+		Press({ bag })
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other), DrawLevel(bag) }
+		AssertTrue(DrawLevel(bag) > DrawLevel(house) and DrawLevel(bag) > DrawLevel(list), "the bag is over the pair")
+		ResetRaises()
+		Theme.Window.Regroup()
+		FlushTimers()
+		AssertEq(Raises(), 0, "a check with nothing new raises nothing: the pair does not come back over the bag")
+		AssertEq(DrawLevel(bag), before[4], "the bag keeps its place")
+		ClickOn(house)
+		AssertEq(Raises(), 2, "a press on the house raises it and its list (once) over the bag")
+		AssertTrue(DrawLevel(house) > DrawLevel(bag) and DrawLevel(list) > DrawLevel(bag), "both over the bag")
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other), "and over the window between")
+	end)
+end)
+
+Test("Window order (#155): the minimap menu stays over every window and a press on a window does not move it", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		for _, f in ipairs(windows) do
+			f:Show()
+		end
+		local menu = _G.CreateFrame("Frame", "AgioMinimapMenuTest", _G.UIParent)
+		menu:SetFrameStrata("FULLSCREEN_DIALOG")
+		menu._level = 900
+		for _, a in ipairs(windows) do
+			Pressed(a)
+		end
+		AssertEq(menu:GetFrameStrata(), "FULLSCREEN_DIALOG", "the minimap menu keeps its strata")
+		AssertEq(menu._level, 900, "a press on a window does not raise the menu, nor lower it")
 	end)
 end)
 

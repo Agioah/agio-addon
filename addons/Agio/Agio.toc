@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Core runtime, database, market provider bridge, auction house adapters (Agio.AH) and native charts
-## Version: 0.18.0
+## Version: 0.18.1
 ## X-License: GPL-3.0
 ## X-Website: https://agioah.com
 ## X-Curse-Project-ID: 1900684
@@ -25,6 +25,14 @@ Core\Init.lua
 Core\Enums.lua
 Core\Types.lua
 Core\Log.lua
+Locales\de.lua
+Locales\fr.lua
+Locales\it.lua
+Locales\pt.lua
+Locales\ru.lua
+Locales\ko.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
 Core\Json.lua
 Core\Events.lua
 Core\Modules.lua
@@ -112,7 +120,6 @@ UI\Tour.lua
 UI\ItemDrag.lua
 UI\GridHScroll.lua
 UI\ChartWidget.lua
-UI\InventoryStatus.lua
 Core\InventoryValue.lua
 UI\DashboardFrame.lua
 UI\Config\ConfigStrings.lua

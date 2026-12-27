@@ -64,7 +64,7 @@ run = "node scripts/test-changed.mjs"
 
 [tasks."test:scripts"]
 description = "Unit tests of the Node scripts"
-run = "node --test scripts/privacy-check.test.mjs scripts/release.test.mjs"
+run = "node --test scripts/privacy-check.test.mjs scripts/release.test.mjs scripts/texts/texts.test.mjs"
 
 [tasks.smoke]
 description = "Open the windows against a stub of the game and click their buttons (one look)"
@@ -76,9 +76,25 @@ description = "The same for the three review looks, each against its snapshot"
 dir = "addons"
 run = "luajit ../scripts/ui_smoke_all.lua"
 
+[tasks."texts:check"]
+description = "Every translation (locales/<lang>.json) has every text, passes the rules, and its Lua file is built from it"
+run = "node scripts/texts/check.mjs"
+
+[tasks."texts:build"]
+description = "Writes addons/Agio/Locales/<lang>.lua from locales/<lang>.json (not complete languages get the stub)"
+run = "node scripts/texts/build.mjs"
+
+[tasks."texts:list"]
+description = "Writes the English texts to translate as a numbered list: mise run texts:list -- <file>"
+run = "node scripts/texts/list.mjs"
+
+[tasks."texts:import"]
+description = "Writes locales/<lang>.json from a translator's answer: mise run texts:import -- <lang> <answer> <list>"
+run = "node scripts/texts/import.mjs"
+
 [tasks.check]
 description = "Every check, the same as CI"
-depends = ["check:syntax", "check:lint", "check:files", "check:release", "check:format", "check:privacy", "check:secrets", "test", "test:scripts", "smoke:all"]
+depends = ["check:syntax", "check:lint", "check:files", "check:release", "check:format", "check:privacy", "check:secrets", "texts:check", "test", "test:scripts", "smoke:all"]
 
 [tasks.package]
 description = "Build dist/Agio-Release.zip from scripts/release-modules.txt"

@@ -100,6 +100,13 @@ local function ApplyRow(row, item)
   row._item = item
   row._active = active
   row._disabled = disabled
+  -- The tone and the font come first (Text.Apply: the item's own script font, or back to the normal one), then the text.
+  local tone = item.tone
+  if type(tone) == "function" then
+    tone = tone()
+  end
+  local textToken = disabled and "muted" or (tone or (active and "acc" or "text"))
+  Theme.Text.Apply(row._label, "body", textToken, item.script)
   row._label:SetText(LabelOf(item))
   row._label:ClearAllPoints()
   row._label:SetPoint("LEFT", row, "LEFT", item.icon and (10 + ICON_SIZE + ICON_GAP) or 10, 0)
@@ -118,14 +125,6 @@ local function ApplyRow(row, item)
   if row._key then
     row._key:SetText((key and not active) and key or "")
   end
-  -- An item's tone (a colour token, or a function that returns one, read at each draw) colours its label; the check mark still
-  -- marks the active item.
-  local tone = item.tone
-  if type(tone) == "function" then
-    tone = tone()
-  end
-  local textToken = disabled and "muted" or (tone or (active and "acc" or "text"))
-  Theme.Text.Apply(row._label, "body", textToken)
   Theme.Paint(row, "menu.item", { hover = false, disabled = disabled })
   row:SetScript("OnEnter", function()
     if not disabled then

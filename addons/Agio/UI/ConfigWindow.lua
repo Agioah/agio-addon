@@ -121,14 +121,21 @@ local function NormalizeSearch(s)
 end
 ConfigWindow.NormalizeSearch = NormalizeSearch
 
--- The keywords of a row (rowOpts.kw, an i18n key): the words of both languages, so an English word finds a Spanish row too.
+-- The keywords of a row (rowOpts.kw, an i18n key): the words of Spanish and English, so an English word finds a Spanish row
+-- too, and the words of the language shown when it is a translated one (Strings.Pick gives them, else the English).
 local function KeywordsOf(key)
 	local entry = Agio.Strings.Entry("cfg", key)
 	if not entry then
 		return CT(key)
 	end
-	return (entry.es or "") .. " " .. (entry.en or "")
+	local words = (entry.es or "") .. " " .. (entry.en or "")
+	local shown = Agio.Strings.Pick({ es = entry.es, en = entry.en })
+	if type(shown) == "string" and shown ~= entry.es and shown ~= entry.en then
+		words = words .. " " .. shown
+	end
+	return words
 end
+ConfigWindow.KeywordsOf = KeywordsOf
 
 -- The identity of an option: its page, its section and its label. The index records it, the page builders tag their rows with it.
 local function SearchKey(pageKey, sectionTitle, label)
@@ -1717,7 +1724,7 @@ local function BuildConfigContent(parent)
 		---@param formatFn fun(v: any): string
 		---@param getFn fun(): any
 		---@param setFn fun(v: any)
-		---@param rowOpts table|nil { hint, hintFn, width, isEnabledFn: fun(v: any): boolean|nil values that cannot be chosen now }
+		---@param rowOpts table|nil { hint, hintFn, width, isEnabledFn: fun(v: any): boolean|nil values that cannot be chosen now, scriptOf: fun(v: any): string|nil the language whose script font draws the item's own text }
 		function api.Select(label, keys, values, formatFn, getFn, setFn, rowOpts)
 			rowOpts = rowOpts or {}
 			local isEnabledFn = rowOpts.isEnabledFn
@@ -1729,6 +1736,7 @@ local function BuildConfigContent(parent)
 					items[i] = {
 						id = values[i], label = formatFn(values[i]),
 						disabled = isEnabledFn ~= nil and not isEnabledFn(values[i]) or nil,
+						script = rowOpts.scriptOf and rowOpts.scriptOf(values[i]) or nil,
 					}
 				end
 			end

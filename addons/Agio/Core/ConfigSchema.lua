@@ -10,6 +10,16 @@ local Enums = Agio.Enums
 local Kind = Enums.ConfigKind
 local Page = Enums.ConfigPage
 
+-- The choices of uiLanguage: "auto", then Strings.LanguageChoices (Spanish, English and each translated language that is
+-- complete). The locale files load before this file (Agio.toc), so the list is known here.
+local function LanguageChoices()
+	local out = { "auto" }
+	for _, lang in ipairs(Agio.Strings.LanguageChoices()) do
+		out[#out + 1] = lang
+	end
+	return out
+end
+
 ---@class TWConfigSchema
 ---@field FIELDS TWConfigField[] Ordered declaration of every key: the core's, then the registered modules' (Rebuild).
 ---@field BY_KEY table<string, TWConfigField>
@@ -141,7 +151,7 @@ local CORE_FIELDS = {
 	F("uiToastShowError", Kind.BOOLEAN, Page.UI, true),
 	-- The language of the texts: "auto" (default) follows the WoW client; "es" and "en" override it. Any other saved value
 	-- reads as "auto" (Strings.Lang, Core/Strings.lua). Changing it refreshes the texts on screen at once (LANGUAGE_CHANGED).
-	F("uiLanguage", Kind.STRING, Page.UI, "auto", { choices = { "auto", "es", "en" } }),
+	F("uiLanguage", Kind.STRING, Page.UI, "auto", { choices = LanguageChoices() }),
 	-- The colour of the Agio look (33 ids in 3 skins; the skin follows from the colour). An unknown id reads as "noche".
 	F("uiVariation", Kind.STRING, Page.UI, "noche", {
 		choices = {

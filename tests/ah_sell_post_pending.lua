@@ -616,7 +616,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Sell posting: Máx and Usar repaint Publicar after the boxes were emptied (every route of the fields)", function()
+	Test("Sell posting: Máx and a typed price repaint Publicar after the boxes were emptied (every route of the fields)", function()
 		WithSell(function(env)
 			TypeQty(env, "")
 			AssertEq(env.enabled(), false, "blank quantity: disabled")
@@ -624,14 +624,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(env.enabled(), true, "Máx fills the quantity and enables Publicar")
 			TypePrice(env, 0, 0, 0)
 			AssertEq(env.enabled(), false, "a zero price disables it")
-			local use = ButtonLabelled(env, Text("sell_rec_use"))
-			if use and use:IsShown() then
-				use:GetScript("OnClick")(use)
-				AssertEq(env.enabled(), true, "Usar puts the recommended price back and enables Publicar")
-			else
-				TypePrice(env, 0, 0, 5)
-				AssertEq(env.enabled(), true, "without a recommendation the price is typed back")
-			end
+			TypePrice(env, 0, 0, 5)
+			AssertEq(env.enabled(), true, "the price typed back enables it")
 		end)
 	end)
 
@@ -838,12 +832,12 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Sell box: the selection opens on the live minimum, then the market price, then the list's own price", function()
+	Test("Sell box: the selection opens on the lowest price for sale (SellPlanner.OpeningPrice), then the last known lowest, the market price, then the list's own price", function()
 		local fh = assert(_G.io and _G.io.open and _G.io.open("Agio_AH/UI/SellView.lua", "rb") or nil, "SellView.lua is readable")
 		local src = fh:read("*a")
 		fh:close()
-		AssertTrue(src:find("return liveMin or (remembered and remembered > 0 and remembered or nil) or market or BagPrice(it) or 0", 1, true) ~= nil,
-			"the default price is the live minimum, then the remembered live price, then the market price")
+		AssertTrue(src:find("return Agio.MODULES.SellPlanner.OpeningPrice(it.offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))", 1, true) ~= nil,
+			"the default price is the lowest price for sale, then the remembered lowest, then the market price, then the list's own price")
 		AssertTrue(src:find("refCopper = Agio.PriceEngine and Agio.PriceEngine.GetReference", 1, true) == nil,
 			"the default price never reads the market reference directly")
 	end)

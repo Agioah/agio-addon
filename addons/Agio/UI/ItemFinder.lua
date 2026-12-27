@@ -270,7 +270,6 @@ local state = {
 	rowPool = {},
 	headPool = {},
 	charPool = {}, -- the lines of the characters of the open item
-	notePool = {}, -- the notes under them (stale or incomplete sources)
 	rowY = {},
 	tops = {}, -- frame or text -> { top, height } as the last layout placed it (the tour scrolls to them)
 	refreshQueued = false,
@@ -648,14 +647,6 @@ local function WhereOf(rows)
 	return Finder.NamesText(Finder.CharacterLines(rows, CharacterInfo()).lines)
 end
 
---- The notes of an open row: the stale or incomplete sources, as the inventory status states them.
-local function NotesOf(rows)
-	if Agio.InventoryStatus and Agio.InventoryStatus.Notes then
-		return Agio.InventoryStatus.Notes(rows) or {}
-	end
-	return {}
-end
-
 -- ---------------------------------------------------------------------------
 -- Panel: the frame, the search box, the rows and the details.
 -- ---------------------------------------------------------------------------
@@ -667,6 +658,30 @@ Guard = function(event, fn)
 	return function(...)
 		return Agio.SafeCall(LOG, event, fn, ...)
 	end
+end
+
+-- The item tooltip of a row: the shared Kit helper, as the other item lists show it (Kit.ShowItemTooltip). A row is recycled,
+-- so it reads its item when the mouse enters it. The tooltip hides on leave, on a scroll, on a new search and when the window
+-- closes; a refresh that finds the mouse still over a row shows that row's item again (a row opened, a name that loaded).
+local tipRow = nil
+
+local function HideRowTip()
+	if not tipRow then
+		return
+	end
+	tipRow = nil
+	if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+		Agio.Kit.HideItemTooltip()
+	end
+end
+
+local function ShowRowTip(row)
+	local e = row._entry
+	if not (e and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function") then
+		return
+	end
+	tipRow = row
+	Agio.Kit.ShowItemTooltip(row, { itemID = e.id })
 end
 
 local function NewRow(content)
@@ -692,6 +707,10 @@ local function NewRow(content)
 	row.total = Text.Create(row, "text", 12)
 	row.total:SetJustifyH("RIGHT")
 	row.total:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -7)
+	row:SetScript("OnEnter", Guard("row.tip", function(self)
+		ShowRowTip(self)
+	end))
+	row:SetScript("OnLeave", Guard("row.tipHide", HideRowTip))
 	return row
 end
 
@@ -730,18 +749,6 @@ local function NewCharCell(line)
 	count:SetJustifyH("LEFT")
 	count:SetWordWrap(false)
 	return { label = label, count = count }
-end
-
---- A note under the lines of an open row (a stale or incomplete source): one line of muted text.
-local function NewNote(content)
-	---@class AgioItemFinderNote: Frame
-	---@field text FontString
-	local note = CreateFrame("Frame", nil, content)
-	note:SetHeight(CHAR_H)
-	note.text = Text.Create(note, "muted", 11)
-	note.text:SetPoint("LEFT", note, "LEFT", 0, 0)
-	note.text:SetWordWrap(false)
-	return note
 end
 
 local function Pooled(pool, index, make, parent)
@@ -808,7 +815,7 @@ local function LayoutCharLine(line, width, places)
 	Text.Fit(line.units, line.fullUnits, math.max(SUM_MIN, width - DETAIL_RIGHT - x))
 end
 
---- Positions the items the panel shows (the rows, their lines, the notes and the headers) and sizes the scroll child. Runs again
+--- Positions the items the panel shows (the rows, their lines and the headers) and sizes the scroll child. Runs again
 --- when the text scale changes: every text is fitted to the room its row leaves, so nothing overlaps at a larger size.
 Layout = function()
 	local content = state.content
@@ -848,21 +855,11 @@ Layout = function()
 			LayoutCharLine(line, width, line.places)
 			state.tops[line] = { top = y, height = CHAR_H }
 			y = y + CHAR_H
-		elseif it.kind == "note" then
-			local note = it.frame
-			note:ClearAllPoints()
-			note:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-			note:SetWidth(width)
-			note.text:ClearAllPoints()
-			note.text:SetPoint("LEFT", note, "LEFT", ROW_TEXT_LEFT, 0)
-			Text.Fit(note.text, note.fullText, width - ROW_TEXT_LEFT - DETAIL_RIGHT)
-			state.tops[note] = { top = y, height = CHAR_H }
-			y = y + CHAR_H
 		end
 		-- The lines of an open row end with the prototype's bottom padding (.fnd-ex).
-		if it.kind == "char" or it.kind == "note" then
+		if it.kind == "char" then
 			local nextItem = state.items[i + 1]
-			if not nextItem or (nextItem.kind ~= "char" and nextItem.kind ~= "note") then
+			if not nextItem or nextItem.kind ~= "char" then
 				y = y + DETAIL_PAD
 			end
 		end
@@ -905,6 +902,8 @@ end
 --- Refresh the panel: builds the items from the ranked entries and the expanded row, then shows them.
 Refresh = function()
 	local t0 = Now()
+	local keep = tipRow
+	HideRowTip()
 	local query = state.query
 	local ranked = Finder.Rank(query, EntriesFor(query))
 
@@ -928,7 +927,7 @@ Refresh = function()
 	end
 
 	local items = {}
-	local rowsUsed, headsUsed, charsUsed, notesUsed = 0, 0, 0, 0
+	local rowsUsed, headsUsed, charsUsed = 0, 0, 0
 	local function AddText(kind, pool, text)
 		headsUsed = headsUsed + 1
 		local fs = Pooled(pool, headsUsed, NewHead, state.content)
@@ -972,21 +971,12 @@ Refresh = function()
 		frame:Show()
 		items[#items + 1] = { kind = "char", frame = frame }
 	end
-	-- A note under the lines of an open row (a stale or incomplete source).
-	local function AddNote(text)
-		notesUsed = notesUsed + 1
-		local note = Pooled(state.notePool, notesUsed, NewNote, state.content)
-		note.fullText = text
-		note.text:SetText(text)
-		note:Show()
-		items[#items + 1] = { kind = "note", frame = note }
-	end
-
 	local function AddRows()
 		for index, e in ipairs(state.flat) do
 			rowsUsed = rowsUsed + 1
 			local row = Pooled(state.rowPool, rowsUsed, NewRow, state.content)
 			row:Show()
+			row._entry = e
 			row:SetScript("OnClick", Guard("row.click", function()
 				state.sel = index
 				Finder.ToggleExpanded(e.id, index)
@@ -1017,9 +1007,6 @@ Refresh = function()
 				for _, line in ipairs(detail.lines) do
 					AddCharLine(line, detail.places)
 				end
-				for _, note in ipairs(NotesOf(rows)) do
-					AddNote(note)
-				end
 			end
 		end
 	end
@@ -1040,12 +1027,12 @@ Refresh = function()
 	for i = charsUsed + 1, #state.charPool do
 		state.charPool[i]:Hide()
 	end
-	for i = notesUsed + 1, #state.notePool do
-		state.notePool[i]:Hide()
-	end
 	state.items = items
 	Layout()
 	EnsureVisible(state.sel)
+	if keep and keep:IsShown() and keep:IsMouseOver() then
+		ShowRowTip(keep)
+	end
 	Agio.Log("debug", LOG, "refresh", "Item finder results built", {
 		owned = #ranked,
 		queryLength = #query,
@@ -1123,6 +1110,7 @@ local function BuildFrame()
 	box:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ContentTop())
 	box:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -ContentTop())
 	box:HookScript("OnTextChanged", Guard("text.changed", function(self, userInput)
+		HideRowTip()
 		state.query = self:GetText() or ""
 		if userInput then
 			state.sel = 1
@@ -1173,7 +1161,7 @@ local function BuildFrame()
 	end))
 
 	-- Agio's slim scroll bar inside the list (the same as the settings window): the template's bar sat outside the panel.
-	local scroll, _, content, scrollBar = Agio.Kit.CreateSlimScrollFrame(f, { barWidth = 5, wheelStep = ROW_H })
+	local scroll, _, content, scrollBar = Agio.Kit.CreateSlimScrollFrame(f, { barWidth = 5, wheelStep = ROW_H, onScroll = HideRowTip })
 	---@cast scroll -nil
 	---@cast content -nil
 	-- The list fills the window below the search box to the bottom edge: the window has no footer (the prototype shows none).
@@ -1196,6 +1184,7 @@ local function BuildFrame()
 			}, Now() - t0)
 	end))
 	f:HookScript("OnHide", Guard("hide", function()
+		HideRowTip()
 		box:ClearFocus()
 	end))
 
@@ -1432,6 +1421,10 @@ if Agio.Events and Agio.Events.On then
 	Agio.Events.On(itemEvent, Guard("names.loaded", function(id)
 		if PoolAddLoaded(id) then
 			ScheduleRefresh()
+		end
+		-- The item under the mouse may have just loaded: its tooltip is read again, with the client's data.
+		if tipRow and tipRow._entry and tipRow._entry.id == tonumber(id) and tipRow:IsShown() and tipRow:IsMouseOver() then
+			ShowRowTip(tipRow)
 		end
 	end))
 end

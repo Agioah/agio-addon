@@ -330,7 +330,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Agio.Kit.ResetLabelMeasureForTests()
 
-		local winW, winH = opts.winW or 1120, opts.winH or 680
+		local winW, winH = opts.winW or 1232, opts.winH or 680
 		local bodyW, bodyH = BodySize(winW, winH)
 		local parent = client.NewObj("Frame", "Body", nil)
 		parent:SetSize(bodyW, bodyH)
@@ -499,7 +499,7 @@ return function(Test, AssertEq, AssertTrue)
 	for i = 1, #BAGS do BAGS[i].offers = Offers(95000 + i * 3000) end
 
 	local function BaseOpts(extra)
-		local o = { winW = 1120, winH = 680, bags = BAGS, qty = 10 }
+		local o = { winW = 1232, winH = 680, bags = BAGS, qty = 10 }
 		if extra then
 			for k, v in pairs(extra) do o[k] = v end
 		end
@@ -511,7 +511,7 @@ return function(Test, AssertEq, AssertTrue)
 			local initial = Snapshot(view)
 			AssertTrue(initial.strip, "the posting strip is shown")
 			-- Down to the window's minimum (900 x 560), same width.
-			h.Resize(1120, 560)
+			h.Resize(1232, 560)
 			local atMin = Snapshot(view)
 			AssertSnapEq(atMin, FreshSnapshot(BaseOpts(), 560), "minimum height layout matches a fresh view")
 			AssertTrue(atMin.compRowCount >= 2, "competition keeps at least 2 whole rows at the minimum height")
@@ -522,7 +522,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(cardBottom <= center._top + center:GetHeight() + 0.5,
 				"the card fits inside the column at the minimum window height")
 			-- And back to the opening height: exactly the opening layout.
-			h.Resize(1120, 680)
+			h.Resize(1232, 680)
 			AssertSnapEq(Snapshot(view), initial, "enlarging back matches the opening layout")
 		end)
 	end)
@@ -589,31 +589,31 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Sell resize #140: changing the text size (uiFontOffset) and resizing matches a view opened at that size", function()
-		WithView(BaseOpts({ winW = 1120, winH = 680 }), function(view, h)
+		WithView(BaseOpts({ winW = 1232, winH = 680 }), function(view, h)
 			h.SetFontOffset(4)
 			local changed = Snapshot(view)
 			AssertSnapEq(changed, FreshSnapshot(BaseOpts(), 680, 4),
 				"after changing the text size the layout matches a fresh view at that size")
-			h.Resize(1120, 560)
+			h.Resize(1232, 560)
 			local atMin = Snapshot(view)
 			AssertSnapEq(atMin, FreshSnapshot(BaseOpts(), 560, 4),
 				"after changing the text size, the minimum height matches a fresh view")
-			h.Resize(1120, 680)
+			h.Resize(1232, 680)
 			AssertSnapEq(Snapshot(view), changed, "after changing the text size, enlarging back matches")
 		end)
 	end)
 
 	Test("Sell resize #140: a width change redraws the bag and competition texts at once", function()
-		WithView(BaseOpts({ winW = 1120, winH = 680 }), function(view, h)
+		WithView(BaseOpts({ winW = 1232, winH = 680 }), function(view, h)
 			local before = Snapshot(view)
 			-- Narrow left column only, same height: the bag names must be refitted and the competition re-laid out.
-			h.Resize(1120, 680, 190)
+			h.Resize(1232, 680, 190)
 			local narrow = Snapshot(view)
 			AssertSnapEq(narrow, FreshSnapshot(BaseOpts({ leftW = 190 }), 680),
 				"narrow width with the same height matches a fresh view")
 			AssertTrue(narrow.bagW < before.bagW, "the bag box narrowed")
 			-- Widen again: the names come back, exactly as at the opening width.
-			h.Resize(1120, 680, 262)
+			h.Resize(1232, 680, 262)
 			AssertSnapEq(Snapshot(view), before, "widening back matches the opening layout")
 		end)
 	end)

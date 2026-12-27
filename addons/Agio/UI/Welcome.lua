@@ -562,7 +562,9 @@ local function PlaceCard(card, w, s)
 	local x = s.x or CARD_X
 	local top = s.top or (card.icon and ICON_LINE_H + ICON_TOP + TEXT_GAP or CARD_TOP)
 	At(card.title, card, x, top + TITLE_LEAD, w - 2 * x - TITLE_PAD_R)
-	local descTop = top + TITLE_H + (s.gap or TEXT_GAP)
+	-- A title that wraps takes one title line per line of its text: the description goes below all of them.
+	local titleH = TITLE_H * math.max(1, Lines(card.title))
+	local descTop = top + titleH + (s.gap or TEXT_GAP)
 	At(card.body, card, x, descTop + DESC_LEAD, w - 2 * x)
 	local bottom = descTop + Lines(card.body) * DESC_LINE_H
 	if card.money then
@@ -1229,12 +1231,13 @@ local function RefreshItemRows()
 				row.icon:SetTexture(icon)
 				row.iconKnown = true
 			end
-		end
-		if not row.named then
-			local name = Agio.ItemInfo.Name(row.id)
+		end		if not row.named then
+			-- The name Agio ships shows while the client has none (the item is requested), and only the client's name is kept on
+			-- the row (row.named): the shipped one is read again on the next answer.
+			local name, shipped = Agio.ItemInfo.Shown(row.id)
 			if name then
-				row.named = true
-				row.fullName = name
+				row.named = not shipped
+				row.fullName = (not shipped) and name or nil
 				row.name:SetTextColor(Theme.QualityColor(Agio.ItemInfo.Quality(row.id)))
 				if row.textW > 0 then
 					Text.Fit(row.name, name, row.textW)

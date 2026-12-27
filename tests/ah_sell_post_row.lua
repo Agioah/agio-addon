@@ -55,7 +55,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 
 		local c1, c3, centerW, _ = RoomFor(winW, col1Ratio)
-		local bodyW = winW - 2 * PAD
+		
 		local frameWidths = {}
 		local fontSubs = {}
 		local origOnFontsChanged = Theme.OnFontsChanged
@@ -262,16 +262,16 @@ return function(Test, AssertEq, AssertTrue)
 		}
 	end
 
-	Test("Sell post row: default window (1120) with default bags (262) stays on one line in es/en at offset 1 and 4", function()
-		local _, _, _, room = RoomFor(1120, nil)
-		AssertEq(room, 497, "default room is 497 px")
+	Test("Sell post row: default window (1232) with default bags (262) stays on one line in es/en at offset 1 and 4", function()
+		local _, _, _, room = RoomFor(1232, nil)
+		AssertEq(room, 609, "default room is 609 px")
 		for _, lang in ipairs({ "es", "en" }) do
 			for _, off in ipairs({ 1, 4 }) do
-				local ok, view, _, _, _, cleanup = BuildFakeSellView(1120, nil, off, lang)
+				local ok, view, _, _, _, cleanup = BuildFakeSellView(1232, nil, off, lang)
 				AssertTrue(ok, "SellView.Create succeeded (" .. lang .. " off=" .. off .. ")")
 				local st = PostRowState(view)
 				local p = view.tourParts
-				AssertTrue(not st.wraps, "one line at 1120 bags=def (" .. lang .. " off=" .. off .. ", total=" .. st.total .. ", room=" .. room .. ")")
+				AssertTrue(not st.wraps, "one line at 1232 bags=def (" .. lang .. " off=" .. off .. ", total=" .. st.total .. ", room=" .. room .. ")")
 				AssertEq(st.rel, p.duration, "Publicar sits right after duration (" .. lang .. " off=" .. off .. ")")
 				AssertTrue(st.total <= room, "row fits inside room (" .. st.total .. " <= " .. room .. ", " .. lang .. " off=" .. off .. ")")
 				AssertTrue(st.gap >= 6 and st.gap <= 10, "gap stays between 6 and 10 px")
@@ -307,7 +307,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Sell post row: compression order keeps prototype sizes when room allows and drops in order when tight", function()
-		local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1120, nil, 1, "es")
+		local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1232, nil, 1, "es")
 		AssertTrue(ok, "SellView.Create succeeded")
 
 		-- Plenty of room: full prototype look.
@@ -328,18 +328,18 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(s1.priceW, 184, "step 1 keeps price")
 		AssertTrue(not s1.iconHidden, "step 1 keeps icon")
 
-		-- At default 527 px center (497 px room): fits on one line without wrapping.
-		setCenterW(527)
+		-- At default 639 px center (609 px room): fits on one line without wrapping.
+		setCenterW(639)
 		local def = PostRowState(view)
-		AssertTrue(not def.wraps, "default 527 px center stays on one line")
-		AssertTrue(def.total <= 497, "default row fits in 497 px room")
+		AssertTrue(not def.wraps, "default 639 px center stays on one line")
+		AssertTrue(def.total <= 609, "default row fits in 609 px room")
 
 		cleanup()
 	end)
 
 	Test("Sell post row: Publicar keeps exact width and anchor when swapped to Confirmar", function()
-		for _, centerW in ipairs({ 700, 527 }) do
-			local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1120, nil, 1, "es")
+		for _, centerW in ipairs({ 700, 639 }) do
+			local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1232, nil, 1, "es")
 			AssertTrue(ok, "SellView.Create succeeded")
 			setCenterW(centerW)
 			local btn = view.tourParts.publish
@@ -358,13 +358,13 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Sell post row: re-runs on width change, font change, and OnShow, and tour step points to publish", function()
-		local ok, view, postBar, setCenterW, fireFonts, cleanup = BuildFakeSellView(1120, nil, 1, "es")
+		local ok, view, postBar, setCenterW, fireFonts, cleanup = BuildFakeSellView(1232, nil, 1, "es")
 		AssertTrue(ok, "SellView.Create succeeded")
 
 		-- Resize from narrow (wrapped) to default (single line).
 		setCenterW(300)
 		AssertTrue(PostRowState(view).wraps, "wraps when resized narrow")
-		setCenterW(527)
+		setCenterW(639)
 		AssertTrue(not PostRowState(view).wraps, "unwraps when resized back to default")
 
 		-- OnShow re-runs layout even if the frame width changed while hidden.
@@ -391,9 +391,9 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Sell post row: quantity min widens for 1,000 and 10,000 units and never drops below 4 digits", function()
-		local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1120, nil, 1, "es")
+		local ok, view, _, setCenterW, _, cleanup = BuildFakeSellView(1232, nil, 1, "es")
 		AssertTrue(ok, "SellView.Create succeeded")
-		setCenterW(527)
+		setCenterW(639)
 		local p = view.tourParts
 
 		-- 4-digit floor with no item selected.

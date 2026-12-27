@@ -155,6 +155,7 @@ local HEAD_H = 28 -- .t th height
 local CHILD_INDENT = 28 -- the quantity of a child lot (.t tr.sub td:first-child, past the expand column)
 local ICON_LEFT = 22 -- the item icon of a group row, after its expand marker (the marker sits in the 8 px cell padding)
 local CELL_PAD = 8 -- the padding of a table cell at each side (the prototype's .sn-main .t td, padding 0 8px)
+local MIN_COLUMN_GAP = 4 -- the least room between the profit column's edge and the Buy / View column (plus the cell padding)
 local ICON_SIZE = 18
 local CAT_SCROLL_STEP = 28
 
@@ -520,6 +521,29 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 	local clearBtn = Theme.Button.Create(cfgCard, { text = Text("sniper_clear"), variant = "small", icon = "trash", width = 58, height = SMALL_BTN_H })
 	clearBtn:SetPoint("LEFT", startBtn, "RIGHT", 8, 0)
+	-- The same Clear as an icon only (as the addon's other icon buttons): its text is its tooltip. It takes the place of the text
+	-- button when the pair of Start and Clear does not fit the card (FitCardButtons).
+	local clearIconOpts = { size = SMALL_BTN_H, iconSize = 12, token = "dim", tooltip = Text("sniper_clear") }
+	local clearIcon = Theme.Button.CreateIcon(cfgCard, "trash", clearIconOpts)
+	clearIcon:SetPoint("LEFT", startBtn, "RIGHT", 8, 0)
+	clearIcon:Hide()
+	--- A frame's width as a number (0 while it is not measured).
+	local function WidthOf(frame)
+		local w = frame:GetWidth()
+		return type(w) == "number" and w or 0
+	end
+	--- Clear is shown as its text when the pair fits the card's inner width, else as its icon. Start keeps its label: its text is
+	--- the one that gets shorter (a shorter translation) when it alone does not fit. Run when the card or a label changes.
+	local function FitCardButtons()
+		clearBtn:SetText(Text("sniper_clear"))
+		clearIconOpts.tooltip = Text("sniper_clear")
+		local room = WidthOf(cfgCard) - 2 * CARD_PAD_X
+		local pair = WidthOf(startBtn) + 8 + WidthOf(clearBtn)
+		local iconOnly = room > 0 and pair > room
+		clearBtn:SetShown(not iconOnly)
+		clearIcon:SetShown(iconOnly)
+	end
+	FitCardButtons()
 
 	local statusTxt = Theme.CreateText(cfgCard, "muted", 11)
 	statusTxt:SetPoint("TOPLEFT", cfgCard, "TOPLEFT", CARD_PAD_X, -(buttonsTop + CTRL_H + CARD_ROW_GAP))
@@ -727,15 +751,20 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		local profitR = compact and -74 or -80
 		local priceR = compact and -142 or -166
 		local pctR = compact and -212 or -252
+		-- The Buy / View column (buyW wide, buyGap after the profit column) is the last scrolling column and ends rightPad
+		-- from the right edge of the row. Its width is the widest buy label (OfferGrid.BuyWidth) or the group row's View
+		-- label, whichever is wider (the width the buttons keep, Kit.FitButtonToLabels), so it never moves when a label
+		-- switches to "Confirmar". The pinned name column takes the rest.
+		local buyW = math.max(Agio.UI.OfferGrid.BuyWidth(64), Agio.Kit.LabelsWidth({ Text("sniper_view") }, 44))
+		local buyGap, rightPad = 6, 6
+		-- The numeric columns end before the Buy / View column, at least MIN_COLUMN_GAP px before its left edge: when its
+		-- label is wider than the room the columns leave (a long translation), the three numeric columns move left together.
+		local shift = math.min(0, (w - rightPad - buyW - MIN_COLUMN_GAP) - (w + profitR))
+		profitR, priceR, pctR = profitR + shift, priceR + shift, pctR + shift
 		local priceW = math.max(40, priceR - pctR)
 		local profitW = math.max(40, profitR - priceR)
 		-- The % MKT column is at least its prototype width, and wider when its label is (at a larger text size).
 		local pctW = math.max(PCT_COL_W, (Theme.MeasureText(hPct) or 0) + 2 * CELL_PAD)
-		-- The Buy button (buyW wide, buyGap after the profit column) is the last scrolling column and ends rightPad from
-		-- the right edge of the row. Its width is the widest buy label (OfferGrid.BuyWidth), so it never moves when the
-		-- label switches to "Confirmar". The pinned name column takes the rest.
-		local buyW = Agio.UI.OfferGrid.BuyWidth(64)
-		local buyGap, rightPad = 6, 6
 		local widths = { pctW, priceW, profitW, buyGap + buyW }
 		local nameMin = compact and 150 or 190
 		local plan = GridHScroll.Plan(CELL_PAD + nameMin, widths, w - rightPad)
@@ -781,7 +810,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 			hdrs[i]:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, resultHScroll), 0)
 			hdrs[i]:SetWidth(widths[i] - CELL_PAD)
 			hdrs[i]:SetWordWrap(false)
-			hdrs[i]:SetJustifyH(numAlign)
+			Agio.Theme.Text.SetAlign(hdrs[i], numAlign)
 			zHdrs[i]:ClearAllPoints()
 			zHdrs[i]:SetPoint("LEFT", resultHdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, resultHScroll), 0)
 			zHdrs[i]:SetSize(widths[i] - CELL_PAD, HEAD_H)
@@ -800,7 +829,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				cells[j]:ClearAllPoints()
 				cells[j]:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(colX[j], viewLeft, resultHScroll), 0)
 				cells[j]:SetWidth(widths[j] - CELL_PAD)
-				cells[j]:SetJustifyH(numAlign)
+				Agio.Theme.Text.SetAlign(cells[j], numAlign)
 			end
 			row._buy:ClearAllPoints()
 			row._buy:SetPoint("LEFT", row._view, "LEFT", GridHScroll.CellX(buyX, viewLeft, resultHScroll), 0)
@@ -1417,6 +1446,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		startBtn:SetText(active and Text("scan_stop") or ((st == "PAUSED") and Text("sniper_resume") or Text("sniper_start")))
 		startBtn:SetIcon(active and "stop" or "play")
 		Theme.SetButtonActive(startBtn, active)
+		FitCardButtons()
 		statusTxt:SetText(msg or Text("sniper_status_idle"))
 		local checked, queued = 0, 0
 		if Engine and Engine.GetProgress then
@@ -1461,12 +1491,14 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		SyncControls()
 	end)
 
-	clearBtn:SetScript("OnClick", function()
+	local function OnClearClick()
 		if not Engine then return end
 		expandedGroups = {}
 		Engine.ClearResults()
 		RenderResults()
-	end)
+	end
+	clearBtn:SetScript("OnClick", OnClearClick)
+	clearIcon:SetScript("OnClick", OnClearClick)
 
 	btnAllCats:SetScript("OnClick", function()
 		ChangeSelection(function(sel) return Rules.SetAllCategories(sel, GetCategoryList(), ScanClasses(), true) end)
@@ -1543,6 +1575,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		center:ClearAllPoints()
 		center:SetPoint("TOPLEFT", left, "TOPRIGHT", columnGap, 0)
 		center:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -sideWidth, 0)
+		FitCardButtons()
 		LayoutResultColumns()
 	end
 
@@ -1600,7 +1633,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 	-- The guided tour's zones (UI/Tours/Sniper.lua): a frame, or a list of frames of which the shown ones make the zone.
 	tourZones = {
-		start = { startBtn, clearBtn, statusTxt, progTrack },
+		start = { startBtn, clearBtn, clearIcon, statusTxt, progTrack },
 		limits = { pctLabel, pctSel, crowdLabel, crowdSel },
 		categories = catsCard,
 		results = { colHdr, listBox },

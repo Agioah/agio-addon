@@ -10,14 +10,17 @@ Agio.UI.ConfigPages = Agio.UI.ConfigPages or {}
 local Page = {}
 Agio.UI.ConfigPages.UI = Page
 
--- The language choices of uiLanguage, in the order of the select: "auto" (the client's language) first, then each language in
--- its own name. Adding a language: one entry here, its choice in ConfigSchema.lua and its names in ConfigStrings.lua. The
--- tests of the list read it here (Page.LANGUAGES).
-Page.LANGUAGES = {
-	{ value = "auto", labelKey = "cfg_lang_auto" },
-	{ value = "es", labelKey = "cfg_lang_es" },
-	{ value = "en", labelKey = "cfg_lang_en" },
-}
+-- The language choices of uiLanguage, in the order of the select: "auto" (the client's language) first, then the languages of
+-- Strings.LanguageChoices, each in its own name (cfg_lang_<code> in ConfigStrings.lua). A translated language is a choice only
+-- once its translation is complete. Built when the page is created; the tests of the list read Page.LANGUAGES then.
+local function LanguageList()
+	local list = { { value = "auto", labelKey = "cfg_lang_auto" } }
+	for _, code in ipairs(Agio.Strings.LanguageChoices()) do
+		list[#list + 1] = { value = code, labelKey = "cfg_lang_" .. code }
+	end
+	return list
+end
+Page.LANGUAGES = LanguageList()
 
 ---@param ctx table the window helpers (see ConfigWindow)
 ---@return { pages: table<string, fun(b: table, page: Frame, tracked: table)> }
@@ -28,6 +31,7 @@ function Page.Create(ctx)
 	local LOOK_KEYS = Agio.Theme.LookPicker.Keys()
 	local LookPicker = Agio.Theme.LookPicker
 	-- The language choices (uiLanguage) and the text key of each. The names of the two languages stay in their own language.
+	Page.LANGUAGES = LanguageList()
 	local LANGUAGES = Page.LANGUAGES
 	local LANG_KEYS = {}
 	local langValues = {}
@@ -127,7 +131,7 @@ function Page.Create(ctx)
 			return LANG_KEYS[v] and v or "auto"
 		end, function(v)
 			Agio.Config.Set("uiLanguage", v)
-		end, { hint = CT("cfg_lang_help"), kw = "cfg_kw_lang" })
+		end, { hint = CT("cfg_lang_help"), kw = "cfg_kw_lang", scriptOf = function(v) return Agio.Theme.ScriptFontOf(v) end })
 		b.Slider(CT("cfg_font_offset"), "uiFontOffset", 0, 4, 1,
 			function() return Agio.Config.Get("uiFontOffset") or 1 end,
 			function(v)

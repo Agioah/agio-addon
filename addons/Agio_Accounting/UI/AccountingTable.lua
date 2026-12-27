@@ -14,6 +14,8 @@ Agio.UI = Agio.UI or {}
 --            tone, the prototype's badge), rgb = fun(row): r, g, b | nil (an explicit text colour, e.g. an item quality),
 --            strong = true for a value cell (the prototype's semibold figure: the "tab" font at the cell size),
 --            maxWidth = px | nil (the widest the column takes, padding included: the prototype's max-width),
+--            minWidth = px | nil (when the columns do not fit, this column gives way first, down to this width, before the
+--            table scrolls sideways; the columns after it stay in view),
 --            tip = fun(): string | nil (the header tooltip, "<name>: <meaning>" (Kit.ColumnTipText), read on each hover; nil: none) }
 -- With `grid` (a core grid id, Core/GridColumns.lua) the alignment of a column comes from that grid's configuration: the
 -- column's `gridKey` (or its `key`) names the column in the grid's catalog. Without it, `align` is the alignment.
@@ -326,6 +328,18 @@ function Table.Create(parent, opts)
 		for i = 1, #widths do
 			contentW = contentW + widths[i]
 		end
+		-- Columns with a minWidth give way first, in column order, down to it: the table scrolls only when they cannot
+		-- take the rest. A table that already fits is not changed.
+		local excess = contentW - width
+		for i = 1, #columns do
+			local min = columns[i].minWidth
+			if excess > 0 and min and widths[i] > min then
+				local give = math.min(excess, widths[i] - min)
+				widths[i] = widths[i] - give
+				contentW = contentW - give
+				excess = excess - give
+			end
+		end
 		local scrolls = contentW > width
 		if not scrolls then
 			local caps = {}
@@ -354,7 +368,7 @@ function Table.Create(parent, opts)
 			btn:SetSize(widths[i], HEAD_H)
 			local justify = JustifyOf(self, columns[i])
 			local active = self._sortKey == columns[i].key
-			btn._label:SetJustifyH(justify)
+			Agio.Theme.Text.SetAlign(btn._label, justify)
 			btn._label:SetText(LabelText(columns[i]))
 			-- The sort mark takes room at the right of the label only while the column is sorted.
 			local markW = active and MARK_W or 0
@@ -537,7 +551,7 @@ function Table.Create(parent, opts)
 						end
 					end
 					fs:SetWidth(math.max(1, w - 2 * PAD))
-					fs:SetJustifyH(JustifyOf(self, col))
+					Agio.Theme.Text.SetAlign(fs, JustifyOf(self, col))
 					if JustifyOf(self, col) == "RIGHT" then
 						fs:SetPoint("RIGHT", r, "LEFT", x + w - PAD, CELL_Y)
 					else

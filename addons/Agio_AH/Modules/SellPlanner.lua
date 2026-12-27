@@ -162,105 +162,51 @@ function SellPlanner.SkipNpcMarked(list, index)
 	return nil
 end
 
--- The recommended price (#245, design/prototype/windows/ah-sell.js recommend()). Integer copper throughout. The limits are
--- percentages of the market price M, compared with integer arithmetic so no rounding can move a tie.
-SellPlanner.SILVER = 100
---- An offer under this share of M (90 %) means it is better to wait: the cheapest offer is too far below the market.
-SellPlanner.REC_NEAR_PCT = 90
---- Never recommend over this share of M (99 %), rounded down to the silver.
-SellPlanner.REC_TOP_PCT = 99
---- Offers up to this share of M (150 %) are the ones the recommended price can undercut (the stack with most units).
-SellPlanner.REC_WALL_PCT = 150
-
---- Rounds a copper amount down to whole silver (the price rounding of the Sell view).
----@param copper number
----@return integer
-function SellPlanner.FloorSilver(copper)
-	local v = math.floor(tonumber(copper) or 0)
-	if v <= 0 then
-		return 0
-	end
-	return v - (v % SellPlanner.SILVER)
-end
-
---- The recommended unit price of an item (the rule of the prototype, #245). `market` is the market price M (copper, nil or 0
---- when unknown), `offers` the competition, one row per lot with `unitPrice` (or `price`), `qty` and `isMine`; the player's
---- own lots never count, nor a lot without a price. `vendorPaysMore` is true when the NPC pays more than the auction would
---- net. Returns one of:
---- - { kind = "none" }: no market price, so no recommendation;
---- - { kind = "wait", reference = L, cause = "vendor" | "cheapest" }: better not to post now. `reference` is the cheapest
----   other offer L (nil without offers), where the price box opens;
---- - { kind = "price", price, cause, wall, wallQty }: the price to post at. `cause` is "nobody" (no other offer: 99 % of M),
----   "same" (L from 90 % to 100 % of M: L itself), "under_market" (L at or under M but over 99 % of M: 99 % of M), "wall"
---- (L over M: one silver below the price of the lot with the most units among the lots up to 150 % of M; `wall` is that
---- offer, `wallQty` its units; the first cheapest one wins a tie) or "all_dearer" (no lot up to 150 % of M: 150 % of M).
----@param market number|nil
+--- The lowest price for sale of an item (#160): the lowest unit price of its offers, the player's own included. An offer
+--- of another variant (level and suffix, when both carry one) is not the item's, so it does not count. Nil with no offer.
 ---@param offers table[]|nil
----@param vendorPaysMore boolean|nil
----@return table
-function SellPlanner.RecommendPrice(market, offers, vendorPaysMore)
-	local m = math.floor(tonumber(market) or 0)
-	if m <= 0 then
-		return { kind = "none" }
-	end
-	local list = {}
+---@param variant string|nil the variant of the selected item (Agio.AH.Query.VariantOf)
+---@return integer|nil copper
+function SellPlanner.CheapestUnit(offers, variant)
+	local best = nil
 	local items = type(offers) == "table" and offers or {}
 	for i = 1, #items do
 		local o = items[i]
-		local price = math.floor(tonumber(o.unitPrice) or tonumber(o.price) or 0)
-		if o.isMine ~= true and price > 0 then
-			list[#list + 1] = { price = price, qty = math.max(1, math.floor(tonumber(o.qty) or 1)), offer = o, order = i }
+		local sameVariant = variant == nil or o.variant == nil or o.variant == variant
+		local price = math.floor(tonumber(o.unitPrice) or 0)
+		if sameVariant and price > 0 and (best == nil or price < best) then
+			best = price
 		end
 	end
-	table.sort(list, function(a, b)
-		if a.price ~= b.price then
-			return a.price < b.price
-		end
-		return a.order < b.order
-	end)
-	local cheapest = list[1] and list[1].price or nil
-	if vendorPaysMore == true then
-		return { kind = "wait", reference = cheapest, cause = "vendor" }
-	end
-	local top = SellPlanner.FloorSilver(m * SellPlanner.REC_TOP_PCT / 100)
-	if #list == 0 then
-		return SellPlanner.Positive({ kind = "price", price = top, cause = "nobody" })
-	end
-	local low = cheapest
-	if low * 100 < m * SellPlanner.REC_NEAR_PCT then
-		return { kind = "wait", reference = low, cause = "cheapest" }
-	end
-	if low <= m then
-		if low <= top then
-			return SellPlanner.Positive({ kind = "price", price = low, cause = "same" })
-		end
-		return SellPlanner.Positive({ kind = "price", price = top, cause = "under_market" })
-	end
-	local wall = nil
-	for i = 1, #list do
-		local e = list[i]
-		if e.price * 100 <= m * SellPlanner.REC_WALL_PCT then
-			if not wall or e.qty > wall.qty then
-				wall = e
-			end
-		end
-	end
-	if not wall then
-		return SellPlanner.Positive({ kind = "price", price = SellPlanner.FloorSilver(m * SellPlanner.REC_WALL_PCT / 100), cause = "all_dearer" })
-	end
-	return SellPlanner.Positive({
-		kind = "price", price = wall.price - SellPlanner.SILVER, cause = "wall", wall = wall.offer, wallQty = wall.qty,
-	})
+	return best
 end
 
---- A recommendation that posts nothing (a price under one copper) is no recommendation.
----@param rec table
----@return table
-function SellPlanner.Positive(rec)
-	if rec.kind == "price" and (rec.price or 0) < 1 then
-		return { kind = "none" }
+--- The unit price the Sell box opens on (#160): the lowest price for sale (SellPlanner.CheapestUnit). With the answer in and
+--- no offer, the market price. Otherwise the last lowest price known in this visit, then the market price, then `fallback`
+--- (the list's own price). `offers` is nil while the answer is not in: the lowest known price is shown until it arrives.
+---@param offers table[]|nil
+---@param variant string|nil
+---@param market number|nil the market price (0 when unknown)
+---@param remembered number|nil the lowest price read in this visit (0 when none)
+---@param fallback number|nil
+---@return integer copper
+function SellPlanner.OpeningPrice(offers, variant, market, remembered, fallback)
+	local cheapest = SellPlanner.CheapestUnit(offers, variant)
+	if cheapest then
+		return cheapest
 	end
-	return rec
+	local m = math.floor(tonumber(market) or 0)
+	if offers ~= nil and m > 0 then
+		return m
+	end
+	local r = math.floor(tonumber(remembered) or 0)
+	if r > 0 then
+		return r
+	end
+	if m > 0 then
+		return m
+	end
+	return math.floor(tonumber(fallback) or 0)
 end
 
 --- Where the player's own price line ("Tu precio") lands in the competition list: before the first offer at its price or

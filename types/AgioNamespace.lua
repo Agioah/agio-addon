@@ -57,7 +57,6 @@
 ---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
----@field InventoryStatus AgioInventoryStatus
 ---@field InventoryValue AgioInventoryValue
 ---@field IsNeutralAH function
 ---@field Client AgioClient
@@ -708,10 +707,6 @@ Agio = nil
 ---@field qty unknown
 ---@field unitPrice unknown
 
----@class AgioInventoryStatus
----@field Notes function
----@field SourceName function
-
 ---@class AgioInventoryValue
 ---@field Read AgioInventoryValueRead
 
@@ -772,6 +767,8 @@ Agio = nil
 ---@field itemLink unknown
 ---@field itemName unknown
 ---@field KnownName unknown
+---@field ClientName fun(source: any): string|nil
+---@field Shown fun(source: any): string|nil, boolean|nil
 ---@field MaxStack function
 ---@field Name function
 ---@field quality unknown
@@ -1214,6 +1211,7 @@ Agio = nil
 ---@field Register function
 ---@field RetextNow fun(fs: FontString): boolean
 ---@field RunLayouts function
+---@field SetAlign fun(fs: FontString, justify: string): boolean
 ---@field SetComposed function
 ---@field SetItalic function
 ---@field SetOffset function
@@ -1263,7 +1261,11 @@ Agio = nil
 
 ---@class AgioStrings
 ---@field ClientPattern function
+---@field DefineLocale fun(lang: string, complete: boolean, build?: fun(): table<string, string>)
 ---@field Lang fun(): string
+---@field LanguageChoices fun(): string[]
+---@field Localized fun(en: any): string|nil
+---@field Pick fun(tbl: any): string|nil
 ---@field ClientText function
 ---@field Entry function
 ---@field Fold function
@@ -1301,6 +1303,7 @@ Agio = nil
 ---@field FitCell fun(fs: FontString, text: string)
 ---@field MutedCell fun(fs: FontString)
 ---@field FontFor function
+---@field ScriptFontOf fun(lang: string|nil): string|nil
 ---@field FontMetaOf fun(role: string|nil): string, number, number
 ---@field _RepaintTransparency fun(skipIfUnchanged?: boolean): boolean
 ---@field Gradient fun(token: string): table|nil
