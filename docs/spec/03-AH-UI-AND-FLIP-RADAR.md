@@ -984,7 +984,10 @@ auction house.
   Categories list named items only.
   The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
   burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
-  (#154). The list of a category is read when it is picked, as before.
+  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its
+  rows (no query; the rows, the selection, the scroll and the sort stay). A category with no row once its answer is in shows
+  "Nothing in this category is for sale" (es: "No hay objetos de esta categoría en subasta"), and the loading state while it waits.
+  A price update with no new item starts no join.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.

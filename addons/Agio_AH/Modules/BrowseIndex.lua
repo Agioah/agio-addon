@@ -817,6 +817,12 @@ function BrowseIndex.StartJoin(reason)
 	if not current or joinArmed or joining then
 		return
 	end
+	-- A price update of known items sends the same keys: nothing to join, so no timer and no pass (issue #154).
+	local known = KnownKeys()
+	if known == current.readKeys and #known == current.readCount then
+		joinWanted = false
+		return
+	end
 	local timer = _G.C_Timer
 	if not (timer and type(timer.After) == "function") then
 		return
