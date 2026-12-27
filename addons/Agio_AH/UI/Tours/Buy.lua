@@ -238,7 +238,7 @@ local function ClearTourPreview(window)
 end
 
 local ListSteps = (Agio.UI and Agio.UI.AHTourListSteps) or {}
-local ListsMinimiseStep = {
+local MinimiseStep = {
 	-- The lists window docked beside the house: its minimise button, or its strip when minimised.
 	mouse = "left",
 	at = function(window)
@@ -255,7 +255,7 @@ local function WithListsSteps(steps)
 	for i = 1, #ListSteps do
 		steps[#steps + 1] = ListSteps[i]
 	end
-	steps[#steps + 1] = ListsMinimiseStep
+	steps[#steps + 1] = MinimiseStep
 	return steps
 end
 

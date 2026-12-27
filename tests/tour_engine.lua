@@ -178,7 +178,7 @@ local function WithStub(fn)
 	pending = {}
 	_G.C_Timer = { After = function(delay, cb) pending[#pending + 1] = { delay = delay, cb = cb } end }
 	_G.GameTooltip = NewFrame("Frame", "GameTooltip", uiparent)
-	Agio.db = { welcomeStatus = { state = "done", at = 1 } }
+	Agio.db = { windowLayout = {}, welcomeStatus = { state = "done", at = 1 } }
 	local env = { setCombat = function(v) combat = v end }
 	Tour.ForTests.reset()
 	Tour.ForTests.resetUi()
