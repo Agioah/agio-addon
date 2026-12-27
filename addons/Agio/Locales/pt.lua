@@ -18,7 +18,7 @@ Agio.Strings.DefineLocale("pt", true, function()
 		["#"] = "#",
 		["%"] = "%",
 		["% HIST."] = "% HIST.",
-		["% MKT"] = { "% MKT", ["% MKT"] = "% MKT", ["% MERC."] = "% MERC." },
+		["% MKT"] = "% MKT",
 		["% of market"] = "% do mercado",
 		["% of normal price"] = "% do preço normal",
 		["% of the market"] = "% do mercado",
