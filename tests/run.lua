@@ -708,6 +708,8 @@ assert(loadfile("../tests/module_catalog.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio/UI/MinimapMenu.lua"))()
 assert(loadfile("Agio/UI/ItemFinder.lua"))()
 assert(loadfile("../tests/item_finder.lua"))()(Test, AssertEq, AssertTrue)
+-- The row tooltips of the item finder (the shared item tooltip, hidden on leave, scroll, search and close).
+assert(loadfile("../tests/item_finder_tooltip.lua"))()(Test, AssertEq, AssertTrue)
 -- The minimap menu entries the modules register (the left click of the minimap button): after every module file.
 assert(loadfile("../tests/minimap_menu.lua"))()(Test, AssertEq, AssertTrue)
 -- The module-owned configuration (keys and defaults registered with the module): after every module file.

@@ -660,6 +660,30 @@ Guard = function(event, fn)
 	end
 end
 
+-- The item tooltip of a row: the shared Kit helper, as the other item lists show it (Kit.ShowItemTooltip). A row is recycled,
+-- so it reads its item when the mouse enters it. The tooltip hides on leave, on a scroll, on a new search and when the window
+-- closes; a refresh that finds the mouse still over a row shows that row's item again (a row opened, a name that loaded).
+local tipRow = nil
+
+local function HideRowTip()
+	if not tipRow then
+		return
+	end
+	tipRow = nil
+	if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+		Agio.Kit.HideItemTooltip()
+	end
+end
+
+local function ShowRowTip(row)
+	local e = row._entry
+	if not (e and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function") then
+		return
+	end
+	tipRow = row
+	Agio.Kit.ShowItemTooltip(row, { itemID = e.id })
+end
+
 local function NewRow(content)
 	---@class AgioItemFinderRow: Button
 	---@field sel Texture
@@ -683,6 +707,10 @@ local function NewRow(content)
 	row.total = Text.Create(row, "text", 12)
 	row.total:SetJustifyH("RIGHT")
 	row.total:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -7)
+	row:SetScript("OnEnter", Guard("row.tip", function(self)
+		ShowRowTip(self)
+	end))
+	row:SetScript("OnLeave", Guard("row.tipHide", HideRowTip))
 	return row
 end
 
@@ -874,6 +902,8 @@ end
 --- Refresh the panel: builds the items from the ranked entries and the expanded row, then shows them.
 Refresh = function()
 	local t0 = Now()
+	local keep = tipRow
+	HideRowTip()
 	local query = state.query
 	local ranked = Finder.Rank(query, EntriesFor(query))
 
@@ -946,6 +976,7 @@ Refresh = function()
 			rowsUsed = rowsUsed + 1
 			local row = Pooled(state.rowPool, rowsUsed, NewRow, state.content)
 			row:Show()
+			row._entry = e
 			row:SetScript("OnClick", Guard("row.click", function()
 				state.sel = index
 				Finder.ToggleExpanded(e.id, index)
@@ -999,6 +1030,9 @@ Refresh = function()
 	state.items = items
 	Layout()
 	EnsureVisible(state.sel)
+	if keep and keep:IsShown() and keep:IsMouseOver() then
+		ShowRowTip(keep)
+	end
 	Agio.Log("debug", LOG, "refresh", "Item finder results built", {
 		owned = #ranked,
 		queryLength = #query,
@@ -1076,6 +1110,7 @@ local function BuildFrame()
 	box:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ContentTop())
 	box:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -ContentTop())
 	box:HookScript("OnTextChanged", Guard("text.changed", function(self, userInput)
+		HideRowTip()
 		state.query = self:GetText() or ""
 		if userInput then
 			state.sel = 1
@@ -1126,7 +1161,7 @@ local function BuildFrame()
 	end))
 
 	-- Agio's slim scroll bar inside the list (the same as the settings window): the template's bar sat outside the panel.
-	local scroll, _, content, scrollBar = Agio.Kit.CreateSlimScrollFrame(f, { barWidth = 5, wheelStep = ROW_H })
+	local scroll, _, content, scrollBar = Agio.Kit.CreateSlimScrollFrame(f, { barWidth = 5, wheelStep = ROW_H, onScroll = HideRowTip })
 	---@cast scroll -nil
 	---@cast content -nil
 	-- The list fills the window below the search box to the bottom edge: the window has no footer (the prototype shows none).
@@ -1149,6 +1184,7 @@ local function BuildFrame()
 			}, Now() - t0)
 	end))
 	f:HookScript("OnHide", Guard("hide", function()
+		HideRowTip()
 		box:ClearFocus()
 	end))
 
@@ -1385,6 +1421,10 @@ if Agio.Events and Agio.Events.On then
 	Agio.Events.On(itemEvent, Guard("names.loaded", function(id)
 		if PoolAddLoaded(id) then
 			ScheduleRefresh()
+		end
+		-- The item under the mouse may have just loaded: its tooltip is read again, with the client's data.
+		if tipRow and tipRow._entry and tipRow._entry.id == tonumber(id) and tipRow:IsShown() and tipRow:IsMouseOver() then
+			ShowRowTip(tipRow)
 		end
 	end))
 end

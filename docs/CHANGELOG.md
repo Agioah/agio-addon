@@ -25,6 +25,7 @@ What changed for players in each version. The section of a version is also its t
 - Buy follows a scan: the catalogue and its categories count the items the scan priced, with no reload, and an open category
   shows the items it gains. A category with nothing for sale says so.
 - Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
+- Find item: hovering an item of the list shows its game tooltip with the lines of Agio, as the Auction House lists do.
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 
 ## 0.18.0
