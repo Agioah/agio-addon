@@ -616,6 +616,8 @@ local function BuildConfigContent(parent)
 		for i = 1, #grp.items do
 			local item = grp.items[i]
 			item.group = grp.key
+			-- The page's name in the language shown: read again when the language changes (issue #163).
+			item.liveLabel = Agio.Strings.Live(item.label)
 			MODULE_BY_KEY[item.key] = item
 			MODULE_ORDER[#MODULE_ORDER + 1] = item
 		end
@@ -695,7 +697,7 @@ local function BuildConfigContent(parent)
 	-- Prototype .lb: the switch's caption in spaced capitals, muted.
 	local moduleSwitchLbl = Theme.CreateText(header, "caps", "muted")
 	moduleSwitchLbl:SetPoint("RIGHT", moduleSwitch, "LEFT", -8, 0)
-	moduleSwitchLbl:SetText(Theme.Text.Upper(CT("cfg_module_switch")))
+	Theme.Text.SetComposed(moduleSwitchLbl, function() return Theme.Text.Upper(CT("cfg_module_switch")) end)
 
 	-- The scrolling content: the sections sit on the window's background, each one in its own panel (see CreatePageBuilder).
 	local contentPanel = CreateFrame("Frame", nil, rightHost)
@@ -1295,6 +1297,17 @@ local function BuildConfigContent(parent)
 			return entry
 		end
 
+		-- Tags a row with its search key. The search index is built in the language shown, so the key is read again after a change
+		-- of language (issue #163).
+		local function BindSearchKey(entry, label)
+			local liveLabel = Agio.Strings.Live(label)
+			local liveSection = section and Agio.Strings.Live(section.title) or nil
+			entry.liveSearchKey = function()
+				return SearchKey(key, liveSection and liveSection(), liveLabel())
+			end
+			entry.searchKey = entry.liveSearchKey()
+		end
+
 		-- The accent heading of a section: it sits above the panel, not in it.
 		local function EmitSectionHeader(title)
 			local row = SectionHeading(page, title)
@@ -1405,7 +1418,7 @@ local function BuildConfigContent(parent)
 			AttachKeys(entry, rowKeys)
 			-- The key of the row (ConfigWindow.SearchKey): a search result finds the row by it and flashes it.
 			if type(label) == "string" and label ~= "" then
-				entry.searchKey = SearchKey(key, section and section.title, label)
+				BindSearchKey(entry, label)
 			end
 
 			local txt = Theme.CreateText(row, "strong", "text")
@@ -1456,10 +1469,17 @@ local function BuildConfigContent(parent)
 				end
 			end
 
+			-- The help line is written again on each layout, which also runs after a change of language: it is read in the language
+			-- shown, never as the text the row was built with (issue #163).
+			local liveHint = rowOpts.hint and Agio.Strings.Live(rowOpts.hint) or nil
+			local function HintText()
+				return rowOpts.hintFn and rowOpts.hintFn() or (liveHint and liveHint()) or nil
+			end
+
 			local function Refit()
 				FitTexts()
 				if hint then
-					local hintText = rowOpts.hintFn and rowOpts.hintFn() or rowOpts.hint
+					local hintText = HintText()
 					hint:SetText(hintText or "")
 					hint:SetShown(hintText ~= nil and hintText ~= "")
 				end
@@ -1768,7 +1788,7 @@ local function BuildConfigContent(parent)
 			local row = CreateFrame("Button", nil, page)
 			row:SetHeight(CHECK_ROW_H)
 			local entry = Track(row, CHECK_ROW_H)
-			entry.searchKey = SearchKey(key, section and section.title, label)
+			BindSearchKey(entry, label)
 			local rule = row:CreateTexture(nil, "ARTWORK")
 			rule:SetHeight(1)
 			rule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", ROW_TEXT_LEFT, 0)
@@ -1934,7 +1954,7 @@ local function BuildConfigContent(parent)
 					AttachKeys(t, keys)
 				end
 				if type(label) == "string" and label ~= "" and t.frame and not t.searchKey then
-					t.searchKey = SearchKey(key, section and section.title, label)
+					BindSearchKey(t, label)
 				end
 			end
 		end
@@ -2925,6 +2945,29 @@ local function BuildConfigContent(parent)
 	end)
 
 	if Agio.Events and Agio.Events.On then
+		-- The names the window keeps (its pages, the keys of its rows) are read in the new language, then the header, the breadcrumb
+		-- and the search are written from them (issue #163). The other texts follow by themselves (Agio.Theme.Text).
+		Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.LANGUAGE_CHANGED) or "LANGUAGE_CHANGED", function()
+			for i = 1, #MODULE_ORDER do
+				MODULE_ORDER[i].label = MODULE_ORDER[i].liveLabel()
+			end
+			for _, tracked in pairs(pageRows) do
+				for i = 1, #tracked do
+					if tracked[i].liveSearchKey then
+						tracked[i].searchKey = tracked[i].liveSearchKey()
+					end
+				end
+			end
+			indexDirty = true
+			if searchView then
+				RebuildSearch()
+			else
+				SyncHeader()
+			end
+			if dropdown:IsShown() then
+				RefreshDropdown()
+			end
+		end)
 		Agio.Events.On("OFFER_COLUMNS_CHANGED", function()
 			for i = 1, #offerColSyncers do offerColSyncers[i]() end
 			SyncActionBar()
