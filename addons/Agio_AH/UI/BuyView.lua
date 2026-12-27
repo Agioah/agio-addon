@@ -246,6 +246,7 @@ end
 ---@field SelectItemForTests fun(self: AHBuyView, item: table)
 ---@field QuantityBoxForTests fun(self: AHBuyView): AgioKitInlineField
 ---@field LayoutHeaderForTests fun(self: AHBuyView, width: number): table
+---@field CatalogCountForTests fun(self: AHBuyView): integer|nil
 ---@field SelectItemById fun(self: AHBuyView, id: number, source: string|nil): boolean
 ---@field SearchText fun(self: AHBuyView, text: string): boolean
 ---@field GetBrowseItems fun(self: AHBuyView): table
@@ -2141,6 +2142,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- them in place (KnownBrowse). N.known holds the merge job on screen, and `gen`, which every new query and cancel bumps, so
 	-- a late index build never lists over a newer query. `answered` is the generation whose answer already arrived.
 	N.known = { job = nil, gen = 0, answered = -1 }
+	-- The index gained items the list could not take yet (a house answer awaited, a merge running, the window shut): the merge runs
+	-- when that ends (N.MergeIndexIntoList, issue #154).
+	N.indexMergePending = false
 
 	-- Shows the rows of `hits` (BrowseIndex entries) at once, built lazily a chunk at a time.
 	function N.ShowLazyRows(hits)
@@ -2290,6 +2294,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				N.knownAllHidden = summary.full == true and summary.remaining == 0
 				HideLoading()
 				RenderItems()
+				if N.indexMergePending then
+					N.MergeIndexIntoList()
+				end
 			end,
 			schedule = function(fn)
 				local timer = _G.C_Timer
@@ -2303,6 +2310,57 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		job.index, job.filters, job.lazy = index, filters, lazy
 		N.known.job = job
 		return job
+	end
+
+	-- The known items the picked category gained since its list was drawn (the index joined a scan) join the list shown: they are
+	-- appended after its rows, so the rows, the selection, the scroll and the sort stay where they are, and no query goes out.
+	-- A category merge that already reads an answer, or a plain list whose house answer is still awaited, is not touched: the merge
+	-- waits for it (N.indexMergePending). A category merge still waiting for its answer ("idle") takes the items now: the answer
+	-- merges into them when it comes.
+	function N.MergeIndexIntoList()
+		if browseMode or navMode ~= "categories" or type(selectedCatFilters) ~= "table" or GetSearchText() ~= "" then
+			return
+		end
+		local job = N.known.job
+		if (job and job.phase ~= "idle") or (browseAwaiting and not job) then
+			N.indexMergePending = true
+			return
+		end
+		N.indexMergePending = false
+		local known = N.KnownHits(selectedCatFilters) or {}
+		local lazy = N.browseLazy
+		if not lazy then
+			-- The list holds the rows of a house answer: they stay, as the first rows of a lazy list (same row objects).
+			lazy = { hits = {}, rows = browseItems }
+			for i = 1, #browseItems do
+				local it = browseItems[i]
+				lazy.hits[i] = { id = it.id, key = it.key, name = it.name }
+			end
+		end
+		local seen, added = {}, 0
+		for i = 1, #lazy.hits do
+			seen[lazy.hits[i].id] = true
+		end
+		for i = 1, #known do
+			local hit = known[i]
+			if not seen[hit.id] then
+				seen[hit.id] = true
+				added = added + 1
+				lazy.hits[#lazy.hits + 1] = { id = hit.id, key = hit.key, name = hit.name }
+			end
+		end
+		if added == 0 then
+			return
+		end
+		N.browseLazy = lazy
+		browseItems = lazy.rows
+		if itemOrder ~= "" then
+			N.MaterializeLazyRows(#lazy.hits)
+		end
+		Agio.Log("info", "ah", "browse.index.merged", "Known items of the category joined the list", {
+			added = added, total = #lazy.hits,
+		})
+		RenderItems()
 	end
 
 	-- Cancels the category merge on screen (a newer query, a tab or mode change, the window hidden, the house closed): no later
@@ -2352,6 +2410,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	local function TriggerLiveSearch()
 		-- Any new query or list choice ends the merge of the category on screen: its late answer or index build is then ignored.
 		N.CancelKnownBrowse("query_changed")
+		-- The new query lists the index as it is now: a merge the old list was waiting for no longer applies (issue #154).
+		N.indexMergePending = false
 		-- Browse mode: the offline index and the mode's own local lists (see TriggerBrowseList); never an auction query.
 		if browseMode then
 			TriggerBrowseList()
@@ -3043,6 +3103,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if navMode == "categories" and N.knownAllHidden then
 			return NavText("empty_category_none"), "bag"
 		end
+		-- A picked category with no row once everything ended (the house answered with nothing, the index knew nothing): the same
+		-- short text. While the answer is awaited or a merge runs, the loading state shows instead (issue #154).
+		if navMode == "categories" and not browseMode and type(selectedCatFilters) == "table" and GetSearchText() == ""
+			and not browseAwaiting and not N.known.job and Agio.AH.Api.IsAvailable() then
+			return NavText("empty_category_none"), "bag"
+		end
 		if not topMode then
 			return nil
 		end
@@ -3609,13 +3675,22 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				refresh.Stop("fullscan_started")
 			end
 		end)
-		-- Names that arrived from the client: a browse list on screen is read again, so its rows show the names.
+		-- The index changed (a join: a scan or a price answer added items; or the names came). The header and the categories are
+		-- drawn again in the normal Buy view too (both count from the index); a browse list on screen is read again as well.
+		-- The normal list is not searched again: its rows come from the auction house's own answer.
 		Agio.Events.On("BROWSE_INDEX_CHANGED", function()
-			if browseMode and root:IsShown() then
-				Agio.SafeCall("ah", "browse.names", function()
+			if root:IsShown() then
+				Agio.SafeCall("ah", "buy.index", function()
+					page.Layout()
 					RenderNav(true)
-					TriggerLiveSearch()
+					if browseMode then
+						TriggerLiveSearch()
+					else
+						N.MergeIndexIntoList()
+					end
 				end)
+			else
+				N.indexMergePending = true
 			end
 			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_index" then
 				Agio.SafeCall("tour", "probe.indexReady", function()
@@ -3802,6 +3877,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				N.browseLazy = nil
 				browseItems = listAccum
 				RenderItems()
+				if N.indexMergePending then
+					N.MergeIndexIntoList()
+				end
 				return
 			end
 			HideLoading()
@@ -3818,6 +3896,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			N.browseLazy = nil
 			browseItems = fresh
 			RenderItems()
+			if N.indexMergePending then
+				N.MergeIndexIntoList()
+			end
 			if N.tourProbe and N.tourProbe.active and N.tourProbe.state == "waiting_rows" then
 				Agio.SafeCall("tour", "probe.rowsReady", function()
 					if N.tourProbeOnRowsReady then
@@ -4306,6 +4387,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		}
 	end
 
+	--- Offline tests: the number the header shows as the catalogue count (nil when the text has none).
+	---@return integer|nil
+	function root:CatalogCountForTests()
+		return tonumber(tostring(page.sub:GetText()):match("(%d+)"))
+	end
+
 	-- Offline tests and the smoke run: lays the header out at `width` px (the client sizes centerTop by its anchors) and
 	-- reports the width the controls on the right take (`used`, the title's inset included), the room left for the title
 	-- (`room`), the header width and the title as it is shown.
@@ -4499,6 +4586,14 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 	end
 	root:HookScript("OnShow", RefreshTopSellersOffered)
+	-- The index gained items while the window was shut: the list takes them when it opens (issue #154).
+	root:HookScript("OnShow", function()
+		if N.indexMergePending then
+			Agio.SafeCall("ah", "buy.index.show", function()
+				N.MergeIndexIntoList()
+			end)
+		end
+	end)
 	-- The provider data change (a pricebook publish) can bring the sales data or take them away while the window is open.
 	Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED) or "PRICEBOOK_PUBLISHED", function()
 		if root:IsShown() then

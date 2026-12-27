@@ -982,6 +982,12 @@ auction house.
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
+  The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
+  burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
+  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its
+  rows (no query; the rows, the selection, the scroll and the sort stay). A category with no row once its answer is in shows
+  "Nothing in this category is for sale" (es: "No hay objetos de esta categoría en subasta"), and the loading state while it waits.
+  A price update with no new item starts no join.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
@@ -1024,8 +1030,9 @@ auction house.
   it adds no other text in their place. A click anywhere on the strip opens the window again (tooltip "Mostrar listas" /
   "Show lists"). The first time it is open; after that the state is remembered (`minimized`).
 - **Roll animation.** Minimising and opening roll the window sideways, from or towards the Auction House, in 0.2 s with a smooth
-  end. The edge next to the Auction House does not move. The content is clipped while it rolls and is not laid out again on each
-  frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
+  end. The edge next to the Auction House does not move. The window itself is never clipped (the client keeps a clip area after a
+  roll and cut the window after a move, #141): the content is hidden while it rolls and drawn again when the roll ends, and it is
+  not laid out again on each frame. A click during the roll turns it back from where it is. When the Auction House opens, the window appears in its
   remembered state with no animation.
 - **Change side by dragging.** There are no side arrows. The player drags the window by its title bar, or by the strip when it is
   minimised. While it is dragged, the place where it would dock (left or right of the Auction House, with the size the window has

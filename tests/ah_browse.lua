@@ -1322,12 +1322,13 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(env.reads - before, 5, "and only they were read")
 			AssertEq(changed.n, 1, "the window is told once that the index changed")
 			EndSession()
-			-- A join that comes due after the window closed is dropped: nothing is read with the window shut.
+			-- A join that comes due after the window closed still runs: the Buy tab counts from the index with the window shut.
 			env.keys[#env.keys + 1] = "i:" .. tostring(900000 + BIG + 6)
 			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
 			local closedAt = env.reads
 			Drain(env)
-			AssertEq(env.reads, closedAt, "a join due with the window closed reads nothing")
+			AssertEq(env.reads - closedAt, 1, "a join due with the window closed reads the one new item")
+			AssertEq(BI.Peek().count, BIG + 6, "and the index holds it")
 		end)
 	end)
 
@@ -1495,6 +1496,163 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- The Buy view's catalogue count after a scan (issue #154): the index is built at login with the prices known then (none
+	-- here), the scan adds its prices, and the Buy view (normal mode, no browse) shows them with no reload.
+	-- ---------------------------------------------------------------------------
+	local FEED_BASE = 920000
+	local FEED_CLASSES = { 7, 2, 4, 0, 9, 15, 8, 1 }
+
+	-- Runs body with a price feed that starts empty and a queue of timers; the real readers come back afterwards.
+	local function WithPriceFeed(body)
+		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
+		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		local realCategories, realCopy = _G.AuctionCategories, Agio.Config.GetCategoryCopy()
+		local keys = {}
+		local env = { keys = keys, queue = {}, reads = 0 }
+		-- The client's category list of the normal Buy tab: one category per class the feed uses.
+		local classes = {}
+		for i = 1, #FEED_CLASSES do
+			classes[i] = { name = "Clase " .. FEED_CLASSES[i], filters = { { classID = FEED_CLASSES[i] } } }
+		end
+		local ok, err = pcall(function()
+			_G.AuctionCategories = classes
+			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			BI.ReadKnown = function(id)
+				local i = id - FEED_BASE
+				if i < 1 or i > 5000 then
+					return nil
+				end
+				env.reads = env.reads + 1
+				return "Precio " .. i, FEED_CLASSES[(i % #FEED_CLASSES) + 1], (i % 7) + 1
+			end
+			_G.C_Item = {
+				GetItemClassInfo = function(c) return "Clase " .. tostring(c) end,
+				GetItemSubClassInfo = function(c, sub) return "Sub " .. c .. "." .. sub end,
+			}
+			_G.C_Timer = { After = function(_, fn) env.queue[#env.queue + 1] = fn end }
+			BI.Invalidate("test")
+			-- The login build: the index is built with the keys known at that moment, none here.
+			BI.Get()
+			body(env)
+		end)
+		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.AuctionCategories = realCategories
+		Agio.Config.SetCategoryCopy(realCopy)
+		BI.Invalidate("test")
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	-- A scan delivers `n` priced items: they join the feed and the house prices event is sent, as the scan does.
+	local function Scan(env, n)
+		for _ = 1, n do
+			env.keys[#env.keys + 1] = "i:" .. tostring(FEED_BASE + #env.keys + 1)
+		end
+		Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+	end
+
+	-- The sum of the category counts of the Buy view's tree (each item counts once: each feed class holds its own items).
+	local function CategoryCountSum(buy, env)
+		-- The first read starts the count pass (sliced over frames): the queue runs until it is done, then the rows are read.
+		buy:CategoryRowsForTests()
+		local guard = 0
+		while #env.queue > 0 and guard < 5000 do
+			table.remove(env.queue, 1)()
+			guard = guard + 1
+		end
+		local sum = 0
+		local rows = buy:CategoryRowsForTests()
+		for i = 1, #rows do
+			sum = sum + (rows[i].count or 0)
+		end
+		return sum
+	end
+
+	local function RunQueue(env)
+		local runs = 0
+		while #env.queue > 0 and runs < 5000 do
+			table.remove(env.queue, 1)()
+			runs = runs + 1
+		end
+		return runs
+	end
+
+	Test("Buy count: a scan with the normal Buy view open updates the header and the category counts, with no reload", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			AssertEq(buy:CatalogCountForTests(), 0, "at login no item has a price: the header says 0")
+			Scan(env, 5)
+			RunQueue(env)
+			AssertEq(BI.Peek().named, 5, "the index holds the five priced items")
+			AssertEq(buy:CatalogCountForTests(), 5, "the header counts them without a reload or the browse mode")
+			AssertEq(CategoryCountSum(buy, env), 5, "and the category counts add up to them")
+			EndSession()
+		end)
+	end)
+
+	Test("Buy count: a scan that ends with Buy closed is counted when Buy opens later", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			EndSession()
+			Scan(env, 5)
+			RunQueue(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			AssertEq(buy:CatalogCountForTests(), 5, "opened later, the header counts the scanned items")
+			AssertEq(CategoryCountSum(buy, env), 5, "and so do the categories")
+			EndSession()
+		end)
+	end)
+
+	Test("Buy count: a large scan joins in slices of at most one frame's items, one pass for a burst of events, and the window is told once", function()
+		WithPriceFeed(function(env)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+			f:Show()
+			RunQueue(env)
+			local buy = f._viewOf("buy")
+			local changed = CountEvents("BROWSE_INDEX_CHANGED")
+			Scan(env, 1200)
+			Scan(env, 0)
+			Scan(env, 0)
+			local before = env.reads
+			local most, runs = 0, 0
+			while #env.queue > 0 and runs < 5000 do
+				local readsBefore = env.reads
+				table.remove(env.queue, 1)()
+				runs = runs + 1
+				if env.reads - readsBefore > most then
+					most = env.reads - readsBefore
+				end
+			end
+			AssertEq(env.reads - before, 1200, "each new item is read once, though three events came")
+			AssertEq(most <= 150, true, "no frame reads more than 150 items (the largest slice was " .. most .. ")")
+			AssertEq(runs > 1200 / 150, true, "the join runs over many frames")
+			AssertEq(changed.n, 1, "the window is told once, at the end of the pass")
+			AssertEq(buy:CatalogCountForTests(), 1200, "the header shows the whole scan when the pass ends")
+			-- An event with no new key reads nothing and tells nobody.
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			local settled = env.reads
+			RunQueue(env)
+			AssertEq(env.reads, settled, "an event with no new key reads nothing")
+			AssertEq(changed.n, 1, "and tells nobody")
+			EndSession()
+		end)
 	end)
 
 	-- Put the client back as the file found it.

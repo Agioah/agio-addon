@@ -21,6 +21,9 @@ What changed for players in each version. The section of a version is also its t
 - Agio windows stack like the game's panels: a click anywhere in a window (its buttons and lists included) puts it over every
   other window, the game's bags and panels included, and a click on a bag brings it over Agio's windows. The minimap menu
   stays over all of them.
+- The buy lists window is drawn whole after it opens or is minimised, and after it or the Auction House moves.
+- Buy follows a scan: the catalogue and its categories count the items the scan priced, with no reload, and an open category
+  shows the items it gains. A category with nothing for sale says so.
 - Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 
