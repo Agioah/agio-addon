@@ -91,6 +91,8 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(sniper:find("GridHScroll.CellX(buyX, viewLeft, resultHScroll)", 1, true) ~= nil, "the Buy button scrolls as the last column")
 		AssertTrue(sniper:find('row._buy:SetPoint("RIGHT"', 1, true) == nil, "the Buy button is no longer pinned to the row's right edge")
 		AssertTrue(sniper:find("(listBox:GetWidth() or 460) + resultRowsPad", 1, true) ~= nil, "the layout width is the real row width")
+		AssertTrue(sniper:find('Agio.Kit.LabelsWidth({ Text("sniper_view") }, 44)', 1, true) ~= nil, "the Buy / View column takes the width of the View label too")
+		AssertTrue(sniper:find("local shift = math.min(0, (w - rightPad - buyW - MIN_COLUMN_GAP)", 1, true) ~= nil, "the price and profit columns end before the Buy / View column, in every language")
 	end)
 
 	Test("Offer grid hscroll: a scroll bar takes its width from the row, and the buy cell keeps its padding", function()

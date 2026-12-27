@@ -155,6 +155,7 @@ local HEAD_H = 28 -- .t th height
 local CHILD_INDENT = 28 -- the quantity of a child lot (.t tr.sub td:first-child, past the expand column)
 local ICON_LEFT = 22 -- the item icon of a group row, after its expand marker (the marker sits in the 8 px cell padding)
 local CELL_PAD = 8 -- the padding of a table cell at each side (the prototype's .sn-main .t td, padding 0 8px)
+local MIN_COLUMN_GAP = 4 -- the least room between the profit column's edge and the Buy / View column (plus the cell padding)
 local ICON_SIZE = 18
 local CAT_SCROLL_STEP = 28
 
@@ -727,15 +728,20 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		local profitR = compact and -74 or -80
 		local priceR = compact and -142 or -166
 		local pctR = compact and -212 or -252
+		-- The Buy / View column (buyW wide, buyGap after the profit column) is the last scrolling column and ends rightPad
+		-- from the right edge of the row. Its width is the widest buy label (OfferGrid.BuyWidth) or the group row's View
+		-- label, whichever is wider (the width the buttons keep, Kit.FitButtonToLabels), so it never moves when a label
+		-- switches to "Confirmar". The pinned name column takes the rest.
+		local buyW = math.max(Agio.UI.OfferGrid.BuyWidth(64), Agio.Kit.LabelsWidth({ Text("sniper_view") }, 44))
+		local buyGap, rightPad = 6, 6
+		-- The numeric columns end before the Buy / View column, at least MIN_COLUMN_GAP px before its left edge: when its
+		-- label is wider than the room the columns leave (a long translation), the three numeric columns move left together.
+		local shift = math.min(0, (w - rightPad - buyW - MIN_COLUMN_GAP) - (w + profitR))
+		profitR, priceR, pctR = profitR + shift, priceR + shift, pctR + shift
 		local priceW = math.max(40, priceR - pctR)
 		local profitW = math.max(40, profitR - priceR)
 		-- The % MKT column is at least its prototype width, and wider when its label is (at a larger text size).
 		local pctW = math.max(PCT_COL_W, (Theme.MeasureText(hPct) or 0) + 2 * CELL_PAD)
-		-- The Buy button (buyW wide, buyGap after the profit column) is the last scrolling column and ends rightPad from
-		-- the right edge of the row. Its width is the widest buy label (OfferGrid.BuyWidth), so it never moves when the
-		-- label switches to "Confirmar". The pinned name column takes the rest.
-		local buyW = Agio.UI.OfferGrid.BuyWidth(64)
-		local buyGap, rightPad = 6, 6
 		local widths = { pctW, priceW, profitW, buyGap + buyW }
 		local nameMin = compact and 150 or 190
 		local plan = GridHScroll.Plan(CELL_PAD + nameMin, widths, w - rightPad)
