@@ -185,7 +185,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("i18n: the generated locale files register German, Italian, Portuguese, Russian and Korean as complete (offered) and the others as not complete", function()
+	Test("i18n: the generated locale files register German, French, Italian, Portuguese, Russian, Korean and both Chinese as complete (offered)", function()
 		local loaded = {}
 		for _, code in ipairs({ "de", "fr", "it", "pt", "ru", "ko", "zhCN", "zhTW" }) do
 			local chunk = assert(readLocaleFile("Agio/Locales/" .. code .. ".lua"))
@@ -193,12 +193,12 @@ return function(Test, AssertEq, AssertTrue)
 			loaded[#loaded + 1] = code
 		end
 		AssertEq(#loaded, 8, "eight locale files")
-		AssertEq(table.concat(S.LanguageChoices(), ","), "es,en,de,it,pt,ru,ko", "de, it, pt, ru and ko are complete at 95 % or more, the others are not a choice")
+		AssertEq(table.concat(S.LanguageChoices(), ","), "es,en,de,fr,it,pt,ru,ko,zhCN,zhTW", "the eight translated languages are complete at 95 % or more and offered")
 		WithLocale("deDE", function()
 			AssertEq(S.Lang(), "de", "deDE reads as de, which is complete")
 		end)
 		WithLocale("frFR", function()
-			AssertEq(S.Lang(), "en", "frFR reads as en, which is not complete yet")
+			AssertEq(S.Lang(), "fr", "frFR reads as fr, which is complete")
 		end)
 	end)
 
