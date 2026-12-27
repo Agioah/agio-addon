@@ -218,6 +218,7 @@ Agio.Strings.DefineLocale("it", true, function()
 		["Alerts you when you pick up something above your threshold, with sound and motion."] = "Ti avvisa quando raccogli qualcosa sopra la soglia, con suono e animazione.",
 		["All"] = { "Tutte", ["Todas"] = "Tutte", ["Todo"] = "Tutto", ["Todos"] = "Tutte" },
 		["All characters"] = "Tutti i personaggi",
+		["All columns"] = "Tutte le colonne",
 		["All items"] = "Tutti gli oggetti",
 		["All recipes"] = "Tutte le ricette",
 		["All recipes will be removed from the queue."] = "Tutte le ricette verranno rimosse dalla coda.",
