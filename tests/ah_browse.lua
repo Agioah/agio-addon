@@ -1582,13 +1582,24 @@ return function(Test, AssertEq, AssertTrue)
 		return runs
 	end
 
+	-- A Buy view this test makes itself, for the tests that count on its index listener. The window's own view can lose that
+	-- listener in the harness: tests/live_frames.lua keeps only the newest listener of each code place when a later file starts,
+	-- and an earlier file's Buy view then goes quiet on BROWSE_INDEX_CHANGED (the product redraws it; the harness drops it).
+	local function OwnBuyView()
+		local root = Agio.UI.BuyView.Create(f, { SetItem = function() end }, function() end)
+		root:Show()
+		-- The frame refreshes its Buy view when it shows it: the refresh draws the header (page.Layout) and the rows.
+		root:Refresh()
+		return root
+	end
+
 	Test("Buy count: a scan with the normal Buy view open updates the header and the category counts, with no reload", function()
 		WithPriceFeed(function(env)
 			AH.SetBrowse(false)
 			AHFrame.ApplyMode()
 			f:Show()
 			RunQueue(env)
-			local buy = f._viewOf("buy")
+			local buy = OwnBuyView()
 			AssertEq(buy:CatalogCountForTests(), 0, "at login no item has a price: the header says 0")
 			Scan(env, 5)
 			RunQueue(env)
@@ -1625,7 +1636,7 @@ return function(Test, AssertEq, AssertTrue)
 			AHFrame.ApplyMode()
 			f:Show()
 			RunQueue(env)
-			local buy = f._viewOf("buy")
+			local buy = OwnBuyView()
 			local changed = CountEvents("BROWSE_INDEX_CHANGED")
 			Scan(env, 1200)
 			Scan(env, 0)

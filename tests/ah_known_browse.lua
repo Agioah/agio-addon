@@ -593,8 +593,12 @@ return function(Test, AssertEq, AssertTrue)
 
 		local builtViews = {} -- the views of the test: they stay subscribed to the events, so they are hidden and emptied at its end
 	local wasOpen = false -- the gate's state before a window test; the later test files rely on it
+	-- The kept category tree of the house (Agio.db.ahCategoryCopy) is written by an open Buy window: the later files of the suite
+	-- (the Browse window tests read the browse tree from it) get the tree the file last saw, so it is put back at the end.
+	local savedCategoryCopy = nil
 	local function Begin()
 		wasOpen = Gate.IsAHOpen()
+		savedCategoryCopy = Agio.db.ahCategoryCopy
 		Agio.Events.Emit("AH_CLOSED")
 		Gate.SetAHOpen(true)
 		client = { sent = {}, afters = {}, more = 0 }
@@ -644,6 +648,7 @@ return function(Test, AssertEq, AssertTrue)
 	end
 
 	local function End()
+		Agio.db.ahCategoryCopy = savedCategoryCopy
 		for i = 1, #builtViews do
 			builtViews[i]:SelectItemForTests(nil)
 			builtViews[i]:Hide()
