@@ -1399,7 +1399,7 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["Rise"] = "Подъем",
 		["Rising"] = "Растут",
 		["Rogue"] = "Разбойник",
-		["Rounded"] = "Скругленная",
+		["Rounded"] = "Округлая",
 		["Route"] = "Маршрут",
 		["Route and prices"] = "Маршрут и цены",
 		["Route stopped."] = "Маршрут остановлен.",
