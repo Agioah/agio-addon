@@ -738,15 +738,16 @@ function Window.IsFollower(frame)
 end
 local togetherWatcher = nil
 
--- The raise order of the windows: a counter stamped on each raise. A window is raised by its own code (Raise, a Show, a drag,
--- a toggle) or by a click on it: the client raises the clicked window and tells nobody, so the topmost window under the mouse
--- is stamped after each press and each release (Window.RegroupAfterClick). The docked pairs follow this order, not the frame
--- levels: the client gives windows that never rose the same level, and a window's children keep levels of their own, so a
--- comparison of levels cannot tell which window is in front.
+-- The raise order of the windows: a counter stamped on each raise. A window is raised by its own code (Raise, a Show, a drag, a
+-- toggle) or by a press on it: the client raises the pressed window and tells nobody, so the window that got the press is
+-- stamped (Window.OnMouseDown). The docked pairs follow this order, not the frame levels: the client gives windows that never
+-- rose the same level, and a window's children keep levels of their own, so comparing levels cannot tell which window is in front.
 local raiseCount = 0
 local raisedAt = setmetatable({}, { __mode = "k" })
 -- The client's Raise of each window, kept before Window.Create replaces it with one that stamps the window.
 local rawRaise = setmetatable({}, { __mode = "k" })
+-- Per pair: the newest raise of its members when the pair was last checked. A check runs only for a new raise of the pair.
+local checkedAt = {}
 
 local function Stamp(frame)
   raiseCount = raiseCount + 1
@@ -767,68 +768,95 @@ local function RaiseOwn(frame)
   end
 end
 
--- Keeps each docked pair together. When the newest raise among the shown windows belongs to the pair, the pair is raised with
--- its newest member on top: the other one is not left between the pair and the windows under it. A window raised after the
--- pair is over both, and nothing is raised for it, so a third window stays on top and nothing loops.
+-- Keeps each docked pair together, and only when the pair got a new raise. The newest member is on top of the windows (the
+-- client or our own raise put it there). When a window raised after the older member is over that member, the older member is
+-- raised once, and stamped with that raise, so the next check finds nothing to do. A window raised after the pair is left on top.
 local function Regroup()
   for i = 1, #together do
     local leader, follower = together[i][1], together[i][2]
     if leader:IsShown() and follower:IsShown() then
       local pairAt = math.max(RaisedAt(leader), RaisedAt(follower))
-      local othersAt = 0
-      for other in pairs(windowFrames) do
-        if other ~= leader and other ~= follower and other:IsShown() and RaisedAt(other) > othersAt then
-          othersAt = RaisedAt(other)
+      if pairAt > (checkedAt[i] or 0) then
+        checkedAt[i] = pairAt
+        local othersAt = 0
+        for other in pairs(windowFrames) do
+          if other ~= leader and other ~= follower and other:IsShown() and RaisedAt(other) > othersAt then
+            othersAt = RaisedAt(other)
+          end
         end
-      end
-      if pairAt > othersAt then
-        -- The older member is raised first, so the newer one is on top of the pair.
-        local first, second = leader, follower
-        if RaisedAt(leader) > RaisedAt(follower) then
-          first, second = follower, leader
+        if pairAt > othersAt then
+          local older = leader
+          if RaisedAt(leader) > RaisedAt(follower) then
+            older = follower
+          end
+          if RaisedAt(older) < othersAt then
+            RaiseOwn(older)
+            Stamp(older)
+            checkedAt[i] = math.max(checkedAt[i], RaisedAt(older))
+            Agio.Log("debug", "theme", "window.regrouped", "A docked window rose with its partner", {
+              window = older._agioWindowKey,
+            })
+          end
         end
-        RaiseOwn(first)
-        RaiseOwn(second)
-        Agio.Log("debug", "theme", "window.regrouped", "A docked window rose with its partner", {
-          window = second._agioWindowKey,
-        })
       end
     end
   end
 end
 Window.Regroup = Regroup
 
--- The shown window under the mouse that is on top: the highest level, and among equal levels the newest raise.
-local function WindowUnderMouse()
-  local best = nil
-  for frame in pairs(windowFrames) do
-    if frame:IsShown() and frame:IsMouseOver() then
-      if not best then
-        best = frame
-      else
-        local level, bestLevel = frame:GetFrameLevel() or 0, best:GetFrameLevel() or 0
-        if level > bestLevel or (level == bestLevel and RaisedAt(frame) > RaisedAt(best)) then
-          best = frame
-        end
-      end
+-- The window a mouse press is on: the topmost frame under the cursor, walked up to a window of the shell. Nil when the press is
+-- on something that is not a window of Agio (the world, another addon's frame, a menu that is not one of our windows).
+local function MouseFocus()
+  if type(_G.GetMouseFoci) == "function" then
+    local foci = _G.GetMouseFoci()
+    if type(foci) == "table" and foci[1] then
+      return foci[1]
     end
   end
-  return best
+  if type(_G.GetMouseFocus) == "function" then
+    return _G.GetMouseFocus()
+  end
+  return nil
 end
 
---- The check after a mouse press or release: the window under the mouse is the one the client raised (it is stamped), then
---- the docked pairs are checked. The mouse watcher of Window.KeepTogether runs it one frame after the event.
-function Window.RegroupAfterClick()
-  local clicked = WindowUnderMouse()
-  if clicked then
-    Stamp(clicked)
+local function WindowOfFrame(frame)
+  local f, depth = frame, 0
+  while f and depth < 64 do
+    if windowFrames[f] then
+      return f
+    end
+    f = f.GetParent and f:GetParent() or nil
+    depth = depth + 1
   end
+  return nil
+end
+
+--- The mouse watcher's handler for a press (GLOBAL_MOUSE_DOWN). The press is read here, at the event: the window it is on is
+--- stamped one frame later (the client has raised it by then), and the pairs are checked. A press on anything else changes nothing.
+function Window.OnMouseDown()
+  local window = WindowOfFrame(MouseFocus())
+  if not window then
+    return
+  end
+  _G.C_Timer.After(0, function()
+    Agio.SafeCall("theme", "window.press", function()
+      if window:IsShown() then
+        Stamp(window)
+        Regroup()
+      end
+    end)
+  end)
+end
+
+-- The end of a drag of a pair member: the window dragged is the newest raise, and the pair is checked again.
+local function DragEnded(self)
+  Stamp(self)
   Regroup()
 end
 
---- Keeps two windows together in the stacking order: when a click, a drag or an opening raises one, the other rises too.
---- The client raises the clicked window by itself and tells nobody, so the order is checked after each mouse press and
---- after each mouse release (the end of a drag of a docked list, which does not start one of the frame's own drags).
+--- Keeps two windows together in the stacking order: when a press, a drag or an opening raises one, the other rises too.
+--- The client raises the pressed window by itself and tells nobody, so the press is read by the mouse watcher (Window.OnMouseDown)
+--- and the end of a drag of a pair member is checked (DragEnded). A release of anything else changes nothing.
 ---@param leader Frame
 ---@param follower Frame
 function Window.KeepTogether(leader, follower)
@@ -844,19 +872,16 @@ function Window.KeepTogether(leader, follower)
   -- A drag raises the window it moves: Shell raises it on OnDragStart, and that hook was added first, so it runs before this
   -- one. The pair is checked right after that raise (and again when the drag ends), or the other one stays below a window.
   leader:HookScript("OnDragStart", Regroup)
-  leader:HookScript("OnDragStop", Regroup)
+  leader:HookScript("OnDragStop", DragEnded)
   follower:HookScript("OnDragStart", Regroup)
-  follower:HookScript("OnDragStop", Regroup)
+  follower:HookScript("OnDragStop", DragEnded)
   if togetherWatcher then
     return
   end
   togetherWatcher = _G.CreateFrame("Frame")
   togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
-  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_UP")
   togetherWatcher:SetScript("OnEvent", function()
-    _G.C_Timer.After(0, function()
-      Agio.SafeCall("theme", "window.regroup", Window.RegroupAfterClick)
-    end)
+    Window.OnMouseDown()
   end)
 end
 

@@ -109,7 +109,10 @@ local function RaiseFloor(level)
 	end
 end
 function Methods.GetFrameLevel(self) return self._level or 1 end
+-- Every raise of the stub counts (the client's and the windows' own), so a test can count the raises of a press.
+local raiseCalls = 0
 function Methods.Raise(self)
+	raiseCalls = raiseCalls + 1
 	topLevel = topLevel + 10
 	self._level = topLevel
 end
@@ -143,6 +146,16 @@ function Methods.CreateAnimationGroup()
 	return group
 end
 
+-- The stub client's mouse focus (GetMouseFoci, topmost first) and the C_Timer callbacks, run by FlushTimers.
+local stubFoci, timerQueue = {}, {}
+local function FlushTimers()
+	local queued = timerQueue
+	timerQueue = {}
+	for _, fn in ipairs(queued) do
+		fn()
+	end
+end
+
 -- Runs fn with the stub client: CreateFrame, UIParent, the combat lockdown and the special frames. Every progress run is
 -- ended at the end, so no run leaks into the next test.
 local function WithStub(fn)
@@ -152,7 +165,14 @@ local function WithStub(fn)
 		special = _G.UISpecialFrames,
 		combat = _G.InCombatLockdown,
 		tooltip = _G.GameTooltip,
+		foci = _G.GetMouseFoci,
+		focus = _G.GetMouseFocus,
+		timer = _G.C_Timer,
 	}
+	stubFoci, timerQueue = {}, {}
+	_G.GetMouseFoci = function() return stubFoci end
+	_G.GetMouseFocus = nil
+	_G.C_Timer = { After = function(_, fn) timerQueue[#timerQueue + 1] = fn end }
 	local uiparent = NewFrame("Frame", "UIParent")
 	_G.UIParent = uiparent
 	_G.UISpecialFrames = {}
@@ -169,6 +189,9 @@ local function WithStub(fn)
 	_G.UISpecialFrames = saved.special
 	_G.InCombatLockdown = saved.combat
 	_G.GameTooltip = saved.tooltip
+	_G.GetMouseFoci = saved.foci
+	_G.GetMouseFocus = saved.focus
+	_G.C_Timer = saved.timer
 	if not ok then
 		error(err, 0)
 	end
@@ -434,12 +457,26 @@ local function DrawLevel(frame)
 	return best
 end
 
--- A click on the window under the cursor: the client raises it (its own raise, no stamp), then the mouse watcher's check runs.
+-- A press on the frames under the cursor (topmost first): the mouse watcher reads them at the event, and the check runs one
+-- frame later. The client has raised a pressed window already (Methods.Raise, its own raise).
+local function Press(foci)
+	stubFoci = foci
+	Theme.Window.OnMouseDown()
+	stubFoci = {}
+	FlushTimers()
+end
+
 local function ClickOn(frame)
-	frame._mouse = true
 	Methods.Raise(frame)
-	Theme.Window.RegroupAfterClick()
-	frame._mouse = nil
+	Press({ frame })
+end
+
+-- The raises of the stub so far (the client's and the windows' own): reset before a press to count what the press did.
+local function Raises()
+	return raiseCalls
+end
+local function ResetRaises()
+	raiseCalls = 0
 end
 
 Test("Window order (#149): a list at the level of the window between it and the house rises with the house", function()
@@ -544,12 +581,166 @@ Test("Window order (#149): a third window clicked stays over the pair, and repea
 		local levels = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
 		AssertTrue(levels[3] > levels[1] and levels[3] > levels[2], "the window clicked last is over both")
 		for _ = 1, 3 do
-			Theme.Window.RegroupAfterClick()
+			Press({ other })
 			Theme.Window.Regroup()
 		end
 		AssertEq(DrawLevel(house), levels[1], "the house is not raised again")
 		AssertEq(DrawLevel(list), levels[2], "nor the list")
 		AssertEq(DrawLevel(other), levels[3], "and the window over both is left on top")
+	end)
+end)
+
+Test("Window order (#149): a press on a frame of another addon over the house raises nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149ForeignHouse"), MakeWindow("Agio149ForeignList"), MakeWindow("Agio149ForeignOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local foreign = _G.CreateFrame("Frame", nil, _G.UIParent)
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		ResetRaises()
+		Press({ foreign, house })
+		AssertEq(Raises(), 0, "a frame that is not a window of Agio gets the press: nothing is raised")
+		AssertEq(DrawLevel(house), before[1], "the house is not raised over the window between")
+		AssertEq(DrawLevel(list), before[2], "nor the list")
+	end)
+end)
+
+Test("Window order (#149): a menu of Accounting over the house, a choice in it, does not bring the house over Accounting", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149MenuHouse"), MakeWindow("Agio149MenuList"), MakeWindow("Agio149MenuOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		-- A dropdown of Accounting that reaches over the house: a frame of Accounting, not a window of its own.
+		local menu = _G.CreateFrame("Frame", nil, other)
+		menu._level = 900
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		Press({ menu, house })
+		AssertEq(DrawLevel(house), before[1], "the house stays where it was")
+		AssertEq(DrawLevel(list), before[2], "and so does the list")
+		AssertTrue(DrawLevel(other) > DrawLevel(house), "Accounting, the window the menu belongs to, stays over the house")
+	end)
+end)
+
+Test("Window order (#149): an item dropped on the house from a bag changes no order", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149DropHouse"), MakeWindow("Agio149DropList"), MakeWindow("Agio149DropOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local bagItem = _G.CreateFrame("Button", nil, _G.UIParent)
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		-- The press on the bag starts the drag: nothing of ours. The drop over the house is a release, which no check reads.
+		ResetRaises()
+		Press({ bagItem })
+		AssertEq(Raises(), 0, "a press on a bag's item raises nothing")
+		AssertEq(DrawLevel(other), before[3], "Accounting stays on top")
+		AssertEq(DrawLevel(house), before[1], "the house is not raised by the drop")
+		AssertEq(DrawLevel(list), before[2], "nor the list")
+	end)
+end)
+
+Test("Window order (#149): a press outside every window changes no order and makes no check", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149OutHouse"), MakeWindow("Agio149OutList"), MakeWindow("Agio149OutOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		ResetRaises()
+		Press({})
+		AssertEq(Raises(), 0, "no frame under the cursor: no raise")
+		AssertEq(DrawLevel(other), before[3], "the window on top stays on top")
+	end)
+end)
+
+Test("Window order (#149): a press on the pair with the pair already in front raises nothing more than the client's raise", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149FrontHouse"), MakeWindow("Agio149FrontList"), MakeWindow("Agio149FrontOther")
+		house:Show()
+		other:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		house:Show()
+		-- The pair is over the window between: the house pressed again is the client's raise only.
+		local front = { house, list }
+		AssertTrue(DrawLevel(house) > DrawLevel(other) and DrawLevel(list) > DrawLevel(other), "the pair starts over the window between")
+		ResetRaises()
+		ClickOn(house)
+		AssertEq(Raises(), 1, "the press raises the house once (the client's raise) and nothing else")
+		AssertTrue(DrawLevel(house) > DrawLevel(list) and DrawLevel(list) > DrawLevel(other), "the order of the pair stays")
+		AssertTrue(front[1] == house, "the house is still the window pressed")
+	end)
+end)
+
+Test("Window order (#149): a press on the pair raises the partner once, with ties, and both end over the window between", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149PressHouse"), MakeWindow("Agio149PressList"), MakeWindow("Agio149PressOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		ResetRaises()
+		ClickOn(house)
+		-- One raise by the client for the house, and one for the list (the older member, under the window between).
+		AssertEq(Raises(), 2, "the press costs two raises: the client's and the partner's")
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the list is over the window it shared a level with")
+		AssertTrue(DrawLevel(house) > DrawLevel(other), "and the house is over it")
+	end)
+end)
+
+Test("Window order (#149): the press is read at the event, not after the frame", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149LateHouse"), MakeWindow("Agio149LateList"), MakeWindow("Agio149LateOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		Methods.Raise(house)
+		stubFoci = { house }
+		Theme.Window.OnMouseDown()
+		-- The cursor moves onto the other window before the frame ends: the press is still on the house.
+		stubFoci = { other }
+		FlushTimers()
+		stubFoci = {}
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the house was pressed, so its partner rises over the window between")
+	end)
+end)
+
+Test("Window order (#149): a client without GetMouseFoci reads GetMouseFocus, and a client with neither changes nothing", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio149FallHouse"), MakeWindow("Agio149FallList"), MakeWindow("Agio149FallOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		list._level, other._level, house._level = 50, 50, 40
+		_G.GetMouseFoci = nil
+		_G.GetMouseFocus = function() return house end
+		Methods.Raise(house)
+		Theme.Window.OnMouseDown()
+		FlushTimers()
+		AssertTrue(DrawLevel(list) > DrawLevel(other), "the focus of the older client is read")
+		_G.GetMouseFocus = nil
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other) }
+		Theme.Window.OnMouseDown()
+		FlushTimers()
+		AssertEq(DrawLevel(other), before[3], "no focus function: no press is read, nothing changes")
 	end)
 end)
 
