@@ -209,6 +209,16 @@ colours; the default accent follows the active variation's `acc` token.
   and refuses the open with the `theme.combat_blocked` toast; the message modal passes `combat = true`. A live look change
   never closes a window: registered windows run `relayout` at once when shown, or on their next show.
 - **Escape** closes named windows through `UISpecialFrames` (`Theme.Window.RegisterEscClose`, deferred out of combat).
+- **Stacking (#155).** Every Agio window is built at strata `MEDIUM`, as the game's panels, so its order is the order of
+  the clicks: a press on a window (on the window itself or on any child that takes the mouse, such as a button, a list,
+  a scroll area or a text field) puts it over every other window, Agio's and the game's or another addon's MEDIUM frames
+  alike. A press on a frame that is not Agio's changes no Agio order, and a release changes nothing (a drag of a docked
+  list is the one exception, see the buy lists). The press is read by a mouse watcher at the event, from the frame under
+  the mouse walked up to its window. Exceptions, which stay over every window: the minimap menu (`FULLSCREEN_DIALOG`, its
+  strata is not changed and a press on a window does not move it), and the dropdowns, dialogs and tooltips that belong to
+  a window (they are not windows and stay over their window as today). The guided tour's overlay is `DIALOG`.
+  `tests/motion_windows.lua` checks every window of `Theme.Window.SIZES` in both directions, a child press, a foreign
+  MEDIUM frame and the minimap menu.
 - **Resizing** clamps between the window's min and max (`Theme.Window.MakeResizable`, `Theme.Window.SIZES`). Every frame
   built by `Theme.Window.Create` is kept in the weak `Theme.Windows.Frames()` registry with its key and live bounds (a
   window may change its bounds, as the Farm widget does for its content-driven height); the QA dev size overlay reads it.
@@ -302,8 +312,8 @@ this addon.
 ## 10. Guided tour look
 
 The guided tour (`docs/spec/01-CORE-API.md`, "Guided tour") is drawn only with the theme. It covers the tour's window
-(or that window and the docked window of a lit zone), never the game, and it is above both windows but below nothing else
-of them.
+(or that window and the docked window of a lit zone), never the game, and it is above both windows and above every
+window (strata `DIALOG`, see the stacking rule of section 6).
 
 - **Veil.** Four rectangles painted with the `veil` role (the theme's veil colour, about 55 %) around the lit zone, over the
   window's content; the title bar is not dimmed and keeps its clicks (it still drags, and its close and "?" buttons work).

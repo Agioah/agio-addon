@@ -51,6 +51,8 @@ local function NewFrame(kind, name, parent)
 end
 
 function Methods.SetAlpha(self, a) self._alpha = a end
+function Methods.SetFrameStrata(self, strata) self._strata = strata end
+function Methods.GetFrameStrata(self) return self._strata end
 function Methods.GetAlpha(self) return self._alpha end
 function Methods.Show(self)
 	if not self._shown then
@@ -1231,6 +1233,142 @@ Test("QA tester: opening and dismissing the window hold and release the suppress
 		QA.Dismiss()
 		AssertEq(Motion.IsSuppressed(), false, "a dismiss releases it")
 		AssertEq(Agio.Config.Get("uiAnimationsEnabled"), true, "the preference is never written")
+	end)
+end)
+
+
+-- Every window of the shell, one per key of Theme.Window.SIZES (the windows of the addon: each one a key of its own).
+local function WindowPerKey()
+	local keys = {}
+	for key in pairs(Theme.Window.SIZES) do
+		keys[#keys + 1] = key
+	end
+	table.sort(keys)
+	local out = {}
+	for i, key in ipairs(keys) do
+		local f = Theme.Window.Create({ key = key, name = "Agio155Win" .. i, title = "Prueba" })
+		f:Hide()
+		out[#out + 1] = f
+	end
+	return out
+end
+
+-- The raise of a frame by the client (a press on it) and the press read by the watcher, as the game does it.
+local function Pressed(frame)
+	Methods.Raise(frame)
+	Press({ frame })
+end
+
+Test("Window strata (#155): every window of the shell is MEDIUM, as the game's panels, and a click raises it over them", function()
+	WithStub(function()
+		for _, f in ipairs(WindowPerKey()) do
+			AssertEq(f:GetFrameStrata(), "MEDIUM", "a window of key " .. tostring(f._agioWindowKey) .. " is MEDIUM")
+		end
+	end)
+end)
+
+Test("Window order (#155): a press on any window, in both directions, puts it over every other window and the game's MEDIUM frame", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		local game = _G.CreateFrame("Frame", "GameBags", _G.UIParent)
+		game:SetFrameStrata("MEDIUM")
+		game:SetToplevel(true)
+		for _, a in ipairs(windows) do
+			a:Show()
+		end
+		for _, a in ipairs(windows) do
+			for _, b in ipairs(windows) do
+				if a ~= b then
+					Pressed(a)
+					AssertTrue(DrawLevel(a) > DrawLevel(b), "a press on " .. a._agioWindowKey .. " puts it over " .. b._agioWindowKey)
+					AssertTrue(DrawLevel(a) > DrawLevel(game), "and over the game's MEDIUM frame")
+				end
+			end
+		end
+	end)
+end)
+
+Test("Window order (#155): a press on a child that takes the mouse raises its window, in both directions", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local a, b = MakeWindow("Agio155ChildA"), MakeWindow("Agio155ChildB")
+		a:Show()
+		b:Show()
+		local childA = _G.CreateFrame("Button", nil, a)
+		local childB = _G.CreateFrame("Button", nil, b)
+		Methods.Raise(childA)
+		Press({ childA })
+		AssertTrue(DrawLevel(a) > DrawLevel(b), "a button of the first window raises it over the second")
+		Methods.Raise(childB)
+		Press({ childB })
+		AssertTrue(DrawLevel(b) > DrawLevel(a), "a button of the second window raises it over the first")
+	end)
+end)
+
+Test("Window order (#155): a window of the game's or another addon's MEDIUM toplevel frame goes over Agio's, and a press on Agio's brings it back", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		for _, f in ipairs(windows) do
+			f:Show()
+		end
+		local bag = _G.CreateFrame("Frame", "GameBag", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		for _, a in ipairs(windows) do
+			Pressed(a)
+			Methods.Raise(bag)
+			Press({ bag })
+			AssertTrue(DrawLevel(bag) > DrawLevel(a), "the bag clicked over " .. a._agioWindowKey)
+			Pressed(a)
+			AssertTrue(DrawLevel(a) > DrawLevel(bag), "and the window clicked back over the bag")
+		end
+	end)
+end)
+
+Test("Window order (#155): a bag over the docked pair is not pulled back by a check; a press on the pair brings both over it", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local house, list, other = MakeWindow("Agio155BagHouse"), MakeWindow("Agio155BagList"), MakeWindow("Agio155BagOther")
+		house:Show()
+		list:Show()
+		Theme.Window.KeepTogether(house, list)
+		other:Show()
+		local bag = _G.CreateFrame("Frame", "GameBagPair", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		Methods.Raise(bag)
+		Press({ bag })
+		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other), DrawLevel(bag) }
+		AssertTrue(DrawLevel(bag) > DrawLevel(house) and DrawLevel(bag) > DrawLevel(list), "the bag is over the pair")
+		ResetRaises()
+		Theme.Window.Regroup()
+		FlushTimers()
+		AssertEq(Raises(), 0, "a check with nothing new raises nothing: the pair does not come back over the bag")
+		AssertEq(DrawLevel(bag), before[4], "the bag keeps its place")
+		ClickOn(house)
+		AssertEq(Raises(), 2, "a press on the house raises it and its list (once) over the bag")
+		AssertTrue(DrawLevel(house) > DrawLevel(bag) and DrawLevel(list) > DrawLevel(bag), "both over the bag")
+		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other), "and over the window between")
+	end)
+end)
+
+Test("Window order (#155): the minimap menu stays over every window and a press on a window does not move it", function()
+	WithStub(function()
+		RaiseFloor(1000)
+		local windows = WindowPerKey()
+		for _, f in ipairs(windows) do
+			f:Show()
+		end
+		local menu = _G.CreateFrame("Frame", "AgioMinimapMenuTest", _G.UIParent)
+		menu:SetFrameStrata("FULLSCREEN_DIALOG")
+		menu._level = 900
+		for _, a in ipairs(windows) do
+			Pressed(a)
+		end
+		AssertEq(menu:GetFrameStrata(), "FULLSCREEN_DIALOG", "the minimap menu keeps its strata")
+		AssertEq(menu._level, 900, "a press on a window does not raise the menu, nor lower it")
 	end)
 end)
 

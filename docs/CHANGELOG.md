@@ -18,6 +18,9 @@ What changed for players in each version. The section of a version is also its t
 - The buy lists stay with the Auction House: a click or a drag of the Auction House or of its lists brings both over every
   other Agio window (Deals, Accounting, Mail, Professions, settings, Find item and Welcome), and a window you
   click comes over both.
+- Agio windows stack like the game's panels: a click anywhere in a window (its buttons and lists included) puts it over every
+  other window, the game's bags and panels included, and a click on a bag brings it over Agio's windows. The minimap menu
+  stays over all of them.
 - Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 

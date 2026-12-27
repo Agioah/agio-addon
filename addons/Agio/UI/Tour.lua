@@ -377,6 +377,8 @@ local function EnsureUi()
 	end
 	local Theme = Agio.Theme
 	local root = CreateFrame("Frame", nil, _G.UIParent)
+	-- The overlay is above every window (their strata is MEDIUM, see Theme.Window.Create), set before its children take it.
+	root:SetFrameStrata("DIALOG")
 	local veilHost = CreateFrame("Frame", nil, root)
 	veilHost:SetAllPoints(root)
 	local veils = {}

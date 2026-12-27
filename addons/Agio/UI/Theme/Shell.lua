@@ -251,7 +251,8 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   end
   frame._agioResizeKey = layoutKey
   SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
-  frame:SetFrameStrata("HIGH")
+  -- MEDIUM, as the game's panels: a click on the window raises it over them (the stacking of Agio windows is by order, below).
+  frame:SetFrameStrata("MEDIUM")
   if frame.SetToplevel then
     frame:SetToplevel(true)
   end
@@ -748,6 +749,8 @@ local raisedAt = setmetatable({}, { __mode = "k" })
 local rawRaise = setmetatable({}, { __mode = "k" })
 -- Per pair: the newest raise of its members when the pair was last checked. A check runs only for a new raise of the pair.
 local checkedAt = {}
+-- The newest press on a frame that is not a window of Agio (the game's or another addon's), in the same counter.
+local outsideAt = 0
 
 local function Stamp(frame)
   raiseCount = raiseCount + 1
@@ -778,7 +781,7 @@ local function Regroup()
       local pairAt = math.max(RaisedAt(leader), RaisedAt(follower))
       if pairAt > (checkedAt[i] or 0) then
         checkedAt[i] = pairAt
-        local othersAt = 0
+        local othersAt = outsideAt
         for other in pairs(windowFrames) do
           if other ~= leader and other ~= follower and other:IsShown() and RaisedAt(other) > othersAt then
             othersAt = RaisedAt(other)
@@ -834,8 +837,14 @@ end
 --- The mouse watcher's handler for a press (GLOBAL_MOUSE_DOWN). The press is read here, at the event: the window it is on is
 --- stamped one frame later (the client has raised it by then), and the pairs are checked. A press on anything else changes nothing.
 function Window.OnMouseDown()
-  local window = WindowOfFrame(MouseFocus())
+  local focus = MouseFocus()
+  local window = WindowOfFrame(focus)
   if not window then
+    if focus then
+      -- A frame of the game or of another addon was raised by the press (its panels are MEDIUM, as ours): the pairs know it.
+      raiseCount = raiseCount + 1
+      outsideAt = raiseCount
+    end
     return
   end
   _G.C_Timer.After(0, function()
@@ -845,6 +854,18 @@ function Window.OnMouseDown()
         Regroup()
       end
     end)
+  end)
+end
+
+-- The mouse watcher: one frame for every window, created on the first window built (a press on any window counts).
+local function EnsurePressWatcher()
+  if togetherWatcher then
+    return
+  end
+  togetherWatcher = _G.CreateFrame("Frame")
+  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
+  togetherWatcher:SetScript("OnEvent", function()
+    Window.OnMouseDown()
   end)
 end
 
@@ -875,14 +896,7 @@ function Window.KeepTogether(leader, follower)
   leader:HookScript("OnDragStop", DragEnded)
   follower:HookScript("OnDragStart", Regroup)
   follower:HookScript("OnDragStop", DragEnded)
-  if togetherWatcher then
-    return
-  end
-  togetherWatcher = _G.CreateFrame("Frame")
-  togetherWatcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
-  togetherWatcher:SetScript("OnEvent", function()
-    Window.OnMouseDown()
-  end)
+  EnsurePressWatcher()
 end
 
 ---@class AgioHelpButton : Button
@@ -1014,7 +1028,8 @@ function Window.Create(def)
   ---@field SetStatus fun(self: AgioThemeWindowFrame, render: any)
   ---@field SetSection fun(self: AgioThemeWindowFrame, id: string)
   local f = _G.CreateFrame("Frame", def.name, _G.UIParent)
-  f:SetFrameStrata("HIGH")
+  -- MEDIUM, as the game's panels (see Window.MakeResizable): a press on a window raises it over the game's and other addons' panels.
+  f:SetFrameStrata("MEDIUM")
   f:SetToplevel(true)
   f:SetMovable(true)
   f:SetClampedToScreen(true)
@@ -1033,6 +1048,7 @@ function Window.Create(def)
   f._agioWindowKey = key
   f._agioResizeBounds = { minW, minH, maxW, maxH }
   windowFrames[f] = true
+  EnsurePressWatcher()
   if not fixed then
     f:SetResizable(true)
     if f.SetResizeBounds then
