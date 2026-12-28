@@ -202,17 +202,18 @@ function BrowseIndex.InFilters(entry, filters)
 end
 
 --- The named entries of a category, in name order, at most `limit` of them (see InFilters). An entry whose name is not
---- loaded yet is not listed: it waits for its name (BROWSE_INDEX_CHANGED).
+--- loaded yet is not listed: it waits for its name (BROWSE_INDEX_CHANGED). `accept`, when given, runs after the class filter.
 ---@param index table
 ---@param filters table[]|nil
 ---@param limit integer|nil defaults to MAX_RESULTS
+---@param accept? fun(entry: table): boolean
 ---@return table[] results
 ---@return integer total
-function BrowseIndex.Filter(index, filters, limit)
+function BrowseIndex.Filter(index, filters, limit, accept)
 	local matches = {}
 	for i = 1, #index.entries do
 		local entry = index.entries[i]
-		if entry.name and BrowseIndex.InFilters(entry, filters) then
+		if entry.name and BrowseIndex.InFilters(entry, filters) and (not accept or accept(entry)) then
 			matches[#matches + 1] = entry
 		end
 	end
@@ -222,12 +223,13 @@ end
 --- How many named entries a category holds (the count the Buy tree shows beside it). Same rule as Filter, nothing listed.
 ---@param index table
 ---@param filters table[]|nil
+---@param accept? fun(entry: table): boolean
 ---@return integer count
-function BrowseIndex.CountInFilters(index, filters)
+function BrowseIndex.CountInFilters(index, filters, accept)
 	local count = 0
 	for i = 1, #index.entries do
 		local entry = index.entries[i]
-		if entry.name and BrowseIndex.InFilters(entry, filters) then
+		if entry.name and BrowseIndex.InFilters(entry, filters) and (not accept or accept(entry)) then
 			count = count + 1
 		end
 	end
@@ -283,18 +285,19 @@ end
 ---@param index table
 ---@param classNameOf? fun(classID: integer): string|nil the client's class names when nil
 ---@param subClassNameOf? fun(classID: integer, subClassID: integer): string|nil the client's subclass names when nil
+---@param accept? fun(entry: table): boolean
 ---@return table[] tree
-function BrowseIndex.BuildCategories(index, classNameOf, subClassNameOf)
-	if classNameOf == nil and subClassNameOf == nil and index._catCache then
+function BrowseIndex.BuildCategories(index, classNameOf, subClassNameOf, accept)
+	local useCache = (classNameOf == nil and subClassNameOf == nil and accept == nil)
+	if useCache and index._catCache then
 		return index._catCache
 	end
-	local defaultReaders = (classNameOf == nil and subClassNameOf == nil)
 	classNameOf = classNameOf or ClassNameOf
 	subClassNameOf = subClassNameOf or SubClassNameOf
 	local classes = {} -- classID -> { count = named items, subs = { subClassID -> named items } }
 	for i = 1, #index.entries do
 		local entry = index.entries[i]
-		if entry.name and entry.classID ~= nil then
+		if entry.name and entry.classID ~= nil and (not accept or accept(entry)) then
 			local cls = classes[entry.classID] or { count = 0, subs = {} }
 			classes[entry.classID] = cls
 			cls.count = cls.count + 1
@@ -336,7 +339,7 @@ function BrowseIndex.BuildCategories(index, classNameOf, subClassNameOf)
 			}
 		end
 	end
-	if defaultReaders then
+	if useCache then
 		index._catCache = tree
 	end
 	return tree
@@ -585,7 +588,9 @@ local building = nil -- the build in frames: { keys, read, entries, byId, missin
 local joinArmed = false -- a join of the items learned since is scheduled
 local joining = nil -- the join in frames: { index, keys, i, added, newMissing, cancelled }
 local joinWanted = false -- the known keys may hold items the index has not read yet (a price event came since its last read)
-local countsState = nil -- the category counts: { index, named, sig, counts, done, job }
+-- The category counts, by rule ("all" every named item, "quoted" the ones an accept function lets in): each is
+-- { index, named, sig, counts, done, job }. Apart, so a normal and a browse view never cancel each other's pass.
+local countsStates = {}
 local longestSliceMs = 0 -- the longest slice of frames the index spent since ResetSliceStats (for the browse.open log)
 local houseKey = nil -- the realm the index was read in
 local PREWARM_KEYS = 150
@@ -809,7 +814,8 @@ end
 ---@param index table
 ---@param query string
 ---@param onDone fun(hits: table[])
-function BrowseIndex.StartNameSearch(index, query, onDone)
+---@param accept? fun(entry: table): boolean
+function BrowseIndex.StartNameSearch(index, query, onDone, accept)
 	BrowseIndex.CancelNameSearch()
 	local parts = Agio.ItemMatch.Parse(query)
 	if not index or #parts == 0 then
@@ -834,7 +840,7 @@ function BrowseIndex.StartNameSearch(index, query, onDone)
 			local entry = index.entries[job.i]
 			job.i = job.i + 1
 			read = read + 1
-			if entry.name and KeyMatches(SearchKey(entry), job.parts) then
+			if entry.name and KeyMatches(SearchKey(entry), job.parts) and (not accept or accept(entry)) then
 				job.hits[#job.hits + 1] = entry
 			end
 			if read >= BrowseIndex.SEARCH_SLICE then
@@ -871,7 +877,7 @@ function BrowseIndex.Invalidate(reason)
 		Agio.Log("debug", "ah", "browse.index.invalidated", "Browse index dropped", { reason = reason or "unknown" })
 	end
 	current = nil
-	countsState = nil
+	countsStates = {}
 end
 
 --- The realm the browse window is open in. The index holds the items of one realm: another realm drops it.
@@ -954,7 +960,7 @@ function BrowseIndex.StartJoin(reason)
 			index.count = #index.entries
 			if job.added > 0 then
 				index._catCache = nil
-				countsState = nil
+				countsStates = {}
 				if #job.newMissing > 0 and Agio.ItemInfo and Agio.ItemInfo.RequestSpread then
 					Agio.ItemInfo.RequestSpread(job.newMissing)
 				end
@@ -973,14 +979,17 @@ function BrowseIndex.StartJoin(reason)
 	end)
 end
 
---- The category counts: every node of the tree (nodes = { { key, filters }, ... }) is counted in one sliced pass over the index,
---- an item once per node. Returns the counts (by node key) once the pass is done, else nil while it runs (onDone then). The pass
---- starts again when the names change (index.named) or the nodes do; nothing is counted again on each draw.
+--- The category counts: every node of the tree (nodes = { { key, filters, all }, ... }) is counted in one sliced pass over
+--- the index, an item once per node. Returns the counts (by node key) once the pass is done, else nil while it runs (onDone
+--- then). The pass starts again when the names change (index.named), `cacheTag` changes or the nodes do; nothing is counted
+--- again on each draw. When `accept` is given, it runs only after a node matches the entry, at most once per entry.
 ---@param index table|nil
 ---@param nodes table[]
 ---@param onDone fun()|nil
+---@param accept? fun(entry: table): boolean
+---@param cacheTag? string
 ---@return table<string, integer>|nil counts
-function BrowseIndex.CountNodes(index, nodes, onDone)
+function BrowseIndex.CountNodes(index, nodes, onDone, accept, cacheTag)
 	if not index then
 		return nil
 	end
@@ -988,8 +997,9 @@ function BrowseIndex.CountNodes(index, nodes, onDone)
 	for i = 1, #nodes do
 		keys[i] = nodes[i].key
 	end
-	local sig = table.concat(keys, "\n")
-	local st = countsState
+	local sig = tostring(cacheTag or "") .. "\n" .. table.concat(keys, "\n")
+	local rule = accept and "quoted" or "all"
+	local st = countsStates[rule]
 	if st and st.index == index and st.named == index.named and st.sig == sig then
 		if st.done then
 			return st.counts
@@ -1006,10 +1016,10 @@ function BrowseIndex.CountNodes(index, nodes, onDone)
 	local state = { index = index, named = index.named, sig = sig, counts = counts, done = false }
 	local job = { entries = index.entries, n = #index.entries, i = 1, cancelled = false }
 	state.job = job
-	countsState = state
+	countsStates[rule] = state
 	local timer = _G.C_Timer
 	local function Slice()
-		if job.cancelled or countsState ~= state then
+		if job.cancelled or countsStates[rule] ~= state then
 			return true
 		end
 		local chunkT0 = NowMs()
@@ -1017,10 +1027,16 @@ function BrowseIndex.CountNodes(index, nodes, onDone)
 		while job.i <= job.n do
 			local entry = job.entries[job.i]
 			if entry.name then
+				local accepted = accept == nil and true or nil
 				for k = 1, #nodes do
 					local node = nodes[k]
-					if node.filters and BrowseIndex.InFilters(entry, node.filters) then
-						counts[node.key] = counts[node.key] + 1
+					if node.all or (node.filters and BrowseIndex.InFilters(entry, node.filters)) then
+						if accept and accepted == nil then
+							accepted = accept(entry) and true or false
+						end
+						if accepted then
+							counts[node.key] = counts[node.key] + 1
+						end
 					end
 				end
 			end
@@ -1067,9 +1083,15 @@ function BrowseIndex.CancelBrowseWork(reason)
 		building = nil
 		stopped[#stopped + 1] = "build"
 	end
-	if countsState and countsState.job then
-		countsState.job.cancelled = true
-		countsState = nil
+	local counting = false
+	for rule, state in pairs(countsStates) do
+		if state.job then
+			state.job.cancelled = true
+			countsStates[rule] = nil
+			counting = true
+		end
+	end
+	if counting then
 		stopped[#stopped + 1] = "counts"
 	end
 	if #stopped > 0 then
@@ -1166,7 +1188,7 @@ function BrowseIndex.ResetForTests()
 		joining = nil
 	end
 	current = nil
-	countsState = nil
+	countsStates = {}
 	joinArmed = false
 	refreshArmed = false
 	wanted = {}

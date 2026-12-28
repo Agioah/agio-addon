@@ -991,6 +991,12 @@ auction house.
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
+  In browse mode only (`browseMode`), an item with no quote is not listed or counted. An item has a quote when its row would
+  show a price greater than zero (`liveMins` first, where `0` means no offers; else `PriceEngine.GetReference` for the open
+  house with tag `"lowest"` and copper greater than zero). The rule applies to the category list, the text search,
+  `Más vendidos`, the category counts and the header count, so every count matches the rows it leads to. The count cache is
+  keyed by mode, house and price updates (`PriceFeed` / `HOUSE_PRICES_UPDATED` / `PRICEBOOK_PUBLISHED`), and an item whose
+  price arrives later appears when the list and counts refresh. The live mode is unchanged.
   The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
   burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
   (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its

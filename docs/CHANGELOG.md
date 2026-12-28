@@ -32,6 +32,9 @@ What changed for players in each version. The section of a version is also its t
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 - Browse Auction House: the Categories tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
   no query to the auction house; an empty box brings the category back.
+- Browse Auction House: items with no price quote are hidden from the category list, text search, best sellers, category
+  counts and header count, and appear once a price arrives. The live auction house is unchanged.
+- Auction House, best sellers: a text left in the search box no longer stops the list from loading.
 
 ## 0.18.0
 
