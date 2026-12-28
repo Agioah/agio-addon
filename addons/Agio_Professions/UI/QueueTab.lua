@@ -856,8 +856,8 @@ function QueueTab.Create(host, asideHost, ctx)
 			Agio.Kit.Notify(T(refusedKey), "warn")
 		end
 		self.Refresh()
-	end, false) --[[@as ProfQueueCraftButton]] -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
-	aside.craftBtn = craftBtn
+	end, false) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	aside.craftBtn = craftBtn --[[@as ProfQueueCraftButton]]
 	aside.craftBtn:HookScript("OnEnter", function()
 		if aside.craftBtn._tooltip and Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
 			Theme.Tooltip.Show(aside.craftBtn, aside.craftBtn._tooltip)
