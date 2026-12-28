@@ -479,7 +479,6 @@
   "Craft sent: %s. %d left in the queue.": "제작 요청: %s. 대기열에 %d개 남음.",
   "Craft sent: %s. Queue finished.": "제작 요청: %s. 대기열 완료.",
   "Craft with what I have": "보유 재료로 제작",
-  "Craft: %s · AH: %s · Profit: %s": "제작: %s · 경매장: %s · 수익: %s",
   "Craftable only": "제작 가능만",
   "Crafting": "제작",
   "Crafts through the client API. Quantity in the box.": "클라이언트 API로 제작합니다. 수량은 입력란 기준입니다.",

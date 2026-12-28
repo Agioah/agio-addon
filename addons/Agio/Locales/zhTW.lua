@@ -475,7 +475,6 @@ Agio.Strings.DefineLocale("zhTW", true, function()
 		["Craft sent: %s. %d left in the queue."] = "已開始製造：%s。佇列剩餘%d項。",
 		["Craft sent: %s. Queue finished."] = "已開始製造：%s。佇列已完成。",
 		["Craft with what I have"] = "用現有材料製造",
-		["Craft: %s · AH: %s · Profit: %s"] = "製造：%s · 拍賣場：%s · 利潤：%s",
 		["Craftable only"] = "僅可製造",
 		["Crafting"] = "製造",
 		["Crafts through the client API. Quantity in the box."] = "透過用戶端API製造。數量在輸入框中指定。",

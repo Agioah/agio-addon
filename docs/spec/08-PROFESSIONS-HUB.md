@@ -364,9 +364,18 @@ Design rules:
 
 - Hooks the native profession UI without replacing it: `hooksecurefunc(scrollBox, "Update", ...)` over
   `ProfessionsFrame.CraftingPage.RecipeList.ScrollBox` adds a right-aligned profit `FontString` to every recipe row (cache
-  TTL 3 s); `hooksecurefunc(schematicForm, "Init", ...)` keeps the selected recipe in sync, adds a materials search button
-  (visible only while the Auction House is open) and a compact craft summary (craft cost, AH and profit, plus up to 6
-  recursive sub-recipe lines).
+  TTL 3 s); `hooksecurefunc(schematicForm, "Init", ...)` (plus `UpdateDetailsStats` and `UpdateAllSlotAllocations` when
+  present) keeps the selected recipe in sync, places a compact profit badge beside the recipe title (above the title when a
+  long recipe name would reach the right-side header controls, never covering game text or controls), and keeps the
+  materials search button in the lower-right margin (visible only while the Auction House is open).
+- Hovering or focusing the title profit badge shows a tooltip (`Theme.Tooltip.ShowLines`) with the breakdown: recipe name,
+  cost, sale, AH fee (for auction sales), profit and up to 6 recursive sub-recipe lines (`CraftProfit.FormatTreeLines`).
+  The badge and its cached breakdown update live on recipe changes, quality changes, `Agio.PriceFeed` updates,
+  `CONFIG_CHANGED` for `profHub*` preferences, and Auction House open/close, and skip work while `ProfessionsFrame` is
+  hidden.
+- Item tooltips across Professions rows can pass `craftable = N` to `Agio.Kit.ShowItemTooltip` (or call
+  `Agio.Kit.ShowCraftableItemTooltip(owner, item, count)`) to append the line "Fabricables con tus bolsas" / "Craftable
+  with your bags" with `%d u.`.
 - Shift or Alt click on a recipe row and the materials search button emit the reagent search for that recipe
   (`OnRecipeRowClick -> EmitReagentsSearch`). With the Auction House closed the search is parked (`pendingSearch`) and a
   toast asks the player to open the Auction House; `AUCTION_HOUSE_SHOW` flushes it and `AUCTION_HOUSE_CLOSED` drops it.

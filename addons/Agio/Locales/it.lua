@@ -475,7 +475,6 @@ Agio.Strings.DefineLocale("it", true, function()
 		["Craft sent: %s. %d left in the queue."] = "Creazione inviata: %s. Ne restano %d in coda.",
 		["Craft sent: %s. Queue finished."] = "Creazione inviata: %s. Coda terminata.",
 		["Craft with what I have"] = "Crea con ciò che ho",
-		["Craft: %s · AH: %s · Profit: %s"] = "Creaz.: %s · AH: %s · Profitto: %s",
 		["Craftable only"] = "Solo creabili",
 		["Crafting"] = "Creazione",
 		["Crafts through the client API. Quantity in the box."] = "Crea tramite API del client. Quantità nella casella.",
