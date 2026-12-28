@@ -460,6 +460,12 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		if house and Agio.UsualPrice then
 			Agio.UsualPrice.MarkScanDay(house, stamp)
 		end
+		if WritesHistory(house) and Agio.PriceLatest and Agio.PriceLatest.SetFullScanDay then
+			local series = ActiveSeriesId()
+			if series then
+				Agio.PriceLatest.SetFullScanDay(series, todayKey)
+			end
+		end
 		EmitFullScanFinished("done", totalItems)
 	end
 
@@ -874,6 +880,12 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 	end
 	if house and Agio.UsualPrice then
 		Agio.UsualPrice.MarkScanDay(house, stamp)
+	end
+	if WritesHistory(house) and Agio.PriceLatest and Agio.PriceLatest.SetFullScanDay then
+		local series = ActiveSeriesId()
+		if series then
+			Agio.PriceLatest.SetFullScanDay(series, todayKey)
+		end
 	end
 
 	local meta = EnsureMeta()

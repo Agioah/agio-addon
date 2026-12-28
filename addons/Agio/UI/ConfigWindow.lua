@@ -308,6 +308,7 @@ local CORE_SNAPSHOT_KEYS = {
 	"tooltipShowLowest",
 	"tooltipShowDemand",
 	"tooltipShowStock",
+	"tooltipShowMarketStock",
 	"tooltipShowVendorSell",
 	"tooltipShowDisenchant",
 	"tooltipLineOrder",

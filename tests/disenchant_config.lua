@@ -25,10 +25,11 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db = { tooltipLineOrder = { "stock", "typical", "lowest", "demand", "vendorSell" } }
 		local order = Agio.Config.GetTooltipLineOrder()
 		Agio.db = saved
-		AssertEq(#order, 6, "all six lines")
+		AssertEq(#order, 7, "all seven lines")
 		AssertEq(order[1], "stock", "the saved order is kept")
 		AssertEq(order[2], "typical", "the saved order is kept")
-		AssertEq(order[6], "disenchant", "the missing line is appended at the end")
+		AssertEq(order[6], "marketStock", "the missing marketStock line is appended")
+		AssertEq(order[7], "disenchant", "the missing disenchant line is appended at the end")
 	end)
 
 	Test("Disenchant config: the removed Shift detail and Tooltips switch are not preferences, and a saved unknown key does not break the load", function()

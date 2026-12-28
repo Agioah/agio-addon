@@ -1114,6 +1114,8 @@ Agio = nil
 ---@field Reset function
 ---@field SeriesOf function
 ---@field SetPassiveDay function
+---@field FullScanDay fun(series: string): number|nil
+---@field SetFullScanDay fun(series: string, day: number)
 
 ---@class AgioPriceLatestGet
 ---@field day unknown

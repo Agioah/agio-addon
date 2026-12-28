@@ -54,6 +54,7 @@ Schema.TOOLTIP_LINES = {
 	{ key = "lowest",  labelKey = "cfg_tt_min_today",   cfgKey = "tooltipShowLowest",  default = true },
 	{ key = "demand",     labelKey = "cfg_tt_demand",      cfgKey = "tooltipShowDemand",     default = true },
 	{ key = "stock",      labelKey = "cfg_tt_stock",       cfgKey = "tooltipShowStock",      default = true },
+	{ key = "marketStock", labelKey = "cfg_tt_market_stock", cfgKey = "tooltipShowMarketStock", default = true },
 	{ key = "vendorSell", labelKey = "cfg_tt_vendor_sell", cfgKey = "tooltipShowVendorSell", default = true },
 	{ key = "disenchant", labelKey = "cfg_tt_disenchant", cfgKey = "tooltipShowDisenchant", default = true },
 }
@@ -111,6 +112,7 @@ local CORE_FIELDS = {
 	F("tooltipShowLowest", Kind.BOOLEAN, Page.TOOLTIPS, true),
 	F("tooltipShowDemand", Kind.BOOLEAN, Page.TOOLTIPS, true),
 	F("tooltipShowStock", Kind.BOOLEAN, Page.TOOLTIPS, true),
+	F("tooltipShowMarketStock", Kind.BOOLEAN, Page.TOOLTIPS, true),
 	F("tooltipShowVendorSell", Kind.BOOLEAN, Page.TOOLTIPS, true),
 	F("tooltipShowDisenchant", Kind.BOOLEAN, Page.TOOLTIPS, true),
 	F("tooltipLineOrder", Kind.TABLE, Page.TOOLTIPS, Schema.DEFAULT_TOOLTIP_ORDER),

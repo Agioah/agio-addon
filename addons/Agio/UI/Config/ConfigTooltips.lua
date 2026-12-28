@@ -15,6 +15,7 @@ local LINE_DESC_KEYS = {
 	lowest = "cfg_tt_min_today_help",
 	demand = "cfg_tt_demand_help",
 	stock = "cfg_tt_stock_help",
+	marketStock = "cfg_tt_market_stock_help",
 	vendorSell = "cfg_tt_vendor_sell_help",
 	disenchant = "cfg_tt_disenchant_help",
 }
@@ -39,6 +40,7 @@ function Page.Create(ctx)
 		lowest    = { left = function() return CT("cfg_tt_min_today") end, right = function() return Agio.Money.Format(20) end },
 		demand    = { left = function() return CT("cfg_tt_demand") end,    right = function() return Agio.PriceEngine.FormatDemandDaily(142) end },
 		stock     = { left = function() return CT("cfg_tt_stock") end,     right = function() return CT("cfg_tt_stock_sample") end },
+		marketStock = { left = function() return CT("cfg_tt_market_stock") end, right = function() return CT("cfg_tt_market_stock_sample") end },
 		vendorSell = { left = function() return CT("cfg_tt_vendor_sell") end, right = function() return Agio.Money.Format(9) end },
 		disenchant = { left = function() return CT("cfg_tt_disenchant") end, right = function() return Agio.Money.Format(1275) end },
 	}
@@ -52,6 +54,7 @@ function Page.Create(ctx)
 			{ key = "lowest", labelKey = "cfg_tt_min_today", cfgKey = "tooltipShowLowest", default = true },
 			{ key = "demand",    labelKey = "cfg_tt_demand",    cfgKey = "tooltipShowDemand",    default = true },
 			{ key = "stock",     labelKey = "cfg_tt_stock",     cfgKey = "tooltipShowStock",     default = true },
+			{ key = "marketStock", labelKey = "cfg_tt_market_stock", cfgKey = "tooltipShowMarketStock", default = true },
 			{ key = "vendorSell", labelKey = "cfg_tt_vendor_sell", cfgKey = "tooltipShowVendorSell", default = true },
 			{ key = "disenchant", labelKey = "cfg_tt_disenchant", cfgKey = "tooltipShowDisenchant", default = true },
 		}

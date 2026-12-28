@@ -347,8 +347,10 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
 
 - `AgioDB.latestPrices` (`Core/PriceLatest.lua`) keeps the latest value of every item the core has seen, for the
   player's series (region, ruleset and faction), so tooltips, the Sell tab, accounting and the price engine read prices at
-  login without the history addon. Each item is one record of six `;`-separated fields: `day`, `lowest`, `market`,
-  `longTerm`, `totalQty`, `listings`, in base-36 (an empty field is unknown).
+  login without the history addon. Each item is one record of seven `;`-separated fields: `day`, `lowest`, `market`,
+  `longTerm`, `totalQty`, `listings`, `qtyDay`, in base-36 (an empty field is unknown). Old six-field records decode with
+  `qtyDay = day` when `totalQty` is present. Publishing prices only preserves `totalQty`, `listings` and `qtyDay`.
+  The day of the last completed Full Scan of each series is stored alongside `passive` (`PriceLatest.FullScanDay`).
 - Every reading the history writer receives is published here, for every item, relevant or not (`PublishLatest`).
 
 ### Last house readings (`AgioDB.houseLatest`, `Core/HouseLatest.lua`)
