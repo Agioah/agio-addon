@@ -961,7 +961,6 @@
   "Missing %d · Not craftable %d · Craft cost: %s": "缺少%d · 不可製造%d · 製造成本：%s",
   "Missing materials in your bags": "背包中缺少材料",
   "Missing prices or materials": "缺少價格或材料",
-  "Missing tools or requirements to craft this recipe.": "缺少製造此配方所需的工具或條件。",
   "Mist": "迷霧",
   "Mode": "模式",
   "Module": "模組",

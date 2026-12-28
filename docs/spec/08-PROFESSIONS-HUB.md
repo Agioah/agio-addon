@@ -209,17 +209,22 @@ Design rules:
 - Aside (`UI/QueueAside.lua`, shown alongside Recipes): the queue entries `name xq` with their signed profit, the total
   cost and the total profit, calculation settings card pinned at the bottom, and:
   - Primary **Craft Next** (`adv_craft_next`). Its click calls `CraftQueue.CraftNext(queue)` directly, from the hardware
-    click, one craft per click, with the profession window open. `CraftNext` checks `C_TradeSkillUI.GetRecipeRequirements`
-    and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft. When the client has the `PROFESSIONS_REQUIRED_TOOLS` text, the
-    warning toast is that text with the missing names (`CraftQueue.lua`). When it has none, the missing tool is logged
-    (`no_tools_template`, warn) and the warning toast is Agio's own text, `queue_missing_tools` ("Faltan herramientas o
-    requisitos para fabricar esta receta." / "Missing tools or requirements to craft this recipe."). When the tools are met it calls
-    `C_TradeSkillUI.CraftRecipe(recipeID, 1)` and toasts that the craft was **sent** (`queue_craft_sent`, or
-    `queue_craft_sent_done` for the last one). The queue entry is not changed yet.
+    click, one craft per click, with the profession window open. `CraftNext` reads `C_TradeSkillUI.GetRecipeRequirements` only to
+    log it: when one requirement reports not met, every requirement is logged (`prof.craftnext`, event `requirement`, with its
+    name, type and met flag as the client gives them). No requirement blocks the craft and no toast names one: the client's met
+    flag for a station is not verified, so the client's own answer to the craft is the feedback. It calls
+    `C_TradeSkillUI.CraftRecipe(recipeID, 1)`. When every requirement is met it toasts that the craft was **sent**
+    (`queue_craft_sent`, or `queue_craft_sent_done` for the last one); when one is not met it shows no sent notice, because
+    that notice would promise a craft the client may refuse, and the game shows its own error. The queue entry is not changed yet.
+  - A sent normal craft stays pending until its result or until it is dropped: when its cast fails or is interrupted (matched
+    by castGUID, then by the recipe's spell id), or when no cast of it has started within 2 s of being sent and the player is
+    not casting. That check runs on the next Craft Next click and before a craft result is taken. A cast that has started is
+    never dropped by time, however long it lasts.
   - The queue entry leaves only when the client confirms the craft: the `TRADE_SKILL_ITEM_CRAFTED_RESULT` event calls
     `CraftQueue.ConfirmCraft()`, which takes one off the recipe of the oldest craft that Craft Next sent, and emits the queue
-    change. A craft made by hand has nothing pending and changes nothing. A craft the client never confirms stays pending
-    until the next craft result.
+    change. A craft made by hand has nothing pending and changes nothing. Before a result is taken, the stale pending crafts
+    are dropped (see above), so a refused craft is not the one a result is taken for. The result's payload is not read: its
+    shape (argument count and Lua types, no values) is logged at debug (`craft.result.shape`) until a field is known.
   - Refusals the player sees as a toast: no current character (`queue_no_character`), a craft call that fails or a missing
     craft API (`queue_craft_refused`). An empty queue shows `queue_empty`.
   - Under the button: the next recipe is named, with a note that each click crafts one item with the materials in the bags.

@@ -1,9 +1,10 @@
 -- Craft queue, checked materials and Craft Next for Agio_Professions (SPEC D9, D23, #105).
 -- The queue lives per character in Agio.db.profQueue[<character key>] as a list of { recipeID = number, count = number }
 -- in queue order; the material list ticks live per character in Agio.db.profMatChecked[<character key>] keyed by
--- "<itemID>|<source>" (source AH, NPC or Craft). Craft Next reads the client's C_TradeSkillUI.GetRecipeRequirements and
--- PROFESSIONS_REQUIRED_TOOLS for the missing-tool toast, then calls C_TradeSkillUI.CraftRecipe(recipeID, 1) once per
--- player click (the owner's exception in AGENTS.md). The queue entry leaves only when the client confirms the craft:
+-- "<itemID>|<source>" (source AH, NPC or Craft). Craft Next logs the requirements the client reports for the recipe (name,
+-- type, met) when one is not met, and never blocks on them: the client decides whether the craft can be made. It then calls
+-- C_TradeSkillUI.CraftRecipe(recipeID, 1) once per player click (the owner's exception in AGENTS.md). The queue entry leaves
+-- only when the client confirms the craft:
 -- TRADE_SKILL_ITEM_CRAFTED_RESULT calls CraftQueue.ConfirmCraft, which takes one off for the oldest craft sent by Craft
 -- Next. Every mutation notifies PROFESSIONS_QUEUE_CHANGED so the MaterialList and the tabs follow live. Without a current
 -- character key nothing is written: the write is refused and logged.
@@ -1141,20 +1142,8 @@ local function DecrementPending(index, started, eventName)
 	return false
 end
 
---- The client confirmed a normal craft (TRADE_SKILL_ITEM_CRAFTED_RESULT): takes one off the oldest NON-enchant craft
---- that Craft Next sent. Never confirms a pending enchant.
----@return boolean removedOne true when one item was taken off the queue
-function CraftQueue.ConfirmCraft()
-	for i = 1, #pendingCrafts do
-		if not pendingCrafts[i].isEnchant then
-			return DecrementPending(i, Clock(), "confirmed")
-		end
-	end
-	return false
-end
-
 ---@return boolean
-local function IsPlayerCastingEnchant()
+local function IsPlayerCasting()
 	local fn = GlobalAPI("UnitCastingInfo")
 	if type(fn) ~= "function" then
 		return false
@@ -1193,7 +1182,7 @@ end
 local function PruneStalePendingEnchants(keepCastGUID)
 	local now = NowSeconds()
 	local targeting = IsTargeting()
-	local casting = IsPlayerCastingEnchant()
+	local casting = IsPlayerCasting()
 	local popup = IsEnchantPopupVisible()
 	for i = #pendingCrafts, 1, -1 do
 		local p = pendingCrafts[i]
@@ -1213,6 +1202,61 @@ local function PruneStalePendingEnchants(keepCastGUID)
 	end
 end
 
+--- Liveness of the pending normal crafts, with the enchants' 2 s rule. A craft is kept while one of its casts has started,
+--- while the player casts anything, and for PENDING_GRACE_SEC after it was sent. Any other is dropped: the client refused
+--- it, so no result will come for it, and a later result must not be taken for it. Never runs on a timer: it runs on the
+--- next click and before a craft result is taken (ConfirmCraft).
+local function PruneStalePendingCrafts()
+	local now = NowSeconds()
+	local casting = IsPlayerCasting()
+	for i = #pendingCrafts, 1, -1 do
+		local p = pendingCrafts[i]
+		if not p.isEnchant then
+			local fresh = (now - (p.sentAt or 0)) < PENDING_GRACE_SEC
+			if not (p.castStarted or casting or fresh) then
+				table.remove(pendingCrafts, i)
+				Agio.Log("info", LOG, "craft.stale", "Dropped a pending craft the client never started", {
+					recipeID = p.recipeID,
+					way = p.way,
+					pending = #pendingCrafts,
+				})
+			end
+		end
+	end
+end
+
+--- The client confirmed a normal craft (TRADE_SKILL_ITEM_CRAFTED_RESULT): takes one off the oldest NON-enchant craft
+--- that Craft Next sent. Never confirms a pending enchant. The stale pending crafts go first (PruneStalePendingCrafts), so a
+--- craft the client refused is not the one a result is taken for. The result's payload is not read: no field of it is known
+--- from the code base (see OnCraftResult).
+---@return boolean removedOne true when one item was taken off the queue
+function CraftQueue.ConfirmCraft()
+	PruneStalePendingCrafts()
+	for i = 1, #pendingCrafts do
+		if not pendingCrafts[i].isEnchant then
+			return DecrementPending(i, Clock(), "confirmed")
+		end
+	end
+	return false
+end
+
+--- The handler of TRADE_SKILL_ITEM_CRAFTED_RESULT. Its payload is not known from the code base (no type or field of it is
+--- documented), so the handler only logs the number and the Lua types of its arguments (debug, no values) and confirms as
+--- ConfirmCraft does. The owner can read the shape in the game log and decide whether a field can be matched.
+---@return boolean
+function CraftQueue.OnCraftResult(...)
+	local n = select("#", ...)
+	local types = {}
+	for i = 1, n do
+		types[i] = type((select(i, ...)))
+	end
+	Agio.Log("debug", LOG, "craft.result.shape", "Craft result payload shape (types only)", {
+		count = n,
+		types = table.concat(types, ","),
+	})
+	return CraftQueue.ConfirmCraft()
+end
+
 ---@return number|nil index
 local function FindPendingEnchantIndex()
 	for i = 1, #pendingCrafts do
@@ -1223,14 +1267,13 @@ local function FindPendingEnchantIndex()
 	return nil
 end
 
+--- Whether a spellcast event belongs to a pending craft (enchant or normal): by its castGUID when the craft has one, else by
+--- its spell id (the recipe) when the craft has no castGUID yet.
 ---@param p CraftQueuePending
 ---@param castGUID string|nil
 ---@param spellID number|nil
 ---@return boolean
-local function MatchesPendingEnchant(p, castGUID, spellID)
-	if not p.isEnchant then
-		return false
-	end
+local function MatchesPending(p, castGUID, spellID)
 	if p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
 		return p.castGUID == castGUID
 	end
@@ -1266,7 +1309,8 @@ function CraftQueue.OnSpellcastSent(unit, _target, castGUID, spellID)
 	return false
 end
 
---- Records the castGUID and castStarted from UNIT_SPELLCAST_START for the active pending enchant.
+--- Records the castGUID and castStarted from UNIT_SPELLCAST_START for the oldest pending craft (enchant or normal) of the
+--- spell. A craft already bound to another castGUID is skipped, so quick clicks of one recipe keep their order.
 ---@param unit string
 ---@param castGUID string|nil
 ---@param spellID number|nil
@@ -1281,7 +1325,7 @@ function CraftQueue.OnSpellcastStart(unit, castGUID, spellID)
 	end
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
-		if p.isEnchant and (p.spellID == sid or p.recipeID == sid) then
+		if p.spellID == sid or p.recipeID == sid then
 			if not p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
 				p.castGUID = castGUID
 			end
@@ -1306,14 +1350,15 @@ function CraftQueue.OnSpellcastSucceeded(unit, castGUID, spellID)
 	PruneStalePendingEnchants(castGUID)
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
-		if MatchesPendingEnchant(p, castGUID, spellID) then
+		if p.isEnchant and MatchesPending(p, castGUID, spellID) then
 			return DecrementPending(i, Clock(), "enchant.confirmed")
 		end
 	end
 	return false
 end
 
---- Removes a pending enchant without touching the queue when a cast fails or is interrupted.
+--- Removes a pending craft (enchant or normal) without touching the queue when its cast fails or is interrupted. A normal
+--- craft's result is never awaited after that: the client sends none for a cast that did not finish.
 ---@param kind string "failed"|"interrupted"
 ---@param unit string
 ---@param castGUID string|nil
@@ -1325,14 +1370,15 @@ function CraftQueue.OnSpellcastStopped(kind, unit, castGUID, spellID)
 	end
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
-		if MatchesPendingEnchant(p, castGUID, spellID) then
+		if MatchesPending(p, castGUID, spellID) then
 			table.remove(pendingCrafts, i)
-			Agio.Log("info", LOG, "enchant.cancelled", "Enchant cast did not finish: removed from pending", {
-				recipeID = p.recipeID,
-				way = p.way,
-				reason = kind,
-				pending = #pendingCrafts,
-			})
+			Agio.Log("info", LOG, p.isEnchant and "enchant.cancelled" or "craft.cancelled",
+				"Cast did not finish: removed from pending", {
+					recipeID = p.recipeID,
+					way = p.way,
+					reason = kind,
+					pending = #pendingCrafts,
+				})
 			return true
 		end
 	end
@@ -1445,6 +1491,9 @@ function CraftQueue.OnInventoryChanged()
 	end
 end
 
+--- Records a craft as sent (a pending entry) and toasts it. `unmet` is true when the client reported a requirement not met: then
+--- the default "sent" notice is not shown, because it would promise a craft the client may refuse (the game shows its own
+--- error). A `customToast` (an instruction, such as the enchant pick) is always shown.
 ---@param queue table[]
 ---@param recipeID number
 ---@param isEnchant boolean
@@ -1452,7 +1501,8 @@ end
 ---@param started number|nil
 ---@param customToast string|nil
 ---@param targetGUID string|nil
-local function RecordSent(queue, recipeID, isEnchant, way, started, customToast, targetGUID)
+---@param unmet boolean|nil
+local function RecordSent(queue, recipeID, isEnchant, way, started, customToast, targetGUID, unmet)
 	pendingCrafts[#pendingCrafts + 1] = {
 		recipeID = recipeID,
 		isEnchant = isEnchant,
@@ -1472,7 +1522,7 @@ local function RecordSent(queue, recipeID, isEnchant, way, started, customToast,
 	local left = math.max(0, total - #pendingCrafts)
 	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
 		local msg = customToast
-		if not msg then
+		if not msg and not unmet then
 			if left > 0 then
 				msg = Text("queue_craft_sent", name, left) or Text("queue_craft_sent_plain", left)
 			else
@@ -1488,13 +1538,55 @@ local function RecordSent(queue, recipeID, isEnchant, way, started, customToast,
 		way = way,
 		pending = #pendingCrafts,
 		result = way == "cursor" and "waiting_cursor" or "sent",
+		unmet = unmet == true,
 	}, Duration(started))
 end
 
---- Sends one item of the first recipe of `queue` to the client, when the recipe's tools are met. The queue entry is not
---- changed here: it leaves when the client confirms the craft (or spellcast for an enchant).
+--- Logs the requirements the client reports for a recipe, when one of them is not met: each one with its name, its type and
+--- its met flag as the client gives them (the met flag is logged as text, so a missing value shows as "nil"). Nothing is logged
+--- when every requirement is met. A failing read is logged by SafeCall and the craft goes on.
+---@param recipeID number
+---@return boolean unmet true when the client reported a requirement not met
+local function LogRequirements(recipeID)
+	local ts = _G.C_TradeSkillUI
+	if not ts or type(ts.GetRecipeRequirements) ~= "function" then
+		return false
+	end
+	local ok, reqs = Agio.SafeCall(LOG, "craft.requirements", ts.GetRecipeRequirements, recipeID)
+	if not ok or type(reqs) ~= "table" then
+		return false
+	end
+	local unmet = false
+	for i = 1, #reqs do
+		local r = reqs[i]
+		if type(r) == "table" and r.met == false then
+			unmet = true
+		end
+	end
+	if not unmet then
+		return false
+	end
+	for i = 1, #reqs do
+		local r = reqs[i]
+		if type(r) == "table" then
+			Agio.Log("info", LOG, "requirement", "Recipe requirement as the client reports it", {
+				recipeID = recipeID,
+				index = i,
+				name = tostring(r.name),
+				type = tostring(r.type),
+				met = tostring(r.met),
+			})
+		end
+	end
+	return true
+end
+
+--- Sends one item of the first recipe of `queue` to the client. The requirements the client reports for the recipe are logged
+--- when one is not met (LogRequirements), but they never block the craft and no toast names them: a wrong reading of a station
+--- would otherwise refuse a craft the client accepts. The queue entry is not changed here: it leaves when the client confirms
+--- the craft (or spellcast for an enchant).
 --- Returns true when the craft was sent, or false and a reason:
---- "empty", "invalid", "no_character", "in_combat", "targeting", "casting", "missing_tools", "target_mismatch", "no_api", "send_failed".
+--- "empty", "invalid", "no_character", "in_combat", "targeting", "casting", "target_mismatch", "no_api", "send_failed".
 ---@param queue table[]
 ---@return boolean, string|nil
 function CraftQueue.CraftNext(queue)
@@ -1532,39 +1624,10 @@ function CraftQueue.CraftNext(queue)
 
 	Agio.Log("info", LOG, "start", "Craft Next requested", { recipeID = recipeID, count = head.count or 1 })
 
-	local ts = _G.C_TradeSkillUI
-	if ts and type(ts.GetRecipeRequirements) == "function" then
-		local reqs = ts.GetRecipeRequirements(recipeID)
-		if type(reqs) == "table" then
-			local missing = {}
-			for i = 1, #reqs do
-				local r = reqs[i]
-				if type(r) == "table" and r.met == false and type(r.name) == "string" and r.name ~= "" then
-					missing[#missing + 1] = r.name
-				end
-			end
-			if #missing > 0 then
-				local tpl = _G.PROFESSIONS_REQUIRED_TOOLS
-				if type(tpl) == "string" and tpl ~= "" then
-					local msg = string.format(tpl, table.concat(missing, ", "))
-					if Agio.Kit and Agio.Kit.Notify then
-						Agio.Kit.Notify(msg, "warn")
-					end
-				else
-					Agio.Log("warn", LOG, "no_tools_template", "The client has no PROFESSIONS_REQUIRED_TOOLS text", {
-						recipeID = recipeID,
-						missing = #missing,
-					})
-				end
-				Agio.Log("info", LOG, "end", "Craft Next blocked by missing tools", {
-					recipeID = recipeID,
-					missing = #missing,
-				}, Duration(started))
-				return false, "missing_tools"
-			end
-		end
-	end
+	PruneStalePendingCrafts()
+	local unmet = LogRequirements(recipeID)
 
+	local ts = _G.C_TradeSkillUI
 	if isEnchant then
 		local target = CraftQueue.GetEnchantTarget()
 		if target and not CraftQueue.IsEnchantTargetValid(recipeID, target) then
@@ -1585,7 +1648,7 @@ function CraftQueue.CraftNext(queue)
 					}, Duration(started))
 					return false, "send_failed"
 				end
-				RecordSent(queue, recipeID, true, "enchant_target", started, nil, target.guid)
+				RecordSent(queue, recipeID, true, "enchant_target", started, nil, target.guid, unmet)
 				return true, nil
 			end
 		end
@@ -1598,7 +1661,7 @@ function CraftQueue.CraftNext(queue)
 				}, Duration(started))
 				return false, "send_failed"
 			end
-			RecordSent(queue, recipeID, true, "cursor", started, Text("queue_enchant_pick_item"), nil)
+			RecordSent(queue, recipeID, true, "cursor", started, Text("queue_enchant_pick_item"), nil, unmet)
 			return true, nil
 		end
 		Agio.Log("warn", LOG, "no_api", "Neither CraftEnchant nor CraftRecipe is available", { recipeID = recipeID })
@@ -1614,7 +1677,7 @@ function CraftQueue.CraftNext(queue)
 			}, Duration(started))
 			return false, "send_failed"
 		end
-		RecordSent(queue, recipeID, false, "normal", started, nil, nil)
+		RecordSent(queue, recipeID, false, "normal", started, nil, nil, unmet)
 		return true, nil
 	end
 	Agio.Log("warn", LOG, "no_api", "C_TradeSkillUI.CraftRecipe is not available", { recipeID = recipeID })
@@ -1622,8 +1685,8 @@ function CraftQueue.CraftNext(queue)
 end
 
 if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
-	Agio.Events.RegisterWoWEvent(CraftQueue.CRAFT_RESULT_EVENT, function()
-		Agio.SafeCall(LOG, "event.craftResult", CraftQueue.ConfirmCraft)
+	Agio.Events.RegisterWoWEvent(CraftQueue.CRAFT_RESULT_EVENT, function(_, ...)
+		Agio.SafeCall(LOG, "event.craftResult", CraftQueue.OnCraftResult, ...)
 	end)
 	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_SENT_EVENT, function(_, unit, target, castGUID, spellID)
 		Agio.SafeCall(LOG, "event.spellcastSent", CraftQueue.OnSpellcastSent, unit, target, castGUID, spellID)
