@@ -734,18 +734,12 @@ function QueueTab.Create(host, asideHost, ctx)
 	slot._label:SetWordWrap(false)
 	slot._label:SetPoint("LEFT", slot._icon, "RIGHT", 6, 0)
 	slot._label:SetPoint("RIGHT", slot, "RIGHT", -24, 0)
-	local clearIcon = "x"
-	slot._clear = Agio.Kit.CreateIgnoreButton(slot, {
-		icon = clearIcon,
-		size = 14,
-		tooltip = T("queue_enchant_target_clear_tip"),
-		onClick = function()
-			if Agio.CraftQueue and type(Agio.CraftQueue.ClearEnchantTarget) == "function" then
-				Agio.CraftQueue.ClearEnchantTarget()
-			end
-			self.RefreshAside()
-		end,
-	}) --[[@as ProfQueueIconButton]]
+	slot._clear = Agio.Kit.CreateIgnoreButton(slot, 18, T("queue_enchant_target_clear_tip"), function()
+		if Agio.CraftQueue and type(Agio.CraftQueue.ClearEnchantTarget) == "function" then
+			Agio.CraftQueue.ClearEnchantTarget()
+		end
+		self.RefreshAside()
+	end, { iconName = "close", iconSize = 12 }) --[[@as ProfQueueIconButton]]
 	slot._clear:SetPoint("RIGHT", slot, "RIGHT", -6, 0)
 	local function OpenEnchantMenu()
 		if not slot._recipeID or not Agio.CraftQueue or type(Agio.CraftQueue.GetEnchantCandidates) ~= "function" then
