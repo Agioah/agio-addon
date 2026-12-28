@@ -326,6 +326,11 @@ local function EnsureRow(slot)
 	return b
 end
 
+local lastHeights = {} ---@type number[]
+local lastRows = {} ---@type table[]
+local lastLayoutW, lastLayoutVis = nil, nil
+local sizingDirty = false
+
 --- Renders the material list and its status.
 function MaterialList.Refresh()
 	if not frame or not ui then
@@ -379,6 +384,10 @@ function MaterialList.Refresh()
 		acc = acc + heights[i]
 		visible = visible + 1
 	end
+	lastHeights = heights
+	lastRows = rows
+	lastLayoutW = math.floor((ui.viewport:GetWidth() or 0) + 0.5)
+	lastLayoutVis = visible
 	if ui.scroll then
 		ui.scroll:SetRange(total, math.max(1, visible))
 		ui.scroll:SetOffset(offset, true)
@@ -518,9 +527,86 @@ local function Build()
 		offset = offset - (delta or 0) * 3
 		MaterialList.Refresh()
 	end)
+	local function CountVisible(viewH)
+		local total = #lastRows
+		local visible, acc = 0, 0
+		for i = offset + 1, total do
+			local h = lastHeights[i] or ROW_H
+			if visible > 0 and acc + h > viewH then
+				break
+			end
+			acc = acc + h
+			visible = visible + 1
+		end
+		return visible
+	end
+	local function LightLayout()
+		local viewH = ui.viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.matlist.def[2] - 100
+		end
+		local curW = math.floor((ui.viewport:GetWidth() or 0) + 0.5)
+		local visible = CountVisible(viewH)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		if ui.scroll then
+			ui.scroll:SetRange(#lastRows, math.max(1, visible))
+			ui.scroll:SetOffset(offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local row = lastRows[offset + slot]
+			local h = lastHeights[offset + slot] or ROW_H
+			if row then
+				local b = pool[slot] or EnsureRow(slot)
+				b:SetHeight(h)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", ui.viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", ui.viewport, "TOPRIGHT", 0, -y)
+				y = y + h
+				b:Show()
+			elseif pool[slot] then
+				pool[slot]:Hide()
+			end
+		end
+		for i = visible + 1, #pool do
+			pool[i]:Hide()
+		end
+	end
 	ui.viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(ui.viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				ui.viewport:SetScript("OnUpdate", function(s)
+					s:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local viewH = ui.viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.matlist.def[2] - 100
+		end
+		local curW = math.floor((ui.viewport:GetWidth() or 0) + 0.5)
+		local visible = CountVisible(viewH)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		MaterialList.Refresh()
 	end)
+	if Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(h, function()
+			ui.viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			MaterialList.Refresh()
+		end)
+	end
 	h.empty = ui.empty
 	h.viewport = ui.viewport
 	h:HookScript("OnShow", function()

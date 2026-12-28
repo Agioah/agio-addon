@@ -522,9 +522,86 @@ function UnknownTab.Create(host, asideHost, ctx)
 		Render()
 	end
 	box:SetScript("OnMouseWheel", function(_, delta) ScrollBy(delta) end)
+	local lastLayoutW, lastLayoutVis = nil, nil
+	local sizingDirty = false
+	local Layout, EnsureRow
+
+	local function LightLayout()
+		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = ROW_H * 10
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		Layout()
+		local list = state.filtered
+		if scroll then
+			scroll:SetRange(#list, visible)
+			scroll:SetOffset(offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local row = list[offset + slot]
+			local b = pool[slot] or EnsureRow(slot)
+			if not row then
+				b:Hide()
+			else
+				b:SetHeight(ROW_H)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
+				y = y + ROW_H
+				b:Show()
+			end
+		end
+		for i = visible + 1, #pool do
+			pool[i]:Hide()
+		end
+	end
+
 	viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				viewport:SetScript("OnUpdate", function(s)
+					s:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = ROW_H * 10
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		Render()
 	end)
+
+	local topWin = panel
+	while topWin and topWin.GetParent and topWin:GetParent() and topWin:GetParent() ~= _G.UIParent do
+		topWin = topWin:GetParent()
+	end
+	if topWin and Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(topWin, function()
+			viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			Render()
+		end)
+	end
 
 	--- Places the cells of one row button by the plan: the icon stays at the left, the name and the other cells follow it.
 	---@param b table the row button
@@ -537,7 +614,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	--- One row button of the list, created on first use: its icon, its cells and its search button.
 	---@param slot number
 	---@return table row button
-	local function EnsureRow(slot)
+	EnsureRow = function(slot)
 		local b = pool[slot]
 		if b then
 			return b
@@ -587,7 +664,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 
 	--- Plans the cells for the width the list has now, places the header and every row.
-	local function Layout()
+	Layout = function()
 	FitNote()
 		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
 		layout = PlanColumns(availW, state.widths)
@@ -607,6 +684,8 @@ function UnknownTab.Create(host, asideHost, ctx)
 			viewH = ROW_H * 10
 		end
 		local visible = math.max(1, math.floor(viewH / ROW_H))
+		lastLayoutW = math.floor(((head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT) + 0.5)
+		lastLayoutVis = visible
 		local maxOff = math.max(0, #list - visible)
 		if offset > maxOff then
 			offset = maxOff

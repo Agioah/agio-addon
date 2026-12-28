@@ -378,7 +378,25 @@ function RecipesTable.Create(listPanel, frame, deps)
 	local empty = Theme.CreateText(viewport, "dim", 10)
 	empty:SetPoint("CENTER")
 
-	local Render
+	local Render, EnsureRow, LayoutColumns
+	-- Name measurement caches: cleared on font, skin or language change.
+	local nameWidthCache = {} ---@type table<string, number>
+	local wrapHeightCache = {} ---@type table<string, number>
+	local lastHeights = {} ---@type number[]
+	local lastLayoutW, lastLayoutVis = nil, nil
+	local sizingDirty = false
+
+	local function ClearMeasureCaches()
+		nameWidthCache = {}
+		wrapHeightCache = {}
+		measuredSig = nil
+	end
+	if Theme.Text and type(Theme.Text.OnFontsChanged) == "function" then
+		Theme.Text.OnFontsChanged(ClearMeasureCaches)
+	end
+	if type(Theme.OnChange) == "function" then
+		Theme.OnChange(ClearMeasureCaches)
+	end
 
 	local scroll = nil
 	if Agio.UI.CreateSlimScrollBar then
@@ -411,9 +429,155 @@ function RecipesTable.Create(listPanel, frame, deps)
 		offset = offset - (delta or 0) * 3
 		Render()
 	end)
+
+	local function PlaceHeader(plan)
+		colRecipe:SetJustifyH(Agio.GridColumns.Justify(Agio.GridColumns.AlignOf(GRID_ID, "recipe")))
+		colRecipe:ClearAllPoints()
+		colRecipe:SetPoint("LEFT", head, "LEFT", GRID_LEFT + ICON_X, 0)
+		colRecipe:SetPoint("RIGHT", head, "LEFT", GRID_LEFT + gridFixedW - CELL_GAP, 0)
+		colRecipeHit:ClearAllPoints()
+		colRecipeHit:SetAllPoints(colRecipe)
+
+		headView:ClearAllPoints()
+		headView:SetPoint("TOPLEFT", head, "TOPLEFT", GRID_LEFT + gridFixedW, 0)
+		headView:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -2 * GRID_RIGHT - queuePinW, 0)
+		colQueue:ClearAllPoints()
+		colQueue:SetPoint("RIGHT", head, "RIGHT", -2 * GRID_RIGHT, 0)
+		colQueue:SetWidth(queuePinW)
+		colQueue:SetText(T("queue_col_queue"))
+		colQueue:Show()
+
+		for i = 1, #shownMovable do
+			local key = shownMovable[i]
+			local fs = colHdr[key]
+			fs:ClearAllPoints()
+			fs:SetPoint("LEFT", headStrip, "LEFT", GridHScroll.CellX(gridFixedW + gridColX[key], gridFixedW, hOffset), 0)
+			fs:SetWidth(colW[key])
+			fs:SetJustifyH(Agio.GridColumns.Justify(Agio.GridColumns.AlignOf(GRID_ID, key)))
+			fs:Show()
+			colHit[key]:ClearAllPoints()
+			colHit[key]:SetAllPoints(fs)
+			colHit[key]:Show()
+		end
+		for key, fs in pairs(colHdr) do
+			if not shownSet[key] then
+				fs:Hide()
+				colHit[key]:Hide()
+			end
+		end
+
+		hbar:SetRange(gridScrollW, plan.viewW)
+		hbar:SetOffset(hOffset, true)
+		hbar:SetShown(not plan.fits)
+		if plan.fits then
+			hbar:Hide()
+		end
+		gridBottom = plan.fits and 1 or (1 + GridHScroll.BAR_H + GRID_BAR_GAP)
+		viewport:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -GRID_RIGHT, gridBottom)
+	end
+
+	local function CountVisible(viewH, heights)
+		local total = #flat
+		local visible, acc = 0, 0
+		for i = offset + 1, total do
+			local h = heights[i] or ROW_H
+			if visible > 0 and acc + h > viewH then
+				break
+			end
+			acc = acc + h
+			visible = visible + 1
+		end
+		return visible
+	end
+
+	local function LightLayout()
+		local availW = (viewport:GetWidth() or 0) - GRID_RIGHT - queuePinW
+		if availW < RECIPE_MIN_W then
+			availW = RECIPE_MIN_W
+		end
+		local slots = {}
+		local x = 0
+		for i = 1, #shownMovable do
+			local s = (colW[shownMovable[i]] or COLUMN_MIN_W) + COLUMN_GAP
+			slots[i] = s
+			gridColX[shownMovable[i]] = x
+			x = x + s
+		end
+		local plan = GridHScroll.Plan(RECIPE_MIN_W, slots, availW)
+		hOffset = GridHScroll.ClampOffset(hOffset, plan.maxOffset)
+		gridFixedW = plan.fixedW
+		gridScrollW = x
+		local viewH = (box:GetHeight() or 0) - 1 - gridBottom
+		if viewH < ROW_H then
+			viewH = Theme.Window.SIZES.advisor.def[2] - 130
+		end
+		local curW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		local visible = CountVisible(viewH, lastHeights)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		PlaceHeader(plan)
+		local total = #flat
+		if scroll then
+			scroll:SetRange(total, math.max(1, visible))
+			scroll:SetOffset(offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local entry = flat[offset + slot]
+			local b = pool[slot] or EnsureRow(slot)
+			if not entry then
+				b:Hide()
+			else
+				local h = lastHeights[offset + slot] or ROW_H
+				b:SetHeight(h)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
+				y = y + h
+				LayoutColumns(b)
+				b:Show()
+			end
+		end
+		for i = visible + 1, #pool do
+			pool[i]:Hide()
+		end
+	end
+
 	viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				viewport:SetScript("OnUpdate", function(self)
+					self:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local curW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		local viewH = (box:GetHeight() or 0) - 1 - gridBottom
+		if viewH < ROW_H then
+			viewH = Theme.Window.SIZES.advisor.def[2] - 130
+		end
+		local visible = CountVisible(viewH, lastHeights)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		Render()
 	end)
+
+	if Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(frame, function()
+			viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			Render()
+		end)
+	end
 
 	-- Floating Undo toast (no permanent banner) --------------------------------
 	local undoRecipeID = nil ---@type number|nil
@@ -629,7 +793,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 	end
 
 	---@param b RecipesRow
-	local function LayoutColumns(b)
+	LayoutColumns = function(b)
 		local GC = Agio.GridColumns
 		b._name:SetJustifyH(GC.Justify(GC.AlignOf(GRID_ID, "recipe")))
 		for key, fs in pairs(b._cells) do
@@ -736,7 +900,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 
 	---@param i number
 	---@return RecipesRow
-	local function EnsureRow(i)
+	EnsureRow = function(i)
 		local existing = pool[i]
 		if existing then
 			return existing
@@ -1091,19 +1255,36 @@ function RecipesTable.Create(listPanel, frame, deps)
 			elseif entry.kind == "row" and entry.row then
 				local room = math.max(1, (gridFixedW - CELL_GAP - 18) - (ICON_X + ICON_SIZE + ICON_NAME_GAP))
 				local name = tostring(entry.row.name or "")
-				wrapMeasure:SetWidth(room)
-				wrapMeasure:SetText(name)
-				local realH = wrapMeasure.GetStringHeight and wrapMeasure:GetStringHeight() or nil
-				if type(realH) == "number" and realH > 0 then
-					heights[i] = math.max(ROW_H, math.ceil(realH) + 8)
-				else
+				local oneLineW = nameWidthCache[name]
+				if oneLineW == nil then
 					lineMeasure:SetText(name)
-					-- Fallback when the client gives no wrapped height: slack keeps a wrap from running into the next row.
-					local lines = math.max(1, math.ceil((Theme.MeasureText(lineMeasure, 0) or 0) / (room * 0.92)))
-					heights[i] = lines == 1 and ROW_H or (12 + 14 * lines) -- 2 lines: 40 px, as the reagent lines
+					oneLineW = Theme.MeasureText(lineMeasure, 0) or 0
+					nameWidthCache[name] = oneLineW
+				end
+				if oneLineW <= room then
+					heights[i] = ROW_H
+				else
+					local wKey = name .. "\0" .. tostring(math.floor(room))
+					local cachedH = wrapHeightCache[wKey]
+					if cachedH ~= nil then
+						heights[i] = cachedH
+					else
+						wrapMeasure:SetWidth(room)
+						wrapMeasure:SetText(name)
+						local realH = wrapMeasure.GetStringHeight and wrapMeasure:GetStringHeight() or nil
+						if type(realH) == "number" and realH > 0 then
+							cachedH = math.max(ROW_H, math.ceil(realH) + 8)
+						else
+							local lines = math.max(1, math.ceil(oneLineW / (room * 0.92)))
+							cachedH = lines == 1 and ROW_H or (12 + 14 * lines)
+						end
+						wrapHeightCache[wKey] = cachedH
+						heights[i] = cachedH
+					end
 				end
 			end
 		end
+		lastHeights = heights
 		-- The last offset that still fills the list: the rows above it are scrolled off.
 		local maxOff, used = total, 0
 		while maxOff > 0 and used + heights[maxOff] <= viewH do
@@ -1120,6 +1301,8 @@ function RecipesTable.Create(listPanel, frame, deps)
 			acc = acc + heights[i]
 			visible = visible + 1
 		end
+		lastLayoutW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		lastLayoutVis = visible
 		if scroll then
 			scroll:SetRange(total, math.max(1, visible))
 			scroll:SetOffset(offset, true)

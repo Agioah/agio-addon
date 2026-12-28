@@ -774,7 +774,11 @@ local function Build()
 	-- A resize lays the window out and fills the rows the new size holds at once (Refresh lays out first), not at the next tick.
 	frame:HookScript("OnSizeChanged", function()
 		if frame:IsShown() and not parts.adjustingHeight then
-			FarmWidget.Refresh()
+			Agio.Theme.Window.Resized(frame, "farm.widget", function()
+				if frame:IsShown() and not parts.adjustingHeight then
+					FarmWidget.Refresh()
+				end
+			end)
 		end
 	end)
 	Agio.Theme.OnFontsChanged(function()

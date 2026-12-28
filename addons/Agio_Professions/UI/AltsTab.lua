@@ -336,9 +336,114 @@ function AltsTab.Create(host, asideHost, ctx)
 		self.offset = self.offset - (delta or 0) * 3
 		self.Render()
 	end)
+	local lastLayoutW, lastLayoutVis = nil, nil
+	local sizingDirty = false
+	local EnsureRow
+
+	local function LightLayout()
+		local availW = viewport:GetWidth() or 0
+		if availW <= 0 then
+			availW = Agio.Theme.Window.SIZES.advisor.def[1] - 80
+		end
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 120
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		local plan, colX, nameW = ColumnLayout(availW)
+		local viewLeft = plan.fixedW
+		self.hOffset = GridHScroll.ClampOffset(self.hOffset, plan.maxOffset)
+		local scrollW = 0
+		for i = 1, #SCROLL_PLAN_W do
+			scrollW = scrollW + SCROLL_PLAN_W[i]
+		end
+		self.hBar:SetRange(scrollW, plan.viewW)
+		self.hBar:SetOffset(self.hOffset, true)
+		self.hBar:SetShown(not plan.fits)
+		self.hdrView:ClearAllPoints()
+		self.hdrView:SetPoint("TOPLEFT", head, "TOPLEFT", viewLeft, 0)
+		self.hdrView:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -8, 0)
+		self.hChar:SetWidth(nameW)
+		for i, col in ipairs(self.hdrCols) do
+			col.cell:ClearAllPoints()
+			col.cell:SetPoint("LEFT", self.hdrView, "LEFT", GridHScroll.CellX(colX[i], viewLeft, self.hOffset), 0)
+		end
+		if self.scroll then
+			self.scroll:SetRange(#self.alts, visible)
+			self.scroll:SetOffset(self.offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local rec = self.alts[self.offset + slot]
+			local b = self.pool[slot] or EnsureRow(slot)
+			if not rec then
+				b:Hide()
+			else
+				b:SetHeight(ROW_H)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
+				y = y + ROW_H
+				b._name:SetWidth(nameW)
+				b._view:ClearAllPoints()
+				b._view:SetPoint("TOPLEFT", b, "TOPLEFT", viewLeft, 0)
+				b._view:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+				local cells = { b._profCell, b._skillCell, b._cdCell, b._followCell }
+				for c = 1, #cells do
+					cells[c]:ClearAllPoints()
+					cells[c]:SetPoint("LEFT", b._view, "LEFT", GridHScroll.CellX(colX[c], viewLeft, self.hOffset), 0)
+				end
+				b:Show()
+			end
+		end
+		for i = visible + 1, #self.pool do
+			self.pool[i]:Hide()
+		end
+	end
+
 	viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				viewport:SetScript("OnUpdate", function(s)
+					s:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local availW = viewport:GetWidth() or 0
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 120
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		self.Render()
 	end)
+
+	local topWin = panel
+	while topWin and topWin.GetParent and topWin:GetParent() and topWin:GetParent() ~= _G.UIParent do
+		topWin = topWin:GetParent()
+	end
+	if topWin and Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(topWin, function()
+			viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			self.Render()
+		end)
+	end
 
 	---@param parent Frame
 	---@return ProfAltBar
@@ -359,7 +464,7 @@ function AltsTab.Create(host, asideHost, ctx)
 
 	---@param slot number
 	---@return ProfAltRow
-	local function EnsureRow(slot)
+	EnsureRow = function(slot)
 		local b = self.pool[slot]
 		if b then
 			return b
@@ -475,6 +580,8 @@ function AltsTab.Create(host, asideHost, ctx)
 			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 120
 		end
 		local visible = math.max(1, math.floor(viewH / ROW_H))
+		lastLayoutW = math.floor(availW + 0.5)
+		lastLayoutVis = visible
 		local total = #alts
 		local maxOff = math.max(0, total - visible)
 		if self.offset > maxOff then

@@ -1,5 +1,5 @@
 -- Offline tests of the sale animations (#256): the posting flight (SaleMotion, on Motion.Progress with linear time: a trail of three
--- copies, pooled frames, the landing jump and the gold light, both built once per entry), the sale notice (SaleNotice: the sales
+-- copies, pooled frames, and one short accent blink of the entry's label FontString on landing), the sale notice (SaleNotice: the sales
 -- within one second make one toast, the exact net, the count up, the coin's effects on one timeline), the linear option of
 -- Motion.Progress, and the wiring of the accounting event, the Vender posting and the "Mis Subastas" target. Loaded by
 -- tests/run.lua:
@@ -61,9 +61,22 @@ return function(Test, AssertEq, AssertTrue)
 				if k == "SetScale" then return function(s, v) s._scale = v end end
 				if k == "GetScale" then return function(s) return s._scale end end
 				if k == "SetAlpha" then return function(s, v) s._alpha = v end end
-				if k == "SetPoint" then return function(s, _, _, _, x, y) s._px, s._py = x, y end end
+				if k == "SetPoint" then return function(s, pt, rel, rpt, x, y) s._pt, s._rel, s._rpt, s._px, s._py = pt, rel, rpt, x, y; s._points = (s._points or 0) + 1 end end
+				if k == "SetAllPoints" then return function(s) s._allPoints = true end end
+				if k == "ClearAllPoints" then return function(s) s._points = 0 end end
 				if k == "SetSize" then return function(s, width, height) s._w, s._h = width, height end end
 				if k == "SetFrameLevel" then return function(s, level) s._level = level end end
+				if k == "GetParent" then return function(s) return s._parent end end
+				if k == "GetFontObject" then return function(s) return s._fontObj end end
+				if k == "SetFontObject" then return function(s, fo) s._fontObj = fo end end
+				if k == "GetFont" then return function(s) return s._fontFile, s._fontSize, s._fontFlags end end
+				if k == "SetFont" then return function(s, file, size, flags) s._fontFile, s._fontSize, s._fontFlags = file, size, flags end end
+				if k == "GetJustifyH" then return function(s) return s._justH end end
+				if k == "SetJustifyH" then return function(s, v) s._justH = v end end
+				if k == "GetJustifyV" then return function(s) return s._justV end end
+				if k == "SetJustifyV" then return function(s, v) s._justV = v end end
+				if k == "SetTextColor" then return function(s, r, g, b, a) s._color = { r, g, b, a } end end
+				if k == "GetTextColor" then return function(s) local c = s._color or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4] end end
 				if k == "HookScript" then
 					return function(s, event, fn)
 						if event == "OnHide" then
@@ -94,7 +107,23 @@ return function(Test, AssertEq, AssertTrue)
 						return s._lastGroup
 					end
 				end
-				if k == "CreateTexture" or k == "CreateFontString" then return function() return NewWidget("Texture") end end
+				if k == "CreateTexture" then
+					return function(s, name, layer)
+						local t = NewWidget("Texture")
+						t._name, t._layer, t._parent = name, layer, s
+						s._textures = (s._textures or 0) + 1
+						return t
+					end
+				end
+				if k == "CreateFontString" then
+					return function(s, name, layer)
+						local fs = NewWidget("FontString")
+						fs._name, fs._layer, fs._parent = name, layer, s
+						s._fontStrings = s._fontStrings or {}
+						s._fontStrings[#s._fontStrings + 1] = fs
+						return fs
+					end
+				end
 				if k == "CreateFrame" then return function() return NewWidget("Frame") end end
 				return function() end
 			end,
@@ -155,9 +184,9 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(eased[#eased], 1, "the eased run ends with 1")
 	end))
 
-	Test("Sale flight: an accepted posting's icon flies to the entry for 0.95 s, the entry jumps once, and every copy goes back to the pool", Scoped(true, function()
+	Test("Sale flight: an accepted posting's icon flies to the entry for 0.95 s, and every copy goes back to the pool", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return entry, entry end)
+		Flight.SetTarget(function() return entry end)
 		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight starts")
 		AssertEq(Motion.IsProgressing(source), false, "the source itself does not move")
 		AssertEq(#Flight.FlyingCopies(), 1, "one copy flies")
@@ -165,7 +194,6 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(#Flight.FlyingCopies(), 1, "it is still flying at 0.5 s")
 		Motion.TickForTests(0.5)
 		AssertEq(#Flight.FlyingCopies(), 0, "it has landed at 0.95 s: no copy flies")
-		AssertEq(entry._lastGroup._played, 1, "the entry jumps once on landing")
 		local idle = Flight.Pooled()
 		AssertTrue(idle >= 4, "the main copy and its three trail copies went back to the pool")
 		AssertEq(Flight.Fly(source, "icon-path"), true, "a second flight starts after the first ended")
@@ -240,98 +268,129 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(trails[1]._shown, false, "the trail ends with the copy")
 	end))
 
-	Test("Sale flight: the landing light is one gold frame per entry: 0.55 -> 0 in 0.6 s, and a bar fallback gets no light or jump", Scoped(true, function()
+	Test("Sale flight: landing without a label does not touch the entry or create any overlay", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return entry, entry end)
-		Flight.Fly(source, "icon-path")
+		entry._scale = 1
+		entry._alpha = 1
+		Flight.SetTarget(function() return entry, nil end)
+		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight starts")
+		local copy = Flight.FlyingCopies()[1]
+		local trails = Flight.TrailsOf(copy)
+		local beforePool = Flight.Pooled()
 		Motion.TickForTests(1)
-		local light = entry._kids[1]
-		AssertEq(light._shown, true, "the light shows on landing")
-		Near(light._alpha, 0.55, "the light starts at 0.55", 1e-9)
-		Motion.TickForTests(0.3)
-		Near(light._alpha, 0.275, "half way the light is at 0.275", 1e-9)
-		Motion.TickForTests(0.31)
-		AssertEq(light._shown, false, "the light is gone after 0.6 s")
-		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(1)
-		AssertEq(#entry._kids, 1, "the second landing reuses the light")
-		local bar = At(500, 300)
-		Flight.SetTarget(function() return bar, nil end)
-		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight to the bar starts")
-		Motion.TickForTests(1)
-		AssertEq(bar._kids, nil, "the bar gets no light")
-		AssertEq(bar._groups, nil, "the bar is not made to jump")
+		AssertEq(#Flight.FlyingCopies(), 0, "no copy flies after the flight ends")
+		AssertEq(entry._scale, 1, "the entry's scale does not change")
+		AssertEq(entry._alpha, 1, "the entry's alpha does not change")
+		AssertEq(entry._kids, nil, "no new frame is made on the entry")
+		AssertEq(entry._textures, nil, "no new texture is made on the entry")
+		AssertEq(entry._fontStrings, nil, "no blink FontString is made without a label")
+		AssertEq(entry._groups, nil, "no animation group is made on the entry")
+		AssertEq(Flight.Pooled(), beforePool + 4, "all four copies are back in the pool")
+		AssertEq(copy._shown, false, "the main copy is hidden")
+		for k = 1, 3 do
+			AssertEq(trails[k]._shown, false, "trail copy " .. k .. " is hidden")
+		end
 	end))
 
-	Test("Sale flight: the landing jump is one Scale group per entry: 1 -> 1.45 -> 1 in 0.4 s, linear, built once and reused", Scoped(true, function()
+	Test("Sale flight landing blink: one OVERLAY FontString blinks 0 -> 0.8 -> 0 in 0.5 s over the label without touching it", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return entry, entry end)
+		local label = entry:CreateFontString(nil, "ARTWORK")
+		label._text = "Mis Subastas"
+		label._fontFile, label._fontSize, label._fontFlags = "Fonts\\FRIZQT__.TTF", 12, ""
+		label._fontObj = "GameFontNormal"
+		label._justH, label._justV = "LEFT", "MIDDLE"
+		label._color = { 0.8, 0.8, 0.8, 1 }
+		label._alpha = 1
+		label._pt, label._rel, label._rpt, label._px, label._py = "LEFT", entry, "LEFT", 10, 0
+
+		Flight.SetTarget(function() return entry, label end)
 		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(1)
-		AssertEq(entry._groups, 1, "the group is built on the first landing")
-		local group = entry._lastGroup
-		AssertEq(group._played, 1, "played once")
-		local up, down = group._anims[1], group._anims[2]
-		AssertEq(up._kind, "Scale", "the first step is a Scale")
-		AssertEq(down._kind, "Scale", "the second step is a Scale")
-		AssertEq(up._SetScaleTo[1], 1.45, "grows to 1.45")
-		AssertEq(down._SetScaleTo[1], 1, "back to 1")
-		AssertEq(up._SetDuration[1], 0.2, "the first half is 0.2 s")
-		AssertEq(down._SetDuration[1], 0.2, "the second half is 0.2 s")
-		AssertEq(up._SetSmoothing, nil, "no ease is set: the client's default is linear")
-		AssertEq(up._SetOrigin[1], "CENTER", "scaled around the centre")
+		Motion.TickForTests(0.95)
+		-- Landing happened: one overlay FontString created on label's parent, no textures or animation groups.
+		AssertEq(#entry._fontStrings, 2, "one blink FontString created on the label's parent")
+		AssertEq(entry._textures, nil, "no texture is created for the blink")
+		AssertEq(entry._groups, nil, "no animation group is created on the entry")
+		local blink = entry._fontStrings[2]
+		AssertEq(blink._layer, "OVERLAY", "blink FontString is on OVERLAY layer")
+		AssertEq(blink._text, "Mis Subastas", "blink copies the label text")
+		AssertEq(blink._fontFile, "Fonts\\FRIZQT__.TTF", "blink copies the font file")
+		AssertEq(blink._fontSize, 12, "blink copies the font size")
+		AssertEq(blink._fontObj, "GameFontNormal", "blink copies the font object")
+		AssertEq(blink._justH, "LEFT", "blink copies horizontal justification")
+		AssertEq(blink._pt, "LEFT", "blink anchors with one point to the label's justify side")
+		AssertEq(blink._rel, label, "blink anchors to the label itself")
+		AssertEq(blink._points, 1, "blink uses exactly one SetPoint")
+		AssertEq(blink._allPoints, nil, "blink never calls SetAllPoints")
+		AssertEq(blink._shown, true, "blink is shown on landing")
+		Near(blink._alpha, 0, "blink starts at alpha 0")
+
+		Motion.TickForTests(0.2)
+		Near(blink._alpha, 0.8, "blink peaks at alpha 0.8 at 0.2 s")
+		Motion.TickForTests(0.15)
+		Near(blink._alpha, 0.4, "blink fades linearly down (0.4 at 0.35 s)")
+		Motion.TickForTests(0.15)
+		AssertEq(blink._shown, false, "blink is hidden after 0.5 s")
+		AssertEq(blink._alpha, 0, "blink ends at alpha 0")
+		-- The label itself is completely untouched.
+		AssertEq(label._text, "Mis Subastas", "label text untouched")
+		AssertEq(label._alpha, 1, "label alpha untouched")
+		AssertEq(label._color[1], 0.8, "label colour untouched")
+		AssertEq(label._pt, "LEFT", "label point untouched")
+		AssertEq(label._px, 10, "label offset untouched")
+
+		-- Second landing reuses the single FontString and restarts the blink.
 		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(1)
-		AssertEq(entry._groups, 1, "the second landing reuses the group")
-		AssertEq(entry._lastGroup, group, "the same group")
-		AssertEq(group._played, 2, "played again")
+		Motion.TickForTests(0.95)
+		AssertEq(#entry._fontStrings, 2, "still only one blink FontString after a second landing")
+		AssertEq(blink._shown, true, "blink starts again on second landing")
+		Motion.TickForTests(0.2)
+		Near(blink._alpha, 0.8, "second landing peaks at 0.8")
+		-- Third landing mid-blink restarts it cleanly instead of stacking.
+		Flight.Fly(source, "icon-path")
+		Motion.TickForTests(0.95)
+		AssertEq(#entry._fontStrings, 2, "still only one blink FontString after overlapping landings")
+		Near(blink._alpha, 0, "overlapping landing restarts the blink at 0")
+		Motion.TickForTests(0.5)
+		AssertEq(blink._shown, false, "restarted blink hides after 0.5 s")
 	end))
 
-	Test("Sale flight: a bar fallback or a client without the scale API gets no jump and no error", Scoped(true, function()
-		local source, bar = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return bar, nil end)
-		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight to the bar starts")
-		Motion.TickForTests(1)
-		AssertEq(bar._groups, nil, "the bar is not made to jump")
-		local noAnim = At(500, 300)
-		noAnim._noAnim = true
-		Flight.SetTarget(function() return noAnim, noAnim end)
-		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight lands on a button without animation groups")
-		Motion.TickForTests(1)
-		AssertEq(noAnim._groups, nil, "no group, no jump, no error")
-		local bare = At(500, 300)
-		bare._bareAnim = true
-		Flight.SetTarget(function() return bare, bare end)
-		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight lands on a button whose scale has no Set methods")
-		Motion.TickForTests(1)
-		AssertEq(bare._lastGroup._played, 0, "the group is not played without a scale step")
+	Test("Sale flight landing blink: hiding the label during the blink hides it at once", Scoped(true, function()
+		local source, entry = At(100, 100), At(500, 300)
+		local label = entry:CreateFontString(nil, "ARTWORK")
+		label._text = "Mis Subastas"
+		Flight.SetTarget(function() return entry, label end)
+		Flight.Fly(source, "icon-path")
+		Motion.TickForTests(0.95)
+		local blink = entry._fontStrings[2]
+		Motion.TickForTests(0.1)
+		AssertEq(blink._shown, true, "blink is running")
+		label._visible = false
+		Motion.TickForTests(0.05)
+		AssertEq(blink._shown, false, "blink hides when the label is hidden")
 	end))
 
-	Test("Sale flight: an entry that is not on screen takes no flight and no jump", Scoped(true, function()
+	Test("Sale flight: an entry that is not on screen takes no flight", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
 		entry._visible = false
-		Flight.SetTarget(function() return entry, entry end)
+		Flight.SetTarget(function() return entry end)
 		AssertEq(Flight.Fly(source, "icon-path"), false, "no flight to a hidden entry")
-		AssertEq(entry._groups, nil, "no jump on a hidden entry")
 		Flight.SetTarget(nil)
 		AssertEq(Flight.Fly(source, "icon-path"), false, "no target at all: no flight")
 	end))
 
-	Test("Sale flight: with the animations off nothing moves, and under QA's suppression the final state shows at once", Scoped(false, function()
+	Test("Sale flight: with the animations off nothing moves", Scoped(false, function()
 		local source, entry = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return entry, entry end)
+		Flight.SetTarget(function() return entry end)
 		AssertEq(Flight.Fly(source, "icon-path"), false, "the animations off: no flight")
-		AssertEq(entry._groups, nil, "the animations off: no jump")
 	end))
 
 	Test("Sale flight: QA's suppression turns the flight off as well", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
-		Flight.SetTarget(function() return entry, entry end)
+		Flight.SetTarget(function() return entry end)
 		Motion.SetSuppressed(true)
 		local flying = Flight.Fly(source, "icon-path")
 		Motion.SetSuppressed(false)
 		AssertEq(flying, false, "QA's suppression: no flight")
-		AssertEq(entry._groups, nil, "QA's suppression: no jump")
 	end))
 
 	Test("Sale flight: several postings fly at once, each to the entry, and all end in the pool", Scoped(true, function()
@@ -524,13 +583,13 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end))
 
-	Test("Sale notice: the coin is 22 px and pops 0.2 -> 1.35 -> 1 in 0.4 s; the shines, the light and the burst play on one timeline", Scoped(true, function()
+	Test("Sale notice: the coin is 22 px and pops 0.2 -> 1.35 -> 1 in 0.4 s; the shines and the burst play on one timeline", Scoped(true, function()
 		WithCapturedNotify(function(shown)
 			AssertEq(Notice.Show({ name = "Ore", net = 5000 }), true, "the sale shows its notice")
 			local toast = FakeToast()
 			shown[1].opts.onShown(toast)
 			local coin, body = toast._coin, toast._coin._body
-			local shine, light = body._shine, toast._light
+			local shine = body._shine
 			local clock = 0
 			local function GoTo(sec)
 				Motion.TickForTests(sec - clock)
@@ -538,8 +597,6 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			AssertEq(coin._w, 22, "the coin is 22 px")
 			Near(body._scale, 0.2, "the pop starts at 0.2")
-			Near(light._alpha, 0.3, "the light starts at 0.3")
-			AssertEq(light._shown, true, "the light is up at the start")
 			AssertEq(toast._coin._bursts[1]._shown, true, "the burst starts at the coin's centre")
 			local startX = Real(toast._coin._bursts[6])
 			Near(startX, 0, "the burst starts at the centre (x)", 0.01)
@@ -552,7 +609,6 @@ return function(Test, AssertEq, AssertTrue)
 			Near(shine._alpha, 0.85, "the band is at its brightest in the middle")
 			GoTo(0.4)
 			Near(body._scale, 1, "the pop ends at scale 1")
-			Near(light._alpha, 0.065, "the light has faded to 0.065 at 0.4 s (out)", 0.01)
 			GoTo(0.45)
 			local bx, by = Real(toast._coin._bursts[6])
 			Near(bx, 45.5, "the last burst coin is at its 52 px offset times out(0.5) (x)", 0.05)
@@ -561,7 +617,6 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(shine._shown, false, "between the two shines the band is hidden")
 			Near(toast._coin._bursts[1]._alpha, 0.2778, "the burst fades out after 60 %", 0.01)
 			GoTo(1.0)
-			AssertEq(light._shown, false, "the light is gone after 1.0 s")
 			AssertEq(toast._coin._bursts[1]._shown, false, "the burst is gone after 0.9 s")
 			GoTo(1.4)
 			AssertEq(shine._shown, true, "the second shine crosses from 1.1 s")
@@ -572,7 +627,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end))
 
-	Test("Sale notice window: a joining sale plays the pop and the burst again, and not the shines or the light", Scoped(true, function()
+	Test("Sale notice window: a joining sale plays the pop and the burst again, and not the shines", Scoped(true, function()
 		WithCapturedNotify(function(shown)
 			WithFakeTimer(function()
 				Notice.Add({ name = "Ore", net = 1000 })
@@ -585,7 +640,6 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(body._scale, 0.2, "the pop starts again at 0.2")
 				AssertEq(bursts[1]._shown, true, "the burst starts again")
 				AssertEq(body._shine._shown, false, "no shine on a join")
-				AssertEq(toast._light._shown, false, "no light on a join")
 				Motion.TickForTests(0.5)
 				AssertEq(body._scale, 1, "the pop is over")
 				AssertEq(bursts[1]._shown, true, "the burst is still going")
@@ -595,22 +649,19 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end))
 
-	Test("Sale notice: a toast that Kit reuses for a plain notice shows no light and no burst", Scoped(true, function()
+	Test("Sale notice: a toast that Kit reuses for a plain notice shows no burst", Scoped(true, function()
 		WithCapturedNotify(function(shown)
 			AssertEq(Notice.Show({ name = "Ore", net = 5000 }), true, "the sale shows its notice")
 			local toast = FakeToast()
 			shown[1].opts.onShown(toast)
 			Motion.TickForTests(0.3)
-			AssertEq(toast._light._shown, true, "the light is up mid-notice")
 			-- Kit reuses a pooled toast for a plain notice: it hides the coin first (ShowToastItem).
 			toast._coin:Hide()
-			AssertEq(toast._light._shown, false, "hiding the coin ends the light")
-			AssertEq(Motion.IsProgressing(toast._coin), false, "and the coin's timeline")
+			AssertEq(Motion.IsProgressing(toast._coin), false, "hiding the coin ends the coin's timeline")
 			for i = 1, #toast._coin._bursts do
 				AssertEq(toast._coin._bursts[i]._shown, false, "burst coin " .. i .. " is hidden")
 			end
 			Motion.TickForTests(2)
-			AssertEq(toast._light._shown, false, "the light stays down")
 			AssertEq(toast._coin._body._shine._shown, false, "no shine comes back")
 		end)
 	end))
@@ -693,8 +744,11 @@ return function(Test, AssertEq, AssertTrue)
 		local frame = ReadSrc("Agio_AH/UI/AHFrame.lua")
 		AssertTrue(frame:find('navBar:ButtonFor("auctions")', 1, true) ~= nil, "the target is the Mis Subastas entry")
 		AssertTrue(frame:find("btn._count:IsShown()", 1, true) ~= nil, "the counter is the target when it shows")
-		AssertTrue(frame:find("return navBar, nil", 1, true) ~= nil, "the bar fallback has no jump")
+		AssertTrue(frame:find("btn._label and btn._label:IsVisible()", 1, true) ~= nil, "side/rail returns the nav button's visible label")
+		AssertTrue(frame:find("return navBar, nil", 1, true) ~= nil, "the bar fallback returns nil label")
 		AssertTrue(frame:find('tabButtons["auctions"]', 1, true) ~= nil, "tabs mode targets the auctions tab button")
+		AssertTrue(frame:find("tab._label and tab._label:IsVisible()", 1, true) ~= nil, "tabs mode returns the tab button's visible label")
+		AssertTrue(frame:find("return tabRow, nil", 1, true) ~= nil, "the tab row fallback returns nil label")
 		local kit = ReadSrc("Agio/UI/Kit.lua")
 		AssertTrue(kit:find("item.onShown", 1, true) ~= nil, "Kit runs a notice's onShown once the toast is on screen")
 	end)

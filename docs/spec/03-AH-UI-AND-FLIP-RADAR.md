@@ -662,17 +662,21 @@ with the source and the number of offers.
   from its start to the entry, with its control point raised by the smaller of 120 px and a quarter of the distance, and
   shrinks from 1.5 to 0.7. It is fully opaque until 92 % of the flight and then fades out. Three copies trail it: each shows
   the flight 0.05, 0.10 and 0.15 of the flight earlier, at 45, 30 and 15 % of the copy's alpha, and each is hidden while it is
-  still in the lift. On landing the entry jumps once in every navigation mode (scale 1 to 1.45 and back to 1 in 0.4 s, linear),
-  and a gold light over the entry fades from 0.55 to 0 in 0.6 s. The jump and the light go to the same frame: in `side`/`rail`
-  it targets `navBar:ButtonFor("auctions")` (or its counter when shown, falling back to `navBar` with no jump), and in `tabs`
-  (the default) it targets `tabButtons["auctions"]` (falling back to `tabRow` with no jump). Nothing moves with the animations
-  off or the entry hidden, and nothing is left on screen at the end (see `design/DECISIONS.md`, Animations).
+  still in the lift. The flight ends when the copies go back to the pool; there is no landing jump or gold light (removed by
+  the owner on 2026-12-28). When the flight ends and the entry's label `FontString` is on screen, a second `FontString`
+  built once per label (weak table) on the label's own parent frame (`OVERLAY` layer, same font, justification, anchor and
+  text, coloured with the theme's `acc` token) blinks once over it: alpha `0 -> 0.8 -> 0` in 0.5 s (up 0.2 s, down 0.3 s)
+  on `Motion.Progress` with `opts.linear`, then hides. The label itself is never touched; no texture, blend mode, scale or
+  animation group is used; several landings close together restart the one blink. In `side`/`rail` the flight targets
+  `navBar:ButtonFor("auctions")` (or its counter when shown, falling back to `navBar`), and in `tabs` (the default) it
+  targets `tabButtons["auctions"]` (falling back to `tabRow`); the second return value is the entry's visible `_label`
+  (`nil` for the bar fallback or a rail entry with no visible label: then no blink). Nothing moves or blinks with the
+  animations off or the entry hidden, and nothing is left on screen at the end (see `design/DECISIONS.md`, Animations).
 - **Live sale notice (#172).** When `CHAT_MSG_SYSTEM` matches `ERR_AUCTION_SOLD_S`, `OwnedAuctions` emits `AH_AUCTION_SOLD`
   (`{ name = item }`) and `SaleNotice` shows a live sale toast (sales within 1.0 s make one toast). `AH_SALE_RECORDED` shows the
   exact-net gold toast when the sale mail is collected in Accounting. Both notices stay 5.5 s on screen, with the same width and
   place. Their coin is 22 px and pops from 0.2 to 1.35 (first 60 %, ease-out) and back to 1 (last 40 %, smoothstep) in 0.4 s. A
-  light band 6 px wide crosses the coin twice, 0.6 s each, the second one starting 0.5 s after the first ends. A gold light over
-  the whole notice fades from 0.30 to 0 (ease-out) in 1.0 s. Six small coins (10 px) leave the coin's centre together, travel
+  light band 6 px wide crosses the coin twice, 0.6 s each, the second one starting 0.5 s after the first ends. Six small coins (10 px) leave the coin's centre together, travel
   out (ease-out) in 0.9 s to fixed offsets (x right, y up): (-34,20), (-18,34), (0,42), (18,36), (36,24), (52,12). They shrink to
   0.6 and stay opaque until 60 % of their travel, then fade out; they are not clipped by the notice. The exact-gold notice
   counts its amount from 0 up to the exact total in 1.2 s (ease-out) and ends on it. A sale that joins an open notice changes

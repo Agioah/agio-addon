@@ -773,12 +773,14 @@ function AuctionsView.Create(parent)
 	Render = RenderNow
 
 	listBox:SetScript("OnSizeChanged", function()
-		GuardedLayout(function()
-			local prev = visibleRows
-			local widthChanged = LayoutColumns()
-			if visibleRows ~= prev or widthChanged then
-				Render()
-			end
+		Agio.Theme.Window.Resized(listBox, "auctions.list", function()
+			GuardedLayout(function()
+				local prev = visibleRows
+				local widthChanged = LayoutColumns()
+				if visibleRows ~= prev or widthChanged then
+					Render()
+				end
+			end)
 		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.

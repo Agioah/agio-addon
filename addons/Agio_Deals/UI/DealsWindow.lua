@@ -1573,7 +1573,7 @@ local function BuildWindow()
 
     -- A resize changes the number of rows that fit: LayoutAll grows the pool and places every row again.
     frame:HookScript("OnSizeChanged", function()
-        LayoutAll()
+        Agio.Theme.Window.Resized(frame, "deals.layout", LayoutAll)
     end)
 
     if not S.eventsRegistered then

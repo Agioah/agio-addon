@@ -36,7 +36,7 @@ local FRAME_ROLES = { ["nav.tabs"] = true, footer = true, ["nav.side"] = true, [
 -- The roles whose fill is cut at the panel share (SPEC: .pn, .cfg-card, .wcard, .ah-mh, lists, popup sections).
 local PANEL_ROLES = { panel = true }
 -- The roles that are always opaque (overlays), and the popup kinds that are not in-window panels.
-local OVERLAY_ROLES = { menu = true, dialog = true, tooltip = true, veil = true, sizebadge = true }
+local OVERLAY_ROLES = { menu = true, dialog = true, tooltip = true, veil = true }
 
 --- The degree of the transparency when it is on (5 to 30), or nil when it is off.
 ---@return number|nil
@@ -815,10 +815,6 @@ local function applyRole(frame, role, opts)
     bgToken = "field"
     bdToken = opts.track and "line" or nil
     radius = 2
-  elseif role == "sizebadge" then
-    bgToken = "panel2"
-    bdToken = "acc"
-    radius = 4
   elseif role == "popup" or role == "popup.selected" then
     local kind = opts.kind
     if kind == "modal" then

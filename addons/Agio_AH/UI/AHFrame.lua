@@ -350,7 +350,7 @@ local function BuildFrame()
 
 	local vSplit1, vSplit2
 
-	local function ApplyColumnLayout()
+	local function ApplyColumnLayout(forceAll)
 		local totalW = body:GetWidth() or 1196
 		if InBrowse() then
 			-- Browse mode (Ver subasta): the list keeps its own width and the price panel takes the rest.
@@ -358,18 +358,26 @@ local function BuildFrame()
 		else
 			currentCol1W, currentChartW = ComputeColumnWidths(totalW)
 		end
-		sideChart:SetWidth(currentChartW)
-		sniperAside:SetWidth(currentChartW)
+		local sizing = (not forceAll) and Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(body)
 		local sideRoom = currentChartW + ASIDE_INSET
-		if buyView.SetColumnWidths then
-			buyView:SetColumnWidths(currentCol1W, sideRoom)
-		elseif buyView.SetSideWidth then
-			buyView:SetSideWidth(sideRoom)
+		if not sizing or (sideChart.IsShown and sideChart:IsShown()) then
+			sideChart:SetWidth(currentChartW)
 		end
-		if sellView then
+		if not sizing or (sniperAside.IsShown and sniperAside:IsShown()) then
+			sniperAside:SetWidth(currentChartW)
+		end
+		local buyShown = not sizing or (buyView and (not buyView.IsShown or buyView:IsShown()))
+		if buyShown then
+			if buyView.SetColumnWidths then
+				buyView:SetColumnWidths(currentCol1W, sideRoom)
+			elseif buyView.SetSideWidth then
+				buyView:SetSideWidth(sideRoom)
+			end
+		end
+		if sellView and (not sizing or not sellView.IsShown or sellView:IsShown()) then
 			sellView:SetColumnWidths(currentCol1W, sideRoom)
 		end
-		if sniperView then
+		if sniperView and (not sizing or not sniperView.IsShown or sniperView:IsShown()) then
 			if sniperView.SetColumnWidths then
 				sniperView:SetColumnWidths(currentCol1W, currentChartW + ASIDE_INSET)
 			elseif sniperView.SetSideWidth then
@@ -474,8 +482,15 @@ local function BuildFrame()
 
 	ensureViews = { sell = EnsureSellView, auctions = EnsureAuctionsView, sniper = EnsureSniperView }
 
-	body:SetScript("OnSizeChanged", ApplyColumnLayout)
-	ApplyColumnLayout()
+	body:SetScript("OnSizeChanged", function()
+		ApplyColumnLayout(false)
+	end)
+	if Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(f, function()
+			ApplyColumnLayout(true)
+		end)
+	end
+	ApplyColumnLayout(true)
 
 	if Agio.Events and Agio.Events.On then
 		Agio.Events.On("AH_LAYOUT_RESET", function()
@@ -730,19 +745,22 @@ local function BuildFrame()
 	end
 
 	-- A posting flies to "Mis Subastas" in every navigation mode (#256, #172): in side/rail it lands on the nav entry (or its
-	-- counter when shown, falling back to the bar with no jump), and in the default tabs mode it lands on the tab button
-	-- (falling back to the tab row with no jump).
+	-- counter when shown, falling back to the bar), and in the default tabs mode it lands on the tab button (falling back to
+	-- the tab row). The second return value is the entry's visible label FontString for the landing blink (nil for no blink).
 	Agio.UI.SaleMotion.SetTarget(function()
 		if navActive and navBar then
 			local btn = navBar:ButtonFor("auctions")
 			if btn and btn:IsVisible() then
-				return (btn._count and btn._count:IsShown()) and btn._count or btn, btn
+				local aim = (btn._count and btn._count:IsShown()) and btn._count or btn
+				local label = (btn._label and btn._label:IsVisible()) and btn._label or nil
+				return aim, label
 			end
 			return navBar, nil
 		end
 		local tab = tabButtons["auctions"]
 		if tab and tab:IsVisible() then
-			return tab, tab
+			local label = (tab._label and tab._label:IsVisible()) and tab._label or nil
+			return tab, label
 		end
 		return tabRow, nil
 	end)

@@ -1503,13 +1503,15 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end)
 		end
 	rowsBox:SetScript("OnSizeChanged", function()
-		local nextVis = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
-		local changed = (nextVis ~= visibleOfferRows)
-		visibleOfferRows = nextVis
-		LayoutOfferColumns()
-		if changed and RenderOffers then
-			RenderOffers()
-		end
+		Theme.Window.Resized(rowsBox, "buy.offers", function()
+			local nextVis = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
+			local changed = (nextVis ~= visibleOfferRows)
+			visibleOfferRows = nextVis
+			LayoutOfferColumns()
+			if changed and RenderOffers then
+				RenderOffers()
+			end
+		end)
 	end)
 	rowsBox:SetScript("OnMouseWheel", function(_, delta)
 		-- Shift + wheel scrolls the offer columns horizontally, the wheel alone the offers.
@@ -3599,22 +3601,38 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	N.left:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
 		N.LayoutLeftPanels()
-		if RenderNav then RenderNav(true) end
-		if RenderItems then RenderItems() end
+		if RenderNav then
+			Theme.Window.Resized(N.navBox, "buy.nav", function()
+				if not (N.isLayouting or N.isDraggingSplit) and RenderNav then
+					RenderNav(true)
+				end
+			end)
+		end
+		if RenderItems then
+			Theme.Window.Resized(N.itemsBox, "buy.items", function()
+				if not (N.isLayouting or N.isDraggingSplit) and RenderItems then
+					RenderItems()
+				end
+			end)
+		end
 	end)
 
 	N.navBox:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
-		if RenderNav then
-			RenderNav(true)
-		end
+		Theme.Window.Resized(N.navBox, "buy.nav", function()
+			if not (N.isLayouting or N.isDraggingSplit) and RenderNav then
+				RenderNav(true)
+			end
+		end)
 	end)
 
 	N.itemsBox:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
-		if RenderItems then
-			RenderItems()
-		end
+		Theme.Window.Resized(N.itemsBox, "buy.items", function()
+			if not (N.isLayouting or N.isDraggingSplit) and RenderItems then
+				RenderItems()
+			end
+		end)
 	end)
 
 	N.navBox:SetScript("OnMouseWheel", function(_, delta)

@@ -1103,7 +1103,7 @@ local function BuildFrame()
 	})
 	f:Hide()
 	f:HookScript("OnSizeChanged", Guard("size.changed", function()
-		Layout()
+		Agio.Theme.Window.Resized(f, "finder.layout", Layout)
 	end))
 
 	local box = Theme.Fields.CreateSearchBox(f, { width = bounds.def[1] - 2 * PAD, height = SEARCH_H, placeholder = T("placeholder") })

@@ -3598,7 +3598,7 @@ local function Build()
 	end
 	ui.box:HookScript("OnSizeChanged", function()
 		if built then
-			F.RenderIfGeometryChanged()
+			Theme.Window.Resized(ui.box, "quickbuy.box", F.RenderIfGeometryChanged)
 		end
 	end)
 	-- The empty state: the prototype's .empty, an icon over the caption, centred in the free area of the body.
@@ -3667,7 +3667,7 @@ local function Build()
 	frame:HookScript("OnSizeChanged", function()
 		if built then
 			F.SyncFrameSize()
-			F.RenderIfGeometryChanged()
+			Theme.Window.Resized(frame, "quickbuy.frame", F.RenderIfGeometryChanged)
 		end
 	end)
 	frame:HookScript("OnHide", function()

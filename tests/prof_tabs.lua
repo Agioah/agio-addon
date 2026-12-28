@@ -1553,4 +1553,83 @@ return function(Test, AssertEq, AssertTrue)
 			if not ok then error(err, 0) end
 		end)
 	end)
+
+	Test("prof_tabs: texts measured during a drag match between 50 and 250 recipes", function()
+		local function MeasureDrag(count)
+			local rows = {}
+			for i = 1, count do
+				rows[#rows + 1] = {
+					recipeID = 8000 + i,
+					itemID = 9000 + i,
+					name = "Recipe " .. tostring(i) .. " Elixir",
+					category = "Cat",
+					profit = i * 100,
+					margin = 0.25,
+					cost = 500,
+					sale = 500 + i * 100,
+					maxCrafts = 5,
+					skill = 1,
+					isCraftable = true,
+					reagents = { { itemID = 1001, name = "Herb", need = 1, unitPrice = 100 } },
+				}
+			end
+			local measured = 0
+			local saved = Model.GetRows
+			Model.GetRows = function() return rows end
+			local ok, err = pcall(function()
+				WithTabs(function()
+					Advisor.Open()
+					Advisor.ShowSection("recipes")
+					local root = _G.AgioProfitAdvisor
+					root:SetSize(860, 580)
+					Advisor.Refresh()
+					local vp = Find(root, function(w)
+						return w._gridFits ~= nil
+					end)
+					assert(vp, "prof_tabs: RecipesTable viewport not found")
+					local grip = root._grip
+					if grip and grip._scripts and grip._scripts.OnMouseDown then
+						grip._scripts.OnMouseDown(grip, "LeftButton")
+					else
+						root._agioSizing = true
+					end
+					-- Count GetStringWidth calls across all FontStrings during the drag.
+					local hooked = {}
+					Walk(root, function(w)
+						if w._kind == "FontString" then
+							local orig = w.GetStringWidth
+							hooked[#hooked + 1] = w
+							w.GetStringWidth = function(self)
+								measured = measured + 1
+								return orig(self)
+							end
+						end
+					end)
+					local onSize = vp._scripts.OnSizeChanged
+					for step = 1, 10 do
+						vp._w = 535 + step * 5
+						vp._h = 360 + step * 3
+						if onSize then
+							onSize(vp)
+						end
+					end
+					if grip and grip._scripts and grip._scripts.OnMouseUp then
+						grip._scripts.OnMouseUp(grip)
+					else
+						root._agioSizing = false
+					end
+					for i = 1, #hooked do
+						hooked[i].GetStringWidth = nil
+					end
+				end)
+			end)
+			Model.GetRows = saved
+			if not ok then error(err, 0) end
+			return measured
+		end
+
+		local m50 = MeasureDrag(50)
+		local m250 = MeasureDrag(250)
+		AssertEq(m50, m250, "texts measured during drag must be identical for 50 and 250 recipes")
+	end)
 end

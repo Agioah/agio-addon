@@ -925,7 +925,9 @@ function ChartWidget.Create(parent, opts)
 		ApplyAreaShare()
 	end
 
-	frame:SetScript("OnSizeChanged", Redraw)
+	frame:SetScript("OnSizeChanged", function()
+		Agio.Theme.Window.Resized(frame, "chart.redraw", Redraw)
+	end)
 	-- A chart that shows (its panel, or its window when the window opens) plays the reveal it still owes. A panel shown again
 	-- while its window stays open owes nothing, so it shows the chart as it is.
 	frame:HookScript("OnShow", TryReveal)

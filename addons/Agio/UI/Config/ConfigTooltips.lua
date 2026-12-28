@@ -493,7 +493,9 @@ function Page.Create(ctx)
 			fitting = false
 		end
 
-		container:SetScript("OnSizeChanged", FitBlock)
+		container:SetScript("OnSizeChanged", function()
+			Agio.Theme.Window.Resized(container, "config.tooltips.fit", FitBlock)
+		end)
 		container:SetScript("OnShow", function()
 			LayoutColumns()
 		end)

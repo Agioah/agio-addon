@@ -69,7 +69,7 @@ function Panel.Create(S)
 	N.boxes = {}
 	N.openHost:SetScript("OnSizeChanged", Guard("aside.size", function()
 		if N.boxes then
-			N.Layout()
+			Theme.Window.Resized(N.openHost, "mail.aside", N.Layout)
 		end
 	end))
 

@@ -1212,7 +1212,9 @@ local function BuildFrame()
 		NMailInboxPanel.inboxOffset = NMailInboxPanel.inboxOffset - (delta or 0) * 3
 		NMailInboxPanel.RenderInboxRows()
 	end)
-	NMailInboxPanel.inboxViewport:SetScript("OnSizeChanged", Guard("layout.inbox", NMailInboxPanel.RenderInboxRows))
+	NMailInboxPanel.inboxViewport:SetScript("OnSizeChanged", Guard("layout.inbox", function()
+		Theme.Window.Resized(NMailInboxPanel.inboxViewport, "mail.inbox", NMailInboxPanel.RenderInboxRows)
+	end))
 
 	-- The Buzón search for one mail: a word matches its sender, its subject or the name of an attached item (case and
 	-- accents ignored; words separated by ";" are alternatives). It filters the view only: a search takes nothing.
@@ -1755,7 +1757,9 @@ local function BuildFrame()
 	end)
 	-- A size change passes the frame to the handler: the rows are drawn with no argument, so the frame is never read as "frozen".
 	NMailSendPanel.previewViewport:SetScript("OnSizeChanged", Guard("layout.preview", function()
-		NMailSendPanel.RenderPreviewRows()
+		Theme.Window.Resized(NMailSendPanel.previewViewport, "mail.preview", function()
+			NMailSendPanel.RenderPreviewRows()
+		end)
 	end))
 
 	-- Count and Clear link of the table header; the count is hidden when it would not fit beside the columns.
@@ -2232,7 +2236,9 @@ local function BuildFrame()
 		NMailInboxPanel.histOffset = NMailInboxPanel.histOffset - (delta or 0) * 3
 		RenderHistoryRows()
 	end)
-	NMailInboxPanel.histViewport:SetScript("OnSizeChanged", Guard("layout.history", RenderHistoryRows))
+	NMailInboxPanel.histViewport:SetScript("OnSizeChanged", Guard("layout.history", function()
+		Theme.Window.Resized(NMailInboxPanel.histViewport, "mail.history", RenderHistoryRows)
+	end))
 	-- =========================================================================
 	-- Sending: one mode select (Enviar lo marcado / Enviar todo / Repartir a mis alts) and one Enviar
 	-- =========================================================================

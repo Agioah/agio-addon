@@ -3,7 +3,7 @@
 -- mailbox). A sale shows at once. Sales that arrive within WINDOW_SEC of the last one join the same notice: its toast changes
 -- to the number of sales and the sum of their nets, and the coin pops and bursts again (taking thirty sale mails at once shows
 -- one notice, not thirty). The notice stays NOTICE_SEC on screen, with its width and place unchanged. Its coin pops, shines
--- twice, a gold light crosses the notice and six small coins burst out of it. The exact-gold notice's amount counts up to the
+-- twice and six small coins burst out of it. The exact-gold notice's amount counts up to the
 -- exact total. All progress is linear time; the curves are the ones written here (Motion.Out and Motion.Smooth). With the
 -- animations off (or QA, which shows the final state) the exact total shows at once and nothing moves. Only the existing
 -- toast is used (Kit.Notify).
@@ -40,8 +40,6 @@ local SHINE_SEC = 0.6 -- one crossing of the light band over the coin
 local SHINE_GAP = 0.5 -- the second crossing starts this long after the first one ends
 local SHINE_W = 6 -- the light band's width
 local SHINE_ALPHA = 0.85
-local LIGHT_SEC = 1.0 -- the gold light over the notice: its alpha goes from LIGHT_ALPHA to 0 (out)
-local LIGHT_ALPHA = 0.30
 local BURST_SEC = 0.9 -- the six small coins travel out (out) to their offsets, scale 1 -> BURST_SCALE
 local BURST_SCALE = 0.6
 local BURST_FADE = 0.6 -- they stay opaque until this share of the burst, then fade out
@@ -102,9 +100,8 @@ local function PlaceCentred(frame, anchor, x, y, s)
 	frame:SetPoint("CENTER", anchor, "CENTER", x / s, y / s)
 end
 
--- Builds the coin of a toast once: a frame (so the toast can hide it as a whole) that is not scaled, with its body (the pop),
--- the six burst coins (children of the coin, so they hide with it) and the gold light over the notice (a texture of the toast,
--- below its text, which the coin's hide ends).
+-- Builds the coin of a toast once: a frame (so the toast can hide it as a whole) that is not scaled, with its body (the pop)
+-- and the six burst coins (children of the coin, so they hide with it).
 ---@param toast table
 ---@return AgioSaleCoin
 local function EnsureCoin(toast)
@@ -141,15 +138,6 @@ local function EnsureCoin(toast)
 		piece:Hide()
 		coin._bursts[i] = piece
 	end
-
-	local light = toast:CreateTexture(nil, "BORDER")
-	light:SetAllPoints(toast)
-	Agio.UI.SaleMotion.PaintGold(light)
-	if light.SetBlendMode then
-		light:SetBlendMode("ADD")
-	end
-	light:Hide()
-	toast._light = light
 
 	toast._coin = coin
 	return coin
@@ -205,19 +193,6 @@ local function ShineAt(coin, t)
 	shine:Show()
 end
 
--- The gold light over the whole notice: alpha LIGHT_ALPHA -> 0 with out() over LIGHT_SEC.
----@param toast table
----@param t number
-local function LightAt(toast, t)
-	local light = toast._light
-	if t >= LIGHT_SEC then
-		light:Hide()
-		return
-	end
-	light:SetAlpha(LIGHT_ALPHA * (1 - Out(t / LIGHT_SEC)))
-	light:Show()
-end
-
 -- The six small coins leave the coin's centre: travel out(u) to their offsets, scale 1 -> BURST_SCALE, opaque until BURST_FADE
 -- of the burst, then fading out.
 ---@param coin AgioSaleCoin
@@ -244,21 +219,20 @@ local function BurstAt(coin, t)
 	end
 end
 
--- Puts the coin's effects in their rest state: the coin at scale 1, no shine, no light and no burst. A new timeline starts
+-- Puts the coin's effects in their rest state: the coin at scale 1, no shine and no burst. A new timeline starts
 -- from it (a new run drops the old run's last call, so the rest state is set here).
 ---@param toast table
 local function ResetFx(toast)
 	local coin = toast._coin
 	coin._body:SetScale(1)
 	coin._body._shine:Hide()
-	toast._light:Hide()
 	for i = 1, #coin._bursts do
 		coin._bursts[i]:Hide()
 	end
 end
 
--- Plays the coin's effects on one timeline, one run on the coin: the pop and the burst, and with `full` also the two shines and
--- the light over the notice. A joining sale plays the pop and the burst again only (full = false). The end of the run is the
+-- Plays the coin's effects on one timeline, one run on the coin: the pop and the burst, and with `full` also the two shines.
+-- A joining sale plays the pop and the burst again only (full = false). The end of the run is the
 -- final state (p = 1 is the timeline's end); hiding the coin, as Kit does when it reuses the toast, ends the run the same way.
 ---@param toast table
 ---@param full boolean
@@ -272,7 +246,6 @@ local function PlayCoinFx(toast, full)
 		BurstAt(coin, t)
 		if full then
 			ShineAt(coin, t)
-			LightAt(toast, t)
 		end
 	end, { linear = true })
 end

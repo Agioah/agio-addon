@@ -192,8 +192,26 @@ GetCurrentKeyBoardFocus = nil
 ---@type function
 HideUIPanel = nil
 
+---@type Frame
+WorldFrame = nil
+
 ---@type function
 ShowUIPanel = nil
+
+---@type function
+OpenAllBags = nil
+
+---@type function
+ToggleAllBags = nil
+
+---@type function
+ToggleBackpack = nil
+
+---@type function
+ToggleBag = nil
+
+---@type function
+OpenBag = nil
 
 ---@type function
 UpdateUIPanelPositions = nil
@@ -348,6 +366,15 @@ LootFrame = nil
 
 ---@type Frame
 MailFrame = nil
+
+---@type Frame|nil
+MerchantFrame = nil
+
+---@type Frame|nil
+ContainerFrameCombinedBags = nil
+
+---@type number|nil
+NUM_CONTAINER_FRAMES = nil
 
 ---@type Frame
 ProfessionsFrame = nil

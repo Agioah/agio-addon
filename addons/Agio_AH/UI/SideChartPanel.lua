@@ -1222,7 +1222,7 @@ function SideChart.Create(parent)
 		end)
 	end
 	panel:SetScript("OnSizeChanged", function()
-		Layout()
+		Theme.Window.Resized(panel, "sidechart.layout", Layout)
 	end)
 
 	-- Sets the house cards' texts for the item: the value of each house, its age line, and which house is current (the open

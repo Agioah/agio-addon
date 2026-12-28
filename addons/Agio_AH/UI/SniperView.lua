@@ -1543,7 +1543,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	end)
 
 	catsBox:SetScript("OnSizeChanged", function()
-		RenderCategories()
+		Theme.Window.Resized(catsBox, "sniper.cats", RenderCategories)
 	end)
 	catsBox:SetScript("OnMouseWheel", function(_, delta)
 		local viewH = catsBox:GetHeight() or 200
@@ -1556,14 +1556,16 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 	end)
 
 	listBox:SetScript("OnSizeChanged", function()
-		GuardedLayout(function()
-			local nextVis = math.max(1, math.floor((listBox:GetHeight() or 280) / LIST_ROW_H))
-			local changed = (nextVis ~= visibleListRows)
-			visibleListRows = nextVis
-			LayoutResultColumns()
-			if changed then
-				RenderResults()
-			end
+		Theme.Window.Resized(listBox, "sniper.list", function()
+			GuardedLayout(function()
+				local nextVis = math.max(1, math.floor((listBox:GetHeight() or 280) / LIST_ROW_H))
+				local changed = (nextVis ~= visibleListRows)
+				visibleListRows = nextVis
+				LayoutResultColumns()
+				if changed then
+					RenderResults()
+				end
+			end)
 		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.

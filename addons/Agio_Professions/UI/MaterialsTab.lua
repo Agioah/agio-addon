@@ -328,9 +328,99 @@ function MaterialsTab.Create(host, ctx)
 		self.offset = self.offset - (delta or 0) * 3
 		self.Render()
 	end)
+	local lastHeights = {} ---@type number[]
+	local lastFiltered = {} ---@type table[]
+	local lastLayoutW, lastLayoutVis = nil, nil
+	local sizingDirty = false
+	local EnsureRow
+
+	local function CountVisible(viewH)
+		local total = #lastFiltered
+		local visible, acc = 0, 0
+		for i = self.offset + 1, total do
+			local h = lastHeights[i] or ROW_H
+			if visible > 0 and acc + h > viewH then
+				break
+			end
+			acc = acc + h
+			visible = visible + 1
+		end
+		return visible
+	end
+
+	local function LightLayout()
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 190
+		end
+		local curW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		local visible = CountVisible(viewH)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		if self.scroll then
+			self.scroll:SetRange(#lastFiltered, math.max(1, visible))
+			self.scroll:SetOffset(self.offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local row = lastFiltered[self.offset + slot]
+			local h = lastHeights[self.offset + slot] or ROW_H
+			if row then
+				local b = self.pool[slot] or EnsureRow(slot)
+				b:SetHeight(h)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
+				y = y + h
+				b:Show()
+			elseif self.pool[slot] then
+				self.pool[slot]:Hide()
+			end
+		end
+		for i = visible + 1, #self.pool do
+			self.pool[i]:Hide()
+		end
+	end
+
 	viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				viewport:SetScript("OnUpdate", function(s)
+					s:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 190
+		end
+		local curW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		local visible = CountVisible(viewH)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		self.Render()
 	end)
+
+	local topWin = host
+	while topWin and topWin.GetParent and topWin:GetParent() and topWin:GetParent() ~= _G.UIParent do
+		topWin = topWin:GetParent()
+	end
+	if topWin and Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(topWin, function()
+			viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			self.Render()
+		end)
+	end
 
 	--- The height of a material row: two lines when its name does not fit the room (the name wraps and the row grows), else one.
 	---@param measure FontString a hidden line of the name's font
@@ -345,7 +435,7 @@ function MaterialsTab.Create(host, ctx)
 	end
 	---@param slot number
 	---@return ProfMaterialRow
-	local function EnsureRow(slot)
+	EnsureRow = function(slot)
 		local b = self.pool[slot]
 		if b then
 			return b
@@ -455,6 +545,10 @@ function MaterialsTab.Create(host, ctx)
 			acc = acc + heights[i]
 			visible = visible + 1
 		end
+		lastHeights = heights
+		lastFiltered = filtered
+		lastLayoutW = math.floor((viewport:GetWidth() or 0) + 0.5)
+		lastLayoutVis = visible
 		if self.scroll then
 			self.scroll:SetRange(total, math.max(1, visible))
 			self.scroll:SetOffset(self.offset, true)

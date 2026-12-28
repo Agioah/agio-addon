@@ -315,7 +315,9 @@ function Summary.Create(host, ctx)
 			end
 		end
 	end
-	kpiRow:SetScript("OnSizeChanged", LayoutCards)
+	kpiRow:SetScript("OnSizeChanged", function()
+		Theme.Window.Resized(kpiRow, "summary.cards", LayoutCards)
+	end)
 
 	-- Tooltip of the current gold card: exact money, and for "all" up to 10 characters sorted largest first plus the realm note.
 	local goldCard = cards[1]
@@ -498,7 +500,9 @@ function Summary.Create(host, ctx)
 		topBar:SetRange(count * TOP_ROW_STEP, topList:GetHeight() or 0)
 		DrawTop(false)
 	end
-	topList:SetScript("OnSizeChanged", Relayout)
+	topList:SetScript("OnSizeChanged", function()
+		Theme.Window.Resized(topList, "summary.top", Relayout)
+	end)
 	-- The wheel moves one row a step; the bar takes the offset, clamps it and redraws.
 	topList:SetScript("OnMouseWheel", function(_, delta)
 		topBar:SetOffset(topBar:GetOffset() - delta * TOP_ROW_STEP)
