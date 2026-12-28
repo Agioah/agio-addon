@@ -1020,27 +1020,27 @@ local function AnyWindowShown()
   return false
 end
 
-local function SnapshotChildrenStrata(win, winStrata, out, depth)
-  if depth > 32 or type(win.GetChildren) ~= "function" then
-    return
-  end
-  local n = select("#", win:GetChildren())
-  for i = 1, n do
-    local child = select(i, win:GetChildren())
-    if type(child) == "table" then
-      local s = type(child.GetFrameStrata) == "function" and child:GetFrameStrata() or nil
-      if s and s ~= winStrata then
-        out[child] = s
-      end
-      SnapshotChildrenStrata(child, winStrata, out, depth + 1)
-    end
-  end
+local function LevelOf(f)
+  local level = type(f.GetFrameLevel) == "function" and f:GetFrameLevel() or nil
+  return type(level) == "number" and level or 0
 end
 
-local function RestoreChildrenStrata(out)
-  for child, s in pairs(out) do
-    if type(child.SetFrameStrata) == "function" then
-      child:SetFrameStrata(s)
+-- The frames inside a window, parents first, as a flat list of { frame, strata, level }: strata only for a frame that has one
+-- of its own, level as the distance to the window's level.
+local function CollectChildren(parent, winStrata, winLevel, own, out, depth)
+  if depth > 32 or type(parent.GetChildren) ~= "function" then
+    return
+  end
+  local children = { parent:GetChildren() }
+  for i = 1, #children do
+    local child = children[i]
+    if type(child) == "table" and type(child.GetFrameLevel) == "function" then
+      local s = type(child.GetFrameStrata) == "function" and child:GetFrameStrata() or nil
+      if s and s ~= winStrata then
+        own[child] = s
+      end
+      out[#out + 1] = { child, own[child], LevelOf(child) - winLevel }
+      CollectChildren(child, winStrata, winLevel, own, out, depth + 1)
     end
   end
 end
@@ -1062,29 +1062,35 @@ local function SortedWindows()
   return list
 end
 
+-- Puts a window in a strata at a level. The client restacks the strata and the levels of the children when the strata of
+-- their parent changes, so each one is written again: its own strata, and the same distance to the window's level.
 local function ApplyWindowLayer(f, strata, targetLevel)
-  local saved = childStrata[f]
-  if not saved then
-    saved = setmetatable({}, { __mode = "k" })
-    childStrata[f] = saved
-  end
-  local curStrata = type(f.GetFrameStrata) == "function" and f:GetFrameStrata() or nil
-  if curStrata then
-    SnapshotChildrenStrata(f, curStrata, saved, 0)
-  end
-  if f.SetFrameStrata then
-    f:SetFrameStrata(strata)
-  end
-  RestoreChildrenStrata(saved)
-  local level = type(f.GetFrameLevel) == "function" and (f:GetFrameLevel() or 0) or 0
-  if strata == FRONT_STRATA then
-    if level < targetLevel and f.SetFrameLevel then
-      f:SetFrameLevel(targetLevel)
-    end
+  if type(f.SetFrameStrata) ~= "function" or type(f.SetFrameLevel) ~= "function" then
     return
   end
-  if f.SetFrameLevel then
-    f:SetFrameLevel(targetLevel)
+  local own = childStrata[f]
+  if not own then
+    own = setmetatable({}, { __mode = "k" })
+    childStrata[f] = own
+  end
+  local level = LevelOf(f)
+  local curStrata = type(f.GetFrameStrata) == "function" and f:GetFrameStrata() or strata
+  local children = {}
+  CollectChildren(f, curStrata, level, own, children, 0)
+  if strata == FRONT_STRATA then
+    targetLevel = math.max(level, targetLevel)
+  end
+  f:SetFrameStrata(strata)
+  f:SetFrameLevel(targetLevel)
+  for i = 1, #children do
+    local entry = children[i]
+    local child = entry[1]
+    if entry[2] and type(child.SetFrameStrata) == "function" then
+      child:SetFrameStrata(entry[2])
+    end
+    if type(child.SetFrameLevel) == "function" then
+      child:SetFrameLevel(math.max(0, targetLevel + entry[3]))
+    end
   end
 end
 
