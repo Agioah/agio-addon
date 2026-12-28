@@ -24,19 +24,6 @@ local DEFAULT_MAX_SKILL = 375
 local ITEM_LEFT = 10 -- the character text starts this far from the left edge
 local NAME_MIN_W = 76 -- the pinned character column never gets narrower than this
 local GAP = 6 -- the space between two columns
--- A wrapped note's line is 1.4 of its font size (the prototype's line height, as the Mail and configuration notes).
-local NOTE_LINE_RATIO = 1.4
-
---- Sets the line spacing of a wrapped note: its lines sit on NOTE_LINE_RATIO of the font size, the rest goes between them.
----@param fs FontString
-local function SetNoteLines(fs)
-	local _, size = fs:GetFont()
-	size = tonumber(size) or 12
-	fs:SetSpacing(0)
-	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
-	fs:SetSpacing(math.max(0, NOTE_LINE_RATIO * size - (h > 0 and h or size)))
-end
-
 --- The scrolling columns after the character, left to right: PROFESSION, SKILL, COOLDOWN, SEGUIR.
 local SCROLL_COL_W = { PROF_W, SKILL_W, CD_W, FOLLOW_W }
 --- The same columns as GridHScroll.Plan takes them: each one with the gap after it.
@@ -53,6 +40,7 @@ local SCROLL_HEAD_KEYS = { "alts_col_profession", "alts_col_skill", "alts_col_co
 ---@class ProfAltsKpiCard: Frame
 ---@field label FontString
 ---@field value FontString
+---@field sub FontString|nil
 
 ---@class ProfAltRow: Button
 ---@field _bg Texture
@@ -264,8 +252,7 @@ function AltsTab.Create(host, asideHost, ctx)
 				tracked = tracked + 1
 			end
 		end
-		local en = Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en"
-		return string.format("%d %s · %d %s", ready, en and "ready" or "listo", tracked, en and "followed" or "seguidos")
+		return T("alts_ready_tracked", ready, tracked)
 	end
 
 	local panel = CreateFrame("Frame", nil, host)
@@ -643,7 +630,7 @@ function AltsTab.Create(host, asideHost, ctx)
 		end
 		aside.kpiSub:SetText(T("alts_tracked_sub", tracked, #alts))
 		aside.detailHint:SetText(T("alts_pick"))
-		SetNoteLines(aside.detailHint)
+		Theme.Text.SetNoteLines(aside.detailHint)
 		if not selectedRec then
 			aside.detail:Hide()
 			aside.detailHintBox:Show()

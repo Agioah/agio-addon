@@ -2201,5 +2201,12 @@
   "—": "—",
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
-  "▼ %d%%": "▼ %d%%"
+  "▼ %d%%": "▼ %d%%",
+  "%d ready · %d followed": "%d pronti · %d seguiti",
+  "%d materials": "%d materiali",
+  "%d to buy for the queue": "%d da comprare per la coda",
+  "%d in queue": "%d in coda",
+  "AH price": "Prezzo AH",
+  "Level %d": "Livello %d",
+  "%d on AH": "%d in asta"
 }

@@ -12,19 +12,6 @@ local ASIDE_W = 248
 local QUEUE_EMPTY_TOP, QUEUE_EMPTY_H = 26, 60
 local ASIDE_LINE_H = 26
 local EMPTY_ICON, EMPTY_GAP, EMPTY_LINE_H, EMPTY_PAD_X = 28, 8, 16.8, 20
--- A wrapped note's line is 1.4 of its font size (the prototype's line height, as the Mail and configuration notes).
-local NOTE_LINE_RATIO = 1.4
-
---- Sets the line spacing of a wrapped note: its lines sit on NOTE_LINE_RATIO of the font size, the rest goes between them.
----@param fs FontString
-local function SetNoteLines(fs)
-	local _, size = fs:GetFont()
-	size = tonumber(size) or 12
-	fs:SetSpacing(0)
-	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
-	fs:SetSpacing(math.max(0, NOTE_LINE_RATIO * size - (h > 0 and h or size)))
-end
-
 local CRAFT_REFUSED_KEYS = {
 	invalid = "queue_craft_invalid",
 	no_character = "queue_no_character",
@@ -438,8 +425,7 @@ function QueueAside.Create(asideHost, ctx)
 			iconTex:SetPoint("TOPLEFT", 1, -1)
 			iconTex:SetPoint("BOTTOMRIGHT", -1, 1)
 			iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			iconBox._agioIconMask = iconTex
-			Theme.Paint(iconBox, "itemicon")
+			Theme.PaintItemIcon(iconBox, nil, iconTex)
 			local gain = Theme.CreateText(row, "text", 11)
 			gain:SetJustifyH("RIGHT")
 			gain:SetPoint("RIGHT", row, "RIGHT", 0, 0)
@@ -543,7 +529,7 @@ function QueueAside.Create(asideHost, ctx)
 			local line = AsideLine(i)
 			local outputID = item.row and item.row.outputItemID
 			local quality = Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(outputID) or nil
-			Theme.Paint(line.iconBox, "itemicon", { quality = quality })
+			Theme.PaintItemIcon(line.iconBox, quality)
 			line.icon:SetTexture(ItemIcon(outputID))
 			line.name:SetText(tostring(item.name))
 			if quality and Theme.QualityColor then
@@ -635,7 +621,7 @@ function QueueAside.Create(asideHost, ctx)
 		else
 			aside.nextNote:SetText(T("queue_next_note", tostring(items[1].name)))
 		end
-		SetNoteLines(aside.nextNote)
+		Theme.Text.SetNoteLines(aside.nextNote)
 		PlaceLeft(aside.nextNote, y)
 		aside.nextNote:Show()
 		local noteH = aside.nextNote.GetStringHeight and aside.nextNote:GetStringHeight() or 36

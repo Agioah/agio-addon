@@ -2204,5 +2204,12 @@
   "—": "—",
   "≈ %d MB": "≈ %d Mo",
   "▲ %d%%": "▲ %d%%",
-  "▼ %d%%": "▼ %d%%"
+  "▼ %d%%": "▼ %d%%",
+  "%d ready · %d followed": "%d prêts · %d suivis",
+  "%d materials": "%d composants",
+  "%d to buy for the queue": "%d à acheter pour la file",
+  "%d in queue": "%d en file",
+  "AH price": "Prix HV",
+  "Level %d": "Niveau %d",
+  "%d on AH": "%d à l'HV"
 }

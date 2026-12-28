@@ -2159,5 +2159,12 @@
   "—": "—",
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
-  "▼ %d%%": "▼ %d%%"
+  "▼ %d%%": "▼ %d%%",
+  "%d ready · %d followed": "%d 已就緒 · %d 已追蹤",
+  "%d materials": "%d 種材料",
+  "%d to buy for the queue": "%d 項佇列待購",
+  "%d in queue": "%d 在佇列中",
+  "AH price": "拍賣場價格",
+  "Level %d": "等級 %d",
+  "%d on AH": "%d 在拍賣場"
 }

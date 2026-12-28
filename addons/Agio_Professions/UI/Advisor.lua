@@ -139,7 +139,7 @@ local function UpdateStatus()
 		text = T("adv_loading", buildDone, buildTotal)
 	elseif activeSection == "recipes" then
 		local qUnits = QueuedUnits()
-		text = T("adv_count", visibleRecipes) .. " · " .. tostring(qUnits) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "in queue" or "en cola")
+		text = T("adv_count", visibleRecipes) .. " · " .. T("queue_units_count", qUnits)
 	elseif tab and type(tab.Status) == "function" then
 		local ok, s = Agio.SafeCall("prof.advisor", "section.status", tab.Status)
 		text = (ok and type(s) == "string") and s or ""

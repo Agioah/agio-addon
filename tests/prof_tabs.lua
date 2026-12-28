@@ -220,10 +220,6 @@ return function(Test, AssertEq, AssertTrue)
 	end
 
 	-- The text the window shows in the language set (the composed footers and subtitles are built in the window, not from keys).
-	local function Lang(es, en)
-		return Agio.Config.Get("uiLanguage") == "en" and en or es
-	end
-
 	local TREES = {
 		[1001] = {
 			name = "Elixir de Salud", outputItemID = 2001, outputQty = 1, craftCost = 100, outputValue = 300,
@@ -536,7 +532,7 @@ return function(Test, AssertEq, AssertTrue)
 			Click(rows[1]._qAdd)
 			AssertEq(CQ.GetQueue()[1].count, 2, "a second click adds one more")
 			AssertEq(root.headerSub:GetText(), " · " .. T("adv_count", 2), "Recetas shows its count after the profession picker")
-			AssertEq(root.statusText:GetText(), T("adv_count", 2) .. " · 2 " .. Lang("en cola", "in queue"), "the Recetas footer counts visible recipes and the queue")
+			AssertEq(root.statusText:GetText(), T("adv_count", 2) .. " · " .. T("queue_units_count", 2), "the Recetas footer counts visible recipes and the queue")
 			AssertTrue(Find(root.asideBody, function(w)
 				return w._kind == "FontString" and Shown(w, root) and w._text == Agio.Money.FormatCompact(200)
 			end) ~= nil, "the aside shows the total queue cost")
@@ -657,7 +653,7 @@ return function(Test, AssertEq, AssertTrue)
 			Click(FindButton(root, T("queue_btn_matlist")))
 			AssertEq(root.headerTitle:GetText(), T("tab_materials"), "the material list switches to the Materials section")
 			AssertEq(Advisor.GetActiveSection(), "materials", "the active section is Materials")
-			AssertEq(root.statusText:GetText(), "0 " .. Lang("materiales", "materials") .. " · " .. Agio.Money.FormatCompact(0), "the Materiales footer counts its materials and their cost")
+			AssertEq(root.statusText:GetText(), T("mat_count", 0) .. " · " .. Agio.Money.FormatCompact(0), "the Materiales footer counts its materials and their cost")
 		end)
 	end)
 
@@ -668,7 +664,7 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.ShowSection("materials")
 			local root = _G.AgioProfitAdvisor
 			AssertEq(root.headerTitle:GetText(), T("tab_materials"), "the section title is Materiales")
-			AssertEq(root.headerSub:GetText(), "3 " .. Lang("por comprar para la cola", "to buy for the queue"), "three purchase materials (leaves) are to buy for the queue")
+			AssertEq(root.headerSub:GetText(), T("mat_to_buy_sub", 3), "three purchase materials (leaves) are to buy for the queue")
 			local function MatRows()
 				local out = {}
 				Walk(root, function(w)

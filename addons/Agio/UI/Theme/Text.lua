@@ -18,6 +18,9 @@ Agio.Theme = Theme
 local Text = {}
 Theme.Text = Text
 
+-- The line of a wrapped note is 1.4 of its font size (the prototype's line height).
+local NOTE_LINE_RATIO = 1.4
+
 -- The base size of each window text role, and the font role (Fonts.lua) and colour of each one.
 -- The grid roles follow the prototype's table.t: `cell` is a body cell (td, 13 px), `colhead` a column header (th, 11 px,
 -- weight 600, muted) and `badge` the text of a pill (.badge, 11 px, weight 600). Base = prototype px - 1, so the default
@@ -908,6 +911,20 @@ function Text.Apply(fs, role, sizeOrToken, script)
 	end
 	texts[fs] = spec
 	Paint(fs, spec)
+end
+
+--- Sets the line spacing of a wrapped note so that its lines sit on `lineH` px (default: 1.4 of the font size, the
+--- prototype's note line). The client sets a text line on its font's height: the rest of the line goes between the lines.
+--- Call it after each text the note takes, as the note's font can change.
+---@param fs table the note (a FontString)
+---@param lineH number|nil
+function Text.SetNoteLines(fs, lineH)
+	local _, size = fs:GetFont()
+	size = tonumber(size) or 12
+	fs:SetSpacing(0)
+	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
+	local want = tonumber(lineH) or NOTE_LINE_RATIO * size
+	fs:SetSpacing(math.max(0, want - (h > 0 and h or size)))
 end
 
 --- Sets the italic of a registered text and paints it again: the font offset and the live refresh still apply. A text that

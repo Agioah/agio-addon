@@ -856,6 +856,7 @@ Agio = nil
 ---@field IsToastAnchorUnlocked fun(): boolean
 ---@field SetToastAnchorUnlocked fun(unlocked: boolean, silent?: boolean)
 ---@field ResetToastAnchor function
+---@field ShowCraftableItemTooltip function
 ---@field ShowItemTooltip function
 ---@field ShowModal function
 ---@field ShowRefusal function
@@ -1224,6 +1225,7 @@ Agio = nil
 ---@field SetAlign fun(fs: FontString, justify: string): boolean
 ---@field SetComposed function
 ---@field SetItalic function
+---@field SetNoteLines fun(fs: table, lineH?: number)
 ---@field SetOffset function
 ---@field Upper function
 

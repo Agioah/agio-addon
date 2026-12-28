@@ -315,6 +315,8 @@ return function(Test, AssertEq, AssertTrue)
 				end
 				if k == "CreateFontString" then return function(self) return NewWidget("FontString", nil, self) end end
 				if k == "CreateTexture" then return function(self) return NewWidget("Texture", nil, self) end end
+				if k == "CreateMaskTexture" then return function(self) return NewWidget("MaskTexture", nil, self) end end
+				if k == "SetTexture" then return function(self, v) self._texture = v end end
 				if k == "SetText" then return function(self, v) self._text = tostring(v or "") end end
 				if k == "GetText" then return function(self) return self._text end end
 				if k == "GetStringWidth" then return function(self) return math.ceil(6 * #tostring(self._text or "")) end end
@@ -528,6 +530,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Find(host, function(w) return w._kind == "FontString" and w._text == T("unk_col_price") end) ~= nil, true, "the PRECIO header")
 			local item = RowButton(host, 301)
 			AssertEq(item._icon._iconID, 900301, "the row shows the recipe's icon")
+			Agio.Theme._RepaintAll()
+			AssertEq(item._icon._tex._texture, 900301, "after a theme repaint the row still shows the recipe's picture, not the mask")
 			item._icon._scripts.OnEnter(item._icon)
 			AssertEq(Agio.Kit._lastTip and Agio.Kit._lastTip.itemID, 7301, "hovering an item recipe shows the crafted item")
 			item._icon._scripts.OnLeave(item._icon)

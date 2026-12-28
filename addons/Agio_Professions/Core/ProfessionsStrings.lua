@@ -472,6 +472,13 @@ Agio.Strings.Register("prof", {
 	unk_btn_search_one = { es = "Buscar receta en subasta", en = "Search recipe on AH" },
 	unk_list_note = { es = "Solo se muestran recetas que se venden en la subasta. Pulsa Buscar para verlas ahí.", en = "Only recipes sold on the Auction House are shown. Click Search to see them there." },
 	unk_empty = { es = "Nada coincide.", en = "Nothing matches." },
+	queue_units_count = { es = "%d en cola", en = "%d in queue" },
+	alts_ready_tracked = { es = "%d listo · %d seguidos", en = "%d ready · %d followed" },
+	mat_to_buy_sub = { es = "%d por comprar para la cola", en = "%d to buy for the queue" },
+	mat_count = { es = "%d materiales", en = "%d materials" },
+	unk_aside_price = { es = "Precio en subasta", en = "AH price" },
+	unk_status_count = { es = "%d en subasta", en = "%d on AH" },
+	unk_aside_skill = { es = "Nivel %d", en = "Level %d" },
 	unk_no_prof = { es = "Abre una profesión para ver sus recetas que faltan.", en = "Open a profession to see its missing recipes." },
 
 	-- Errors / toasts --------------------------------------------------------

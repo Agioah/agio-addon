@@ -160,14 +160,14 @@ function MaterialsTab.Create(host, ctx)
 				toBuy = toBuy + 1
 			end
 		end
-		return tostring(toBuy) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "to buy for the queue" or "por comprar para la cola")
+		return T("mat_to_buy_sub", toBuy)
 	end
 
 	--- The footer status: "N materiales · cost".
 	function self.Status()
 		local data = Materials()
 		local count = #(data.rows or {})
-		return tostring(count) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "materials" or "materiales") .. " · " .. Money(data.totalCost)
+		return T("mat_count", count) .. " · " .. Money(data.totalCost)
 	end
 
 	-- Detach button lives on the section header line (f.head, placed by Advisor.lua).
@@ -326,8 +326,7 @@ function MaterialsTab.Create(host, ctx)
 		b._icon:SetPoint("TOPLEFT", 1, -1)
 		b._icon:SetPoint("BOTTOMRIGHT", -1, 1)
 		b._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		b._iconBox._agioIconMask = b._icon
-		Theme.Paint(b._iconBox, "itemicon")
+		Theme.PaintItemIcon(b._iconBox, nil, b._icon)
 		b._name = Theme.CreateText(b, "cell")
 		b._name:SetJustifyH("LEFT")
 		b._name:SetWordWrap(false)
@@ -430,7 +429,7 @@ function MaterialsTab.Create(host, ctx)
 				b._itemID = itemID
 				b._itemName = itemName
 				local quality = itemID and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(itemID) or nil
-				Theme.Paint(b._iconBox, "itemicon", { quality = quality })
+				Theme.PaintItemIcon(b._iconBox, quality)
 				b._icon:SetTexture(ItemIcon(itemID))
 				FitCell(b._name, itemName)
 				if quality and Theme.QualityColor then

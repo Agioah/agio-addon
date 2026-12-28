@@ -2162,5 +2162,12 @@
   "—": "—",
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
-  "▼ %d%%": "▼ %d%%"
+  "▼ %d%%": "▼ %d%%",
+  "%d ready · %d followed": "%d명 준비됨 · %d명 추적 중",
+  "%d materials": "재료 %d개",
+  "%d to buy for the queue": "대기열용 구입 필요 %d개",
+  "%d in queue": "대기열에 %d개",
+  "AH price": "경매장 가격",
+  "Level %d": "레벨 %d",
+  "%d on AH": "경매장에 %d개"
 }

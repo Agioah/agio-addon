@@ -33,8 +33,6 @@ local LIST_PAD = 8
 local NAME_X = LIST_PAD + ICON_W + ICON_GAP
 -- The client's question mark (INV_Misc_QuestionMark): the icon of a recipe the client gives none for, as the prototype shows it.
 local UNKNOWN_ICON = 134400
--- A wrapped note's line is 1.4 of its font size (the prototype's line height, as the Mail and configuration notes).
-local NOTE_LINE_RATIO = 1.4
 -- The list box keeps 1 px on the left and the vertical bar's gutter on the right.
 local VIEW_LEFT, VIEW_RIGHT = 1, 8
 local WHEEL_ROWS = 3
@@ -173,8 +171,7 @@ local function NewIcon(parent)
 	icon._tex:SetPoint("TOPLEFT", 1, -1)
 	icon._tex:SetPoint("BOTTOMRIGHT", -1, 1)
 	icon._tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	icon._agioIconMask = icon._tex
-	Agio.Theme.Paint(icon, "itemicon")
+	Agio.Theme.PaintItemIcon(icon, nil, icon._tex)
 	icon:EnableMouse(true)
 	icon:EnableMouseWheel(true)
 	return icon
@@ -192,18 +189,7 @@ local function SetRowIcon(button, row)
 	end
 	local qId = row and (row.recipeItemID or row.craftedItemID)
 	local quality = qId and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(qId) or nil
-	Agio.Theme.Paint(button, "itemicon", { quality = quality })
-end
-
---- Sets the line spacing of a wrapped note: its lines sit on NOTE_LINE_RATIO of the font size, the rest goes between them.
---- Called after each text the note takes, as the note's font can change.
----@param fs FontString
-local function SetNoteLines(fs)
-	local _, size = fs:GetFont()
-	size = tonumber(size) or 12
-	fs:SetSpacing(0)
-	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
-	fs:SetSpacing(math.max(0, NOTE_LINE_RATIO * size - (h > 0 and h or size)))
+	Agio.Theme.PaintItemIcon(button, quality)
 end
 
 ---@param host table
@@ -404,7 +390,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 		asideSourceL = Theme.CreateText(asideCard, "dim", 11)
 		asideSourceL:SetPoint("TOPLEFT", asideSub, "BOTTOMLEFT", 0, -10)
 		asideSourceL:SetJustifyH("LEFT")
-		Theme.Text.SetComposed(asideSourceL, function() return T("unk_col_source"):sub(1, 1) .. T("unk_col_source"):sub(2):lower() end)
+		Theme.Text.SetComposed(asideSourceL, function() return T("source") end)
 
 		asideSourceV = Theme.CreateText(asideCard, "text", 11)
 		asideSourceV:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
@@ -462,12 +448,11 @@ function UnknownTab.Create(host, asideHost, ctx)
 			end
 		end
 		Theme.Text.SetComposed(asideSub, function()
-			local lvl = T("unk_col_skill"):sub(1, 1) .. T("unk_col_skill"):sub(2):lower()
-			return (profName ~= "" and (profName .. " · ") or "") .. string.format("%s %d", lvl, r.skill or 0)
+			return (profName ~= "" and (profName .. " · ") or "") .. T("unk_aside_skill", r.skill or 0)
 		end)
 		asideSourceV:SetText(r.source or "—")
 		Theme.Text.SetComposed(asidePriceL, function()
-			return Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "AH price" or "Precio en subasta"
+			return T("unk_aside_price")
 		end)
 		asidePriceV:SetText(FormatMoney(r.recipePrice, false))
 		asideBtn:SetShown((tonumber(r.recipeItemID) or 0) > 0)
@@ -506,7 +491,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	noteText:SetJustifyH("LEFT")
 	noteText:SetWordWrap(true)
 	Theme.Text.SetComposed(noteText, function() return T("unk_list_note") end)
-	SetNoteLines(noteText)
+	Theme.Text.SetNoteLines(noteText)
 	
 	--- Grows the notice to the lines its text takes: one line at the default width, a second one rather than a cut text.
 	local function FitNote()
@@ -612,6 +597,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 		---@field _skill FontString
 		---@field _sourcePill Frame
 		---@field _source FontString
+		---@field _sourceDash FontString
 		---@field _price FontString
 		---@field _act Button
 		local made = CreateFrame("Button", nil, viewport)
@@ -881,7 +867,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 
 	local function Status()
-		return tostring(#state.filtered) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "on AH" or "en subasta")
+		return T("unk_status_count", #state.filtered)
 	end
 
 	return {

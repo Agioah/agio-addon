@@ -2156,5 +2156,12 @@
   "—": "—",
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
-  "▼ %d%%": "▼ %d%%"
+  "▼ %d%%": "▼ %d%%",
+  "%d ready · %d followed": "%d 已就绪 · %d 已关注",
+  "%d materials": "%d 种材料",
+  "%d to buy for the queue": "%d 项队列待购",
+  "%d in queue": "%d 在队列中",
+  "AH price": "拍卖行价格",
+  "Level %d": "等级 %d",
+  "%d on AH": "%d 在拍卖行"
 }
