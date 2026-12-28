@@ -306,7 +306,10 @@ Agio.Strings.Register("prof", {
 	mat_total_buy = { es = "Total de compra: %s", en = "Total purchase: %s" },
 	mat_col_source = { es = "ORIGEN", en = "SOURCE" },
 	mat_col_need = { es = "NECESARIO", en = "NEEDED" },
+	mat_col_have = { es = "EN BOLSAS", en = "IN BAGS" },
+	mat_col_buy = { es = "COMPRAR", en = "TO BUY" },
 	mat_col_cost = { es = "COSTO", en = "COST" },
+	mat_complete = { es = "Completo", en = "Complete" },
 	mat_search = { es = "Buscar", en = "Search" },
 	mat_empty_queue = { es = "La cola está vacía. Añade recetas en Fabricación.", en = "The queue is empty. Add recipes in Crafting." },
 	mat_empty_source = { es = "Ningún material con ese origen", en = "No materials with that source" },
@@ -320,6 +323,9 @@ Agio.Strings.Register("prof", {
 	matlist_status = { es = "%d materiales · %s", en = "%d materials · %s" },
 	matlist_search_ah = { es = "Buscar en la Subasta", en = "Search in the Auction House" },
 	matlist_mark_bought = { es = "Marcar como comprado", en = "Mark as bought" },
+	matlist_tip_need = { es = "Necesario: %d", en = "Needed: %d" },
+	matlist_tip_have = { es = "En bolsas: %d", en = "In bags: %d" },
+	matlist_tip_buy = { es = "Comprar: %d", en = "To buy: %d" },
 
 	-- Alts & cooldowns --------------------------------------------------------
 	alts_title = { es = "Cooldowns", en = "Cooldowns" },
