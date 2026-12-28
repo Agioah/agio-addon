@@ -9,8 +9,13 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Abre la casa de subastas para buscar %d materiales.",
 			en = "Open the Auction House to search for %d materials.",
 		},
-		craft_summary = { es = "Crafteo: %s · AH: %s · Ganancia: %s", en = "Craft: %s · AH: %s · Profit: %s" },
 		search_mats = { es = "Buscar mats", en = "Search mats" },
+		tooltip_cost = { es = "Costo", en = "Cost" },
+		tooltip_sale = { es = "Venta", en = "Sale" },
+		tooltip_fee = { es = "Comisión AH (%d%%)", en = "AH fee (%d%%)" },
+		tooltip_profit = { es = "Ganancia", en = "Profit" },
+		tooltip_subrecipes = { es = "Sub-recetas", en = "Sub-recipes" },
+		tooltip_no_data = { es = "Sin precio completo", en = "Incomplete price data" },
 	})
 end
 
@@ -23,7 +28,7 @@ local hookedBtns = setmetatable({}, { __mode = "k" })
 local btnRecipeID = setmetatable({}, { __mode = "k" })
 
 local CACHE_TTL_SEC = 3
-local evalCache = {} -- [recipeID] = { at = sec, text = string }
+local evalCache = {} -- [recipeID] = { at = sec, text = string, keys = table }
 -- The parts of Blizzard's profession frame the overlay reads (the names are the client's).
 ---@class ProfessionsFrameClient: Frame
 ---@field CraftingPage ProfessionsCraftingPageClient|nil
@@ -39,13 +44,17 @@ local scrollBoxHooked = false
 local priceFeedSubscribed = false
 local recipeScrollBox = nil ---@type table|nil the recipe list of the profession frame (its visible rows show the profit)
 local schematicHooked = false
+local configSubscribed = false
 ---@type Button|nil
 local searchMatsBtn = nil
----@type Frame|nil
-local craftSummaryBox = nil
+---@type Button|nil
+local profitBadge = nil
 ---@type FontString|nil
-local craftSummaryTitle = nil
-local craftTreeLines = {}
+local profitBadgeText = nil
+---@type table|nil
+local activeTree = nil
+---@type table<string, boolean>|nil
+local activeTreeKeys = nil
 
 local pendingSearch = nil -- reagent search waiting for the AH to open
 
@@ -255,9 +264,149 @@ local function GetSchematicRecipeID(schematicForm)
 	return nil
 end
 
---- Shows or hides the search-materials button for the open recipe.
-local function UpdateSearchMatsButton()
+local function ActiveCutPct()
+	local opts = OverlayEvalOptions()
+	if opts and tonumber(opts.cutPct) and tonumber(opts.cutPct) > 0 then
+		return tonumber(opts.cutPct)
+	end
+	if Agio.Money and type(Agio.Money.CurrentCutPct) == "function" then
+		return tonumber(Agio.Money.CurrentCutPct()) or 5
+	end
+	return 5
+end
+
+--- Builds the breakdown lines shown in the hover/focus tooltip of the title profit badge.
+---@param tree table|nil
+---@param cutPct number|nil
+---@return string[]
+function Overlay.BuildBreakdownLines(tree, cutPct)
+	if type(tree) ~= "table" then
+		return {}
+	end
+	local CP = Agio.MODULES and Agio.MODULES.CraftProfit
+	local T = Agio.Strings.T
+	local costTxt = (tree.craftCost and tree.craftCost > 0) and Agio.Money.FormatCompact(tree.craftCost) or "—"
+	local saleTxt = (tree.outputValue and tree.outputValue > 0) and Agio.Money.FormatCompact(tree.outputValue) or "—"
+	local lines = { tostring(tree.name or "—") }
+
+	if not tree.complete then
+		lines[#lines + 1] = T("prof_overlay", "tooltip_no_data")
+	end
+	lines[#lines + 1] = T("prof_overlay", "tooltip_cost") .. ": " .. costTxt
+	lines[#lines + 1] = T("prof_overlay", "tooltip_sale") .. ": " .. saleTxt
+	if tree.saleChannel == "auction" and tree.outputValue and tree.outputValue > 0 and tree.netRevenue then
+		local fee = math.max(0, tree.outputValue - tree.netRevenue)
+		local pct = tonumber(cutPct) or ActiveCutPct()
+		lines[#lines + 1] = T("prof_overlay", "tooltip_fee", pct) .. ": -" .. Agio.Money.FormatCompact(fee)
+	end
+	local profTxt = CP and CP.FormatProfit(tree) or ""
+	lines[#lines + 1] = T("prof_overlay", "tooltip_profit") .. ": " .. (profTxt ~= "" and profTxt or "—")
+
+	if tree.hasCraftableChild and CP and type(CP.FormatTreeLines) == "function" then
+		local subLines = CP.FormatTreeLines(tree, 6)
+		if #subLines > 0 then
+			lines[#lines + 1] = T("prof_overlay", "tooltip_subrecipes") .. ":"
+			for i = 1, #subLines do
+				lines[#lines + 1] = subLines[i]
+			end
+		end
+	end
+	return lines
+end
+
+---@param owner Frame
+local function ShowProfitTooltip(owner)
+	if not activeTree or not owner then
+		return
+	end
+	local lines = Overlay.BuildBreakdownLines(activeTree, ActiveCutPct())
+	if #lines > 0 and Theme and Theme.Tooltip and type(Theme.Tooltip.ShowLines) == "function" then
+		Theme.Tooltip.ShowLines(owner, lines, "ANCHOR_RIGHT")
+	end
+end
+
+local function HideProfitTooltip()
+	if Theme and Theme.Tooltip and type(Theme.Tooltip.Hide) == "function" then
+		Theme.Tooltip.Hide()
+	end
+end
+
+local HEADER_CONTROLS = { "FavoriteButton", "RecipeSourceButton", "TrackRecipeCheckBox" }
+
+---@param frame table|nil
+---@return number|nil left
+---@return number|nil top
+---@return number|nil bottom
+local function ReadBounds(frame)
+	if not frame or type(frame.GetLeft) ~= "function" then
+		return nil, nil, nil
+	end
+	local left = frame:GetLeft()
+	local top = type(frame.GetTop) == "function" and frame:GetTop() or nil
+	local bottom = type(frame.GetBottom) == "function" and frame:GetBottom() or nil
+	return left, top, bottom
+end
+
+---@param schematicForm table
+---@param badge Button
+---@param textFS FontString
+local function PositionProfitBadge(schematicForm, badge, textFS)
+	local textW = (type(textFS.GetStringWidth) == "function" and textFS:GetStringWidth()) or 0
+	local badgeW = math.max(24, math.ceil(textW) + 8)
+	badge:ClearAllPoints()
+	badge:SetHeight(18)
+	badge:SetWidth(badgeW)
+
+	local outputText = schematicForm.OutputText
+	if not outputText then
+		badge:SetPoint("TOPLEFT", schematicForm, "TOPLEFT", 68, -28)
+		return
+	end
+
+	local titleLeft, titleTop, titleBottom = ReadBounds(outputText)
+	local titleW = (type(outputText.GetStringWidth) == "function" and outputText:GetStringWidth()) or nil
+	local formLeft = ReadBounds(schematicForm)
+	local formRight = (type(schematicForm.GetRight) == "function" and schematicForm:GetRight()) or nil
+
+	if titleLeft and titleW and titleTop and titleBottom and formRight then
+		local rightLimit = formRight - 12
+		for i = 1, #HEADER_CONTROLS do
+			local ctrl = schematicForm[HEADER_CONTROLS[i]]
+			if ctrl and (type(ctrl.IsShown) ~= "function" or ctrl:IsShown()) then
+				local cLeft, cTop, cBottom = ReadBounds(ctrl)
+				if cLeft and cLeft > titleLeft and cTop and cBottom and cBottom < titleTop and cTop > titleBottom then
+					rightLimit = math.min(rightLimit, cLeft - 6)
+				end
+			end
+		end
+		local titleRight = titleLeft + titleW
+		if (titleRight + 8 + badgeW) <= rightLimit then
+			-- From the left edge plus the drawn width: the title's box can be wider than its text.
+			badge:SetPoint("LEFT", outputText, "LEFT", titleW + 8, 0)
+		else
+			-- Long recipe name: place the compact profit cleanly above the title so it never covers game text or controls.
+			local maxW = math.max(24, math.floor(rightLimit - (formLeft and math.max(titleLeft, formLeft + 12) or titleLeft)))
+			badge:SetWidth(math.min(badgeW, maxW))
+			badge:SetPoint("BOTTOMLEFT", outputText, "TOPLEFT", 0, 2)
+		end
+		return
+	end
+
+	badge:SetPoint("LEFT", outputText, "RIGHT", 8, 0)
+end
+
+---@param eval table|nil
+---@return table<string, boolean>
+local function TreeKeys(eval)
+	return EvalKeys(eval)
+end
+
+--- Shows or hides the search-materials button and the title-adjacent profit badge for the open recipe.
+local function UpdateOverlay()
 	local pf = _G.ProfessionsFrame ---@cast pf ProfessionsFrameClient
+	if pf and type(pf.IsShown) == "function" and not pf:IsShown() then
+		return
+	end
 	local schematicForm = pf and pf.CraftingPage and pf.CraftingPage.SchematicForm
 	local recipeID = GetSchematicRecipeID(schematicForm)
 
@@ -265,57 +414,64 @@ local function UpdateSearchMatsButton()
 		searchMatsBtn:SetShown(IsAHOpen() and recipeID ~= nil)
 	end
 
-	if not craftSummaryBox or not craftSummaryTitle then
+	if not profitBadge or not profitBadgeText then
 		return
 	end
 	if not recipeID then
-		craftSummaryBox:Hide()
+		activeTree = nil
+		activeTreeKeys = nil
+		profitBadge:Hide()
+		HideProfitTooltip()
 		return
 	end
 	local CP = Agio.MODULES and Agio.MODULES.CraftProfit
 	if not CP then
-		craftSummaryBox:Hide()
+		activeTree = nil
+		activeTreeKeys = nil
+		profitBadge:Hide()
 		return
 	end
 
-	-- The summary follows the sub-recipes, which come from the output index: it fills in once the index is ready.
-	if not CP.RequestOutputIndex("overlay", UpdateSearchMatsButton) then
-		craftSummaryBox:Hide()
+	-- The profit and its sub-recipes come from the output index: wait until the index is ready.
+	if not CP.RequestOutputIndex("overlay", UpdateOverlay) then
+		profitBadge:Hide()
 		return
 	end
 	local tree = CP.BuildCraftTree and CP.BuildCraftTree(recipeID, OverlayEvalOptions()) or CP.EvaluateRecipe(recipeID, nil, OverlayEvalOptions())
 	if not tree then
-		craftSummaryBox:Hide()
+		activeTree = nil
+		activeTreeKeys = nil
+		profitBadge:Hide()
 		return
 	end
 
-	local costTxt = (tree.craftCost and tree.craftCost > 0) and Agio.Money.FormatCompact(tree.craftCost) or "—"
-	local ahTxt = (tree.outputValue and tree.outputValue > 0) and Agio.Money.FormatCompact(tree.outputValue) or "—"
+	activeTree = tree
+	activeTreeKeys = TreeKeys(tree)
 	local profTxt = CP.FormatProfit(tree)
-	if profTxt == "" then profTxt = "—" end
-	craftSummaryTitle:SetText(Agio.Strings.T("prof_overlay", "craft_summary", costTxt, ahTxt, profTxt))
-
-	local lines = (tree.hasCraftableChild and CP.FormatTreeLines) and CP.FormatTreeLines(tree, 6) or {}
-	for i = 1, 6 do
-		local fs = craftTreeLines[i]
-		if fs then
-			if lines[i] then
-				fs:SetText(lines[i])
-				fs:Show()
-			else
-				fs:Hide()
-			end
-		end
+	if profTxt == "" then
+		profitBadge:Hide()
+		return
 	end
-	local boxH = 22 + (#lines > 0 and (#lines * 13 + 6) or 0)
-	craftSummaryBox:SetHeight(boxH)
-	craftSummaryBox:Show()
+
+	profitBadgeText:SetText(profTxt)
+	if schematicForm then
+		PositionProfitBadge(schematicForm, profitBadge, profitBadgeText)
+	end
+	profitBadge:Show()
+end
+
+local function HookSchematicRefresh(schematicForm, methodName)
+	if type(_G.hooksecurefunc) == "function" and type(schematicForm[methodName]) == "function" then
+		_G.hooksecurefunc(schematicForm, methodName, function()
+			Agio.SafeCall("prof.overlay", "schematic." .. methodName, UpdateOverlay)
+		end)
+	end
 end
 
 ---@param pf ProfessionsFrameClient|nil the profession frame
 local function TryHookSchematicForm(pf)
 	if schematicHooked then
-		UpdateSearchMatsButton()
+		UpdateOverlay()
 		return true
 	end
 	local schematicForm = pf and pf.CraftingPage and pf.CraftingPage.SchematicForm
@@ -326,59 +482,72 @@ local function TryHookSchematicForm(pf)
 
 	searchMatsBtn = Agio.Theme.Button.Create(schematicForm, {
 		text = Agio.Strings.T("prof_overlay", "search_mats"),
-		width = 90,
-		height = 20,
+		variant = "small",
+		minWidth = 80,
+		height = 22,
 		onClick = function()
 			local rid = GetSchematicRecipeID(schematicForm)
 			EmitReagentsSearch(rid, "schematic.searchMats")
 		end,
 	})
-	searchMatsBtn:SetPoint("TOPRIGHT", schematicForm, "TOPRIGHT", -12, -10)
+	searchMatsBtn:SetPoint("BOTTOMRIGHT", schematicForm, "BOTTOMRIGHT", -12, 10)
 	searchMatsBtn:Hide()
 
-	-- Compact live craft summary + recursive sub-recipe tree in the lower free area of SchematicForm
-	-- (above Create/Create All buttons, below Reagents, never overlapping recipe title or rank bar).
-	local box = _G.CreateFrame("Frame", nil, schematicForm)
-	box:SetHeight(22)
-	box:SetPoint("BOTTOMLEFT", schematicForm, "BOTTOMLEFT", 16, 48)
-	box:SetPoint("BOTTOMRIGHT", schematicForm, "BOTTOMRIGHT", -16, 48)
-	Theme.Paint(box, "inset")
-	box:Hide()
-
-	local sumFS = Agio.Theme.CreateText(box, "text", 10)
-	sumFS:SetPoint("TOPLEFT", 6, -5)
-	sumFS:SetPoint("TOPRIGHT", -6, -5)
-	sumFS:SetJustifyH("LEFT")
-	sumFS:SetWordWrap(false)
-
-	for i = 1, 6 do
-		local lineFS = (Agio.Theme and Agio.Theme.CreateText)
-			and Agio.Theme.CreateText(box, "dim", 9)
-			or Agio.Theme.Text.Create(box, "dim", 9)
-		lineFS:SetPoint("TOPLEFT", 8, -20 - ((i - 1) * 13))
-		lineFS:SetPoint("TOPRIGHT", -6, -20 - ((i - 1) * 13))
-		lineFS:SetJustifyH("LEFT")
-		lineFS:SetWordWrap(false)
-		lineFS:Hide()
-		craftTreeLines[i] = lineFS
+	-- Option A: compact profit badge beside the recipe title with a breakdown tooltip on hover or keyboard focus.
+	---@class OverlayProfitBadge: Button
+	---@field HasScript (fun(self: Frame, scriptTypeName: string): boolean)|nil
+	local badge = _G.CreateFrame("Button", nil, schematicForm) --[[@as OverlayProfitBadge]]
+	badge:SetHeight(18)
+	badge:SetWidth(40)
+	if type(badge.EnableMouse) == "function" then
+		badge:EnableMouse(true)
 	end
+	badge:Hide()
 
-	craftSummaryBox = box
-	craftSummaryTitle = sumFS
+	local badgeFS = Agio.Theme.Text.Create(badge, "text", 10)
+	badgeFS:SetPoint("CENTER", badge, "CENTER", 0, 0)
+	badgeFS:SetJustifyH("LEFT")
+	badgeFS:SetWordWrap(false)
 
-	if type(_G.hooksecurefunc) == "function" and type(schematicForm.Init) == "function" then
-		_G.hooksecurefunc(schematicForm, "Init", function()
-			Agio.SafeCall("prof.overlay", "schematic.init", UpdateSearchMatsButton)
+	badge:SetScript("OnEnter", function(self)
+		Agio.SafeCall("prof.overlay", "badge.enter", ShowProfitTooltip, self)
+	end)
+	badge:SetScript("OnLeave", function()
+		Agio.SafeCall("prof.overlay", "badge.leave", HideProfitTooltip)
+	end)
+	if type(badge.HasScript) == "function" then
+		if badge:HasScript("OnFocusGained") then
+			badge:SetScript("OnFocusGained", function(self)
+				Agio.SafeCall("prof.overlay", "badge.focusGained", ShowProfitTooltip, self)
+			end)
+		end
+		if badge:HasScript("OnFocusLost") then
+			badge:SetScript("OnFocusLost", function()
+				Agio.SafeCall("prof.overlay", "badge.focusLost", HideProfitTooltip)
+			end)
+		end
+	end
+	if type(schematicForm.HookScript) == "function" then
+		schematicForm:HookScript("OnHide", function()
+			HideProfitTooltip()
 		end)
 	end
-	UpdateSearchMatsButton()
+
+	profitBadge = badge
+	profitBadgeText = badgeFS
+
+	HookSchematicRefresh(schematicForm, "Init")
+	HookSchematicRefresh(schematicForm, "UpdateDetailsStats")
+	HookSchematicRefresh(schematicForm, "UpdateAllSlotAllocations")
+	UpdateOverlay()
 	return true
 end
 
 -- A live price moved (Agio.PriceFeed, while the profession frame is open): the cached profits that read it are read again,
--- and the visible rows are redrawn. keys nil (a Full Scan) forgets every profit.
+-- and the visible rows and title badge are redrawn. keys nil (a Full Scan) forgets every profit.
 ---@param keys string[]|nil
 local function OnPricesChanged(keys)
+	local activeDirty = keys == nil
 	if keys == nil then
 		evalCache = {}
 	else
@@ -394,11 +563,22 @@ local function OnPricesChanged(keys)
 				end
 			end
 		end
+		if activeTreeKeys then
+			for key in pairs(activeTreeKeys) do
+				if set[key] then
+					activeDirty = true
+					break
+				end
+			end
+		end
 	end
 	if recipeScrollBox and type(recipeScrollBox.ForEachFrame) == "function" then
 		Agio.SafeCall("prof.overlay", "prices.update", function()
 			recipeScrollBox:ForEachFrame(UpdateRow)
 		end)
+	end
+	if activeDirty then
+		UpdateOverlay()
 	end
 end
 
@@ -414,6 +594,17 @@ local function TryHookProfessionsFrame()
 		priceFeedSubscribed = true
 		-- Subscribed once, with the profession frame: it is open while the profits show.
 		Agio.PriceFeed.Subscribe("professions.overlay", { frame = pf, interval = 0.5, onChange = OnPricesChanged })
+	end
+
+	if not configSubscribed and Agio.Events and Agio.Events.On then
+		configSubscribed = true
+		Agio.Events.On("CONFIG_CHANGED", function(key)
+			local HS = Agio.UI and Agio.UI.HubSettings
+			if key and HS and type(HS.IsPreference) == "function" and HS.IsPreference(key) then
+				Overlay.ClearCache()
+				UpdateOverlay()
+			end
+		end)
 	end
 
 	if scrollBoxHooked then
@@ -442,7 +633,12 @@ end
 --- Forgets the cached profit texts.
 function Overlay.ClearCache()
 	evalCache = {}
+	activeTree = nil
+	activeTreeKeys = nil
 end
+
+--- Refreshes the title profit badge and materials search button (no-op while hidden).
+Overlay.UpdateOverlay = UpdateOverlay
 
 Agio.OnReady(function()
 	TryHookProfessionsFrame()
@@ -457,12 +653,12 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", function()
 		-- The profit texts depend on the cut of the open house (Auto): they are read again, not kept from the closed house.
 		Overlay.ClearCache()
-		UpdateSearchMatsButton()
+		UpdateOverlay()
 		FlushPendingReagentSearch()
 	end)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
 		Overlay.ClearCache()
-		UpdateSearchMatsButton()
+		UpdateOverlay()
 		pendingSearch = nil
 	end)
 end

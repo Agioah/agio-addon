@@ -469,7 +469,6 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["Craft sent: %s. %d left in the queue."] = "Отправлено в создание: %s. Осталось в очереди: %d.",
 		["Craft sent: %s. Queue finished."] = "Отправлено в создание: %s. Очередь завершена.",
 		["Craft with what I have"] = "Создать из своего",
-		["Craft: %s · AH: %s · Profit: %s"] = "Создание: %s · Аук: %s · Прибыль: %s",
 		["Crafts through the client API. Quantity in the box."] = "Создает через API клиента. Количество в поле.",
 		["Create"] = "Создать",
 		["Create group %s"] = "Создать группу %s",

@@ -464,7 +464,6 @@
   "Craft sent: %s. %d left in the queue.": "已开始制造：%s。队列剩余%d项。",
   "Craft sent: %s. Queue finished.": "已开始制造：%s。队列已完成。",
   "Craft with what I have": "用现有材料制造",
-  "Craft: %s · AH: %s · Profit: %s": "制造：%s · 拍卖行：%s · 利润：%s",
   "Crafts through the client API. Quantity in the box.": "通过客户端API制造。数量在输入框中指定。",
   "Create": "创建",
   "Create group %s": "创建分组 %s",
