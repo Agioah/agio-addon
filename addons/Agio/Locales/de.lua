@@ -969,7 +969,6 @@ Agio.Strings.DefineLocale("de", true, function()
 		["Missing %d · Not craftable %d · Craft cost: %s"] = "Fehlt %d · Nicht herstellbar %d · Herstellkosten: %s",
 		["Missing materials in your bags"] = "Materialien fehlen in deinen Taschen",
 		["Missing prices or materials"] = "Fehlende Preise oder Materialien",
-		["Missing tools or requirements to craft this recipe."] = "Werkzeuge oder Voraussetzungen für dieses Rezept fehlen.",
 		["Mist"] = "Nebel",
 		["Mode"] = "Modus",
 		["Module"] = "Modul",

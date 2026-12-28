@@ -969,7 +969,6 @@ Agio.Strings.DefineLocale("ko", true, function()
 		["Missing %d · Not craftable %d · Craft cost: %s"] = "부족 %d · 제작 불가 %d · 제작 비용: %s",
 		["Missing materials in your bags"] = "가방에 재료가 부족합니다",
 		["Missing prices or materials"] = "시세 또는 재료 부족",
-		["Missing tools or requirements to craft this recipe."] = "이 도안을 제작할 도구나 조건이 부족합니다.",
 		["Mist"] = "안개",
 		["Mode"] = "모드",
 		["Module"] = "모듈",

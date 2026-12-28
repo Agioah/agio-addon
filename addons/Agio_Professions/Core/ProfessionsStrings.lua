@@ -290,10 +290,6 @@ Agio.Strings.Register("prof", {
 	queue_craft_sent_plain = { es = "Quedan %d en la cola.", en = "%d left in the queue." },
 	queue_no_character = { es = "No hay personaje activo: no se puede fabricar ahora.", en = "No active character: nothing can be crafted now." },
 	queue_craft_invalid = { es = "La receta de la cola no es válida.", en = "The queued recipe is not valid." },
-	queue_missing_tools = {
-		es = "Faltan herramientas o requisitos para fabricar esta receta.",
-		en = "Missing tools or requirements to craft this recipe.",
-	},
 	queue_craft_refused = { es = "El cliente no aceptó la fabricación.", en = "The client did not accept the craft." },
 	adv_enchant_next = { es = "Encantar siguiente", en = "Enchant next" },
 	queue_enchant_target_empty = { es = "Objetivo: elige con el ratón", en = "Target: pick with the mouse" },

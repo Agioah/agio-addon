@@ -218,15 +218,39 @@ local function CurrentTextOf(fs)
 	return current
 end
 
+local ELLIPSIS = "…"
+
+-- The whole text of a grid cell, cut to the room its column gives it. The whole text is set first and the room is read from
+-- it: the width of a cut text is its own ellipsis, so a client that reports the drawn width would keep the cell at the width
+-- of the placeholder or of the last cut and never grow back (the names stuck on "…"). The whole text stays while the room is
+-- unknown (width 0, before the first layout) and while no character fits beside the ellipsis: a bare "…" tells nothing.
+-- The whole text stays in `_twFitCellText`, so a later pass (a show, a width or a language change) cuts it again to the room
+-- then given. Returns true when the room was known.
+---@param fs AgioThemeFontString
+---@param full string
+---@return boolean
+local function FitCellRoom(fs, full)
+	Composing(fs, fs.SetText, fs, full)
+	fs._twFitCellText = full
+	local w = fs.GetWidth and fs:GetWidth() or 0
+	if type(w) ~= "number" or w <= 0 then
+		return false
+	end
+	local shown = Text.Fit(fs, full, w)
+	fs._twFitCellText = full
+	if shown == ELLIPSIS then
+		Composing(fs, fs.SetText, fs, full)
+	end
+	return true
+end
+
 local function Retext(fs, current)
 	local fitText = fs._twFitCellText
 	if type(fitText) == "string" then
-		local w = fs.GetWidth and fs:GetWidth() or 0
-		if type(w) == "number" and w > 0 then
-			fs._twFitCellText = nil
-			Text.Fit(fs, fitText, w)
+		if FitCellRoom(fs, fitText) then
 			return
 		end
+		current = fitText
 	end
 	Composing(fs, function()
 		fs:SetText(current .. " ")
@@ -336,11 +360,7 @@ local function RewriteInContainers(containers)
 				local current = CurrentTextOf(fs)
 				if current then
 					if type(fs._twFitCellText) == "string" then
-						local w = fs.GetWidth and fs:GetWidth() or 0
-						if type(w) == "number" and w > 0 then
-							local fitText = fs._twFitCellText
-							fs._twFitCellText = nil
-							Text.Fit(fs, fitText, w)
+						if FitCellRoom(fs, fs._twFitCellText) then
 							pending[fs] = nil
 						end
 					elseif RetextLater(spec) then
@@ -1015,6 +1035,7 @@ end
 ---@return string shown
 ---@return number|nil fullWidth
 function Text.Fit(fs, text, maxW)
+	fs._twFitCellText = nil
 	local render = type(text) == "function" and text or nil
 	local full = render and tostring(render() or "") or tostring(text or "")
 	local source = (not render) and Agio.Strings.SourceOf(full) or nil
@@ -1075,20 +1096,13 @@ function Text.Caps(text)
 end
 
 --- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule). A cell with no width
---- yet (before its first layout) takes the text whole and re-fits once laid out on show.
+--- yet (before its first layout) takes the text whole and re-fits once laid out on show. The room is read with the whole
+--- text set, and a cut that would be a bare ellipsis keeps the whole text (see FitCellRoom).
 ---@param fs FontString
 ---@param text string
 function Text.FitCell(fs, text)
 	---@cast fs AgioThemeFontString
-	local full = tostring(text or "")
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		fs._twFitCellText = nil
-		Text.Fit(fs, full, w)
-	else
-		fs:SetText(full)
-		fs._twFitCellText = full
-	end
+	FitCellRoom(fs, tostring(text or ""))
 end
 
 --- The muted colour of a secondary grid cell (the prototype's .m), painted at each render from the muted token.

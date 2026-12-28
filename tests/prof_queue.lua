@@ -1,5 +1,5 @@
--- Offline tests for the Professions craft queue (Agio_Professions/Core/CraftQueue.lua, SPEC D9, D23): Craft Next blocks
--- on a missing tool with the client's own PROFESSIONS_REQUIRED_TOOLS text, sends one craft when the tools are met, and
+-- Offline tests for the Professions craft queue (Agio_Professions/Core/CraftQueue.lua, SPEC D9, D23): Craft Next never blocks
+-- on a requirement the client reports as not met (it logs each one), sends one craft per click, and
 -- takes it off the queue only when the client confirms the craft (TRADE_SKILL_ITEM_CRAFTED_RESULT). The per-character
 -- queue lives in Agio.db.profQueue and is never written under a guessed character key.
 -- Registered in tests/run.lua after CraftQueue.lua is loaded.
@@ -45,15 +45,34 @@ return function(Test, AssertEq, AssertTrue)
 		return list
 	end
 
-	Test("CraftQueue: blocks on missing tools with the client's PROFESSIONS_REQUIRED_TOOLS text", function()
+	--- Runs fn while Agio.Log keeps the entries of one event, and returns them (the log itself is restored afterwards).
+	---@param evt string
+	---@param fn fun()
+	---@return table[] the data of each entry
+	local function CaptureEvent(evt, fn)
+		local entries = {}
+		local savedLog = Agio.Log
+		Agio.Log = function(level, mod, e, msg, data)
+			if e == evt then
+				entries[#entries + 1] = data
+			end
+		end
+		local ok, err = pcall(fn)
+		Agio.Log = savedLog
+		if not ok then
+			error(err, 0)
+		end
+		return entries
+	end
+
+	Test("CraftQueue: an unmet station does not block the craft, no toast names it, and each requirement is logged", function()
 		WithEnv(function(notifies)
 			local crafted = 0
 			_G.C_TradeSkillUI = {
 				GetRecipeRequirements = function()
 					return {
-						{ name = "Anvil", met = false },
-						{ name = "Forge", met = false },
-						{ name = "Hammer", met = true },
+						{ name = "Black Forge", type = "station", met = false },
+						{ name = "Forge", type = "station", met = true },
 					}
 				end,
 				CraftRecipe = function()
@@ -62,23 +81,29 @@ return function(Test, AssertEq, AssertTrue)
 			}
 			_G.PROFESSIONS_REQUIRED_TOOLS = "Synthetic needs: %s"
 			local q = StoreQueue({ { recipeID = 123, count = 1 } })
-			local ok, reason = CQ.CraftNext(q)
-			AssertEq(ok, false, "blocked on missing tools")
-			AssertEq(reason, "missing_tools", "the reason names the missing tools")
-			AssertEq(crafted, 0, "nothing is crafted")
-			AssertEq(#q, 1, "the queue is untouched")
-			AssertEq(#notifies, 1, "one toast")
-			AssertEq(notifies[1].kind, "warn", "the toast is a warning")
-			AssertEq(notifies[1].text, "Synthetic needs: Anvil, Forge", "the client's own template is formatted with the names")
+			local entries = CaptureEvent("requirement", function()
+				local ok, reason = CQ.CraftNext(q)
+				AssertEq(ok, true, "the craft is sent although a requirement is not met")
+				AssertEq(reason, nil, "no refusal reason")
+			end)
+			AssertEq(crafted, 1, "the craft is requested from the client")
+			AssertEq(#entries, 2, "each requirement is logged")
+			AssertEq(entries[1].name, "Black Forge", "the first requirement's name")
+			AssertEq(entries[1].type, "station", "the first requirement's type")
+			AssertEq(entries[1].met, "false", "the first requirement is not met")
+			AssertEq(entries[2].name, "Forge", "the second requirement's name")
+			AssertEq(entries[2].met, "true", "the second requirement is met")
+			AssertEq(entries[2].recipeID, 123, "the recipe id is logged with each requirement")
+			AssertEq(#notifies, 0, "no notice at all: a sent notice would promise a craft the client may refuse")
 		end)
 	end)
 
-	Test("CraftQueue: without the client template no English fallback is shown and the missing tool is logged", function()
+	Test("CraftQueue: with no client template a craft with an unmet requirement is still sent, and no notice promises it", function()
 		WithEnv(function(notifies)
 			local crafted = 0
 			_G.C_TradeSkillUI = {
 				GetRecipeRequirements = function()
-					return { { name = "Anvil", met = false } }
+					return { { name = "Anvil", type = "tool", met = false } }
 				end,
 				CraftRecipe = function()
 					crafted = crafted + 1
@@ -86,11 +111,140 @@ return function(Test, AssertEq, AssertTrue)
 			}
 			_G.PROFESSIONS_REQUIRED_TOOLS = nil
 			local q = StoreQueue({ { recipeID = 123, count = 1 } })
-			local ok, reason = CQ.CraftNext(q)
-			AssertEq(ok, false, "blocked on the missing tool")
-			AssertEq(reason, "missing_tools", "the reason")
-			AssertEq(crafted, 0, "nothing is crafted")
-			AssertEq(#notifies, 0, "no invented fallback text is shown")
+			local ok = CQ.CraftNext(q)
+			AssertEq(ok, true, "the craft is sent")
+			AssertEq(crafted, 1, "one craft requested")
+			AssertEq(#notifies, 0, "no sent notice: it would promise a craft the client may refuse")
+		end)
+	end)
+
+	Test("CraftQueue: a recipe whose requirements are all met logs no requirement", function()
+		WithEnv(function()
+			_G.C_TradeSkillUI = {
+				GetRecipeRequirements = function()
+					return { { name = "Forge", type = "station", met = true } }
+				end,
+				CraftRecipe = function() end,
+			}
+			local q = StoreQueue({ { recipeID = 123, count = 1 } })
+			local entries = CaptureEvent("requirement", function()
+				AssertEq(CQ.CraftNext(q), true, "the craft is sent")
+			end)
+			AssertEq(#entries, 0, "nothing is logged when every requirement is met")
+		end)
+	end)
+
+	--- Runs fn with a clock the test moves (GetTime) and a player cast it sets (UnitCastingInfo), both restored afterwards.
+	---@param fn fun(clock: table)
+	local function WithClock(fn)
+		local savedTime, savedCasting = _G.GetTime, _G.UnitCastingInfo
+		local clock = { now = 0, casting = nil }
+		_G.GetTime = function() return clock.now end
+		_G.UnitCastingInfo = function() return clock.casting end
+		local ok, err = pcall(fn, clock)
+		_G.GetTime, _G.UnitCastingInfo = savedTime, savedCasting
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	--- The client accepts every requirement: the craft is sent and no cast or result comes unless the test sends one.
+	local function MetClient()
+		_G.C_TradeSkillUI = {
+			GetRecipeRequirements = function()
+				return { { name = "Forge", type = "station", met = true } }
+			end,
+			CraftRecipe = function() end,
+		}
+	end
+
+	Test("CraftQueue: a refused craft is dropped on the next click, so a later recipe's result takes its own entry", function()
+		WithClock(function(clock)
+			WithEnv(function()
+				MetClient()
+				local q = StoreQueue({ { recipeID = 301, count = 1 }, { recipeID = 302, count = 1 } })
+				clock.now = 0
+				AssertEq(CQ.CraftNext(q), true, "301 is sent")
+				-- The client refuses 301: no cast and no result. The player takes it off and crafts 302 later.
+				table.remove(q, 1)
+				clock.now = 3
+				AssertEq(CQ.CraftNext(q), true, "302 is sent")
+				AssertEq(CQ.GetPendingCountForTests(), 1, "the refused craft is dropped: only 302 is pending")
+				AssertEq(CQ.OnCraftResult(302), true, "the result is taken for 302")
+				AssertEq(#q, 0, "302 leaves the queue, and nothing else is touched")
+			end)
+		end)
+	end)
+
+	Test("CraftQueue: a failed or interrupted normal cast drops its pending craft and leaves the queue as it is", function()
+		for _, kind in ipairs({ "failed", "interrupted" }) do
+			WithClock(function(clock)
+				WithEnv(function()
+					MetClient()
+					local q = StoreQueue({ { recipeID = 303, count = 2 } })
+					clock.now = 0
+					AssertEq(CQ.CraftNext(q), true, "303 is sent")
+					clock.now = 0.5
+					AssertEq(CQ.OnSpellcastStart("player", "G-" .. kind, 303), true, "its cast starts")
+					AssertEq(CQ.OnSpellcastStopped(kind, "player", "G-" .. kind, 303), true, kind .. " removes the pending craft")
+					AssertEq(CQ.GetPendingCountForTests(), 0, kind .. ": nothing is pending")
+					AssertEq(q[1].count, 2, kind .. ": the queue is untouched")
+				end)
+			end)
+		end
+	end)
+
+	Test("CraftQueue: a normal craft whose cast has started is never dropped by time, however long it lasts", function()
+		WithClock(function(clock)
+			WithEnv(function()
+				MetClient()
+				local q = StoreQueue({ { recipeID = 304, count = 3 } })
+				clock.now = 0
+				AssertEq(CQ.CraftNext(q), true, "the first craft is sent")
+				clock.now = 0.5
+				CQ.OnSpellcastStart("player", "LONG-1", 304)
+				clock.now = 90
+				AssertEq(CQ.CraftNext(q), true, "the next click sends another")
+				AssertEq(CQ.GetPendingCountForTests(), 2, "the long cast is kept, the new click adds one")
+			end)
+		end)
+	end)
+
+	Test("CraftQueue: a normal craft with no cast start is kept while the player is casting something", function()
+		WithClock(function(clock)
+			WithEnv(function()
+				MetClient()
+				local q = StoreQueue({ { recipeID = 305, count = 3 } })
+				clock.now = 0
+				AssertEq(CQ.CraftNext(q), true, "the first craft is sent")
+				clock.now = 60
+				clock.casting = "another cast"
+				AssertEq(CQ.CraftNext(q), true, "the second craft is sent while the player casts")
+				AssertEq(CQ.GetPendingCountForTests(), 2, "the stale craft is kept while the player casts")
+				clock.casting = nil
+				clock.now = 61
+				AssertEq(CQ.CraftNext(q), true, "the third craft is sent")
+				AssertEq(CQ.GetPendingCountForTests(), 2, "the first craft, never started and 61 s old, is dropped; two remain")
+			end)
+		end)
+	end)
+
+	Test("CraftQueue: two quick clicks of one recipe keep their order and each result takes one off", function()
+		WithClock(function(clock)
+			WithEnv(function()
+				MetClient()
+				local q = StoreQueue({ { recipeID = 306, count = 2 } })
+				clock.now = 0
+				AssertEq(CQ.CraftNext(q), true, "the first click sends")
+				clock.now = 0.4
+				AssertEq(CQ.CraftNext(q), true, "the second click sends")
+				AssertEq(CQ.GetPendingCountForTests(), 2, "both crafts are fresh: neither is dropped")
+				AssertEq(CQ.OnCraftResult(306), true, "the first result takes one off")
+				AssertEq(q[1].count, 1, "one left after the first result")
+				AssertEq(CQ.GetPendingCountForTests(), 1, "one craft still pending")
+				AssertEq(CQ.OnCraftResult(306), true, "the second result takes the last one off")
+				AssertEq(#q, 0, "the recipe leaves the queue")
+			end)
 		end)
 	end)
 

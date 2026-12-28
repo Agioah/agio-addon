@@ -969,7 +969,6 @@ Agio.Strings.DefineLocale("zhCN", true, function()
 		["Missing %d · Not craftable %d · Craft cost: %s"] = "缺少%d · 不可制造%d · 制造成本：%s",
 		["Missing materials in your bags"] = "背包中缺少材料",
 		["Missing prices or materials"] = "缺少价格或材料",
-		["Missing tools or requirements to craft this recipe."] = "缺少制造此配方所需的工具或条件。",
 		["Mist"] = "迷雾",
 		["Mode"] = "模式",
 		["Module"] = "模块",

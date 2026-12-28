@@ -412,7 +412,9 @@ faction house and the neutral house).
 - Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
 - **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
   no width yet preserves the text whole and re-fits on `OnContainerShown` once laid out, and `Text.Fit` preserves the full
-  text instead of returning bare `"…"` when `maxW <= 0` or the width is smaller than the ellipsis), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
+  text instead of returning bare `"…"` when `maxW <= 0` or the width is smaller than the ellipsis). The cell's room is read with
+  its whole text set, so a cut text never sets the room, and a cell where no character fits beside the ellipsis keeps its whole
+  text (no bare `"…"`) until its next pass gives a room. `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
   each render. Every grid of the windows uses these two: no window keeps its own copy.
 - **Check boxes.** Every check box is the prototype's `.ck`: `Agio.Theme.Choice.CreateCheck(parent, { size, checked, enabled, onChange })`,
   a square (16 px by default; a place that is tight asks for its own size, such as 14 px in Professions > Alts), with a line border,
