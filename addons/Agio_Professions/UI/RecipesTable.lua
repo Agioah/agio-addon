@@ -7,8 +7,8 @@ Agio.UI = Agio.UI or {}
 local RecipesTable = {}
 Agio.UI.RecipesTable = RecipesTable
 
-local ROW_H = 24
-local LINE_H = 20
+local ROW_H = 28
+local LINE_H = 24
 local COST_W, SALE_W, PROFIT_W, MKT_W, DAY_W = 92, 92, 104, 54, 62
 local GRID_ID = "prof"
 local FIXED_KEY = "recipe"
@@ -31,12 +31,13 @@ local COL_W = { cost = COST_W, sale = SALE_W, profit = PROFIT_W, mkt = MKT_W, pe
 local CELLS_ROW = { cost = true, sale = true, profit = true, mkt = true, perDay = true }
 local CELLS_LINE = { cost = true, sale = true }
 local CELLS_NONE = {}
-local RECIPE_MIN_W = 104
+local RECIPE_MIN_W = 216
 local CELL_GAP = 6
-local ICON_X = 20
+local ICON_X = 24
+local ICON_SIZE = 20
 local GRID_LEFT, GRID_RIGHT = 1, 8
 local GRID_BAR_GAP = 3
-local QUEUE_PIN_W = 148
+local QUEUE_PIN_W = 152
 local SELL_PER_DAY_MIN = 2.5
 local FAV_KEY = "profFavorites"
 local IGN_KEY = "profIgnored"
@@ -65,6 +66,7 @@ local FitCell = Agio.Theme.FitCell
 ---@class RecipesRow: Button
 ---@field _bg Texture
 ---@field _arrow Texture
+---@field _iconBox Frame
 ---@field _icon Texture
 ---@field _name FontString
 ---@field _profit FontString
@@ -161,8 +163,9 @@ end
 ---@param key string
 ---@param map table
 local function WriteIdMap(key, map)
-	if Agio.Config and type(Agio.Config.Set) == "function" then
-		Agio.Config.Set(key, map)
+	local HS = Agio.UI and Agio.UI.HubSettings
+	if HS and type(HS.SetByKey) == "function" then
+		HS.SetByKey(key, map)
 	end
 end
 
@@ -664,11 +667,17 @@ function RecipesTable.Create(listPanel, frame, deps)
 		b._bg = b:CreateTexture(nil, "BACKGROUND")
 		b._bg:SetAllPoints()
 		b._arrow = b:CreateTexture(nil, "ARTWORK")
-		b._arrow:SetSize(9, 9)
-		b._arrow:SetAlpha(0.6)
+		b._arrow:SetSize(12, 12)
+		b._arrow:SetAlpha(0.75)
 		b._arrow:SetPoint("LEFT", 6, 0)
-		b._icon = b:CreateTexture(nil, "ARTWORK")
+		b._iconBox = CreateFrame("Frame", nil, b)
+		b._iconBox:SetSize(ICON_SIZE, ICON_SIZE)
+		b._icon = b._iconBox:CreateTexture(nil, "ARTWORK")
+		b._icon:SetPoint("TOPLEFT", 1, -1)
+		b._icon:SetPoint("BOTTOMRIGHT", -1, 1)
 		b._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		b._iconBox._agioIconMask = b._icon
+		Theme.Paint(b._iconBox, "itemicon")
 		b._name = Theme.CreateText(b, "cell")
 		b._name:SetJustifyH(Agio.Kit.GetGridTextAlign())
 		b._name:SetWordWrap(false)
@@ -871,9 +880,13 @@ function RecipesTable.Create(listPanel, frame, deps)
 				selfRow._paintFav(selfRow)
 			end
 			local itemID = tonumber(selfRow._itemID)
-			if itemID and itemID > 0 and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
+			-- A recipe row with no crafted item (an enchant) shows its own spell, as the Missing recipes rows do.
+			local spellID = selfRow._kind == "row" and selfRow._row and tonumber(selfRow._row.recipeID) or nil
+			if ((itemID and itemID > 0) or spellID) and Agio.Kit and type(Agio.Kit.ShowCraftableItemTooltip) == "function" then
 				local name = selfRow._row and selfRow._row.name or selfRow._itemName
-				Agio.Kit.ShowItemTooltip(selfRow, { itemID = itemID, id = itemID, name = name })
+				local item = (itemID and itemID > 0) and { itemID = itemID, id = itemID, name = name } or { link = "spell:" .. tostring(spellID), name = name }
+				-- The craftable count is the Max the row shows (the value the render cached; none on the other lines).
+				Agio.Kit.ShowCraftableItemTooltip(selfRow, item, selfRow._kind == "row" and selfRow._maxCrafts or nil)
 				local netLine = selfRow._kind == "row" and deps.TooltipNetLine and deps.TooltipNetLine(selfRow._row) or nil
 				local tip = _G.GameTooltip
 				if netLine and tip and type(tip.AddLine) == "function" then
@@ -1024,24 +1037,35 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._row = r
 					b._totalRow = nil
 					b._itemID = tonumber(r.outputItemID)
+					b._maxCrafts = nil
 					b._itemName = nil
 					if b._findMatsBtn then
 						b._findMatsBtn:Hide()
 					end
-					b._arrow:SetTexture(expanded == r.recipeID and Agio.Kit.Icons.minus or Agio.Kit.Icons.plus)
+					if Theme.Icons then
+						Theme.Icons.Bind(b._arrow, expanded == r.recipeID and "minus" or "plus", "muted")
+					end
 					b._arrow:Show()
-					b._icon:SetSize(16, 16)
-					b._icon:ClearAllPoints()
-					b._icon:SetPoint("LEFT", 20, 0)
+					local quality = Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(r.outputItemID) or nil
+					b._iconBox:SetSize(ICON_SIZE, ICON_SIZE)
+					b._iconBox:ClearAllPoints()
+					b._iconBox:SetPoint("LEFT", ICON_X, 0)
+					Theme.Paint(b._iconBox, "itemicon", { quality = quality })
 					b._icon:SetTexture(deps.ItemIcon(r.outputItemID))
-					b._icon:Show()
+					b._iconBox:Show()
 					b._name:ClearAllPoints()
-					b._name:SetPoint("LEFT", b._icon, "RIGHT", 6, 0)
+					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", 6, 0)
 					b._name:SetPoint("RIGHT", b, "LEFT", gridFixedW - CELL_GAP - 18, 0)
 					FitCell(b._name, r.name or "")
+					if quality and Theme.QualityColor then
+						b._name:SetTextColor(Theme.QualityColor(quality))
+					else
+						local tc = Theme.Token("text")
+						Theme.SetTextColor(b._name, tc[1], tc[2], tc[3], tc[4])
+					end
 					if b._favBtn then
 						b._favBtn:ClearAllPoints()
-						b._favBtn:SetPoint("TOPLEFT", b._icon, "TOPLEFT", -3, 3)
+						b._favBtn:SetPoint("TOPLEFT", b._iconBox, "TOPLEFT", -3, 3)
 					end
 					if b._paintFav then
 						b._paintFav(b)
@@ -1081,9 +1105,14 @@ function RecipesTable.Create(listPanel, frame, deps)
 					end
 					if b._qMax then
 						b._qMax:SetText(T("adv_max_btn", maxCrafts))
-						b._qMax:SetAlpha(maxCrafts > 0 and 1 or 0.4)
+						local enabled = maxCrafts > 0
+						b._qMax:SetAlpha(enabled and 1 or 0.38)
 						if b._qMax.SetEnabled then
-							b._qMax:SetEnabled(maxCrafts > 0)
+							b._qMax:SetEnabled(enabled)
+						end
+						Theme.Paint(b._qMax, "badge.acc", { outline = true })
+						if b._qMax._label then
+							Theme.Text.Apply(b._qMax._label, "button_small", enabled and "acc" or "muted")
 						end
 					end
 					ValueCell(b._cost, r.cost > 0 and Agio.Money.FormatCompact(r.cost) or "—")
@@ -1102,6 +1131,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._row = nil
 					b._totalRow = nil
 					b._itemID = tonumber(l.itemID)
+					b._maxCrafts = nil
 					b._itemName = l.name
 					if b._favBtn then
 						b._favBtn:Hide()
@@ -1116,15 +1146,23 @@ function RecipesTable.Create(listPanel, frame, deps)
 						b._findMatsBtn:Hide()
 					end
 					b._arrow:Hide()
-					b._icon:SetSize(14, 14)
-					b._icon:ClearAllPoints()
-					b._icon:SetPoint("LEFT", 28 + (l.depth or 0) * 14, 0)
+					local lQuality = Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(l.itemID) or nil
+					b._iconBox:SetSize(16, 16)
+					b._iconBox:ClearAllPoints()
+					b._iconBox:SetPoint("LEFT", 28 + (l.depth or 0) * 14, 0)
+					Theme.Paint(b._iconBox, "itemicon", { quality = lQuality })
 					b._icon:SetTexture(deps.ItemIcon(l.itemID))
-					b._icon:Show()
+					b._iconBox:Show()
 					b._name:ClearAllPoints()
-					b._name:SetPoint("LEFT", b._icon, "RIGHT", 6, 0)
+					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", 6, 0)
 					SetNameRight(b)
 					FitCell(b._name, string.format("%s x%d", tostring(l.name or ""), l.qty or 1))
+					if lQuality and Theme.QualityColor then
+						b._name:SetTextColor(Theme.QualityColor(lQuality))
+					else
+						local tc = Theme.Token("text")
+						Theme.SetTextColor(b._name, tc[1], tc[2], tc[3], tc[4])
+					end
 					ValueCell(b._cost, l.cost > 0 and Agio.Money.FormatCompact(l.cost) or "—")
 					local saleKey = SOURCE_KEY[l.source] or "src_ah"
 					Theme.Text.SetComposed(b._sale, function()
@@ -1140,6 +1178,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._row = nil
 					b._totalRow = r
 					b._itemID = nil
+					b._maxCrafts = nil
 					b._itemName = nil
 					if b._favBtn then
 						b._favBtn:Hide()
@@ -1151,7 +1190,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 						b._qPin:Hide()
 					end
 					b._arrow:Hide()
-					b._icon:Hide()
+					b._iconBox:Hide()
 					local summaryText
 					if r.complete then
 						local net = tonumber(r.sale) or 0

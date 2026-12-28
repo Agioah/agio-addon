@@ -117,15 +117,32 @@ local function NormalizeQuery(text)
 	return tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
 end
 
+local function QueuedUnits()
+	local CQ = Agio.CraftQueue
+	if not CQ or type(CQ.GetQueue) ~= "function" then
+		return 0
+	end
+	local total = 0
+	for _, entry in ipairs(CQ.GetQueue() or {}) do
+		total = total + (tonumber(entry and entry.count) or 0)
+	end
+	return total
+end
+
 local function UpdateStatus()
 	if not frame then
 		return
 	end
 	local text
+	local tab = sectionTabs[activeSection]
 	if activeSection == "recipes" and buildDone < buildTotal then
 		text = T("adv_loading", buildDone, buildTotal)
 	elseif activeSection == "recipes" then
-		text = T("adv_count", visibleRecipes)
+		local qUnits = QueuedUnits()
+		text = T("adv_count", visibleRecipes) .. " · " .. tostring(qUnits) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "in queue" or "en cola")
+	elseif tab and type(tab.Status) == "function" then
+		local ok, s = Agio.SafeCall("prof.advisor", "section.status", tab.Status)
+		text = (ok and type(s) == "string") and s or ""
 	else
 		local count = 0
 		if Agio.CraftQueue and type(Agio.CraftQueue.RecipeCount) == "function" then
@@ -172,6 +189,11 @@ end
 local function TitleText()
 	local name = ProfessionName()
 	if name ~= "" then
+		local c = Agio.Theme and Agio.Theme.Token and Agio.Theme.Token("muted")
+		if type(c) == "table" and type(c[1]) == "number" then
+			local hex = string.format("|cff%02x%02x%02x", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
+			return T("adv_title") .. hex .. " · " .. name .. "|r"
+		end
 		return T("adv_title_prof", name)
 	end
 	return T("adv_title")
@@ -207,7 +229,6 @@ Filters.SCOPE = { Option("known", "adv_known"), Option("all", "adv_all") }
 Filters.PRICE = { Option("market", "adv_price_market"), Option("min", "adv_price_min") }
 Filters.PRESET = { Option("rent", "adv_preset_rent"), Option("bags", "adv_preset_bags"), Option("fav", "adv_preset_fav"), Option("sell", "adv_preset_sell") }
 Filters.SOURCE = { Option("AH", "src_ah"), Option("NPC", "src_npc"), Option("Craft", "src_craft") }
-Filters.UNKNOWN_SOURCE = { Option("all", "unk_filter_all"), Option("ah", "unk_filter_ah"), Option("other", "unk_filter_other") }
 
 ---@param options table[]
 ---@param isOn fun(id: any): boolean
@@ -691,6 +712,10 @@ end
 ---@param id string
 ---@return string
 local function SectionSubtitle(id)
+	id = NormalizeSection(id)
+	if id == "recipes" then
+		return " · " .. T("adv_count", visibleRecipes)
+	end
 	local tab = sectionTabs[id]
 	if tab and type(tab.Subtitle) == "function" then
 		local ok, text = Agio.SafeCall("prof.advisor", "section.subtitle", tab.Subtitle)
@@ -952,7 +977,13 @@ local function Build()
 	end
 
 	ui.profPicker = CreateProfessionPicker(f.header)
-	ui.profPicker:SetPoint("TOPLEFT", f.headerTitle, "BOTTOMLEFT", 0, -2)
+	local metrics = Theme.Heading and Theme.Heading.Metrics and Theme.Heading.Metrics() or nil
+	local headPad = Theme.Num and Theme.Num("pad") or 16
+	if metrics then
+		ui.profPicker:SetPoint("TOPLEFT", f.header, "TOPLEFT", headPad, -(metrics.sub - 2))
+	else
+		ui.profPicker:SetPoint("TOPLEFT", f.headerTitle, "BOTTOMLEFT", 0, -2)
+	end
 	Theme.OnFontsChanged(function()
 		for i = 1, #profPickers do
 			profPickers[i]:SetWidth(PickerWidth(profPickers[i]))
@@ -964,8 +995,8 @@ local function Build()
 	local body = ui.hosts.recipes
 	local row1 = CreateFrame("Frame", nil, body)
 	row1:SetHeight(26)
-	row1:SetPoint("TOPLEFT", body, "TOPLEFT", 8, -8)
-	row1:SetPoint("TOPRIGHT", body, "TOPRIGHT", -8, -8)
+	row1:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+	row1:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, 0)
 
 	ui.reload = Agio.Kit.CreateIgnoreButton(row1, 20, T("adv_reload"), function()
 		if Agio.UI.ProfessionsOverlay and type(Agio.UI.ProfessionsOverlay.ClearCache) == "function" then
@@ -978,7 +1009,8 @@ local function Build()
 
 	ui.missingBtn = Theme.Button.Create(row1, {
 		text = T("adv_btn_missing"),
-		height = 22,
+		icon = "search",
+		height = 24,
 		width = 160,
 		onClick = function()
 			Advisor.ShowSection("missing")
@@ -1065,8 +1097,8 @@ local function Build()
 	local HINT_ROW_H = 18
 	local hintRow = CreateFrame("Frame", nil, body)
 	hintRow:SetHeight(HINT_ROW_H)
-	hintRow:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 8, 8)
-	hintRow:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -8, 8)
+	hintRow:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 0, 0)
+	hintRow:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
 	ui.hintCount = Theme.CreateText(hintRow, "dim", 11)
 	ui.hintCount:SetPoint("RIGHT", hintRow, "RIGHT", 0, 0)
 	ui.hintCount:SetJustifyH("RIGHT")
@@ -1079,7 +1111,7 @@ local function Build()
 
 	local listPanel = CreateFrame("Frame", nil, body)
 	listPanel:SetPoint("TOPLEFT", row1, "BOTTOMLEFT", 0, -6)
-	listPanel:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -8, 8 + HINT_ROW_H + 6)
+	listPanel:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, HINT_ROW_H + 6)
 	Theme.Paint(listPanel, "panel")
 
 	recipesTable = Agio.UI.RecipesTable.Create(listPanel, f, {
@@ -1093,7 +1125,11 @@ local function Build()
 		GetSearchQuery = function() return searchQuery end,
 		GetPresets = function() return presets end,
 		OnRendered = function(count)
+			local changed = (count ~= visibleRecipes)
 			visibleRecipes = count
+			if changed and activeSection == "recipes" then
+				UpdateHeader()
+			end
 			UpdateStatus()
 		end,
 	})
@@ -1176,6 +1212,34 @@ local function Build()
 		sectionTabs.missing = Agio.UI.ProfUnknownTab.Create(ui.hosts.missing, ui.asideHosts.missing, ctx)
 	end
 
+	-- Section header right-side action buttons (Materials: Despegar, Missing: Buscar todas en subasta).
+	local function SyncSectionHeadButtons(id)
+		local matBtn = sectionTabs.materials and sectionTabs.materials.detachBtn
+		local unkBtn = sectionTabs.missing and sectionTabs.missing.searchAllBtn
+		if matBtn then
+			if id == "materials" then
+				matBtn:SetParent(f.head)
+				matBtn:ClearAllPoints()
+				matBtn:SetPoint("RIGHT", f.head, "RIGHT", 0, 0)
+				matBtn:Show()
+				f.head:SetSize(matBtn:GetWidth() or 96, 28)
+			else
+				matBtn:Hide()
+			end
+		end
+		if unkBtn then
+			if id == "missing" then
+				unkBtn:SetParent(f.head)
+				unkBtn:ClearAllPoints()
+				unkBtn:SetPoint("RIGHT", f.head, "RIGHT", 0, 0)
+				unkBtn:Show()
+				f.head:SetSize(unkBtn:GetWidth() or 160, 28)
+			else
+				unkBtn:Hide()
+			end
+		end
+	end
+
 	ShowSection = function(id)
 		local nextId = NormalizeSection(id)
 		if activeSection == "missing" and nextId ~= "missing" and sectionTabs.missing and sectionTabs.missing.Cancel then
@@ -1188,6 +1252,7 @@ local function Build()
 		for key, host in pairs(ui.asideHosts) do
 			host:SetShown(key == activeSection)
 		end
+		SyncSectionHeadButtons(activeSection)
 		local tab = sectionTabs[activeSection]
 		if tab and type(tab.Refresh) == "function" then
 			tab:Refresh()

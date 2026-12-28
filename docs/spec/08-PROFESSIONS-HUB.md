@@ -122,11 +122,14 @@ Design rules:
 - **Filtros menu:** **Mostrar** (`Con ganancia`, `Con materiales en bolsas` via `AdvisorModel.MaxCrafts`, `Solo
   favoritas`, `Solo vendibles`), **Recetas** (`Conocidas` / `Todas`), **Precio** (`Mínimo` / `Mercado`), and
   **Ignoradas** (`Ver ignoradas (N)`, `Restaurar todas`). A badge counts the changed groups.
-- **Missing recipes (`missing`, former `unknown`):** covers only the open profession, has no profit column, keeps
-  **Buscar todas en subasta** always visible in the header (disabled when no tradeable recipe matches), and shows an
-  info note stating that buying always requires the player's click.
+- **Missing recipes (`missing`, former `unknown`):** covers only the open profession and only the recipes sold on the Auction House
+  (section 4b), has no profit column, keeps **Buscar todas en subasta** always visible in the header (disabled when the list is
+  empty), and shows an info note saying that only auction-sold recipes are listed.
 - **Item tooltips:** every row with an item or recipe in all four tabs and the floating `MaterialList` uses
-  `Agio.Kit.ShowItemTooltip` / `Agio.Kit.HideItemTooltip`.
+  `Agio.Kit.ShowItemTooltip` / `Agio.Kit.HideItemTooltip`. The recipe rows of Recetas and the queue lines of its aside use
+  `Agio.Kit.ShowCraftableItemTooltip(owner, item, max)` with the Max the row shows (cached per render, and per refresh for the
+  queue lines), so the tooltip says how many can be crafted from the bags; a recipe with no crafted item (an enchant) shows its
+  own spell. Pooled frames always show the item of the row or line they hold now.
 - **No `Nuevo` or `Experimental` labels:** every crafting profession is offered in the picker, and the module carries no
   experimental badge.
 - **Guided tours (`UI/Tours/Professions.lua`):** four tours (`recipes`, `materials`, `missing`, `alts`) plus `matlist`,
@@ -169,25 +172,37 @@ Design rules:
 
 ## 4b. Missing recipes (`UI/UnknownTab.lua`, "Recetas que faltan")
 
-- The section lists the recipes of the open profession that the character has not learned (`AdvisorModel`, unknown recipes).
-  One row per recipe: its recipe icon, name, skill, source, the price of its teaching item and the search of the recipe. The
-  icon shows the tooltip of the crafted item, or the recipe's own spell tooltip when nothing is crafted (enchants).
-- Columns (es / en): `RECETA` / `RECIPE`, `SKILL`, `ORIGEN` / `SOURCE`, `PRECIO` / `PRICE`. Every column fits the list's width,
-  with no horizontal scroll: the name takes the rest and is cut with an ellipsis, the source is cut before the price, and the
+- The section lists only the recipes of the open profession that the character has not learned and that a tradeable item
+  teaches, that is, the recipes sold on the Auction House. A trainer's recipe or a bound one (no tradeable teaching item) is
+  never listed: the build skips it before it asks the client for its info (`AdvisorModel.StartUnknownBuild`).
+- One row per listed recipe: its recipe icon, name, skill, source (the client's source text, or a plain dash `—` when the client
+  gives none), the price of its teaching item and the search of the recipe. The icon shows the tooltip of the crafted item, or the
+  recipe's own spell tooltip when nothing is crafted (enchants).
+- Columns (es / en): `RECETA` / `RECIPE`, `NIVEL` / `LEVEL`, `ORIGEN` / `SOURCE`, `PRECIO` / `PRICE`. Every column fits the list's
+  width, with no horizontal scroll: the name takes the rest and is cut with an ellipsis, the source is cut before the price, and the
   row action goes first when the name would be too narrow.
-- Search box (`Buscar receta sin conocer...` / `Search unknown recipe...`) and a **Filtros** button for the source: `Todas` /
-  `All`, `En subasta` / `On AH`, `Vendedor / Rep` / `Vendor / Rep`. The subtitle counts the recipes and the tradeable ones
-  (`%d recetas · %d comerciables en subasta`).
-- A recipe's price is that of its teaching item: the cheapest tradeable item with a known price, else the lowest id. A recipe
-  whose teaching item is not tradeable shows `No comerciable` / `Not tradeable`, and a bound item shows `Ligada` / `Bound`.
-- **Search all on AH** (`Buscar todas en subasta` / `Search all on AH`) sends the teaching items of the listed tradeable recipes,
-  without duplicates, to the Auction House reagent search (`PROFESSION_REAGENTS_SEARCH`). With the Auction House closed the section says
-  `Abre la casa de subastas para buscar en ella.` (en: "Open the Auction House to search it."); with no tradeable recipe in the
-  list it says `Ninguna receta de la lista se vende en la subasta.` (en: "No recipe in the list is sold on the Auction House.").
+- A notice sits above the list, with the blue edge (`unk_list_note`): es "Solo se muestran recetas que se venden en la subasta.
+  Pulsa Buscar para verlas ahí.", en "Only recipes sold on the Auction House are shown. Click Search to see them there.". It grows
+  to a second line when needed, never cut. It never mentions buying: this section only searches.
+- The search box (`Buscar (separa con ;)` / `Search (separate with ;)`) takes the whole width. There is no source filter (no
+  Filtros button) and no bound or not-tradeable text: every listed recipe sells on the Auction House.
+- A recipe's price is that of its teaching item: the cheapest item with a known price, else the lowest id. A recipe whose teaching
+  item has no known price stays listed, with a dash `—` as its price.
+- The subtitle counts the listed recipes with the Recetas text (`%d recetas` / `%d recipes`). The footer status and every count
+  shown for missing recipes use the same list.
+- **Buscar receta en subasta** (on a row and in the side card) and **Buscar todas en subasta** (section header) only search: they
+  send the teaching item (or each teaching item, once) to the Auction House reagent search (`PROFESSION_REAGENTS_SEARCH`). None of
+  them starts a purchase or opens a purchase confirmation. With the Auction House closed the section says `Abre la casa de subastas
+  para buscar en ella.` (en: "Open the Auction House to search it.").
+- Empty states: with no profession open the list says `Abre una profesión para ver sus recetas que faltan.`; with a profession open
+  but no recipe of the list sold on the Auction House it says `Ninguna receta de la lista se vende en la subasta.` (en: "No recipe
+  in the list is sold on the Auction House."), and Buscar todas en subasta says the same.
+- The side card shows the recipe's icon and name, the profession and skill, the source, the price and the search button. It has no
+  buying note; it ends at the button.
 - The list is built in slices of a time budget (`AdvisorModel.StartUnknownBuild`, then `StepUnknownBuild` once per frame), so a
-  profession with many recipes never freezes the game. Selecting another section cancels the build. The result is kept while
-  the profession, the character and its unlearned recipes are unchanged; a live price reprices only the rows whose teaching item
-  moved. There is no craft tree here: the gain and the payback are not shown.
+  profession with many recipes never freezes the game. Selecting another section cancels the build. The result is kept while the
+  profession, the character and its unlearned recipes are unchanged; a live price reprices only the rows whose teaching item moved.
+  There is no craft tree here: the gain and the payback are not shown.
 
 ## 5. Craft queue (`UI/QueueAside.lua` and `Core/CraftQueue.lua`)
 

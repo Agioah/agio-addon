@@ -219,6 +219,11 @@ return function(Test, AssertEq, AssertTrue)
 		return Agio.Strings.T("prof", key, ...)
 	end
 
+	-- The text the window shows in the language set (the composed footers and subtitles are built in the window, not from keys).
+	local function Lang(es, en)
+		return Agio.Config.Get("uiLanguage") == "en" and en or es
+	end
+
 	local TREES = {
 		[1001] = {
 			name = "Elixir de Salud", outputItemID = 2001, outputQty = 1, craftCost = 100, outputValue = 300,
@@ -493,20 +498,20 @@ return function(Test, AssertEq, AssertTrue)
 				return w._kind == "FontString" and w._text == T("queue_col_queue")
 			end)
 			AssertTrue(colQueue ~= nil and Shown(colQueue, root), "EN COLA header stays visible at 700 x 420")
-			AssertEq(colQueue:GetWidth(), 148, "EN COLA header keeps its pinned 148 px width")
+			AssertEq(colQueue:GetWidth(), 152, "EN COLA header keeps its pinned 152 px width")
 			local row = Find(root, function(w)
 				return w._qPin ~= nil and w._row and Shown(w, root)
 			end)
 			assert(row, "prof_tabs: visible recipe row not found")
 			AssertTrue(Shown(row._qPin, root), "pinned EN COLA row controls stay visible at 700 x 420")
-			AssertEq(row._qPin:GetWidth(), 148, "pinned EN COLA frame keeps its 148 px width")
+			AssertEq(row._qPin:GetWidth(), 152, "pinned EN COLA frame keeps its 152 px width")
 			AssertTrue(Shown(row._qMax, root) and Shown(row._qAdd, root) and Shown(row._qInput, root) and Shown(row._qSub, root),
 				"all four EN COLA controls stay visible")
 			local rightPoint = nil
 			for _, pt in ipairs(row._view._points or {}) do
 				if pt[1] == "BOTTOMRIGHT" then rightPoint = pt end
 			end
-			AssertTrue(rightPoint ~= nil and rightPoint[4] == -(8 + 148),
+			AssertTrue(rightPoint ~= nil and rightPoint[4] == -(8 + 152),
 				"horizontally scrolled cell viewport stops before the pinned EN COLA column")
 		end)
 	end)
@@ -530,8 +535,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(CQ.GetQueue()[1].count, 1, "one craft in the queue")
 			Click(rows[1]._qAdd)
 			AssertEq(CQ.GetQueue()[1].count, 2, "a second click adds one more")
-			AssertEq(root.headerSub:GetText(), "", "Recetas keeps the subtitle empty where the profession picker sits")
-			AssertEq(root.statusText:GetText(), T("adv_count", 2), "the Recetas footer status counts visible recipes")
+			AssertEq(root.headerSub:GetText(), " · " .. T("adv_count", 2), "Recetas shows its count after the profession picker")
+			AssertEq(root.statusText:GetText(), T("adv_count", 2) .. " · 2 " .. Lang("en cola", "in queue"), "the Recetas footer counts visible recipes and the queue")
 			AssertTrue(Find(root.asideBody, function(w)
 				return w._kind == "FontString" and Shown(w, root) and w._text == Agio.Money.FormatCompact(200)
 			end) ~= nil, "the aside shows the total queue cost")
@@ -552,6 +557,70 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(Find(root.asideBody, function(w)
 				return w._kind == "FontString" and Shown(w, root) and w._text == T("queue_empty_hint")
 			end) ~= nil, "the aside shows the empty queue hint after clearing")
+		end)
+	end)
+
+	Test("Recetas and the queue: the hover tooltip shows the item of the row or line it holds, with the Max of its recipe, and an enchant its spell", function()
+		WithTabs(function()
+			local shown = {}
+			local savedCraftable, savedHide = Agio.Kit.ShowCraftableItemTooltip, Agio.Kit.HideItemTooltip
+			Agio.Kit.ShowCraftableItemTooltip = function(owner, item, craftable)
+				shown[#shown + 1] = { owner = owner, item = item, craftable = craftable }
+				return true
+			end
+			Agio.Kit.HideItemTooltip = function() end
+			local ok, err = pcall(function()
+				Advisor.Open()
+				Advisor.ShowSection("recipes")
+				local root = _G.AgioProfitAdvisor
+				local rows = {}
+				Walk(root, function(w)
+					if w._qAdd and w._row and w._row.recipeID and Shown(w, root) then
+						rows[#rows + 1] = w
+					end
+				end)
+				AssertEq(#rows, 2, "the two recipes of the open profession are listed")
+				-- The recipe rows: the crafted item of each row, with the Max its render cached.
+				rows[1]._scripts.OnEnter(rows[1])
+				AssertEq(shown[#shown].item.itemID, 2001, "the row of 1001 shows its crafted item")
+				AssertEq(shown[#shown].craftable, rows[1]._maxCrafts, "the tooltip says the Max the row shows")
+				rows[2]._scripts.OnEnter(rows[2])
+				AssertEq(shown[#shown].item.itemID, 2002, "the next row shows its own crafted item")
+				-- A recipe with no crafted item (an enchant) shows its own spell.
+				rows[2]._itemID = nil
+				rows[2]._scripts.OnEnter(rows[2])
+				AssertEq(shown[#shown].item.link, "spell:1002", "no crafted item: the recipe's spell")
+				-- The queue lines: the item of the line, and the same frame shows the item of the line it holds after a change.
+				rows[2]._itemID = 2002
+				Click(rows[1]._qAdd)
+				Click(rows[2]._qAdd)
+				local function FirstLine()
+					local out = nil
+					Walk(root.asideBody, function(w)
+						if not out and w._agioIconMask ~= nil and Shown(w, root) then
+							out = w._parent
+						end
+					end)
+					return out
+				end
+				local line = FirstLine()
+				AssertTrue(line ~= nil, "the queue lines exist")
+				line._scripts.OnEnter(line)
+				AssertEq(shown[#shown].item.itemID, 2001, "the first queue line shows the crafted item of 1001")
+				AssertEq(type(shown[#shown].craftable), "number", "the queue line tooltip says how many can be crafted from the bags")
+				local remove = Find(root, function(w)
+					return w._qSub and w._row and w._row.recipeID == 1001 and Shown(w, root)
+				end)
+				Click(remove._qSub)
+				AssertEq(#CQ.GetQueue(), 1, "the queue keeps only 1002 after the minus of 1001")
+				line = FirstLine()
+				line._scripts.OnEnter(line)
+				AssertEq(shown[#shown].item.itemID, 2002, "the reused queue line now shows the item of the line it holds: 1002")
+			end)
+			Agio.Kit.ShowCraftableItemTooltip, Agio.Kit.HideItemTooltip = savedCraftable, savedHide
+			if not ok then
+				error(err, 0)
+			end
 		end)
 	end)
 
@@ -588,7 +657,7 @@ return function(Test, AssertEq, AssertTrue)
 			Click(FindButton(root, T("queue_btn_matlist")))
 			AssertEq(root.headerTitle:GetText(), T("tab_materials"), "the material list switches to the Materials section")
 			AssertEq(Advisor.GetActiveSection(), "materials", "the active section is Materials")
-			AssertEq(root.statusText:GetText(), T("queue_status_count", 0), "non-Recetas sections show queue recipe count in the footer")
+			AssertEq(root.statusText:GetText(), "0 " .. Lang("materiales", "materials") .. " · " .. Agio.Money.FormatCompact(0), "the Materiales footer counts its materials and their cost")
 		end)
 	end)
 
@@ -599,7 +668,7 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.ShowSection("materials")
 			local root = _G.AgioProfitAdvisor
 			AssertEq(root.headerTitle:GetText(), T("tab_materials"), "the section title is Materiales")
-			AssertEq(root.headerSub:GetText(), T("mat_subtitle", 3), "three purchase materials (leaves) for the queue")
+			AssertEq(root.headerSub:GetText(), "3 " .. Lang("por comprar para la cola", "to buy for the queue"), "three purchase materials (leaves) are to buy for the queue")
 			local function MatRows()
 				local out = {}
 				Walk(root, function(w)
@@ -622,8 +691,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(byName["Loto"]._source._text:find(T("src_ah"), 1, true) ~= nil, "Loto has the AH source tag")
 			AssertTrue(byName["Agua"]._source._text:find(T("src_npc"), 1, true) ~= nil, "Agua has the NPC source tag")
 			AssertTrue(byName["Hierba"]._source._text:find(T("src_craft"), 1, true) ~= nil, "Hierba has the Craft source tag")
-			AssertEq(byName["Loto"]._need._text, "×1", "Loto needs 1")
-			AssertEq(byName["Sub-hierba"]._need._text, "×2", "the sub-recipe leaf is multiplied by its parent quantity")
+			AssertEq(byName["Loto"]._need._text, "1", "Loto needs 1")
+			AssertEq(byName["Sub-hierba"]._need._text, "2", "the sub-recipe leaf is multiplied by its parent quantity")
 			AssertTrue(Find(root, function(w)
 				return w._text == T("mat_total_buy", Agio.Money.FormatCompact(105))
 			end) ~= nil, "the total purchase money is shown")
@@ -879,7 +948,7 @@ return function(Test, AssertEq, AssertTrue)
 			-- Sub-hierba: need 2 (from Hierba qty 2), bags 1 -> buy 1, search sends qty = 1
 			local sub = byName["Sub-hierba"]
 			AssertTrue(sub ~= nil, "Sub-hierba row exists")
-			AssertEq(sub._need._text, "×2", "Sub-hierba need 2")
+			AssertEq(sub._need._text, "2", "Sub-hierba need 2")
 			AssertEq(sub._have._text, "1", "Sub-hierba have 1")
 			AssertTrue(sub._buy._text:find("×1", 1, true) ~= nil, "Sub-hierba buy 1")
 			local subSearch = Find(sub, function(w)

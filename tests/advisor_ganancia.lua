@@ -181,6 +181,13 @@ return function(Test, AssertEq, AssertTrue)
 		return Agio.Strings.T("prof", key, ...)
 	end
 
+	-- The footer of Recetas: the recipes shown, then the queued crafts (the window counts them in the language set).
+	local function RecipesFooter(n, queued)
+		local en = Agio.Config.Get("uiLanguage") == "en"
+		return T("adv_count", n) .. " · " .. tostring(queued) .. " " .. (en and "in queue" or "en cola")
+	end
+
+
 	-- The Ganancia section's Filtros button: the one whose menu has the Mostrar group. Its menu is read and chosen as the
 	-- player does: an option of the menu is its click (Theme.Choice.CreateFilterButton, MenuItems).
 	local function GanFilters()
@@ -257,7 +264,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#ids, 2, "the two known recipes are listed")
 			AssertEq(ids[1], 1001, "the profitable recipe is first")
 			AssertEq(ids[2], 1003, "the loss is last")
-			AssertEq(root.statusText:GetText(), T("adv_count", 2), "the status counts the recipes shown")
+			AssertEq(root.statusText:GetText(), RecipesFooter(2, 0), "the status counts the recipes shown")
 			-- The hint row is in the Ganancia content, never in the shell footer (the tab bar in tabs navigation).
 			local hints = 0
 			Walk(root, function(w)
@@ -300,7 +307,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "sellable keeps the item with a sales rate")
 				Choose(T("adv_preset_rent"))
 				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "rentable and sellable together keep the recipe that passes both")
-				AssertEq(root.statusText:GetText(), T("adv_count", 1), "the status counts the filtered recipes")
+				AssertEq(root.statusText:GetText(), RecipesFooter(1, 0), "the status counts the filtered recipes")
 			end)
 			Agio.Inventory.GetCount = savedGetCount
 			Reset()
@@ -314,7 +321,7 @@ return function(Test, AssertEq, AssertTrue)
 	local function ClickRow(recipeID)
 		local found = nil
 		Walk(_G.AgioProfitAdvisor, function(w)
-			if not found and w._kind == "row" and w._row and w._row.recipeID == recipeID and IsShown(w) then
+			if not found and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == recipeID and IsShown(w) then
 				found = w
 			end
 		end)
@@ -346,6 +353,12 @@ return function(Test, AssertEq, AssertTrue)
 		return false
 	end
 
+	-- A label and its value are two texts of the card: both must be shown.
+	local function AsidePair(label, value)
+		return AsideHas(label) and AsideHas(value)
+	end
+
+
 	local function ExpandedLines(root)
 		local lines, totals = {}, {}
 		Walk(root, function(w)
@@ -368,9 +381,9 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.Refresh()
 			Advisor.SetSearch("")
 			AssertTrue(AsideHas(T("queue_empty_hint")), "the empty queue aside says how to queue recipes")
-			AssertTrue(AsideHas(T("adv_settings")), "the calculation settings card is shown")
-			AssertTrue(AsideHas(T("adv_set_fee") .. ": " .. T("adv_set_fee_auto")), "the house cut is Auto by default")
-			AssertTrue(AsideHas(T("adv_set_age") .. ": " .. T("adv_set_age_value", 7)), "the data age is the default 7 days")
+			AssertTrue(AsideHas(Agio.Theme.Text.Upper(T("adv_settings"))), "the calculation settings card is shown")
+			AssertTrue(AsidePair(T("adv_set_fee"), T("adv_set_fee_auto")), "the house cut is Auto by default")
+			AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 7)), "the data age is the default 7 days")
 			Reset()
 		end)
 	end)
@@ -389,7 +402,9 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#totals, 1, "one total row is shown")
 			AssertTrue(totals[1]._findMatsBtn ~= nil and IsShown(totals[1]._findMatsBtn), "the Search materials (N) button is shown")
 			AssertEq(totals[1]._findMatsBtn:GetText(), T("adv_search_mats_count_btn", 2), "button counts both AH materials across depths")
-			-- Expanding a recipe with 0 AH materials hides the Search materials button.
+			-- Expanding a recipe with 0 AH materials hides the Search materials button. The list is windowed: 1001 is collapsed first,
+			-- so the row of 1003 is in the visible part of the list again.
+			ClickRow(1001)
 			ClickRow(1003)
 			local _, totals1003 = ExpandedLines(root)
 			AssertEq(#totals1003, 1, "1003 expands its total row")
@@ -454,12 +469,12 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.Config.Set("profHubAHFeePct", 10)
 			Agio.Config.Set("profHubMinDataAgeDays", 14)
 			Advisor.SetSearch("")
-			AssertTrue(AsideHas(T("adv_set_fee") .. ": 10%"), "a manual cut shows its percentage")
-			AssertTrue(AsideHas(T("adv_set_age") .. ": " .. T("adv_set_age_value", 14)), "the data age shows the configured days")
+			AssertTrue(AsidePair(T("adv_set_fee"), "10%"), "a manual cut shows its percentage")
+			AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 14)), "the data age shows the configured days")
 			Agio.Config.Set("profHubAHFeePct", 0)
 			Agio.Config.Set("profHubMinDataAgeDays", 7)
 			Advisor.SetSearch("")
-			AssertTrue(AsideHas(T("adv_set_fee") .. ": " .. T("adv_set_fee_auto")), "a cut of 0 is Auto")
+			AssertTrue(AsidePair(T("adv_set_fee"), T("adv_set_fee_auto")), "a cut of 0 is Auto")
 			Reset()
 		end)
 	end)
@@ -520,10 +535,10 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(header ~= nil, "the menu has the data age section")
 				ItemLabeled(menuItems, Agio.UI.HubSettings.Label(SettingRow("profHubAHFeePct"), 10)).onClick()
 				AssertEq(Agio.Config.Get("profHubAHFeePct"), 10, "the cut is written under the key of the Configuración page")
-				AssertTrue(AsideHas(T("adv_set_fee") .. ": 10%"), "the side panel shows the new cut at once")
+				AssertTrue(AsidePair(T("adv_set_fee"), "10%"), "the side panel shows the new cut at once")
 				ItemLabeled(menuItems, T("adv_set_age_value", 14)).onClick()
 				AssertEq(Agio.Config.Get("profHubMinDataAgeDays"), 14, "the data age is written under the key of the Configuración page")
-				AssertTrue(AsideHas(T("adv_set_age") .. ": " .. T("adv_set_age_value", 14)), "the side panel shows the new data age at once")
+				AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 14)), "the side panel shows the new data age at once")
 			end)
 			Agio.Theme.Menu = savedMenu
 			Agio.Config.Set("profHubAHFeePct", 0)
@@ -601,7 +616,7 @@ return function(Test, AssertEq, AssertTrue)
 			local root = _G.AgioProfitAdvisor
 			Choose(T("adv_all"))
 			AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1002,1003", "all the recipes of the profession are listed")
-			AssertEq(root.statusText:GetText(), T("adv_count", 3), "the status counts all three")
+			AssertEq(root.statusText:GetText(), RecipesFooter(3, 0), "the status counts all three")
 			Choose(T("adv_known"))
 			AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1003", "back to the known recipes")
 			AssertEq(lastPriceMode, "min", "Mínimo is the default")
@@ -700,7 +715,7 @@ return function(Test, AssertEq, AssertTrue)
 				local root = _G.AgioProfitAdvisor
 				local row1003 = nil
 				Walk(root, function(w)
-					if not row1003 and w._kind == "row" and w._row and w._row.recipeID == 1003 and IsShown(w) then
+					if not row1003 and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == 1003 and IsShown(w) then
 						row1003 = w
 					end
 				end)
@@ -713,7 +728,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(ids[1], 1003, "favorited recipe sorts first ahead of higher-profit non-favorites")
 				local favRow = nil
 				Walk(root, function(w)
-					if not favRow and w._kind == "row" and w._row and w._row.recipeID == 1003 and IsShown(w) then
+					if not favRow and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == 1003 and IsShown(w) then
 						favRow = w
 					end
 				end)
@@ -723,6 +738,51 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(Agio.Config.Get("profFavorites")["1003"], nil, "second click removes favorite")
 			end)
 			Agio.Theme.Tooltip = savedTip
+			Reset()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("Professions review: a favorite and an ignored recipe are written to AgioDB and read back after the saved data loads again", function()
+		WithStubs(function()
+			local savedDB, savedLive = _G.AgioDB, Agio.db
+			local savedNotify = Agio.Kit.Notify
+			Agio.Kit.Notify = function() end
+			local ok, err = pcall(function()
+				_G.AgioDB = {}
+				Agio.db = nil
+				Agio.Config.Init()
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				local function RowFor(id)
+					local out = nil
+					Walk(root, function(w)
+						if not out and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == id and IsShown(w) then
+							out = w
+						end
+					end)
+					return out
+				end
+				-- The window's own buttons: the favorite of 1003 and the ignore of 1001.
+				local favRow = RowFor(1003)
+				favRow._favBtn._scripts.OnClick(favRow._favBtn)
+				local ignRow = RowFor(1001)
+				ignRow._ignBtn._scripts.OnClick(ignRow._ignBtn)
+				AssertEq(_G.AgioDB.profFavorites["1003"], true, "the favorite is written to the saved data")
+				AssertEq(_G.AgioDB.profIgnored["1001"], true, "the ignored recipe is written to the saved data")
+				Advisor.Close()
+				-- The saved data loads again (as at login): the same marks are read back, and the ignored recipe stays hidden.
+				Agio.db = nil
+				Agio.Config.Init()
+				AssertEq(Agio.Config.Get("profFavorites")["1003"], true, "the favorite survives the reload")
+				AssertEq(Agio.Config.Get("profIgnored")["1001"], true, "the ignored recipe survives the reload")
+				Advisor.Open()
+				AssertEq(Sorted(ShownRecipeIDs(_G.AgioProfitAdvisor)), "1003", "after the reload the ignored recipe is still hidden")
+			end)
+			_G.AgioDB, Agio.db = savedDB, savedLive
+			Agio.Kit.Notify = savedNotify
 			Reset()
 			if not ok then
 				error(err, 0)
@@ -743,7 +803,7 @@ return function(Test, AssertEq, AssertTrue)
 				local function RowFor(id)
 					local out = nil
 					Walk(root, function(w)
-						if not out and w._kind == "row" and w._row and w._row.recipeID == id and w._shown then
+						if not out and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == id and w._shown then
 							out = w
 						end
 					end)
@@ -815,7 +875,7 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.Open()
 			Advisor.ShowSection("missing")
 			local root = _G.AgioProfitAdvisor
-			AssertTrue(HasShownText(root, T("unk_buy_click_note")), "Missing recipes tab shows the click-only notice")
+			AssertTrue(HasShownText(root, T("unk_list_note")), "Missing recipes tab shows the list notice")
 			Advisor.ShowSection("recipes")
 			Reset()
 		end)

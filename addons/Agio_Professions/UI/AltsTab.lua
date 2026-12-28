@@ -11,19 +11,31 @@ Agio.UI.AltsTab = AltsTab
 
 local GridHScroll = Agio.UI.GridHScroll
 
-local ROW_H = 28
-local HEAD_H = 20 -- the column header row
-local BAR_W = 70
+local ROW_H = 30
+local HEAD_H = 24 -- the column header row
+local BAR_W = 64
 local ASIDE_W = 248
-local FOLLOW_W = 86
-local CD_W = 104
-local SKILL_W = 140
-local SKILL_TEXT_W = 62 -- "150/150" at the grid text size, right of the 70 px bar
-local PROF_W = 150
+local FOLLOW_W = 82
+local CD_W = 96
+local SKILL_W = 124
+local SKILL_TEXT_W = 52 -- "375/375" at the grid text size, right of the 64 px bar
+local PROF_W = 104
 local DEFAULT_MAX_SKILL = 375
 local ITEM_LEFT = 10 -- the character text starts this far from the left edge
-local NAME_MIN_W = 120 -- the pinned character column never gets narrower than this
+local NAME_MIN_W = 76 -- the pinned character column never gets narrower than this
 local GAP = 6 -- the space between two columns
+-- A wrapped note's line is 1.4 of its font size (the prototype's line height, as the Mail and configuration notes).
+local NOTE_LINE_RATIO = 1.4
+
+--- Sets the line spacing of a wrapped note: its lines sit on NOTE_LINE_RATIO of the font size, the rest goes between them.
+---@param fs FontString
+local function SetNoteLines(fs)
+	local _, size = fs:GetFont()
+	size = tonumber(size) or 12
+	fs:SetSpacing(0)
+	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
+	fs:SetSpacing(math.max(0, NOTE_LINE_RATIO * size - (h > 0 and h or size)))
+end
 
 --- The scrolling columns after the character, left to right: PROFESSION, SKILL, COOLDOWN, SEGUIR.
 local SCROLL_COL_W = { PROF_W, SKILL_W, CD_W, FOLLOW_W }
@@ -240,9 +252,25 @@ function AltsTab.Create(host, asideHost, ctx)
 		return T("alts_subtitle", #BuildAlts())
 	end
 
+	--- The footer status: "N listo · M seguidos".
+	function self.Status()
+		local now = type(_G.time) == "function" and _G.time() or 0
+		local ready, tracked = 0, 0
+		for _, rec in ipairs(self.alts) do
+			if CharacterCooldown(rec, now) <= 0 then
+				ready = ready + 1
+			end
+			if rec.follow == true then
+				tracked = tracked + 1
+			end
+		end
+		local en = Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en"
+		return string.format("%d %s · %d %s", ready, en and "ready" or "listo", tracked, en and "followed" or "seguidos")
+	end
+
 	local panel = CreateFrame("Frame", nil, host)
-	panel:SetPoint("TOPLEFT", host, "TOPLEFT", 8, -8)
-	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 8)
+	panel:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
+	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 0, 0)
 	Theme.Paint(panel, "panel")
 
 	local head = CreateFrame("Frame", nil, panel)
@@ -266,7 +294,7 @@ function AltsTab.Create(host, asideHost, ctx)
 		local fs = Theme.CreateText(cell, "colhead")
 		fs:SetPoint("LEFT", cell, "LEFT", 0, 0)
 		fs:SetWordWrap(false)
-		fs:SetJustifyH(i == 2 and "RIGHT" or "LEFT")
+		fs:SetJustifyH((i == 2 or i == 3) and "RIGHT" or "LEFT")
 		self.hdrCols[i] = { cell = cell, text = fs }
 	end
 
@@ -374,6 +402,7 @@ function AltsTab.Create(host, asideHost, ctx)
 		b._cdText = Theme.CreateText(b._cdCell, "cell")
 		b._cdText:SetPoint("LEFT", b._cdCell, "LEFT", 0, 0)
 		b._cdText:SetWidth(CD_W)
+		b._cdText:SetJustifyH("RIGHT")
 		b._followCell = CreateFrame("Frame", nil, b._view)
 		local check = Agio.Theme.Choice.CreateCheck(b._followCell, { size = 14, onChange = function(checked)
 			if b._altKey and Agio.Characters and type(Agio.Characters.SetFollow) == "function" then
@@ -519,7 +548,7 @@ function AltsTab.Create(host, asideHost, ctx)
 				b._bar.fill:SetPoint("BOTTOMLEFT", b._bar, "BOTTOMLEFT", 0, 0)
 				b._bar.fill:SetWidth(math.max(1, math.floor(BAR_W * pct)))
 				FitCell(b._cdText, cdRemaining > 0 and CooldownText(cdRemaining) or T("alts_cd_ready"))
-				local cdTone = Theme.Token(cdRemaining > 0 and "warn" or "good")
+				local cdTone = Theme.Token(cdRemaining > 0 and "dim" or "good")
 				Theme.SetTextColor(b._cdText, cdTone[1], cdTone[2], cdTone[3], cdTone[4])
 				local follow = rec.follow == true
 				if b._check then
@@ -542,41 +571,53 @@ function AltsTab.Create(host, asideHost, ctx)
 	aside.kpi = kpi
 	if kpi then
 		kpi:SetWidth(ASIDE_W)
+		kpi:SetHeight(88)
 		kpi:ClearAllPoints()
 		kpi:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, 0)
+		aside.kpiSub = kpi.sub
+	else
+		aside.kpiSub = Theme.CreateText(asideHost, "dim", 10)
+		aside.kpiSub:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -88)
 	end
-	aside.kpiSub = Theme.CreateText(asideHost, "dim", 10)
-	aside.kpiSub:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -82)
-	aside.kpiSub:SetWidth(ASIDE_W)
-	aside.kpiSub:SetJustifyH("LEFT")
 	aside.detail = CreateFrame("Frame", nil, asideHost)
-	aside.detail:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -108)
-	aside.detail:SetSize(ASIDE_W, 180)
-	aside.detailName = Theme.CreateText(aside.detail, "text", 11)
-	aside.detailName:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 0, 0)
-	aside.detailName:SetWidth(ASIDE_W)
+	aside.detail:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -102)
+	aside.detail:SetSize(ASIDE_W, 130)
+	Theme.Paint(aside.detail, "panel")
+	aside.detailName = Theme.CreateText(aside.detail, "button_on", 13)
+	aside.detailName:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 12, -12)
+	aside.detailName:SetWidth(ASIDE_W - 24)
 	aside.detailName:SetJustifyH("LEFT")
-	aside.detailLine = Theme.CreateText(aside.detail, "dim", 10)
-	aside.detailLine:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 0, -20)
-	aside.detailLine:SetWidth(ASIDE_W)
+	aside.detailLine = Theme.CreateText(aside.detail, "dim", 11)
+	aside.detailLine:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 12, -32)
+	aside.detailLine:SetWidth(ASIDE_W - 24)
 	aside.detailLine:SetJustifyH("LEFT")
 	aside.detailBar = MakeBar(aside.detail)
-	aside.detailBar:SetSize(ASIDE_W, 7)
-	aside.detailBar:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 0, -42)
+	aside.detailBar:SetSize(ASIDE_W - 24, 6)
+	aside.detailBar:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 12, -54)
 	aside.detailSkillL = Theme.CreateText(aside.detail, "dim", 11)
-	aside.detailSkillL:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 0, -60)
+	aside.detailSkillL:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 12, -72)
 	aside.detailSkillV = Theme.CreateText(aside.detail, "text", 11)
-	aside.detailSkillV:SetPoint("TOPRIGHT", aside.detail, "TOPRIGHT", 0, -60)
+	aside.detailSkillV:SetPoint("TOPRIGHT", aside.detail, "TOPRIGHT", -12, -72)
 	aside.detailSkillV:SetJustifyH("RIGHT")
 	aside.detailCdL = Theme.CreateText(aside.detail, "dim", 11)
-	aside.detailCdL:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 0, -80)
+	aside.detailCdL:SetPoint("TOPLEFT", aside.detail, "TOPLEFT", 12, -92)
 	aside.detailCdv = Theme.CreateText(aside.detail, "text", 11)
-	aside.detailCdv:SetPoint("TOPRIGHT", aside.detail, "TOPRIGHT", 0, -80)
+	aside.detailCdv:SetPoint("TOPRIGHT", aside.detail, "TOPRIGHT", -12, -92)
 	aside.detailCdv:SetJustifyH("RIGHT")
-	aside.detailHint = Theme.CreateText(asideHost, "dim", 11)
-	aside.detailHint:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -108)
-	aside.detailHint:SetWidth(ASIDE_W)
-	aside.detailHint:SetJustifyH("LEFT")
+	local hintBox = CreateFrame("Frame", nil, asideHost)
+	hintBox:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, -96)
+	hintBox:SetPoint("BOTTOMRIGHT", asideHost, "BOTTOMRIGHT", 0, 0)
+	local hintIcon = hintBox:CreateTexture(nil, "ARTWORK")
+	hintIcon:SetSize(28, 28)
+	hintIcon:SetPoint("CENTER", hintBox, "CENTER", 0, 14)
+	if Theme.Icons then
+		Theme.Icons.Bind(hintIcon, "user", "muted")
+	end
+	aside.detailHintBox = hintBox
+	aside.detailHint = Theme.CreateText(hintBox, "body", "muted")
+	aside.detailHint:SetPoint("TOP", hintIcon, "BOTTOM", 0, -8)
+	aside.detailHint:SetWidth(ASIDE_W - 20)
+	aside.detailHint:SetJustifyH("CENTER")
 	aside.detailHint:SetWordWrap(true)
 
 	--- Updates the aside from the alts and the selected character.
@@ -602,12 +643,13 @@ function AltsTab.Create(host, asideHost, ctx)
 		end
 		aside.kpiSub:SetText(T("alts_tracked_sub", tracked, #alts))
 		aside.detailHint:SetText(T("alts_pick"))
+		SetNoteLines(aside.detailHint)
 		if not selectedRec then
 			aside.detail:Hide()
-			aside.detailHint:Show()
+			aside.detailHintBox:Show()
 			return
 		end
-		aside.detailHint:Hide()
+		aside.detailHintBox:Hide()
 		aside.detail:Show()
 		local prof = MainProfession(selectedRec)
 		local skill = prof and (tonumber(prof.skill) or 0) or 0

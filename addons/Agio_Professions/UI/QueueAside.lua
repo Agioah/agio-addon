@@ -9,9 +9,21 @@ local QueueAside = {}
 Agio.UI.QueueAside = QueueAside
 
 local ASIDE_W = 248
-local QUEUE_EMPTY_TOP, QUEUE_EMPTY_H = 22, 56
-local ASIDE_LINE_H = 19
+local QUEUE_EMPTY_TOP, QUEUE_EMPTY_H = 26, 60
+local ASIDE_LINE_H = 26
 local EMPTY_ICON, EMPTY_GAP, EMPTY_LINE_H, EMPTY_PAD_X = 28, 8, 16.8, 20
+-- A wrapped note's line is 1.4 of its font size (the prototype's line height, as the Mail and configuration notes).
+local NOTE_LINE_RATIO = 1.4
+
+--- Sets the line spacing of a wrapped note: its lines sit on NOTE_LINE_RATIO of the font size, the rest goes between them.
+---@param fs FontString
+local function SetNoteLines(fs)
+	local _, size = fs:GetFont()
+	size = tonumber(size) or 12
+	fs:SetSpacing(0)
+	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
+	fs:SetSpacing(math.max(0, NOTE_LINE_RATIO * size - (h > 0 and h or size)))
+end
 
 local CRAFT_REFUSED_KEYS = {
 	invalid = "queue_craft_invalid",
@@ -19,7 +31,6 @@ local CRAFT_REFUSED_KEYS = {
 	in_combat = "queue_enchant_in_combat",
 	targeting = "queue_enchant_targeting",
 	casting = "queue_enchant_casting",
-	missing_tools = "queue_missing_tools",
 	target_mismatch = "queue_enchant_target_mismatch",
 	send_failed = "queue_craft_refused",
 	no_api = "queue_craft_refused",
@@ -63,13 +74,7 @@ end
 ---@return string
 local function SignedMoney(value)
 	local v = tonumber(value) or 0
-	if v > 0 then
-		return "+" .. Money(v)
-	end
-	if v < 0 then
-		return "-" .. Money(-v)
-	end
-	return Money(0)
+	return Agio.Money.FormatCompact(v, true)
 end
 
 ---@param name string|nil
@@ -112,10 +117,19 @@ end
 ---@param text any
 ---@param width number|nil
 ---@param onClick fun()|nil
----@param guard boolean|nil
+---@param opts table|nil
 ---@return AgioThemeButton|Button
-local function Button(parent, text, width, onClick, guard)
-	return Agio.Theme.Button.Create(parent, { text = text, width = width or 120, height = 22, onClick = onClick, guard = guard })
+local function Button(parent, text, width, onClick, opts)
+	local o = type(opts) == "table" and opts or {}
+	return Agio.Theme.Button.Create(parent, {
+		text = text,
+		width = width or 120,
+		height = o.height or 28,
+		variant = o.variant,
+		icon = o.icon,
+		onClick = onClick,
+		guard = o.guard,
+	})
 end
 
 ---@param box AgioQueueEmptyState
@@ -203,6 +217,7 @@ function QueueAside.Create(asideHost, ctx)
 					cost = cost,
 					gain = gain,
 					row = row,
+					maxCrafts = Model and type(Model.MaxCrafts) == "function" and Model.MaxCrafts(recipeID, { tree = row and row.tree }) or nil,
 				}
 				totalCost = totalCost + cost * count
 				if gain then
@@ -213,10 +228,15 @@ function QueueAside.Create(asideHost, ctx)
 		return items, totalCost, totalGain
 	end
 
-	aside.title = Theme.CreateText(asideHost, "section", 9)
-	aside.title:SetText(T("craft_queue"))
+	aside.title = Theme.CreateText(asideHost, "colhead", "muted")
+	aside.title:SetText(Theme.Text.Upper(T("craft_queue")))
 	aside.title:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, 0)
 	aside.emptyText = NewEmptyState(asideHost, "info")
+	aside.sep = asideHost:CreateTexture(nil, "ARTWORK")
+	aside.sep:SetHeight(1)
+	aside.sep:SetWidth(ASIDE_W)
+	Theme.Color(aside.sep, "line", 1)
+	aside.sep:Hide()
 	aside.totalCostL = Theme.CreateText(asideHost, "dim", 11)
 	aside.totalCostL:SetJustifyH("LEFT")
 	aside.totalCostV = Theme.CreateText(asideHost, "text", 11)
@@ -353,17 +373,14 @@ function QueueAside.Create(asideHost, ctx)
 			Agio.Kit.Notify(T("queue_empty"), "info")
 		end
 		local refusedKey = CRAFT_REFUSED_KEYS[reason]
-		local toolsNotified = reason == "missing_tools"
-			and type(_G.PROFESSIONS_REQUIRED_TOOLS) == "string"
-			and _G.PROFESSIONS_REQUIRED_TOOLS ~= ""
-		if not ok and refusedKey and not toolsNotified and Agio.Kit and Agio.Kit.Notify then
+		if not ok and refusedKey and Agio.Kit and Agio.Kit.Notify then
 			Agio.Kit.Notify(T(refusedKey), "warn")
 		end
 		RefreshAside()
 		if ctx.UpdateChrome then
 			ctx.UpdateChrome()
 		end
-	end, false) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	end, { variant = "primary", icon = "hammer", height = 30, guard = false }) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
 	aside.craftBtn = craftBtn --[[@as ProfQueueCraftButton]]
 	aside.craftBtn:HookScript("OnEnter", function()
 		if aside.craftBtn._tooltip and Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
@@ -384,7 +401,7 @@ function QueueAside.Create(asideHost, ctx)
 		if ctx.SwitchSection then
 			ctx.SwitchSection("materials")
 		end
-	end)
+	end, { icon = "list", height = 28 })
 	aside.clearBtn = Button(asideHost, T("queue_btn_clear"), ASIDE_W, function()
 		if not Agio.CraftQueue then
 			return
@@ -407,18 +424,45 @@ function QueueAside.Create(asideHost, ctx)
 		else
 			DoClear()
 		end
-	end)
+	end, { variant = "danger", icon = "trash", height = 28 })
 
 	local function AsideLine(i)
 		local line = aside.lines[i]
 		if not line then
-			line = {
-				name = Theme.CreateText(asideHost, "text", 11),
-				gain = Theme.CreateText(asideHost, "dim", 11),
-			}
-			line.name:SetJustifyH("LEFT")
-			line.name:SetWordWrap(false)
-			line.gain:SetJustifyH("RIGHT")
+			local row = CreateFrame("Frame", nil, asideHost)
+			row:SetSize(ASIDE_W, ASIDE_LINE_H)
+			local iconBox = CreateFrame("Frame", nil, row)
+			iconBox:SetSize(18, 18)
+			iconBox:SetPoint("LEFT", row, "LEFT", 0, 0)
+			local iconTex = iconBox:CreateTexture(nil, "ARTWORK")
+			iconTex:SetPoint("TOPLEFT", 1, -1)
+			iconTex:SetPoint("BOTTOMRIGHT", -1, 1)
+			iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			iconBox._agioIconMask = iconTex
+			Theme.Paint(iconBox, "itemicon")
+			local gain = Theme.CreateText(row, "text", 11)
+			gain:SetJustifyH("RIGHT")
+			gain:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+			local qty = Theme.CreateText(row, "dim", 11)
+			qty:SetJustifyH("LEFT")
+			local name = Theme.CreateText(row, "text", 11)
+			name:SetJustifyH("LEFT")
+			name:SetWordWrap(false)
+			name:SetPoint("LEFT", iconBox, "RIGHT", 6, 0)
+			name:SetPoint("RIGHT", qty, "LEFT", -4, 0)
+			qty:SetPoint("RIGHT", gain, "LEFT", -6, 0)
+			line = { row = row, iconBox = iconBox, icon = iconTex, name = name, qty = qty, gain = gain }
+			-- The shared item tooltip of the line (its crafted item, or the recipe's own spell), with the Max of the recipe.
+			row:SetScript("OnEnter", function()
+				if line.tip and Agio.Kit and type(Agio.Kit.ShowCraftableItemTooltip) == "function" then
+					Agio.Kit.ShowCraftableItemTooltip(row, line.tip, line.maxCrafts)
+				end
+			end)
+			row:SetScript("OnLeave", function()
+				if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+					Agio.Kit.HideItemTooltip()
+				end
+			end)
 			aside.lines[i] = line
 		end
 		return line
@@ -435,28 +479,37 @@ function QueueAside.Create(asideHost, ctx)
 
 	-- Calculation settings card pinned at the bottom of the queue aside.
 	local settingsBox = CreateFrame("Frame", nil, asideHost)
-	settingsBox:SetHeight(56)
+	settingsBox:SetHeight(76)
 	settingsBox:SetPoint("BOTTOMLEFT", asideHost, "BOTTOMLEFT", 0, 0)
 	settingsBox:SetPoint("BOTTOMRIGHT", asideHost, "BOTTOMRIGHT", 0, 0)
-	Theme.Paint(settingsBox, "panel.inset")
-	local setTitle = Theme.CreateText(settingsBox, "colhead")
-	setTitle:SetPoint("TOPLEFT", settingsBox, "TOPLEFT", 8, -6)
-	setTitle:SetText(T("adv_settings"))
-	local setFee = Theme.CreateText(settingsBox, "dim", 11)
-	setFee:SetPoint("TOPLEFT", setTitle, "BOTTOMLEFT", 0, -4)
-	setFee:SetPoint("RIGHT", settingsBox, "RIGHT", -8, 0)
-	setFee:SetJustifyH("LEFT")
-	local setAge = Theme.CreateText(settingsBox, "dim", 11)
-	setAge:SetPoint("TOPLEFT", setFee, "BOTTOMLEFT", 0, -2)
-	setAge:SetPoint("RIGHT", settingsBox, "RIGHT", -8, 0)
-	setAge:SetJustifyH("LEFT")
+	Theme.Paint(settingsBox, "panel")
+	local setTitle = Theme.CreateText(settingsBox, "colhead", "muted")
+	setTitle:SetPoint("TOPLEFT", settingsBox, "TOPLEFT", 12, -10)
+	Theme.Text.SetComposed(setTitle, function() return Theme.Text.Upper(T("adv_settings")) end)
+	local setFeeL = Theme.CreateText(settingsBox, "dim", 11)
+	setFeeL:SetPoint("TOPLEFT", setTitle, "BOTTOMLEFT", 0, -8)
+	setFeeL:SetJustifyH("LEFT")
+	Theme.Text.SetComposed(setFeeL, function() return T("adv_set_fee") end)
+	local setFeeV = Theme.CreateText(settingsBox, "text", 11)
+	setFeeV:SetPoint("RIGHT", settingsBox, "RIGHT", -12, 0)
+	setFeeV:SetPoint("TOP", setFeeL, "TOP", 0, 0)
+	setFeeV:SetJustifyH("RIGHT")
+	local setAgeL = Theme.CreateText(settingsBox, "dim", 11)
+	setAgeL:SetPoint("TOPLEFT", setFeeL, "BOTTOMLEFT", 0, -6)
+	setAgeL:SetJustifyH("LEFT")
+	Theme.Text.SetComposed(setAgeL, function() return T("adv_set_age") end)
+	local setAgeV = Theme.CreateText(settingsBox, "text", 11)
+	setAgeV:SetPoint("RIGHT", settingsBox, "RIGHT", -12, 0)
+	setAgeV:SetPoint("TOP", setAgeL, "TOP", 0, 0)
+	setAgeV:SetJustifyH("RIGHT")
 	local function UpdateSettingsCard()
 		local cfg = Agio.Config
 		local fee = cfg and type(cfg.Get) == "function" and tonumber(cfg.Get("profHubAHFeePct")) or 0
 		local age = cfg and type(cfg.Get) == "function" and tonumber(cfg.Get("profHubMinDataAgeDays")) or 7
-		local feeText = (not fee or fee == 0) and T("adv_set_fee_auto") or (tostring(fee) .. "%")
-		setFee:SetText(T("adv_set_fee") .. ": " .. feeText)
-		setAge:SetText(T("adv_set_age") .. ": " .. T("adv_set_age_value", age or 7))
+		Theme.Text.SetComposed(setFeeV, function()
+			return (not fee or fee == 0) and T("adv_set_fee_auto") or (tostring(fee) .. "%")
+		end)
+		Theme.Text.SetComposed(setAgeV, function() return T("adv_set_age_value", age or 7) end)
 	end
 
 	--- Updates the aside from the queue.
@@ -469,59 +522,66 @@ function QueueAside.Create(asideHost, ctx)
 			aside.emptyText:SetMessage(T("queue_empty_hint"))
 			aside.emptyText:Show()
 			for i = 1, #aside.lines do
-				aside.lines[i].name:Hide()
-				aside.lines[i].gain:Hide()
+				aside.lines[i].row:Hide()
 			end
+			aside.sep:Hide()
 			aside.totalCostL:Hide()
 			aside.totalCostV:Hide()
 			aside.totalGainL:Hide()
 			aside.totalGainV:Hide()
 			aside.enchantSlot:Hide()
-			aside.craftBtn:SetText(T("adv_craft_next"))
-			aside.craftBtn._disabled = false
-			aside.craftBtn._tooltip = nil
-			aside.craftBtn:SetAlpha(1)
-			PlaceLeft(aside.craftBtn, QUEUE_EMPTY_TOP + QUEUE_EMPTY_H + 8)
-			aside.craftBtn:Show()
+			aside.craftBtn:Hide()
 			aside.nextNote:Hide()
-			PlaceLeft(aside.matsBtn, QUEUE_EMPTY_TOP + QUEUE_EMPTY_H + 40)
-			aside.matsBtn:Show()
-			PlaceLeft(aside.clearBtn, QUEUE_EMPTY_TOP + QUEUE_EMPTY_H + 70)
-			aside.clearBtn:Show()
+			aside.matsBtn:Hide()
+			aside.clearBtn:Hide()
 			return
 		end
 		aside.emptyText:Hide()
-		local y = 22
+		local y = 24
 		for i = 1, #items do
 			local item = items[i]
 			local line = AsideLine(i)
-			line.name:SetText(string.format("%s ×%d", tostring(item.name), item.count))
+			local outputID = item.row and item.row.outputItemID
+			local quality = Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(outputID) or nil
+			Theme.Paint(line.iconBox, "itemicon", { quality = quality })
+			line.icon:SetTexture(ItemIcon(outputID))
+			line.name:SetText(tostring(item.name))
+			if quality and Theme.QualityColor then
+				line.name:SetTextColor(Theme.QualityColor(quality))
+			else
+				local tc = Theme.Token("text")
+				Theme.SetTextColor(line.name, tc[1], tc[2], tc[3], tc[4])
+			end
+			line.qty:SetText(string.format("×%d", item.count))
+			-- The tooltip and the Max are those of the item this line holds now (the frames are reused).
+			line.tip = outputID and { itemID = outputID, id = outputID, name = item.name } or { link = "spell:" .. tostring(item.recipeID), name = item.name }
+			line.maxCrafts = item.maxCrafts
 			line.gain:SetText(item.gain and SignedMoney(item.gain * item.count) or "—")
-			PlaceLeft(line.name, y)
-			PlaceRight(line.gain, y)
-			line.name:Show()
-			line.gain:Show()
+			PlaceLeft(line.row, y)
+			line.row:Show()
 			y = y + ASIDE_LINE_H
 		end
 		for i = #items + 1, #aside.lines do
-			aside.lines[i].name:Hide()
-			aside.lines[i].gain:Hide()
+			aside.lines[i].row:Hide()
 		end
-		y = y + 4
+		y = y + 8
+		PlaceLeft(aside.sep, y)
+		aside.sep:Show()
+		y = y + 10
 		aside.totalCostL:SetText(T("queue_total_cost"))
 		aside.totalCostV:SetText(Money(totalCost))
 		PlaceLeft(aside.totalCostL, y)
 		PlaceRight(aside.totalCostV, y)
 		aside.totalCostL:Show()
 		aside.totalCostV:Show()
-		y = y + ASIDE_LINE_H
+		y = y + 20
 		aside.totalGainL:SetText(T("queue_total_gain"))
 		aside.totalGainV:SetText(SignedMoney(totalGain))
 		PlaceLeft(aside.totalGainL, y)
 		PlaceRight(aside.totalGainV, y)
 		aside.totalGainL:Show()
 		aside.totalGainV:Show()
-		y = y + ASIDE_LINE_H + 8
+		y = y + 26
 		local firstRecipeID = items[1].recipeID
 		local isEnchant = Agio.CraftQueue
 			and type(Agio.CraftQueue.IsEnchantRecipe) == "function"
@@ -561,9 +621,10 @@ function QueueAside.Create(asideHost, ctx)
 		aside.craftBtn._disabled = mismatch
 		aside.craftBtn._tooltip = mismatch and T("queue_enchant_target_mismatch") or nil
 		aside.craftBtn:SetAlpha(mismatch and 0.45 or 1)
+		aside.craftBtn:SetWidth(ASIDE_W)
 		PlaceLeft(aside.craftBtn, y)
 		aside.craftBtn:Show()
-		y = y + 30
+		y = y + 38
 		if mismatch then
 			aside.nextNote:SetText(T("queue_enchant_target_mismatch"))
 		elseif isEnchant and aside.enchantSlot._target and aside.enchantSlot._target.hasEnchant then
@@ -574,12 +635,16 @@ function QueueAside.Create(asideHost, ctx)
 		else
 			aside.nextNote:SetText(T("queue_next_note", tostring(items[1].name)))
 		end
+		SetNoteLines(aside.nextNote)
 		PlaceLeft(aside.nextNote, y)
 		aside.nextNote:Show()
-		y = y + 34
+		local noteH = aside.nextNote.GetStringHeight and aside.nextNote:GetStringHeight() or 36
+		y = y + math.max(36, math.ceil(noteH) + 12)
+		aside.matsBtn:SetWidth(ASIDE_W)
 		PlaceLeft(aside.matsBtn, y)
 		aside.matsBtn:Show()
-		y = y + 30
+		y = y + 36
+		aside.clearBtn:SetWidth(ASIDE_W)
 		PlaceLeft(aside.clearBtn, y)
 		aside.clearBtn:Show()
 	end

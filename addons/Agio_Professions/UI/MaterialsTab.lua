@@ -9,15 +9,15 @@ Agio.UI = Agio.UI or {}
 local MaterialsTab = {}
 Agio.UI.MaterialsTab = MaterialsTab
 
-local ROW_H = 24
-local LINE_H = 20
-local GAP = 4
-local ACTION_W = 60
-local COST_W = 68
-local BUY_W = 64
-local HAVE_W = 62
-local NEED_W = 62
-local SOURCE_W = 44
+local ROW_H = 28
+local LINE_H = 22
+local GAP = 6
+local ACTION_W = 64
+local COST_W = 84
+local BUY_W = 78
+local HAVE_W = 78
+local NEED_W = 84
+local SOURCE_W = 58
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 
 local FitCell = Agio.Theme.FitCell
@@ -26,6 +26,7 @@ local MutedCell = Agio.Theme.MutedCell
 
 ---@class ProfMaterialRow: Button
 ---@field _bg Texture
+---@field _iconBox Frame
 ---@field _icon Texture
 ---@field _name FontString
 ---@field _source FontString
@@ -148,26 +149,43 @@ function MaterialsTab.Create(host, ctx)
 		return { leaves = {}, crafts = {}, rows = {}, totalCost = 0, leavesCount = 0 }
 	end
 
-	--- The subtitle of the section: "N materials for the queue".
+	--- The subtitle of the section: "N por comprar para la cola".
 	function self.Subtitle()
 		local data = Materials()
-		return T("mat_subtitle", tonumber(data.leavesCount) or #(data.leaves or {}))
+		local toBuy = 0
+		for _, r in ipairs(data.rows or {}) do
+			-- A sub-recipe row is crafted, not bought: only the purchase materials (the leaves) count as "to buy".
+			local _, _, buy = RowAmounts(r)
+			if buy > 0 and r.sourceKey ~= "craft" then
+				toBuy = toBuy + 1
+			end
+		end
+		return tostring(toBuy) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "to buy for the queue" or "por comprar para la cola")
 	end
 
-	-- Top row: Detach (opens the floating material list).
-	local top = CreateFrame("Frame", nil, host)
-	top:SetHeight(26)
-	top:SetPoint("TOPLEFT", host, "TOPLEFT", 8, -8)
-	top:SetPoint("TOPRIGHT", host, "TOPRIGHT", -8, -8)
-	local detach = Theme.Button.Create(top, { text = T("mat_detach"), width = 92, height = 22, onClick = function()
-		local ML = Agio.UI and Agio.UI.MaterialList
-		if ML and type(ML.Open) == "function" then
-			ML.Open()
-		else
-			Agio.Log("warn", "prof.materials", "detach.unavailable", "MaterialList module is not loaded")
-		end
-	end })
-	detach:SetPoint("LEFT", top, "LEFT", 0, 0)
+	--- The footer status: "N materiales · cost".
+	function self.Status()
+		local data = Materials()
+		local count = #(data.rows or {})
+		return tostring(count) .. " " .. (Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage") == "en" and "materials" or "materiales") .. " · " .. Money(data.totalCost)
+	end
+
+	-- Detach button lives on the section header line (f.head, placed by Advisor.lua).
+	local detach = Theme.Button.Create(host, {
+		text = T("mat_detach"),
+		variant = "small",
+		icon = "native",
+		width = 92,
+		height = 24,
+		onClick = function()
+			local ML = Agio.UI and Agio.UI.MaterialList
+			if ML and type(ML.Open) == "function" then
+				ML.Open()
+			else
+				Agio.Log("warn", "prof.materials", "detach.unavailable", "MaterialList module is not loaded")
+			end
+		end,
+	})
 	detach:SetScript("OnEnter", function(btn)
 		local tip = _G.GameTooltip
 		if tip and type(tip.SetOwner) == "function" and type(tip.SetText) == "function" then
@@ -181,13 +199,14 @@ function MaterialsTab.Create(host, ctx)
 			_G.GameTooltip:Hide()
 		end
 	end)
+	detach:Hide()
 	self.detachBtn = detach
 
 	-- Filter row: the Filtros button (its Origen group: AH, NPC and Craft, all three at first) and the total purchase money.
 	local filterRow = CreateFrame("Frame", nil, host)
-	filterRow:SetHeight(24)
-	filterRow:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -4)
-	filterRow:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -4)
+	filterRow:SetHeight(26)
+	filterRow:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
+	filterRow:SetPoint("TOPRIGHT", host, "TOPRIGHT", 0, 0)
 	self.filters = ctx.Filters.Track(Theme.Choice.CreateFilterButton(filterRow, {
 		text = function() return T("adv_filters") end,
 		groups = {
@@ -207,19 +226,19 @@ function MaterialsTab.Create(host, ctx)
 	self.total:SetText(T("mat_total_buy", Money(0)))
 
 	local panel = CreateFrame("Frame", nil, host)
-	panel:SetPoint("TOPLEFT", filterRow, "BOTTOMLEFT", 0, -6)
-	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 8)
+	panel:SetPoint("TOPLEFT", filterRow, "BOTTOMLEFT", 0, -8)
+	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 0, 0)
 	Theme.Paint(panel, "panel")
 
 	local head = CreateFrame("Frame", nil, panel)
-	head:SetHeight(20)
+	head:SetHeight(24)
 	head:SetPoint("TOPLEFT", panel, "TOPLEFT", 4, -4)
 	head:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -4, -4)
 	Theme.Paint(head, "table.header")
 
 	local hAction = Theme.CreateText(head, "colhead")
 	hAction:SetWidth(ACTION_W)
-	hAction:SetPoint("RIGHT", head, "RIGHT", -GAP, 0)
+	hAction:SetPoint("RIGHT", head, "RIGHT", -8 - GAP, 0)
 	local hCost = Theme.CreateText(head, "colhead")
 	hCost:SetWidth(COST_W)
 	hCost:SetJustifyH("RIGHT")
@@ -300,10 +319,15 @@ function MaterialsTab.Create(host, ctx)
 		---@cast b ProfMaterialRow
 		b._bg = b:CreateTexture(nil, "BACKGROUND")
 		b._bg:SetAllPoints()
-		b._icon = b:CreateTexture(nil, "ARTWORK")
-		b._icon:SetSize(16, 16)
+		b._iconBox = CreateFrame("Frame", nil, b)
+		b._iconBox:SetSize(20, 20)
+		b._iconBox:SetPoint("LEFT", 4, 0)
+		b._icon = b._iconBox:CreateTexture(nil, "ARTWORK")
+		b._icon:SetPoint("TOPLEFT", 1, -1)
+		b._icon:SetPoint("BOTTOMRIGHT", -1, 1)
 		b._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		b._icon:SetPoint("LEFT", 4, 0)
+		b._iconBox._agioIconMask = b._icon
+		Theme.Paint(b._iconBox, "itemicon")
 		b._name = Theme.CreateText(b, "cell")
 		b._name:SetJustifyH("LEFT")
 		b._name:SetWordWrap(false)
@@ -331,7 +355,7 @@ function MaterialsTab.Create(host, ctx)
 		b._have:SetPoint("RIGHT", b._buy, "LEFT", -GAP, 0)
 		b._need:SetPoint("RIGHT", b._have, "LEFT", -GAP, 0)
 		b._source:SetPoint("RIGHT", b._need, "LEFT", -GAP, 0)
-		b._name:SetPoint("LEFT", b._icon, "RIGHT", GAP, 0)
+		b._name:SetPoint("LEFT", b._iconBox, "RIGHT", GAP, 0)
 		b._name:SetPoint("RIGHT", b._source, "LEFT", -GAP, 0)
 		b:SetScript("OnEnter", function(row)
 			local acc = Theme.Token("acc")
@@ -405,10 +429,18 @@ function MaterialsTab.Create(host, ctx)
 				local need, have, buy = RowAmounts(row)
 				b._itemID = itemID
 				b._itemName = itemName
+				local quality = itemID and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(itemID) or nil
+				Theme.Paint(b._iconBox, "itemicon", { quality = quality })
 				b._icon:SetTexture(ItemIcon(itemID))
 				FitCell(b._name, itemName)
+				if quality and Theme.QualityColor then
+					b._name:SetTextColor(Theme.QualityColor(quality))
+				else
+					local tc = Theme.Token("text")
+					Theme.SetTextColor(b._name, tc[1], tc[2], tc[3], tc[4])
+				end
 				FitCell(b._source, SourceTag(row.source))
-				b._need:SetText("×" .. tostring(need))
+				b._need:SetText(tostring(need))
 				MutedCell(b._need)
 				b._have:SetText(tostring(have))
 				MutedCell(b._have)

@@ -115,7 +115,12 @@ function HubSettings.Set(row, value)
 	end
 end
 
---- Writes a preference by its key through its HubSettings row (the same path as the configuration page).
+-- The window's own state maps (ConfigSchema STATE in UI/Advisor.lua): the favorite and the ignored recipes. They are not rows of
+-- the page, so SetByKey writes them as they are; they are state, not preferences.
+local STATE_KEYS = { profFavorites = true, profIgnored = true }
+
+--- Writes a preference by its key through its HubSettings row (the same path as the configuration page), or a state map
+--- of STATE_KEYS as it is.
 ---@param key string|nil
 ---@param value any
 ---@return boolean written
@@ -129,6 +134,13 @@ function HubSettings.SetByKey(key, value)
 				HubSettings.Set(row, value)
 				return true
 			end
+		end
+	end
+	if STATE_KEYS[key] then
+		local cfg = Config()
+		if cfg and type(cfg.Set) == "function" then
+			cfg.Set(key, value)
+			return true
 		end
 	end
 	return false

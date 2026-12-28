@@ -502,7 +502,7 @@ Test("Column tooltip: the real grids (offers, sell, advisor, arbitrage) take the
 	local sources = {
 		{ "Agio_AH/UI/BuyView.lua", "PlaceHeaderHit" },
 		{ "Agio_AH/UI/SellView.lua", "PlaceHeaderHit" },
-		{ "Agio_Professions/UI/Advisor.lua", "InstallColumnTip" },
+		{ "Agio_Professions/UI/RecipesTable.lua", "InstallColumnTip" },
 		{ "Agio_Deals/UI/DealsWindow.lua", "InstallColumnTip" },
 	}
 	for _, s in ipairs(sources) do

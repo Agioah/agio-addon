@@ -1015,7 +1015,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(IndexOf("minimap_menu") ~= nil, "the minimap menu has a QA capture")
 		AssertTrue(IndexOf("mail_bulk") ~= nil and IndexOf("mail_contacts") ~= nil and IndexOf("mail_alts") ~= nil,
 			"the mail sections have their QA captures")
-		for _, id in ipairs({ "prof_profit", "prof_recipes", "prof_unknown", "prof_materials", "prof_alts" }) do
+		for _, id in ipairs({ "prof_recipes", "prof_missing", "prof_materials", "prof_alts" }) do
 			AssertTrue(IndexOf(id) ~= nil, "the professions tab " .. id .. " has its QA capture")
 		end
 		local function LabelOf(lang, key)

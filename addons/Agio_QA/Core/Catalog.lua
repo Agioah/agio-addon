@@ -1013,9 +1013,8 @@ local function AdvisorOnSection(ctx, section)
 		ctx.notice("n_no_view")
 		return nil
 	end
-	if section ~= "recipes" then
-		Advisor.ShowSection(section)
-	end
+	-- Always shown: the window may still hold the section the player had, and the recipes one is no default for every test.
+	Advisor.ShowSection(section)
 	return win
 end
 

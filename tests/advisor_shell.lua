@@ -147,7 +147,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(f._w, 860, "the window is built at its default width")
 				AssertEq(f._h, 580, "the window is built at its default height")
 			end
-			AssertEq(f.titleText:GetText(), Agio.Strings.T("prof", "adv_title_prof", PROFESSION), "the title is Profesiones · <profession>")
+			AssertEq((f.titleText:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), Agio.Strings.T("prof", "adv_title_prof", PROFESSION), "the title is Profesiones · <profession>")
 		end)
 	end)
 
@@ -192,7 +192,7 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			AssertEq(table.concat(ids, ","), "recipes,materials,missing,alts", "the four sections of the window, in order")
 			AssertEq(f.headerTitle:GetText(), Agio.Strings.T("prof", "tab_recipes"), "the section title is Recetas")
-			AssertEq(f.headerSub:GetText(), "", "Recetas has no subtitle text: its line is the profession picker")
+			AssertEq(f.headerSub:GetText(), " · " .. Agio.Strings.T("prof", "adv_count", 0), "Recetas subtitle is its count: the profession picker sits on that line")
 			AssertTrue(f.headerPicker ~= nil and f.headerPicker._shown == true, "the profession picker is the subtitle line of Recetas")
 		end)
 	end)

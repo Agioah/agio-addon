@@ -143,11 +143,12 @@ local function Changed(reason, recipeID)
 	end
 end
 
---- The queue of the current character. Without a character it is a detached empty list: reads see nothing and
---- every write checks WritableKey first, so nothing is stored under a guessed key. A saved count above MAX_COUNT is
---- brought down to it when the queue is read.
+--- The queue of the current character. create = true stores an empty list for a character that has none yet (only the
+--- writes that add a recipe ask for it). Without a character the list is detached, so nothing is stored under a guessed key.
+--- A saved count above MAX_COUNT is brought down to it when the queue is read.
+---@param create boolean
 ---@return table[]
-function CraftQueue.GetQueue()
+local function QueueOf(create)
 	local db = Agio.db
 	if type(db) ~= "table" then
 		return {}
@@ -156,19 +157,30 @@ function CraftQueue.GetQueue()
 	if not key then
 		return {}
 	end
-	if type(db.profQueue) ~= "table" then
-		db.profQueue = {}
+	local queue = type(db.profQueue) == "table" and db.profQueue[key] or nil
+	if type(queue) ~= "table" then
+		if not create then
+			return {}
+		end
+		if type(db.profQueue) ~= "table" then
+			db.profQueue = {}
+		end
+		queue = {}
+		db.profQueue[key] = queue
 	end
-	if type(db.profQueue[key]) ~= "table" then
-		db.profQueue[key] = {}
-	end
-	local queue = db.profQueue[key]
 	for i = 1, #queue do
 		if (tonumber(queue[i].count) or 0) > CraftQueue.MAX_COUNT then
 			queue[i].count = CraftQueue.MAX_COUNT
 		end
 	end
 	return queue
+end
+
+--- The queue of the current character for reading. A read never stores anything: a character with no queue yet gets a
+--- detached empty list (see QueueOf).
+---@return table[]
+function CraftQueue.GetQueue()
+	return QueueOf(false)
 end
 
 --- The next recipe of the queue, nil when the queue is empty.
@@ -216,7 +228,7 @@ function CraftQueue.Add(recipeID, count)
 	if type(Agio.db) ~= "table" or not WritableKey("add") then
 		return nil
 	end
-	local queue = CraftQueue.GetQueue()
+	local queue = QueueOf(true)
 	for i = 1, #queue do
 		local entry = queue[i]
 		if entry.recipeID == id then
@@ -273,7 +285,7 @@ function CraftQueue.SetCount(recipeID, count)
 	if type(Agio.db) ~= "table" or not WritableKey("set_count") then
 		return false
 	end
-	local queue = CraftQueue.GetQueue()
+	local queue = QueueOf(true)
 	for i = 1, #queue do
 		local entry = queue[i]
 		if entry.recipeID == id then
@@ -1572,7 +1584,7 @@ local function LogRequirements(recipeID)
 			Agio.Log("info", LOG, "requirement", "Recipe requirement as the client reports it", {
 				recipeID = recipeID,
 				index = i,
-				name = tostring(r.name),
+				requirement = tostring(r.name),
 				type = tostring(r.type),
 				met = tostring(r.met),
 			})

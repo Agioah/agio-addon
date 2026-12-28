@@ -62,15 +62,15 @@ local TEXTS = {
 		es = "Busca todas las recetas comerciables de la profesión abierta en la subasta.",
 		en = "Search every tradeable recipe of the open profession on the Auction House.",
 	},
-	missing_search_title = { es = "Buscar y filtrar", en = "Search and filter" },
+	missing_search_title = { es = "Buscar", en = "Search" },
 	missing_search_text = {
-		es = "Encuentra una receta que te falta por nombre y filtra si se vende en subasta.",
-		en = "Find a missing recipe by name and filter whether it sells on the AH.",
+		es = "Encuentra una receta que te falta por nombre; solo salen las que se venden en subasta.",
+		en = "Find a missing recipe by name; only the ones sold on the AH are listed.",
 	},
 	missing_rows_title = { es = "Recetas que faltan", en = "Missing recipes" },
 	missing_rows_text = {
-		es = "Haz clic en Buscar para ver la oferta; comprar siempre requiere tu clic.",
-		en = "Click Search to view the offer; buying always requires your click.",
+		es = "Haz clic en Buscar para ver la oferta de la receta en la subasta.",
+		en = "Click Search to see the recipe's offer on the Auction House.",
 	},
 	missing_empty_title = { es = "Sin profesión", en = "No profession" },
 	missing_empty_text = {
@@ -242,7 +242,7 @@ if Agio.Tour and Agio.Tour.Register then
 				mouse = "left",
 			},
 			{
-				at = function(w) return Zone(Part(w, "missing", "search"), Part(w, "missing", "filters")) end,
+				at = function(w) return Zone(Part(w, "missing", "search")) end,
 				title = "missing_search_title",
 				text = "missing_search_text",
 			},

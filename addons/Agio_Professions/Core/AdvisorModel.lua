@@ -808,9 +808,10 @@ function AdvisorModel.OpenProfession(skillLine)
 	return ok == true
 end
 
--- Unknown recipes ("Sin conocer"): the recipes of the open profession the character has not learned. One row per recipe with
+-- Unknown recipes ("Recetas que faltan"): the recipes of the open profession the character has not learned and that a tradeable
+-- item teaches (the ones sold on the Auction House; a trainer's or bound recipe is never listed). One row per recipe with
 -- its skill, the client's source text, the recipe's icon, the crafted item (for the tooltip; enchants have none), and the
--- teaching item (RecipeItems: the cheapest tradeable one with a known price, else the lowest id) with its price. There is no
+-- teaching item (RecipeItems: the cheapest one with a known price, else the lowest id) with its price (nil when unknown). There is no
 -- craft tree here: the gain and the payback are not shown. The list is built in slices of a time budget
 -- (StartUnknownBuild, then StepUnknownBuild once per frame), so a profession with many recipes never freezes the game. The
 -- result is kept while the profession, the character and its unlearned recipes are unchanged; a live price reprices only the
@@ -923,7 +924,7 @@ local function CraftedItemOf(recipeID, ts)
 	return nil
 end
 
----@param recipeID number
+---@param recipeID number a recipe with at least one teaching item (the scan skips the others)
 ---@param info table the client's RecipeInfo of the recipe
 ---@param ts table C_TradeSkillUI
 ---@return table row
@@ -935,12 +936,11 @@ local function NewRow(recipeID, info, ts)
 		recipeID = recipeID,
 		name = info.name or ("#" .. tostring(recipeID)),
 		skill = tonumber(info.learnedSkill or info.requiredSkill or info.minSkill) or 0,
-		source = SourceTextOf(recipeID, ts) or "—",
+		source = SourceTextOf(recipeID, ts),
 		icon = tonumber(info.icon),
 		hyperlink = (type(hyperlink) == "string" and hyperlink ~= "") and hyperlink or nil,
 		craftedItemID = CraftedItemOf(recipeID, ts),
 		items = items,
-		tradeable = #items > 0,
 		recipeItemID = itemID,
 		recipePrice = price,
 	}
@@ -1073,7 +1073,8 @@ local function BuildStep(job)
 		end
 		job.pos = job.pos + 1
 		local id = job.ids[job.pos]
-		if type(job.ts.GetRecipeInfo) == "function" then
+		-- A recipe no tradeable item teaches (a trainer's or a bound one) is never listed: it is skipped before the client is asked.
+		if #TeachingItemsOf(id) > 0 and type(job.ts.GetRecipeInfo) == "function" then
 			local ok, info = Agio.SafeCall("prof.advisor", "unknownRecipeInfo", job.ts.GetRecipeInfo, id)
 			if ok and type(info) == "table" and info.learned == false then
 				job.unlearned[#job.unlearned + 1] = id
@@ -1147,25 +1148,20 @@ function AdvisorModel.ForgetUnknown()
 end
 
 ---@param rows table[]|nil
----@param query string|nil
----@param sourceFilter string|nil "all" | "ah" | "other"
+---@param query string|nil the search text: the name or the source of a recipe contains it (case ignored)
 ---@return table[]
-function AdvisorModel.FilterUnknownRows(rows, query, sourceFilter)
+function AdvisorModel.FilterUnknownRows(rows, query)
 	if type(rows) ~= "table" then
 		return {}
 	end
 	local q = type(query) == "string" and query:lower() or ""
-	local f = sourceFilter or "all"
 	local out = {}
 	for i = 1, #rows do
 		local r = rows[i]
-		local matchSrc = (f == "all")
-			or (f == "ah" and r.tradeable == true)
-			or (f == "other" and r.tradeable ~= true)
 		local matchQ = q == ""
 			or (type(r.name) == "string" and r.name:lower():find(q, 1, true) ~= nil)
 			or (type(r.source) == "string" and r.source:lower():find(q, 1, true) ~= nil)
-		if matchSrc and matchQ then
+		if matchQ then
 			out[#out + 1] = r
 		end
 	end
