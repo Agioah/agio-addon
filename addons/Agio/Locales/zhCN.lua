@@ -458,7 +458,6 @@ Agio.Strings.DefineLocale("zhCN", true, function()
 		["Craft all"] = "全部制造",
 		["Craft next"] = "制造下一个",
 		["Craft now"] = "立即制造",
-		["Craft one item per click from the first recipe, using the materials in your bags."] = "使用背包材料，每次点击制造队列中第一个配方的一件物品。",
 		["Craft queue"] = "制造队列",
 		["Craft sent: %s. %d left in the queue."] = "已开始制造：%s。队列剩余%d项。",
 		["Craft sent: %s. Queue finished."] = "已开始制造：%s。队列已完成。",

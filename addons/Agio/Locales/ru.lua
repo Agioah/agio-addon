@@ -458,7 +458,6 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["Craft all"] = "Создать все",
 		["Craft next"] = "Создать след.",
 		["Craft now"] = "Создать сейчас",
-		["Craft one item per click from the first recipe, using the materials in your bags."] = "Создавай по одному предмету за клик из первого рецепта, используя материалы в сумках.",
 		["Craft queue"] = "Очередь создания",
 		["Craft sent: %s. %d left in the queue."] = "Отправлено в создание: %s. Осталось в очереди: %d.",
 		["Craft sent: %s. Queue finished."] = "Отправлено в создание: %s. Очередь завершена.",

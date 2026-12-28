@@ -295,6 +295,55 @@ Agio.Strings.Register("prof", {
 		en = "Missing tools or requirements to craft this recipe.",
 	},
 	queue_craft_refused = { es = "El cliente no aceptó la fabricación.", en = "The client did not accept the craft." },
+	adv_enchant_next = { es = "Encantar siguiente", en = "Enchant next" },
+	queue_enchant_target_empty = { es = "Objetivo: elige con el ratón", en = "Target: pick with the mouse" },
+	queue_enchant_pick_item = { es = "Elige el objeto a encantar.", en = "Pick the item to enchant." },
+	queue_enchant_equipped = { es = "Equipado", en = "Equipped" },
+	queue_enchant_bags = { es = "Bolsas", en = "Bags" },
+	queue_enchant_no_items = {
+		es = "No hay objetos compatibles en equipo ni bolsas.",
+		en = "No matching items equipped or in bags.",
+	},
+	queue_enchant_target_gone = {
+		es = "El objeto objetivo ya no está disponible.",
+		en = "The target item is no longer available.",
+	},
+	queue_enchant_target_mismatch = {
+		es = "El objetivo no sirve para este encantamiento.",
+		en = "The target does not fit this enchant.",
+	},
+	queue_enchant_target_clear_tip = { es = "Quitar objetivo (clic derecho)", en = "Clear target (right click)" },
+	queue_enchant_target_tip = {
+		es = "Clic para elegir un objeto, o arrastra uno aquí.",
+		en = "Click to pick an item, or drag one here.",
+	},
+	queue_enchant_in_combat = { es = "No se puede encantar en combate.", en = "Cannot enchant in combat." },
+	queue_enchant_targeting = {
+		es = "Termina de elegir el objetivo actual.",
+		en = "Finish picking the current target.",
+	},
+	queue_enchant_current = { es = "Encantamiento: %s", en = "Enchant: %s" },
+	queue_enchanted = { es = "Encantado", en = "Enchanted" },
+	queue_enchant_casting = {
+		es = "Ya estás lanzando este encantamiento.",
+		en = "You are already casting this enchant.",
+	},
+	queue_enchant_will_replace = {
+		es = "Se reemplazará: %s",
+		en = "Will be replaced: %s",
+	},
+	queue_enchant_will_replace_unknown = {
+		es = "Se reemplazará su encantamiento",
+		en = "Its enchant will be replaced",
+	},
+	queue_enchant_replaced = {
+		es = "Reemplazado %s por %s.",
+		en = "Replaced %s with %s.",
+	},
+	queue_enchant_replaced_plain = {
+		es = "Se reemplazó el encantamiento.",
+		en = "Replaced the enchant.",
+	},
 
 	-- Materials (queue shopping list) -----------------------------------------
 	mat_subtitle = { es = "%d materiales para la cola", en = "%d materials for the queue" },

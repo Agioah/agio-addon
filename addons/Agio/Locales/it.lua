@@ -458,7 +458,6 @@ Agio.Strings.DefineLocale("it", true, function()
 		["Craft all"] = "Crea tutto",
 		["Craft next"] = "Crea prossima",
 		["Craft now"] = "Crea ora",
-		["Craft one item per click from the first recipe, using the materials in your bags."] = "Crea un oggetto per clic dalla prima ricetta, usando i materiali nelle borse.",
 		["Craft queue"] = "Coda di creazione",
 		["Craft sent: %s. %d left in the queue."] = "Creazione inviata: %s. Ne restano %d in coda.",
 		["Craft sent: %s. Queue finished."] = "Creazione inviata: %s. Coda terminata.",

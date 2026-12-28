@@ -15,16 +15,88 @@ Agio.CraftQueue = CraftQueue
 
 CraftQueue.CHANGED_EVENT = "PROFESSIONS_QUEUE_CHANGED"
 CraftQueue.CRAFT_RESULT_EVENT = "TRADE_SKILL_ITEM_CRAFTED_RESULT"
+CraftQueue.SPELLCAST_SENT_EVENT = "UNIT_SPELLCAST_SENT"
+CraftQueue.SPELLCAST_START_EVENT = "UNIT_SPELLCAST_START"
+CraftQueue.SPELLCAST_SUCCEEDED_EVENT = "UNIT_SPELLCAST_SUCCEEDED"
+CraftQueue.SPELLCAST_FAILED_EVENT = "UNIT_SPELLCAST_FAILED"
+CraftQueue.SPELLCAST_INTERRUPTED_EVENT = "UNIT_SPELLCAST_INTERRUPTED"
+CraftQueue.REPLACE_TRADESKILL_ENCHANT_EVENT = "REPLACE_TRADESKILL_ENCHANT"
+CraftQueue.REPLACE_ENCHANT_EVENT = "REPLACE_ENCHANT"
+CraftQueue.BAG_UPDATE_EVENT = "BAG_UPDATE_DELAYED"
+CraftQueue.EQUIPMENT_CHANGED_EVENT = "PLAYER_EQUIPMENT_CHANGED"
 
 local LOG = "prof.craftnext"
+local ENCHANT_RECIPE_TYPE = 3
+local REPLACE_WINDOW_SEC = 5
+local PENDING_GRACE_SEC = 2
+local ENCHANT_POPUPS = {
+	"REPLACE_ENCHANT",
+	"REPLACE_TRADESKILL_ENCHANT",
+	"BIND_ENCHANT",
+	"ACTION_WILL_BIND_ITEM",
+	"TRADE_REPLACE_ENCHANT",
+}
+local REPLACE_API = {
+	REPLACE_TRADESKILL_ENCHANT = "ReplaceTradeskillEnchant",
+	REPLACE_ENCHANT = "ReplaceEnchant",
+}
+-- Equipped slots that can hold an enchant (skips shirt 4, tabard 19 and ranged 18).
+local WORN_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 }
+
+-- Slot keyword lookup for fallback matching when the client lacks IsEnchantTargetValid.
+-- Two-handed weapon patterns are checked before generic weapon patterns.
+-- Matching uses whole words so "arma" never matches "armadura" and "pie" never matches "piel".
+local SLOT_RULES = {
+	{ keys = { "2h weapon", "two-hand", "arma de 2m", "dos manos" }, locs = { INVTYPE_2HWEAPON = true } },
+	{ keys = { "shield", "escudo" }, locs = { INVTYPE_SHIELD = true } },
+	{ keys = { "off-hand", "off hand", "mano izquierda" }, locs = { INVTYPE_HOLDABLE = true, INVTYPE_SHIELD = true, INVTYPE_WEAPONOFFHAND = true } },
+	{ keys = { "weapon", "arma" }, locs = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true, INVTYPE_2HWEAPON = true } },
+	{ keys = { "chest", "pecho", "pechera", "tunica" }, locs = { INVTYPE_CHEST = true, INVTYPE_ROBE = true } },
+	{ keys = { "bracer", "wrist", "brazal", "muneca" }, locs = { INVTYPE_WRIST = true } },
+	{ keys = { "glove", "hand", "guante", "mano" }, locs = { INVTYPE_HAND = true } },
+	{ keys = { "boot", "feet", "bota", "pie" }, locs = { INVTYPE_FEET = true } },
+	{ keys = { "cloak", "back", "capa", "espalda" }, locs = { INVTYPE_CLOAK = true } },
+	{ keys = { "ring", "finger", "anillo", "dedo" }, locs = { INVTYPE_FINGER = true } },
+	{ keys = { "neck", "cuello" }, locs = { INVTYPE_NECK = true } },
+}
 
 -- The most crafts one recipe holds in the queue, whatever the materials in the bags are: the queue plans the materials to
 -- buy, so it never waits for them. Add, SetCount and a saved queue are all held to it (the queue cell's Max is the bags'
 -- count, which is never above it).
 CraftQueue.MAX_COUNT = 999
 
--- Crafts Craft Next has sent and the client has not confirmed yet, oldest first: { recipeID = number }.
+---@class CraftQueuePending
+---@field recipeID number
+---@field isEnchant boolean
+---@field way string
+---@field spellID number
+---@field castGUID string|nil
+---@field castStarted boolean|nil
+---@field targetGUID string|nil
+---@field sentAt number|nil
+---@field replaceAnswered boolean|nil
+
+---@class CraftQueueEnchantTarget
+---@field guid string
+---@field itemID number|nil
+---@field name string|nil
+---@field link string|nil
+---@field icon number|string|nil
+---@field quality number|nil
+---@field equipLoc string|nil
+---@field currentEnchant string|nil
+---@field hasEnchant boolean|nil
+---@field where string|nil
+---@field slot number|nil
+---@field bag number|nil
+
+-- Crafts Craft Next has sent and the client has not confirmed yet, oldest first.
+---@type CraftQueuePending[]
 local pendingCrafts = {}
+
+-- Session-only enchant target per character key (never stored in SavedVariables).
+---@type table<string, CraftQueueEnchantTarget>
+local enchantTargets = {}
 
 ---@return number|nil
 local function Clock()
@@ -328,15 +400,720 @@ function CraftQueue.ResetPendingForTests()
 	end
 end
 
---- The client confirmed a craft (TRADE_SKILL_ITEM_CRAFTED_RESULT): takes one off the recipe of the oldest craft that
---- Craft Next sent. A craft made by hand has nothing pending here and changes nothing.
----@return boolean removedOne true when one item was taken off the queue
-function CraftQueue.ConfirmCraft()
-	local sent = table.remove(pendingCrafts, 1)
+--- Forgets all session enchant targets (tests).
+function CraftQueue.ResetTargetsForTests()
+	for k in pairs(enchantTargets) do
+		enchantTargets[k] = nil
+	end
+end
+
+--- Number of pending crafts not yet confirmed (tests).
+---@return number
+function CraftQueue.GetPendingCountForTests()
+	return #pendingCrafts
+end
+
+---@return boolean
+local function InCombat()
+	if type(_G.InCombatLockdown) ~= "function" then
+		return false
+	end
+	if Agio.SafeCall then
+		local ok, val = Agio.SafeCall(LOG, "check.combat", _G.InCombatLockdown)
+		return ok and val == true
+	end
+	return _G.InCombatLockdown() == true
+end
+
+---@param name string
+---@return any
+local function GlobalAPI(name)
+	return _G[name]
+end
+
+---@return boolean
+local function IsTargeting()
+	local fn = GlobalAPI("SpellIsTargeting")
+	if type(fn) ~= "function" then
+		return false
+	end
+	if Agio.SafeCall then
+		local ok, val = Agio.SafeCall(LOG, "check.targeting", fn)
+		return ok and val == true
+	end
+	return fn() == true
+end
+
+---@param itemLink string|nil
+---@return number|nil itemID
+---@return string|nil equipLoc
+---@return string|nil name
+---@return number|nil quality
+---@return number|string|nil icon
+local function ReadItemMeta(itemLink)
+	if type(itemLink) ~= "string" or itemLink == "" then
+		return nil, nil, nil, nil, nil
+	end
+	local idStr = string.match(itemLink, "item:(%d+)")
+	local itemID = idStr and tonumber(idStr) or nil
+	local equipLoc, icon
+	local instant = (_G.C_Item and _G.C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+	if type(instant) == "function" then
+		local ok, _, _, _, loc, ic = Agio.SafeCall(LOG, "item.instant", instant, itemLink)
+		if ok then
+			equipLoc = type(loc) == "string" and loc ~= "" and loc or nil
+			icon = ic
+		end
+	end
+	local name, quality
+	local getInfo = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+	if type(getInfo) == "function" then
+		local ok, nm, _, q, _, _, _, _, _, _, ic = Agio.SafeCall(LOG, "item.info", getInfo, itemLink)
+		if ok then
+			name = type(nm) == "string" and nm ~= "" and nm or nil
+			quality = tonumber(q)
+			if not icon or icon == 0 then
+				icon = ic
+			end
+		end
+	end
+	if not name then
+		local bracket = string.match(itemLink, "%[(.-)%]")
+		if bracket and bracket ~= "" then
+			name = bracket
+		end
+	end
+	return itemID, equipLoc, name, quality, icon
+end
+
+---@return number
+local function NowSeconds()
+	local fn = GlobalAPI("GetTime")
+	if type(fn) == "function" then
+		local t = tonumber(fn())
+		if t then
+			return t
+		end
+	end
+	return 0
+end
+
+---@param text string
+---@return string
+local function FoldSimple(text)
+	local s = string.lower(text)
+	s = string.gsub(s, "ú", "u")
+	s = string.gsub(s, "ñ", "n")
+	s = string.gsub(s, "á", "a")
+	s = string.gsub(s, "é", "e")
+	s = string.gsub(s, "í", "i")
+	s = string.gsub(s, "ó", "o")
+	return s
+end
+
+---@param haystack string
+---@param needle string
+---@return boolean
+local function HasWholeWord(haystack, needle)
+	local startPos = 1
+	local nLen = string.len(needle)
+	while true do
+		local i, j = string.find(haystack, needle, startPos, true)
+		if not i then
+			return false
+		end
+		local before = i > 1 and string.sub(haystack, i - 1, i - 1) or ""
+		local after = j < string.len(haystack) and string.sub(haystack, j + 1, j + 1) or ""
+		local leftOk = before == "" or not string.match(before, "[%a%d]")
+		local rightOk = after == "" or not string.match(after, "[%a%d]")
+		if leftOk and rightOk then
+			return true
+		end
+		startPos = i + math.max(1, nLen)
+	end
+end
+
+---@param link string|nil
+---@return boolean
+local function LinkHasEnchant(link)
+	if type(link) ~= "string" or link == "" then
+		return false
+	end
+	local enchId = string.match(link, "item:%-?%d+:(%-?%d*)")
+	return enchId ~= nil and enchId ~= "" and enchId ~= "0"
+end
+
+---@param where string|nil
+---@param bag number|nil
+---@param slot number|nil
+---@return string|nil
+local function ReadTooltipEnchantName(where, bag, slot)
+	local tipApi = GlobalAPI("C_TooltipInfo")
+	if type(tipApi) ~= "table" or type(slot) ~= "number" then
+		return nil
+	end
+	local ok, data
+	if where == "equipped" and type(tipApi.GetInventoryItem) == "function" then
+		ok, data = Agio.SafeCall(LOG, "tip.equip", tipApi.GetInventoryItem, "player", slot)
+	elseif where == "bags" and type(bag) == "number" and type(tipApi.GetBagItem) == "function" then
+		ok, data = Agio.SafeCall(LOG, "tip.bag", tipApi.GetBagItem, bag, slot)
+	end
+	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then
+		return nil
+	end
+	local tpl = GlobalAPI("ENCHANTED_TOOLTIP_LINE")
+	local pattern
+	if type(tpl) == "string" and tpl ~= "" then
+		pattern = "^" .. string.gsub(string.gsub(tpl, "([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"), "%%%%s", "(.+)") .. "$"
+	end
+	for i = 1, #data.lines do
+		local line = data.lines[i]
+		local text = type(line) == "table" and line.leftText or nil
+		if type(text) == "string" and text ~= "" then
+			if pattern then
+				local matched = string.match(text, pattern)
+				if matched and matched ~= "" then
+					return matched
+				end
+			end
+			if line.type == 34 then
+				return text
+			end
+		end
+	end
+	return nil
+end
+
+---@param link string|nil
+---@param where string|nil
+---@param bag number|nil
+---@param slot number|nil
+---@return boolean hasEnchant
+---@return string|nil enchantName
+local function ReadCurrentEnchant(link, where, bag, slot)
+	local name = ReadTooltipEnchantName(where, bag, slot)
+	if name and name ~= "" then
+		return true, name
+	end
+	if LinkHasEnchant(link) then
+		return true, nil
+	end
+	return false, nil
+end
+
+---@return number
+local function MaxBagIndex()
+	local total = tonumber(GlobalAPI("NUM_TOTAL_EQUIPPED_BAG_SLOTS")) or 4
+	if Agio.Client and type(Agio.Client.LastBagIndex) == "function" then
+		return Agio.Client.LastBagIndex(total)
+	end
+	return total
+end
+
+---@param bag number
+---@return number
+local function BagSlots(bag)
+	local cc = _G.C_Container
+	if cc and type(cc.GetContainerNumSlots) == "function" then
+		local ok, count = Agio.SafeCall(LOG, "bag.slots", cc.GetContainerNumSlots, bag)
+		if ok and tonumber(count) then
+			return math.max(0, math.floor(tonumber(count) or 0))
+		end
+	end
+	if type(_G.GetContainerNumSlots) == "function" then
+		local ok, count = Agio.SafeCall(LOG, "bag.slots", _G.GetContainerNumSlots, bag)
+		if ok and tonumber(count) then
+			return math.max(0, math.floor(tonumber(count) or 0))
+		end
+	end
+	return 0
+end
+
+---@param bag number
+---@param slot number
+---@return string|nil
+local function BagItemLink(bag, slot)
+	local cc = _G.C_Container
+	if cc and type(cc.GetContainerItemLink) == "function" then
+		local ok, link = Agio.SafeCall(LOG, "bag.link", cc.GetContainerItemLink, bag, slot)
+		if ok and type(link) == "string" and link ~= "" then
+			return link
+		end
+	end
+	local fn = GlobalAPI("GetContainerItemLink")
+	if type(fn) == "function" then
+		local ok, link = Agio.SafeCall(LOG, "bag.link", fn, bag, slot)
+		if ok and type(link) == "string" and link ~= "" then
+			return link
+		end
+	end
+	return nil
+end
+
+---@param slot number
+---@return string|nil
+local function InventoryItemLink(slot)
+	local fn = GlobalAPI("GetInventoryItemLink")
+	if type(fn) ~= "function" then
+		return nil
+	end
+	local link = fn("player", slot)
+	if type(link) == "string" and link ~= "" then
+		return link
+	end
+	return nil
+end
+
+---@param bag number|nil
+---@param slot number|nil
+---@return table|nil
+local function BuildLocation(bag, slot)
+	local locCls = GlobalAPI("ItemLocation")
+	if type(locCls) ~= "table" or type(slot) ~= "number" then
+		return nil
+	end
+	if bag ~= nil then
+		local bagFn = locCls.CreateFromBagAndSlot
+		if type(bagFn) == "function" then
+			local ok, loc = Agio.SafeCall(LOG, "loc.bag", bagFn, locCls, bag, slot)
+			if ok and loc then
+				return loc
+			end
+		end
+		return nil
+	end
+	local equipFn = locCls.CreateFromEquipmentSlot
+	if type(equipFn) == "function" then
+		local ok, loc = Agio.SafeCall(LOG, "loc.equip", equipFn, locCls, slot)
+		if ok and loc then
+			return loc
+		end
+	end
+	return nil
+end
+
+---@param loc table|nil
+---@return string|nil
+local function LocationGUID(loc)
+	if not loc then
+		return nil
+	end
+	local ci = _G.C_Item
+	if ci and type(ci.GetItemGUID) == "function" then
+		local ok, guid = Agio.SafeCall(LOG, "loc.guid", ci.GetItemGUID, loc)
+		if ok and type(guid) == "string" and guid ~= "" then
+			return guid
+		end
+	end
+	return nil
+end
+
+---@param guid string|nil
+---@return string|nil where "equipped"|"bags"|nil
+---@return number|nil slot
+---@return number|nil bag
+---@return string|nil link
+local function LocateGUID(guid)
+	if type(guid) ~= "string" or guid == "" then
+		return nil, nil, nil, nil
+	end
+	local ci = _G.C_Item
+	if ci and type(ci.GetItemLocation) == "function" then
+		local ok, loc = Agio.SafeCall(LOG, "guid.loc", ci.GetItemLocation, guid)
+		if ok and type(loc) == "table" then
+			if type(loc.IsEquipmentSlot) == "function" and loc:IsEquipmentSlot() and type(loc.GetEquipmentSlot) == "function" then
+				local slot = loc:GetEquipmentSlot()
+				local link = InventoryItemLink(slot)
+				if link then
+					return "equipped", slot, nil, link
+				end
+			end
+			if type(loc.IsBagAndSlot) == "function" and loc:IsBagAndSlot() and type(loc.GetBagAndSlot) == "function" then
+				local bag, slot = loc:GetBagAndSlot()
+				local link = BagItemLink(bag, slot)
+				if type(link) == "string" and link ~= "" then
+					return "bags", slot, bag, link
+				end
+			end
+		end
+	end
+	for i = 1, #WORN_SLOTS do
+		local slot = WORN_SLOTS[i]
+		local link = InventoryItemLink(slot)
+		if link then
+			local loc = BuildLocation(nil, slot)
+			if LocationGUID(loc) == guid then
+				return "equipped", slot, nil, link
+			end
+		end
+	end
+	for bag = 0, MaxBagIndex() do
+		local slots = BagSlots(bag)
+		for slot = 1, slots do
+			local link = BagItemLink(bag, slot)
+			if link then
+				local loc = BuildLocation(bag, slot)
+				if LocationGUID(loc) == guid then
+					return "bags", slot, bag, link
+				end
+			end
+		end
+	end
+	return nil, nil, nil, nil
+end
+
+---@param guid string
+---@param where string
+---@param slot number
+---@param bag number|nil
+---@param link string
+---@return CraftQueueEnchantTarget
+local function MakeCandidate(guid, where, slot, bag, link)
+	local itemID, equipLoc, name, quality, icon = ReadItemMeta(link)
+	local hasEnchant, enchantName = ReadCurrentEnchant(link, where, bag, slot)
+	return {
+		guid = guid,
+		itemID = itemID,
+		name = name or link,
+		link = link,
+		icon = icon,
+		quality = quality,
+		equipLoc = equipLoc,
+		hasEnchant = hasEnchant,
+		currentEnchant = enchantName,
+		where = where,
+		slot = slot,
+		bag = bag,
+	}
+end
+
+---@param recipeID number
+---@return table<string, boolean>|nil allowedLocs nil when the slot cannot be inferred
+local function InferSlotLocs(recipeID)
+	local name = RecipeDisplayName(recipeID)
+	if type(name) ~= "string" or name == "" then
+		return nil
+	end
+	local folded = FoldSimple(name)
+	for i = 1, #SLOT_RULES do
+		local rule = SLOT_RULES[i]
+		for j = 1, #rule.keys do
+			if HasWholeWord(folded, rule.keys[j]) then
+				return rule.locs
+			end
+		end
+	end
+	return nil
+end
+
+--- True when `recipeID` is an enchant applied to an item (not an enchanting recipe that creates a rod, oil or wand).
+---@param recipeID number|nil
+---@return boolean
+function CraftQueue.IsEnchantRecipe(recipeID)
+	local id = tonumber(recipeID)
+	if not id or id <= 0 then
+		return false
+	end
+	local ts = _G.C_TradeSkillUI
+	if not ts then
+		return false
+	end
+	local schematic
+	if type(ts.GetRecipeSchematic) == "function" then
+		local ok, sch = Agio.SafeCall(LOG, "enchant.schematic", ts.GetRecipeSchematic, id, false)
+		if ok and type(sch) == "table" then
+			schematic = sch
+			if sch.recipeType ~= nil then
+				local enchantType = ENCHANT_RECIPE_TYPE
+				if _G.Enum and _G.Enum.TradeskillRecipeType and _G.Enum.TradeskillRecipeType.Enchant ~= nil then
+					enchantType = _G.Enum.TradeskillRecipeType.Enchant
+				end
+				return sch.recipeType == enchantType
+			end
+		end
+	end
+	if type(ts.GetRecipeInfo) == "function" then
+		local ok, info = Agio.SafeCall(LOG, "enchant.info", ts.GetRecipeInfo, id)
+		if ok and type(info) == "table" and info.isEnchantingRecipe == true then
+			if schematic and (tonumber(schematic.outputItemID) or 0) > 0 then
+				return false
+			end
+			if type(ts.GetRecipeOutputItemData) == "function" then
+				local okOut, out = Agio.SafeCall(LOG, "enchant.output", ts.GetRecipeOutputItemData, id)
+				if okOut and type(out) == "table" and (tonumber(out.itemID) or 0) > 0 then
+					return false
+				end
+			end
+			return true
+		end
+	end
+	return false
+end
+
+--- Returns the current character's session enchant target with its live bag/equipment location.
+--- If the item GUID is no longer in equipped slots or bags, clears the target, logs and notifies the player.
+---@return CraftQueueEnchantTarget|nil
+function CraftQueue.GetEnchantTarget()
+	local key = CharacterKey()
+	if not key then
+		return nil
+	end
+	local target = enchantTargets[key]
+	if not target then
+		return nil
+	end
+	local where, slot, bag, link = LocateGUID(target.guid)
+	if not where then
+		enchantTargets[key] = nil
+		Agio.Log("info", LOG, "target.gone", "Enchant target item is no longer available", {
+			itemID = target.itemID,
+		})
+		if Agio.Kit and type(Agio.Kit.Notify) == "function" then
+			local msg = Text("queue_enchant_target_gone")
+			if msg and msg ~= "" then
+				Agio.Kit.Notify(msg, "warn")
+			end
+		end
+		Changed("target_gone", nil)
+		return nil
+	end
+	target.where = where
+	target.slot = slot
+	target.bag = bag
+	if link then
+		target.link = link
+		local itemID, equipLoc, name, quality, icon = ReadItemMeta(link)
+		if itemID then target.itemID = itemID end
+		if equipLoc then target.equipLoc = equipLoc end
+		if name then target.name = name end
+		if quality then target.quality = quality end
+		if icon then target.icon = icon end
+		local hasEnchant, enchantName = ReadCurrentEnchant(link, where, bag, slot)
+		target.hasEnchant = hasEnchant
+		target.currentEnchant = enchantName
+	end
+	return target
+end
+
+--- Stores the session enchant target for the current character (identified by GUID).
+---@param entry CraftQueueEnchantTarget|nil
+---@return boolean
+function CraftQueue.SetEnchantTarget(entry)
+	local key = CharacterKey()
+	if not key or type(entry) ~= "table" or type(entry.guid) ~= "string" or entry.guid == "" then
+		return false
+	end
+	enchantTargets[key] = {
+		guid = entry.guid,
+		itemID = entry.itemID,
+		name = entry.name,
+		link = entry.link,
+		icon = entry.icon,
+		quality = entry.quality,
+		equipLoc = entry.equipLoc,
+		hasEnchant = entry.hasEnchant,
+		currentEnchant = entry.currentEnchant,
+		where = entry.where,
+		slot = entry.slot,
+		bag = entry.bag,
+	}
+	Agio.Log("info", LOG, "target.set", "Enchant target selected", {
+		itemID = entry.itemID,
+		where = entry.where,
+	})
+	Changed("target", nil)
+	return true
+end
+
+--- Sets the enchant target from the item currently held on the cursor.
+---@return boolean ok
+---@return string|nil reason
+function CraftQueue.SetEnchantTargetFromCursor()
+	local getCursor = GlobalAPI("GetCursorInfo")
+	if type(getCursor) ~= "function" then
+		return false, "no_api"
+	end
+	local kind, _, link = getCursor()
+	if kind ~= "item" then
+		return false, "no_item"
+	end
+	local guid
+	local cursorApi = GlobalAPI("C_Cursor")
+	if type(cursorApi) == "table" and type(cursorApi.GetCursorItem) == "function" then
+		local ok, loc = Agio.SafeCall(LOG, "cursor.item", cursorApi.GetCursorItem)
+		if ok and loc then
+			guid = LocationGUID(loc)
+		end
+	end
+	local where, slot, bag, resolvedLink
+	if guid then
+		where, slot, bag, resolvedLink = LocateGUID(guid)
+	end
+	if not guid and type(link) == "string" and link ~= "" then
+		for i = 1, #WORN_SLOTS do
+			local s = WORN_SLOTS[i]
+			local wLink = InventoryItemLink(s)
+			if wLink == link then
+				guid = LocationGUID(BuildLocation(nil, s))
+				where, slot, bag, resolvedLink = "equipped", s, nil, wLink
+				break
+			end
+		end
+	end
+	if not guid and type(link) == "string" and link ~= "" then
+		for b = 0, MaxBagIndex() do
+			local slots = BagSlots(b)
+			for s = 1, slots do
+				local bLink = BagItemLink(b, s)
+				if bLink == link then
+					guid = LocationGUID(BuildLocation(b, s))
+					where, slot, bag, resolvedLink = "bags", s, b, bLink
+					break
+				end
+			end
+			if guid then
+				break
+			end
+		end
+	end
+	if not guid or not where or not slot then
+		Agio.Log("warn", LOG, "target.cursor_invalid", "Could not resolve cursor item GUID for enchant target")
+		return false, "invalid_item"
+	end
+	local entry = MakeCandidate(guid, where, slot, bag, resolvedLink or link)
+	local ok = CraftQueue.SetEnchantTarget(entry)
+	local clearCursor = GlobalAPI("ClearCursor")
+	if ok and type(clearCursor) == "function" then
+		Agio.SafeCall(LOG, "cursor.clear", clearCursor)
+	end
+	return ok, ok and nil or "invalid_item"
+end
+
+--- Clears the session enchant target of the current character.
+---@param silent boolean|nil
+---@return boolean
+function CraftQueue.ClearEnchantTarget(silent)
+	local key = CharacterKey()
+	if not key or not enchantTargets[key] then
+		return false
+	end
+	enchantTargets[key] = nil
+	if not silent then
+		Agio.Log("info", LOG, "target.clear", "Enchant target cleared")
+	end
+	Changed("target_clear", nil)
+	return true
+end
+
+--- Single shared validation test for both the candidate menu and the pre-cast check.
+---@param recipeID number
+---@param target CraftQueueEnchantTarget|nil
+---@return boolean
+function CraftQueue.IsEnchantTargetValid(recipeID, target)
+	if type(target) ~= "table" or type(target.guid) ~= "string" or target.guid == "" then
+		return false
+	end
+	local ts = _G.C_TradeSkillUI
+	if ts and type(ts.IsEnchantTargetValid) == "function" then
+		local ok, valid = Agio.SafeCall(LOG, "enchant.valid", ts.IsEnchantTargetValid, recipeID, target.guid)
+		if ok and type(valid) == "boolean" then
+			return valid
+		end
+	end
+	local allowed = InferSlotLocs(recipeID)
+	local equipLoc = target.equipLoc
+	if not equipLoc and target.link then
+		_, equipLoc = ReadItemMeta(target.link)
+	end
+	if type(equipLoc) ~= "string" or equipLoc == "" then
+		return false
+	end
+	if not allowed then
+		return string.sub(equipLoc, 1, 8) == "INVTYPE_"
+	end
+	return allowed[equipLoc] == true
+end
+
+--- Lists items matching `recipeID` grouped into `equipped` and `bags`.
+--- Uses C_TradeSkillUI.IsEnchantTargetValid across all equipped slots and carried bags (plus GetEnchantItems)
+--- without duplicates. Both the list and the pre-cast check use IsEnchantTargetValid.
+---@param recipeID number
+---@return table { equipped: CraftQueueEnchantTarget[], bags: CraftQueueEnchantTarget[], all: CraftQueueEnchantTarget[] }
+function CraftQueue.GetEnchantCandidates(recipeID)
+	local equipped, bags, all = {}, {}, {}
+	local seen = {}
+	local ts = _G.C_TradeSkillUI
+
+	local function Push(entry)
+		if not entry or seen[entry.guid] then
+			return
+		end
+		seen[entry.guid] = true
+		if entry.where == "equipped" then
+			equipped[#equipped + 1] = entry
+		else
+			bags[#bags + 1] = entry
+		end
+		all[#all + 1] = entry
+	end
+
+	if ts and type(ts.GetEnchantItems) == "function" then
+		local ok, guids = Agio.SafeCall(LOG, "enchant.candidates", ts.GetEnchantItems, recipeID)
+		if ok and type(guids) == "table" then
+			for i = 1, #guids do
+				local guid = guids[i]
+				if type(guid) == "string" and guid ~= "" and not seen[guid] then
+					local where, slot, bag, link = LocateGUID(guid)
+					if where and slot and link then
+						Push(MakeCandidate(guid, where, slot, bag, link))
+					end
+				end
+			end
+		end
+	end
+
+	for i = 1, #WORN_SLOTS do
+		local slot = WORN_SLOTS[i]
+		local link = InventoryItemLink(slot)
+		if link then
+			local guid = LocationGUID(BuildLocation(nil, slot))
+			if guid and not seen[guid] then
+				local entry = MakeCandidate(guid, "equipped", slot, nil, link)
+				if CraftQueue.IsEnchantTargetValid(recipeID, entry) then
+					Push(entry)
+				end
+			end
+		end
+	end
+
+	for bag = 0, MaxBagIndex() do
+		local slots = BagSlots(bag)
+		for slot = 1, slots do
+			local link = BagItemLink(bag, slot)
+			if link then
+				local guid = LocationGUID(BuildLocation(bag, slot))
+				if guid and not seen[guid] then
+					local entry = MakeCandidate(guid, "bags", slot, bag, link)
+					if CraftQueue.IsEnchantTargetValid(recipeID, entry) then
+						Push(entry)
+					end
+				end
+			end
+		end
+	end
+
+	return { equipped = equipped, bags = bags, all = all }
+end
+
+---@param index number
+---@param started number|nil
+---@param eventName string
+---@return boolean
+local function DecrementPending(index, started, eventName)
+	local sent = table.remove(pendingCrafts, index)
 	if not sent then
 		return false
 	end
-	local started = Clock()
 	if not WritableKey("confirm") then
 		return false
 	end
@@ -349,8 +1126,9 @@ function CraftQueue.ConfirmCraft()
 				table.remove(queue, i)
 			end
 			Changed("craft", sent.recipeID)
-			Agio.Log("info", LOG, "confirmed", "Craft result confirmed: one left the queue", {
+			Agio.Log("info", LOG, eventName, "Craft result confirmed: one left the queue", {
 				recipeID = sent.recipeID,
+				way = sent.way,
 				pending = #pendingCrafts,
 			}, Duration(started))
 			return true
@@ -358,13 +1136,365 @@ function CraftQueue.ConfirmCraft()
 	end
 	Agio.Log("warn", LOG, "confirm.not_queued", "Craft result for a recipe that is no longer in the queue", {
 		recipeID = sent.recipeID,
+		way = sent.way,
 	}, Duration(started))
 	return false
 end
 
+--- The client confirmed a normal craft (TRADE_SKILL_ITEM_CRAFTED_RESULT): takes one off the oldest NON-enchant craft
+--- that Craft Next sent. Never confirms a pending enchant.
+---@return boolean removedOne true when one item was taken off the queue
+function CraftQueue.ConfirmCraft()
+	for i = 1, #pendingCrafts do
+		if not pendingCrafts[i].isEnchant then
+			return DecrementPending(i, Clock(), "confirmed")
+		end
+	end
+	return false
+end
+
+---@return boolean
+local function IsPlayerCastingEnchant()
+	local fn = GlobalAPI("UnitCastingInfo")
+	if type(fn) ~= "function" then
+		return false
+	end
+	if Agio.SafeCall then
+		local ok, name = Agio.SafeCall(LOG, "check.casting", fn, "player")
+		return ok and name ~= nil
+	end
+	return fn("player") ~= nil
+end
+
+---@return boolean
+local function IsEnchantPopupVisible()
+	local fn = GlobalAPI("StaticPopup_Visible")
+	if type(fn) ~= "function" then
+		return false
+	end
+	for i = 1, #ENCHANT_POPUPS do
+		local ok, shown
+		if Agio.SafeCall then
+			ok, shown = Agio.SafeCall(LOG, "check.popup", fn, ENCHANT_POPUPS[i])
+		else
+			ok, shown = true, fn(ENCHANT_POPUPS[i])
+		end
+		if ok and shown then
+			return true
+		end
+	end
+	return false
+end
+
+--- Unified liveness check for every pending enchant (cursor or fixed target).
+--- Keeps an entry while targeting, player is casting, an enchant popup is visible, or sent < 2 s ago.
+--- Never prunes an entry whose castGUID matches `keepCastGUID` (e.g. SUCCEEDED arriving right after cast ends).
+---@param keepCastGUID string|nil
+local function PruneStalePendingEnchants(keepCastGUID)
+	local now = NowSeconds()
+	local targeting = IsTargeting()
+	local casting = IsPlayerCastingEnchant()
+	local popup = IsEnchantPopupVisible()
+	for i = #pendingCrafts, 1, -1 do
+		local p = pendingCrafts[i]
+		if p.isEnchant then
+			local matched = keepCastGUID ~= nil and keepCastGUID ~= "" and p.castGUID == keepCastGUID
+			local fresh = (now - (p.sentAt or 0)) < PENDING_GRACE_SEC
+			local alive = matched or targeting or casting or popup or fresh
+			if not alive then
+				table.remove(pendingCrafts, i)
+				Agio.Log("info", LOG, "enchant.stale", "Dropped stale pending enchant entry", {
+					recipeID = p.recipeID,
+					way = p.way,
+					pending = #pendingCrafts,
+				})
+			end
+		end
+	end
+end
+
+---@return number|nil index
+local function FindPendingEnchantIndex()
+	for i = 1, #pendingCrafts do
+		if pendingCrafts[i].isEnchant then
+			return i
+		end
+	end
+	return nil
+end
+
+---@param p CraftQueuePending
+---@param castGUID string|nil
+---@param spellID number|nil
+---@return boolean
+local function MatchesPendingEnchant(p, castGUID, spellID)
+	if not p.isEnchant then
+		return false
+	end
+	if p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
+		return p.castGUID == castGUID
+	end
+	local sid = tonumber(spellID)
+	if p.castGUID then
+		return false
+	end
+	return sid ~= nil and (p.spellID == sid or p.recipeID == sid)
+end
+
+--- Records the castGUID from UNIT_SPELLCAST_SENT for the active pending enchant.
+---@param unit string
+---@param _target string|nil
+---@param castGUID string|nil
+---@param spellID number|nil
+---@return boolean
+function CraftQueue.OnSpellcastSent(unit, _target, castGUID, spellID)
+	if unit ~= "player" then
+		return false
+	end
+	local sid = tonumber(spellID)
+	if not sid or type(castGUID) ~= "string" or castGUID == "" then
+		return false
+	end
+	for i = 1, #pendingCrafts do
+		local p = pendingCrafts[i]
+		if p.isEnchant and not p.castGUID and (p.spellID == sid or p.recipeID == sid) then
+			p.castGUID = castGUID
+			p.castStarted = true
+			return true
+		end
+	end
+	return false
+end
+
+--- Records the castGUID and castStarted from UNIT_SPELLCAST_START for the active pending enchant.
+---@param unit string
+---@param castGUID string|nil
+---@param spellID number|nil
+---@return boolean
+function CraftQueue.OnSpellcastStart(unit, castGUID, spellID)
+	if unit ~= "player" then
+		return false
+	end
+	local sid = tonumber(spellID)
+	if not sid then
+		return false
+	end
+	for i = 1, #pendingCrafts do
+		local p = pendingCrafts[i]
+		if p.isEnchant and (p.spellID == sid or p.recipeID == sid) then
+			if not p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
+				p.castGUID = castGUID
+			end
+			if not p.castGUID or p.castGUID == castGUID then
+				p.castStarted = true
+				return true
+			end
+		end
+	end
+	return false
+end
+
+--- Confirms a pending enchant once when the player's spellcast succeeds.
+---@param unit string
+---@param castGUID string|nil
+---@param spellID number|nil
+---@return boolean
+function CraftQueue.OnSpellcastSucceeded(unit, castGUID, spellID)
+	if unit ~= "player" then
+		return false
+	end
+	PruneStalePendingEnchants(castGUID)
+	for i = 1, #pendingCrafts do
+		local p = pendingCrafts[i]
+		if MatchesPendingEnchant(p, castGUID, spellID) then
+			return DecrementPending(i, Clock(), "enchant.confirmed")
+		end
+	end
+	return false
+end
+
+--- Removes a pending enchant without touching the queue when a cast fails or is interrupted.
+---@param kind string "failed"|"interrupted"
+---@param unit string
+---@param castGUID string|nil
+---@param spellID number|nil
+---@return boolean
+function CraftQueue.OnSpellcastStopped(kind, unit, castGUID, spellID)
+	if unit ~= "player" then
+		return false
+	end
+	for i = 1, #pendingCrafts do
+		local p = pendingCrafts[i]
+		if MatchesPendingEnchant(p, castGUID, spellID) then
+			table.remove(pendingCrafts, i)
+			Agio.Log("info", LOG, "enchant.cancelled", "Enchant cast did not finish: removed from pending", {
+				recipeID = p.recipeID,
+				way = p.way,
+				reason = kind,
+				pending = #pendingCrafts,
+			})
+			return true
+		end
+	end
+	return false
+end
+
+--- Answers REPLACE_TRADESKILL_ENCHANT / REPLACE_ENCHANT once when Agio sent a fixed-target enchant cast.
+--- Never answers cursor casts, stale casts, mismatched GUIDs, late events, or any other popup.
+---@param event string
+---@param existing string|nil
+---@param replacement string|nil
+---@return boolean answered
+function CraftQueue.OnReplaceEnchant(event, existing, replacement)
+	local apiName = REPLACE_API[event]
+	if not apiName then
+		return false
+	end
+	PruneStalePendingEnchants(nil)
+	local idx = FindPendingEnchantIndex()
+	if not idx then
+		return false
+	end
+	local p = pendingCrafts[idx]
+	if p.way ~= "enchant_target" or p.replaceAnswered then
+		return false
+	end
+	if not p.targetGUID or (NowSeconds() - (p.sentAt or 0)) > REPLACE_WINDOW_SEC then
+		Agio.Log("warn", LOG, "enchant.replace_skipped", "Skipped auto-replace: outside window or missing target GUID", {
+			event = event,
+			recipeID = p.recipeID,
+		})
+		return false
+	end
+	local where = LocateGUID(p.targetGUID)
+	if not where then
+		Agio.Log("warn", LOG, "enchant.replace_skipped", "Skipped auto-replace: target item GUID no longer found", {
+			event = event,
+			recipeID = p.recipeID,
+		})
+		return false
+	end
+	local cItem = GlobalAPI("C_Item")
+	local fn = type(cItem) == "table" and cItem[apiName] or nil
+	if type(fn) ~= "function" then
+		Agio.Log("warn", LOG, "enchant.replace_missing_api", "Auto-replace API missing; leaving game box open", {
+			event = event,
+			recipeID = p.recipeID,
+		})
+		return false
+	end
+	local ok = Agio.SafeCall(LOG, "enchant.replace", fn)
+	if not ok then
+		Agio.Log("error", LOG, "enchant.replace_failed", "Auto-replace call failed; leaving game box open", {
+			event = event,
+			recipeID = p.recipeID,
+		})
+		return false
+	end
+	p.replaceAnswered = true
+	local hidePopup = GlobalAPI("StaticPopup_Hide")
+	if type(hidePopup) == "function" then
+		Agio.SafeCall(LOG, "enchant.replace_hide", hidePopup, event)
+		local timer = GlobalAPI("C_Timer")
+		if type(timer) == "table" and type(timer.After) == "function" then
+			Agio.SafeCall(LOG, "enchant.replace_hide_next", timer.After, 0, function()
+				local h = GlobalAPI("StaticPopup_Hide")
+				if type(h) == "function" then
+					Agio.SafeCall(LOG, "enchant.replace_hide_deferred", h, event)
+				end
+			end)
+		end
+	end
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
+		local msg
+		if type(existing) == "string" and existing ~= "" and type(replacement) == "string" and replacement ~= "" then
+			msg = Text("queue_enchant_replaced", existing, replacement)
+		end
+		if not msg or msg == "" then
+			msg = Text("queue_enchant_replaced_plain")
+		end
+		if msg and msg ~= "" then
+			Agio.Kit.Notify(msg, "info")
+		end
+	end
+	Agio.Log("info", LOG, "enchant.replaced", "Auto-replaced enchant on fixed target", {
+		event = event,
+		recipeID = p.recipeID,
+		result = "replaced",
+	})
+	return true
+end
+
+--- Emits inventory refresh only when this character has a target and its place, link or existence changed.
+function CraftQueue.OnInventoryChanged()
+	local key = CharacterKey()
+	if not key then
+		return
+	end
+	local prev = enchantTargets[key]
+	if not prev then
+		return
+	end
+	local prevWhere, prevBag, prevSlot, prevLink = prev.where, prev.bag, prev.slot, prev.link
+	local live = CraftQueue.GetEnchantTarget()
+	if not live then
+		return
+	end
+	if live.where ~= prevWhere or live.bag ~= prevBag or live.slot ~= prevSlot or live.link ~= prevLink then
+		Changed("inventory", nil)
+	end
+end
+
+---@param queue table[]
+---@param recipeID number
+---@param isEnchant boolean
+---@param way string
+---@param started number|nil
+---@param customToast string|nil
+---@param targetGUID string|nil
+local function RecordSent(queue, recipeID, isEnchant, way, started, customToast, targetGUID)
+	pendingCrafts[#pendingCrafts + 1] = {
+		recipeID = recipeID,
+		isEnchant = isEnchant,
+		way = way,
+		spellID = recipeID,
+		castGUID = nil,
+		castStarted = false,
+		targetGUID = targetGUID,
+		sentAt = NowSeconds(),
+		replaceAnswered = false,
+	}
+	local name = RecipeDisplayName(recipeID)
+	local total = 0
+	for i = 1, #queue do
+		total = total + (tonumber(queue[i].count) or 0)
+	end
+	local left = math.max(0, total - #pendingCrafts)
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
+		local msg = customToast
+		if not msg then
+			if left > 0 then
+				msg = Text("queue_craft_sent", name, left) or Text("queue_craft_sent_plain", left)
+			else
+				msg = Text("queue_craft_sent_done", name) or Text("queue_craft_sent_plain", 0)
+			end
+		end
+		if msg and msg ~= "" then
+			Agio.Kit.Notify(msg, "info")
+		end
+	end
+	Agio.Log("info", LOG, "end", "Craft Next sent to the client, waiting for its result", {
+		recipeID = recipeID,
+		way = way,
+		pending = #pendingCrafts,
+		result = way == "cursor" and "waiting_cursor" or "sent",
+	}, Duration(started))
+end
+
 --- Sends one item of the first recipe of `queue` to the client, when the recipe's tools are met. The queue entry is not
---- changed here: it leaves when ConfirmCraft sees the client's craft result. Returns true when the craft was sent, or
---- false and a reason: "empty", "invalid", "no_character", "missing_tools", "no_api" or "send_failed".
+--- changed here: it leaves when the client confirms the craft (or spellcast for an enchant).
+--- Returns true when the craft was sent, or false and a reason:
+--- "empty", "invalid", "no_character", "in_combat", "targeting", "casting", "missing_tools", "target_mismatch", "no_api", "send_failed".
 ---@param queue table[]
 ---@return boolean, string|nil
 function CraftQueue.CraftNext(queue)
@@ -382,6 +1512,24 @@ function CraftQueue.CraftNext(queue)
 		Agio.Log("warn", LOG, "no_character", "Craft Next refused: no current character", { recipeID = recipeID })
 		return false, "no_character"
 	end
+
+	local isEnchant = CraftQueue.IsEnchantRecipe(recipeID)
+	if isEnchant then
+		PruneStalePendingEnchants(nil)
+		if InCombat() then
+			Agio.Log("warn", LOG, "in_combat", "Enchant Next refused: player is in combat", { recipeID = recipeID })
+			return false, "in_combat"
+		end
+		if IsTargeting() then
+			Agio.Log("warn", LOG, "targeting", "Enchant Next refused: a cast is already waiting for a target", { recipeID = recipeID })
+			return false, "targeting"
+		end
+		if FindPendingEnchantIndex() ~= nil then
+			Agio.Log("warn", LOG, "casting", "Enchant Next refused: an enchant cast is already pending", { recipeID = recipeID })
+			return false, "casting"
+		end
+	end
+
 	Agio.Log("info", LOG, "start", "Craft Next requested", { recipeID = recipeID, count = head.count or 1 })
 
 	local ts = _G.C_TradeSkillUI
@@ -417,37 +1565,56 @@ function CraftQueue.CraftNext(queue)
 		end
 	end
 
+	if isEnchant then
+		local target = CraftQueue.GetEnchantTarget()
+		if target and not CraftQueue.IsEnchantTargetValid(recipeID, target) then
+			Agio.Log("warn", LOG, "target.mismatch", "Enchant target does not fit the next recipe", {
+				recipeID = recipeID,
+				itemID = target.itemID,
+			})
+			return false, "target_mismatch"
+		end
+		if target and ts and type(ts.CraftEnchant) == "function" and type(GlobalAPI("ItemLocation")) == "table" then
+			local loc = BuildLocation(target.bag, target.slot)
+			if loc then
+				local sent = Agio.SafeCall(LOG, "craft.enchant", ts.CraftEnchant, recipeID, 1, nil, loc)
+				if not sent then
+					Agio.Log("error", LOG, "end", "Craft Next enchant not sent: the client refused CraftEnchant", {
+						recipeID = recipeID,
+						way = "enchant_target",
+					}, Duration(started))
+					return false, "send_failed"
+				end
+				RecordSent(queue, recipeID, true, "enchant_target", started, nil, target.guid)
+				return true, nil
+			end
+		end
+		if ts and type(ts.CraftRecipe) == "function" then
+			local sent = Agio.SafeCall(LOG, "craft.enchant.cursor", ts.CraftRecipe, recipeID, 1)
+			if not sent then
+				Agio.Log("error", LOG, "end", "Craft Next enchant not sent: the client refused CraftRecipe", {
+					recipeID = recipeID,
+					way = "cursor",
+				}, Duration(started))
+				return false, "send_failed"
+			end
+			RecordSent(queue, recipeID, true, "cursor", started, Text("queue_enchant_pick_item"), nil)
+			return true, nil
+		end
+		Agio.Log("warn", LOG, "no_api", "Neither CraftEnchant nor CraftRecipe is available", { recipeID = recipeID })
+		return false, "no_api"
+	end
+
 	if ts and type(ts.CraftRecipe) == "function" then
 		local sent = Agio.SafeCall(LOG, "craft.send", ts.CraftRecipe, recipeID, 1)
 		if not sent then
 			Agio.Log("error", LOG, "end", "Craft Next not sent: the client refused the craft call", {
 				recipeID = recipeID,
+				way = "normal",
 			}, Duration(started))
 			return false, "send_failed"
 		end
-		pendingCrafts[#pendingCrafts + 1] = { recipeID = recipeID }
-		local name = RecipeDisplayName(recipeID)
-		local total = 0
-		for i = 1, #queue do
-			total = total + (tonumber(queue[i].count) or 0)
-		end
-		-- The crafts still pending are counted as done: "left" is what the queue will hold once the client confirms them.
-		local left = math.max(0, total - #pendingCrafts)
-		if Agio.Kit and type(Agio.Kit.Notify) == "function" then
-			local msg
-			if left > 0 then
-				msg = Text("queue_craft_sent", name, left) or Text("queue_craft_sent_plain", left)
-			else
-				msg = Text("queue_craft_sent_done", name) or Text("queue_craft_sent_plain", 0)
-			end
-			if msg and msg ~= "" then
-				Agio.Kit.Notify(msg, "info")
-			end
-		end
-		Agio.Log("info", LOG, "end", "Craft Next sent to the client, waiting for its result", {
-			recipeID = recipeID,
-			pending = #pendingCrafts,
-		}, Duration(started))
+		RecordSent(queue, recipeID, false, "normal", started, nil, nil)
 		return true, nil
 	end
 	Agio.Log("warn", LOG, "no_api", "C_TradeSkillUI.CraftRecipe is not available", { recipeID = recipeID })
@@ -457,6 +1624,33 @@ end
 if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
 	Agio.Events.RegisterWoWEvent(CraftQueue.CRAFT_RESULT_EVENT, function()
 		Agio.SafeCall(LOG, "event.craftResult", CraftQueue.ConfirmCraft)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_SENT_EVENT, function(_, unit, target, castGUID, spellID)
+		Agio.SafeCall(LOG, "event.spellcastSent", CraftQueue.OnSpellcastSent, unit, target, castGUID, spellID)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_START_EVENT, function(_, unit, castGUID, spellID)
+		Agio.SafeCall(LOG, "event.spellcastStart", CraftQueue.OnSpellcastStart, unit, castGUID, spellID)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_SUCCEEDED_EVENT, function(_, unit, castGUID, spellID)
+		Agio.SafeCall(LOG, "event.spellcastSucceeded", CraftQueue.OnSpellcastSucceeded, unit, castGUID, spellID)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_FAILED_EVENT, function(_, unit, castGUID, spellID)
+		Agio.SafeCall(LOG, "event.spellcastFailed", CraftQueue.OnSpellcastStopped, "failed", unit, castGUID, spellID)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.SPELLCAST_INTERRUPTED_EVENT, function(_, unit, castGUID, spellID)
+		Agio.SafeCall(LOG, "event.spellcastInterrupted", CraftQueue.OnSpellcastStopped, "interrupted", unit, castGUID, spellID)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.REPLACE_TRADESKILL_ENCHANT_EVENT, function(_, existing, replacement)
+		Agio.SafeCall(LOG, "event.replaceTradeskillEnchant", CraftQueue.OnReplaceEnchant, CraftQueue.REPLACE_TRADESKILL_ENCHANT_EVENT, existing, replacement)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.REPLACE_ENCHANT_EVENT, function(_, existing, replacement)
+		Agio.SafeCall(LOG, "event.replaceEnchant", CraftQueue.OnReplaceEnchant, CraftQueue.REPLACE_ENCHANT_EVENT, existing, replacement)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.BAG_UPDATE_EVENT, function()
+		Agio.SafeCall(LOG, "event.bagUpdate", CraftQueue.OnInventoryChanged)
+	end)
+	Agio.Events.RegisterWoWEvent(CraftQueue.EQUIPMENT_CHANGED_EVENT, function()
+		Agio.SafeCall(LOG, "event.equipChanged", CraftQueue.OnInventoryChanged)
 	end)
 end
 

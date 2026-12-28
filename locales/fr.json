@@ -475,7 +475,6 @@
   },
   "Craft next": "Fabriquer suivant",
   "Craft now": "Fabricable maintenant",
-  "Craft one item per click from the first recipe, using the materials in your bags.": "Fabrique un objet par clic de la première recette, avec les composants de tes sacs.",
   "Craft queue": "File de fabrication",
   "Craft sent: %s. %d left in the queue.": "Création lancée : %s. %d restant(s) dans la file.",
   "Craft sent: %s. Queue finished.": "Création lancée : %s. File terminée.",

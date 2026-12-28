@@ -44,8 +44,8 @@ local TEXTS = {
 	},
 	recipes_craft_title = { es = "Fabricar siguiente", en = "Craft next" },
 	recipes_craft_text = {
-		es = "Fabrica una unidad por clic de la primera receta, con los materiales de tus bolsas.",
-		en = "Craft one item per click from the first recipe, using the materials in your bags.",
+		es = "Fabrica una unidad por clic de la primera receta. Si es un encantamiento, puedes elegir el objeto objetivo o usar el ratón.",
+		en = "Craft one item per click from the first recipe. For an enchant, pick a target item or use the mouse.",
 	},
 	recipes_matlist_title = { es = "Lista de materiales", en = "Material list" },
 	recipes_matlist_text = {

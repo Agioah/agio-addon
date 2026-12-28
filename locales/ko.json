@@ -462,7 +462,6 @@
   "Craft all": "모두 제작",
   "Craft next": "다음 제작",
   "Craft now": "지금 제작",
-  "Craft one item per click from the first recipe, using the materials in your bags.": "가방의 재료를 사용해 첫 번째 도안을 클릭당 하나씩 제작합니다.",
   "Craft queue": "제작 대기열",
   "Craft sent: %s. %d left in the queue.": "제작 요청: %s. 대기열에 %d개 남음.",
   "Craft sent: %s. Queue finished.": "제작 요청: %s. 대기열 완료.",

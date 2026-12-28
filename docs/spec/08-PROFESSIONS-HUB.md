@@ -208,6 +208,43 @@ Design rules:
   - Refusals the player sees as a toast: no current character (`queue_no_character`), a craft call that fails or a missing
     craft API (`queue_craft_refused`). An empty queue shows `queue_empty`.
   - Under the button: the next recipe is named, with a note that each click crafts one item with the materials in the bags.
+  - **Enchant target (enchanting recipes on an item):** `CraftQueue.IsEnchantRecipe(recipeID)` separates enchants applied to an
+    item (`recipeType == 3`, or `isEnchantingRecipe` with no output item) from enchanting recipes that create an item (rod,
+    oil, wand), which stay normal crafts. When the next queued recipe is an enchant on an item:
+    - The aside shows an **enchant target** slot above the action button, and the button says **Encantar siguiente** /
+      **Enchant next**.
+    - Empty slot: text `Objetivo: elige con el ratón` / `Target: pick with the mouse`. Drop an item from the cursor on it, or
+      left-click to open the menu of matching items grouped under **Equipado** / **Equipped** and **Bolsas** / **Bags** (all
+      carried bags included). Each entry shows icon, quality-coloured name and current enchant when known.
+    - Candidate lookup uses `C_TradeSkillUI.IsEnchantTargetValid(recipeID, itemGUID)` across every equipped slot and carried
+      bag (`Agio.Client.LastBagIndex`), plus `GetEnchantItems(recipeID)` without duplicates. Only when `IsEnchantTargetValid`
+      is missing does the addon fall back to whole-word slot matching on the recipe name (offering only equippable
+      `INVTYPE` items when nothing can be inferred). The menu list and pre-cast validation share the same check. Current
+      enchant names come from tooltip data (`C_TooltipInfo`), else `"Encantado"` / `"Enchanted"` (never a raw ID number).
+    - Right-click or the `×` button clears the target. Filled slot: icon, name and item tooltip. When the fixed target already
+      has an enchant, the slot and its tooltip warn before the click that it will be replaced (naming the current enchant
+      when readable).
+    - The target lives for the current character and session only (no `SavedVariables`), identified by item GUID so moving it
+      in the bags keeps it. If it disappears, it is cleared with a notice. Bag/gear events only emit a refresh when this
+      character has a target and its place, link or existence changed. If the next recipe does not fit the target, the
+      target stays, the mismatch is shown, and the action button is disabled with the reason in its tooltip.
+    - Casting: with a valid target and `C_TradeSkillUI.CraftEnchant` + `ItemLocation`, calls
+      `CraftEnchant(recipeID, 1, nil, itemLocation)` (one cast per hardware click). Without a target (or without that API),
+      calls `CraftRecipe(recipeID, 1)` so the cursor waits for an item, with the notice `Elige el objeto a encantar` /
+      `Pick the item to enchant`. Only enchants are blocked in combat, while a cast is already waiting for a target, or
+      while the same enchant is already being cast; normal recipes keep their previous behaviour.
+    - Auto-replace on fixed target only: while a fixed-target enchant sent by Agio is pending, `REPLACE_TRADESKILL_ENCHANT`
+      and `REPLACE_ENCHANT` are answered once via `C_Item.ReplaceTradeskillEnchant()` / `C_Item.ReplaceEnchant()` and the
+      matching `StaticPopup` is hidden, provided the GUID still matches and the event arrives within a few seconds of the
+      click, with a short notice naming the old and new enchants when readable. Cursor casts, `BIND_ENCHANT`,
+      `ACTION_WILL_BIND_ITEM`, `TRADE_REPLACE_ENCHANT` and every other box are always left to the player.
+    - Queue count: at most one pending enchant exists at a time. It binds its `castGUID` from `UNIT_SPELLCAST_SENT` /
+      `UNIT_SPELLCAST_START` and matches `UNIT_SPELLCAST_SUCCEEDED` / `FAILED` / `INTERRUPTED` by `castGUID` (by `spellID`
+      only while no `castGUID` is known). A cursor-way pending enchant with no started cast and `SpellIsTargeting()` false
+      is dropped as stale before a new send or confirmation. Normal recipes still confirm only via
+      `TRADE_SKILL_ITEM_CRAFTED_RESULT`; pending enchants and normal crafts never confirm each other.
+    - Logs through `Agio.Log` record the cast way (`enchant_target`, `cursor`, `normal`), recipe ID, result and reason,
+      with no character name.
   - "Material list" switches to the Materials section.
   - "Clear queue" asks for confirmation (`Theme.Dialog.Confirm`) and then clears the queue.
 - Subtitle: the number of recipes and the total cost; footer status: the number of recipes in the queue. Empty aside: the

@@ -456,7 +456,6 @@
   "Craft all": "全部製造",
   "Craft next": "製造下一個",
   "Craft now": "立即製造",
-  "Craft one item per click from the first recipe, using the materials in your bags.": "使用背包材料，每次點擊製造佇列中第一個配方的一件物品。",
   "Craft queue": "製造佇列",
   "Craft sent: %s. %d left in the queue.": "已開始製造：%s。佇列剩餘%d項。",
   "Craft sent: %s. Queue finished.": "已開始製造：%s。佇列已完成。",

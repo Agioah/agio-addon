@@ -458,7 +458,6 @@ Agio.Strings.DefineLocale("de", true, function()
 		["Craft all"] = "Alle herstellen",
 		["Craft next"] = "Nächstes herstellen",
 		["Craft now"] = "Jetzt herstellen",
-		["Craft one item per click from the first recipe, using the materials in your bags."] = "Stellt ein Stück pro Klick vom ersten Rezept her, mit den Materialien in deinen Taschen.",
 		["Craft queue"] = "Herstellungswarteschlange",
 		["Craft sent: %s. %d left in the queue."] = "Herstellung gesendet: %s. Noch %d in der Warteschlange.",
 		["Craft sent: %s. Queue finished."] = "Herstellung gesendet: %s. Warteschlange fertig.",
