@@ -50,6 +50,17 @@ What changed for players in each version. The section of a version is also its t
 - Professions: the profession picker now includes Fishing alongside the crafting professions.
 - Character registry: stores each logged-in character's ruleset from the game rules when available.
 
+### Auction house, mail and inventory
+
+- Auction House purchases in flight keep a late completion record when an unrelated game error occurs, and newer confirmed
+  commodity purchases are never matched to an older timed-out record.
+- Ask Mode confirmation modals for non-commodity items close cleanly on a mode change, `R` refresh or closing the Auction House.
+- Cancelling an auction only releases the request lock when a cancellation owns it.
+- Accounting records sold and expired auction mails reliably without depending on mailbox slot positions or marking a mail
+  recorded before gold arrives or the attachment is removed, including items taken individually from the mail reader.
+- Closing the mailbox during a multi-page mail scan no longer overwrites saved mail stock with partial data, and inventory
+  totals include newly looted bag items right away.
+
 ## 0.18.0
 
 Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.

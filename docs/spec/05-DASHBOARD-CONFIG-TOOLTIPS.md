@@ -138,7 +138,9 @@ skin, accent or class colour at once, and it is right at login.
 
 - **Expired auctions:** the expired-auction mail (`AUCTION_EXPIRED_MAIL_SUBJECT`) is recorded with `Accounting.RecordExpire` (item, quantity and
   the deposit lost), once per expired auction: two expirations of the same item are two records, and the same mail
-  taken twice is one. The lost deposit is the deposit of the earliest posting of that item (same character) not yet
+  taken twice is one. Sold and expired mail deduplication keys do not depend on the inbox slot index (`mailIndex`), and
+  recording is deferred until the gold arrives (`PLAYER_MONEY`) or the inbox update confirms the attachment left
+  (`MAIL_INBOX_UPDATE`), so a failed take never marks a mail as recorded prematurely. The lost deposit is the deposit of the earliest posting of that item (same character) not yet
   matched to a sale, an expiration or a cancellation, proportional to the quantity; without a matching posting it is 0. The gold that an expired mail may carry follows the existing `ah_refund` flow, whatever order the attachment
   and the gold are taken in. Expirations are counted from the day the first expired mail was recorded. An expired
   mail that is never collected is not counted, nor its deposit.

@@ -15,8 +15,8 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- Client globals the scenarios replace; every one is restored afterwards.
 	local GLOBALS = {
-		"time", "UnitName", "GetRealmName", "UnitFactionGroup", "UnitGUID", "GetMoney", "GetInboxHeaderInfo",
-		"GetInboxInvoiceInfo", "GetInboxItemLink", "GetSendMailMoney",
+		"time", "UnitName", "GetRealmName", "UnitFactionGroup", "UnitGUID", "GetMoney", "GetInboxNumItems",
+		"GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItemLink", "GetInboxItem", "GetSendMailMoney",
 	}
 
 	-- Runs fn as the logged-in character "Ana Ruiz" of the realm of the registry, with the alt "Bruno Soto" registered
@@ -371,6 +371,93 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(after.items[1].bought, before.items[1].bought, "units bought preserved")
 			AssertEq(after.items[1].received, before.items[1].received, "money received per item preserved")
 			AssertEq(after.items[1].spent, before.items[1].spent, "money spent per item preserved")
+		end)
+	end)
+
+	Test("Mail accounting: two identical sold mails record both after index shift, and failed takes are not marked before gold arrives", function()
+		Scenario(function()
+			local A = Agio.Accounting
+			local mails = {
+				{
+					header = { nil, nil, "Casa de Subastas", "Vendido", 950, 0, 29.5, 0, nil, nil, T0 - 50 },
+					invoice = { "seller", "Ash", "Comprador", 1000, 1000, 0, 50, nil, nil, nil, 1 },
+					link = "item:1:0:0:0",
+				},
+				{
+					header = { nil, nil, "Casa de Subastas", "Vendido", 950, 0, 29.5, 0, nil, nil, T0 - 50 },
+					invoice = { "seller", "Ash", "Comprador", 1000, 1000, 0, 50, nil, nil, nil, 1 },
+					link = "item:1:0:0:0",
+				},
+			}
+			_G.GetInboxNumItems = function() return #mails, #mails end
+			_G.GetInboxHeaderInfo = function(i) return unpack(mails[i] and mails[i].header or {}) end
+			_G.GetInboxInvoiceInfo = function(i) return unpack(mails[i] and mails[i].invoice or {}) end
+			_G.GetInboxItemLink = function(i) return mails[i] and mails[i].link or nil end
+
+			-- Failed take on mail 1 (no PLAYER_MONEY): must NOT mark soldMails, so a retry later succeeds.
+			AssertTrue(A.CaptureInboxTake(1, T0) ~= nil, "initial capture succeeds")
+			AssertTrue(A.CaptureInboxTake(1, T0 + 10) ~= nil, "retry after TTL still succeeds when gold never arrived")
+			AssertEq(A.ClassifyAndRecordMoneyDelta(950, { inMail = true }, T0 + 10.2), "sale", "first sale recorded on gold arrival")
+
+			-- Mail 1 leaves the inbox; mail 2 shifts to index 1 and must also be recorded.
+			table.remove(mails, 1)
+			A.RefreshExpiredSnapshot()
+			AssertTrue(A.CaptureInboxTake(1, T0 + 20) ~= nil, "identical shifted mail at index 1 is not skipped")
+			AssertEq(A.ClassifyAndRecordMoneyDelta(950, { inMail = true }, T0 + 20.2), "sale", "second sale recorded on gold arrival")
+			AssertEq(Figures().totals.nSales, 2, "both identical sold mails recorded")
+
+			-- Same mail still sitting in inbox after gold arrived is deduplicated even if an unrelated mail shifts its index.
+			table.insert(mails, 1, {
+				header = { nil, nil, "Amigo", "Hola", 0, 0, 29.0, 0, nil, nil, T0 - 10 },
+				invoice = {},
+			})
+			AssertEq(A.CaptureInboxTake(2, T0 + 30), nil, "re-taking already-recorded mail after index shift is skipped")
+		end)
+	end)
+
+	Test("Mail accounting: expired mails defer recording until confirmed removed and record both identical mails after index shift", function()
+		Scenario(function()
+			local A = Agio.Accounting
+			A.RecordPost("i:1", "Ash", 1, 1000, 150, T0 - 300)
+			A.RecordPost("i:1", "Ash", 1, 1000, 150, T0 - 290)
+			local expSubject = string.format(_G.AUCTION_EXPIRED_MAIL_SUBJECT, "Ash")
+			local mails = {
+				{ sender = "Casa de Subastas", subject = expSubject, daysLeft = 29.5, hasItem = 1, textCreated = T0 - 50, itemName = "Ash", link = "item:1:0:0:0", count = 1 },
+				{ sender = "Casa de Subastas", subject = expSubject, daysLeft = 29.5, hasItem = 1, textCreated = T0 - 50, itemName = "Ash", link = "item:1:0:0:0", count = 1 },
+			}
+			_G.GetInboxNumItems = function() return #mails, #mails end
+			_G.GetInboxHeaderInfo = function(i)
+				local m = mails[i]
+				if not m then return nil end
+				return nil, nil, m.sender, m.subject, 0, 0, m.daysLeft, m.hasItem, nil, nil, m.textCreated
+			end
+			_G.GetInboxInvoiceInfo = function() return nil end
+			_G.GetInboxItemLink = function(i) return mails[i] and mails[i].link or nil end
+			_G.GetInboxItem = function(i, slot)
+				local m = mails[i]
+				if not m or slot ~= 1 or (m.hasItem or 0) <= 0 then return nil end
+				return m.itemName, 1, nil, m.count
+			end
+
+			A.RefreshExpiredSnapshot()
+			-- Attempted take that fails (attachment remains in inbox on MAIL_INBOX_UPDATE): nothing recorded.
+			AssertTrue(A.CaptureInboxTake(1, NOW - 2) ~= nil, "first expired capture queued")
+			A.RefreshExpiredSnapshot()
+			AssertEq(#RowsOfKind(Figures().rows, "expire"), 0, "unremoved attachment does not record expiration")
+
+			-- Retry succeeds and mail 1 leaves the inbox: first expiration recorded.
+			AssertTrue(A.CaptureInboxTake(1, NOW - 1) ~= nil, "retry capture queued")
+			table.remove(mails, 1)
+			A.RefreshExpiredSnapshot()
+			AssertEq(#RowsOfKind(Figures().rows, "expire"), 1, "first expiration recorded after removal")
+
+			-- Mail 2 shifted to index 1: take and remove it -> second expiration recorded too.
+			AssertTrue(A.CaptureInboxTake(1, NOW) ~= nil, "shifted second expired mail capture queued")
+			table.remove(mails, 1)
+			A.RefreshExpiredSnapshot()
+			local expires = RowsOfKind(Figures().rows, "expire")
+			AssertEq(#expires, 2, "both identical expired mails recorded")
+			AssertEq(Figures().totals.expired, 2, "two expired units")
 		end)
 	end)
 end
