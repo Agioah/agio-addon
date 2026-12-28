@@ -430,7 +430,8 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   without a stored change, so a fresh file fills `1D` and `7D` with their 24 and 168 points. The chart still breaks on a
   slot with no reading (an old file), and never interpolates.
 - `14D`, `30D`, `60D` and `90D` are one point per stored day with a reading, inside their window. An unknown range, such as
-  `1A`, returns an empty series.
+  `1A`, returns an empty series. `GetSeries` never fills a historical average: the side chart computes the missing ones
+  from the `90D` series (see "Historical line" in `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`).
 - The price charts (the Auction House side chart) list the ranges in the order `1D 7D 14D 30D 60D 90D`. A range longer than the
   downloaded history (`priceDownload.historyRange`, below) is disabled with a tooltip; when the current range is no longer
   downloaded, the chart moves to the longest downloaded one.

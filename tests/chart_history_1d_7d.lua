@@ -4,6 +4,7 @@
 --   3. Clickable transparent legend (Mínimo, Mercado, Histórico) with alpha feedback and visible-only Y-range rescaling.
 --   4. ChartWidget with no left Y-axis price labels and symmetric PLOT_PAD_L = 8.
 --   5. IsHistoryAllItems() hiding "Pedir historial" in SideChartPanel.
+--   7. Daily ranges (14D to 90D): every day has a historical average (stored, else the 60-day median) in SideChartPanel.
 -- Loaded by tests/run.lua after SideChartPanel, ChartWidget, History365, and AuctionScanner.
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -581,5 +582,150 @@ return function(Test, AssertEq, AssertTrue)
 			chart:SetData({ { label = "a" }, { label = "b", typical = 1000 }, { label = "c" } })
 			AssertEq(#Shown(), 0, "one reading draws nothing: the chart shows its empty state")
 		end)
+	end)
+
+	-- -------------------------------------------------------------------------
+	-- 7. Daily ranges (14D to 90D): every day has a historical average, the median of the daily prices of the 60 days that end
+	--    on it, unless the day stores one. The real panel is drawn and the series it hands the chart is read.
+	-- -------------------------------------------------------------------------
+	local DAILY_ID = 88110
+	local DAILY_ITEM = "i:88110"
+
+	-- Opens the side chart on the item, picks the range and returns the series the chart was given for it.
+	local function DrawnDailySeries(rangeId)
+		local NewWidget, ThemeStub = MakeWidgetHarness()
+		local drawn = nil
+		local panel
+		WithStubs({
+			CreateFrame = function(_, _, parent) return NewWidget("Frame", nil, parent) end,
+			C_Timer = nil,
+			GetItemIcon = function() return 111 end,
+		}, {
+			{ tbl = Agio, key = "Theme", value = setmetatable(ThemeStub, { __index = Agio.Theme }) },
+			{ tbl = Agio.UI, key = "ChartWidget", value = { Create = function(parent)
+				local w = NewWidget("Frame", nil, parent)
+				w.SetData = function(_, pts) drawn = pts end
+				return w
+			end } },
+		}, function()
+			panel = SideChart.Create(NewWidget("Frame"))
+			panel:SetItem({ key = DAILY_ITEM, id = DAILY_ID, name = "Hierba", quality = 1, icon = "" })
+			panel:ChooseRangeForTests(rangeId)
+		end)
+		return drawn
+	end
+
+	-- Seeds `days` days of daily prices ending today: day i (1 is the oldest) has typical 1000 + 10 * i and lowest 900 + i.
+	-- `skip` lists the day numbers with no reading (gaps); `stored` maps a day number to the longTerm the player stored for it.
+	local function SeedDailyPrices(days, skip, stored)
+		local today = Agio.HistoryStore.TodayKey()
+		local daily = {}
+		for i = 1, days do
+			if not (skip and skip[i]) then
+				daily[#daily + 1] = { key = today - (days - i), lowest = 900 + i, typical = 1000 + 10 * i }
+			end
+		end
+		TestPricebookHistory.Set(TestAddonNs, { [DAILY_ID] = { daily = daily } })
+		for i, hist in pairs(stored or {}) do
+			H.RecordSnapshot(DAILY_ITEM, nil, nil, hist, today - (days - i))
+		end
+		return today
+	end
+
+	Test("Daily ranges: a stored longTerm stays, and every other day gets the 60-day median of the daily prices", function()
+		Fresh()
+		local before = Agio.Config.Get("priceDownload")
+		Agio.Config.Set("priceDownload", Agio.PriceDownload.Preset("full"))
+		local ok, err = pcall(function()
+			SeedDailyPrices(30, nil, { [29] = 7777, [30] = 8888 })
+			local series = DrawnDailySeries("30D")
+			AssertEq(#series, 30, "30D draws the 30 days with a reading")
+			for i = 1, 30 do
+				AssertTrue(type(series[i].longTerm) == "number" and series[i].longTerm > 0, "day " .. i .. " has a historical average")
+			end
+			AssertEq(series[29].longTerm, 7777, "the stored longTerm of day 29 is kept")
+			AssertEq(series[30].longTerm, 8888, "the stored longTerm of day 30 is kept")
+			AssertEq(series[1].longTerm, 1010, "day 1: the median of its only price")
+			AssertEq(series[2].longTerm, 1015, "day 2: the mean of its two prices, 1010 and 1020")
+			AssertEq(series[15].longTerm, 1080, "day 15: the middle of its 15 prices")
+			AssertEq(series[28].longTerm, 1145, "day 28: the mean of the 14th and 15th of its 28 prices")
+		end)
+		Agio.Config.Set("priceDownload", before)
+		TestPricebookHistory.Clear(TestAddonNs)
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Daily ranges: a day has the same average in 14D, 30D and 90D, and PriceEngine's series is not changed", function()
+		Fresh()
+		local before = Agio.Config.Get("priceDownload")
+		Agio.Config.Set("priceDownload", Agio.PriceDownload.Preset("full"))
+		local ok, err = pcall(function()
+			local today = SeedDailyPrices(30, nil, { [29] = 7777 })
+			local byDay = {}
+			for _, rangeId in ipairs({ "14D", "30D", "90D" }) do
+				for _, pt in ipairs(DrawnDailySeries(rangeId)) do
+					if byDay[pt.at] == nil then
+						byDay[pt.at] = pt.longTerm
+					else
+						AssertEq(pt.longTerm, byDay[pt.at], rangeId .. " gives the same average for day " .. pt.at)
+					end
+				end
+			end
+			AssertEq(byDay[today - 10], 1105, "day 20 is the mean of its 10th and 11th of 20 prices (same in every range)")
+			AssertEq(byDay[today], 1155, "day 30 is the mean of the 15th and 16th of its 30 prices")
+			AssertEq(byDay[today - 1], 7777, "the stored longTerm of day 29 is kept in every range")
+
+			local source = PE.GetSeries(DAILY_ITEM, "30D")
+			AssertEq(source[1].longTerm, nil, "PriceEngine keeps no average for a day without a stored one")
+			AssertEq(source[29].longTerm, 7777, "PriceEngine keeps the stored longTerm")
+		end)
+		Agio.Config.Set("priceDownload", before)
+		TestPricebookHistory.Clear(TestAddonNs)
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Daily ranges: with nothing stored, every day of the range gets its median", function()
+		Fresh()
+		local before = Agio.Config.Get("priceDownload")
+		Agio.Config.Set("priceDownload", Agio.PriceDownload.Preset("full"))
+		local ok, err = pcall(function()
+			SeedDailyPrices(30, nil, nil)
+			local series = DrawnDailySeries("30D")
+			AssertEq(#series, 30, "30D draws the 30 days with a reading")
+			for i = 1, 30 do
+				AssertTrue(type(series[i].longTerm) == "number", "day " .. i .. " has a historical average")
+			end
+			AssertEq(series[1].longTerm, 1010, "day 1: the median of its only price")
+			AssertEq(series[30].longTerm, 1155, "day 30: the mean of the 15th and 16th of its 30 prices")
+		end)
+		Agio.Config.Set("priceDownload", before)
+		TestPricebookHistory.Clear(TestAddonNs)
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Daily ranges: a gap is no point and no zero; the median uses only the days with a price in the window", function()
+		Fresh()
+		local before = Agio.Config.Get("priceDownload")
+		Agio.Config.Set("priceDownload", Agio.PriceDownload.Preset("full"))
+		local ok, err = pcall(function()
+			-- Days 11 to 13 and 21 to 30 have no reading: 17 days are drawn, the gaps are not points.
+			local today = SeedDailyPrices(30, { [11] = true, [12] = true, [13] = true,
+				[21] = true, [22] = true, [23] = true, [24] = true, [25] = true,
+				[26] = true, [27] = true, [28] = true, [29] = true, [30] = true }, nil)
+			local series = DrawnDailySeries("30D")
+			AssertEq(#series, 17, "30D draws only the 17 days with a reading")
+			local byDay = {}
+			for _, pt in ipairs(series) do
+				byDay[pt.at] = pt
+			end
+			AssertEq(byDay[today - 19], nil, "day 11 is a gap: no point")
+			-- Day 14 window: days 1-10 and 14 (11 prices), the 6th is 1060.
+			AssertEq(byDay[today - 16].longTerm, 1060, "day 14: the median of the 11 days with a price up to it")
+			-- Day 20 window: days 1-10 and 14-20 (17 prices), the 9th is 1090.
+			AssertEq(byDay[today - 10].longTerm, 1090, "day 20: the median of the 17 days with a price in its window")
+		end)
+		Agio.Config.Set("priceDownload", before)
+		TestPricebookHistory.Clear(TestAddonNs)
+		if not ok then error(err, 0) end
 	end)
 end
