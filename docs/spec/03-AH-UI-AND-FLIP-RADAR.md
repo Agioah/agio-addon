@@ -657,8 +657,13 @@ with the source and the number of offers.
   price. The vendor warning (`Confirmar`, the NPC tag) does not move the box: it is the second step on Publicar. The
   `Tu precio` line marks where the posting lands in the competition list and slides there (0.22 s) when a row is clicked.
   Publicar's tooltip shows its reason only while it is disabled. Nothing is shown on the bag icons or the quantities.
-- **Posting feedback (#256).** An accepted posting flies a copy of its bag icon to `Mis Subastas` (0.45 s) and the entry
-  jumps once. Nothing moves with the animations off or the entry hidden (see `design/DECISIONS.md`, Animations).
+- **Posting feedback (#256, #172).** An accepted posting flies a copy of its bag icon to `Mis Subastas` (0.45 s) and the entry
+  jumps once in every navigation mode: in `side`/`rail` it targets `navBar:ButtonFor("auctions")` (or its counter when shown,
+  falling back to `navBar` with no jump), and in `tabs` (the default) it targets `tabButtons["auctions"]` (falling back to
+  `tabRow` with no jump). Nothing moves with the animations off or the entry hidden (see `design/DECISIONS.md`, Animations).
+- **Live sale notice (#172).** When `CHAT_MSG_SYSTEM` matches `ERR_AUCTION_SOLD_S`, `OwnedAuctions` emits `AH_AUCTION_SOLD`
+  (`{ name = item }`) and `SaleNotice` shows a live sale toast with the shining coin (grouping sales within 1.0 s).
+  `AH_SALE_RECORDED` continues showing the exact-net gold toast when the sale mail is collected in Accounting.
 
 ### Player searches go first
 

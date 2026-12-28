@@ -718,15 +718,6 @@ local function BuildFrame()
 					group = function() return Agio.Strings.T("ah", def.group) end }
 			end
 			navBar = Theme.Nav.Create(f, sections, mode, activeTab, function(key) SelectTab(key) end)
-			-- A posting flies to "Mis Subastas": its counter when it shows one, else its label. The entry jumps once; the bar
-			-- (when the entry is hidden) is the aim with no jump, so the whole bar never grows (#256).
-			Agio.UI.SaleMotion.SetTarget(function()
-				local btn = navBar and navBar:ButtonFor("auctions") or nil
-				if btn and btn:IsVisible() then
-					return (btn._count and btn._count:IsShown()) and btn._count or btn, btn
-				end
-				return navBar, nil
-			end)
 			f.nav = navBar
 		else
 			navBar:SetMode(mode)
@@ -737,6 +728,24 @@ local function BuildFrame()
 		SyncNavVisibility()
 		return true
 	end
+
+	-- A posting flies to "Mis Subastas" in every navigation mode (#256, #172): in side/rail it lands on the nav entry (or its
+	-- counter when shown, falling back to the bar with no jump), and in the default tabs mode it lands on the tab button
+	-- (falling back to the tab row with no jump).
+	Agio.UI.SaleMotion.SetTarget(function()
+		if navActive and navBar then
+			local btn = navBar:ButtonFor("auctions")
+			if btn and btn:IsVisible() then
+				return (btn._count and btn._count:IsShown()) and btn._count or btn, btn
+			end
+			return navBar, nil
+		end
+		local tab = tabButtons["auctions"]
+		if tab and tab:IsVisible() then
+			return tab, tab
+		end
+		return tabRow, nil
+	end)
 
 	-- The Sniper tab breathes while its engine scans, even when another tab is on screen: the tab remains visible in the
 	-- shared tab row. Motion never dims the button or its label; it only pulses an ADD overlay.

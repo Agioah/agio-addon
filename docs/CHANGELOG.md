@@ -32,6 +32,8 @@ What changed for players in each version. The section of a version is also its t
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 - Browse Auction House: the Categories tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
   no query to the auction house; an empty box brings the category back.
+- Auction house: the posting flight animation now works in the default tab navigation mode, and a live sale notice toast
+  appears when an auction sells (#172).
 
 ## 0.18.0
 
