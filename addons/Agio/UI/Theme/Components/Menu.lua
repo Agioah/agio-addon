@@ -16,6 +16,7 @@ local HEADER_H = 22
 local SEP_H = 9
 local MIN_W = 200
 local ICON_SIZE = 14
+local TEXTURE_SIZE = 18
 local ICON_GAP = 9
 local KEY_GAP = 16
 
@@ -109,12 +110,27 @@ local function ApplyRow(row, item)
   Theme.Text.Apply(row._label, "body", textToken, item.script)
   row._label:SetText(LabelOf(item))
   row._label:ClearAllPoints()
-  row._label:SetPoint("LEFT", row, "LEFT", item.icon and (10 + ICON_SIZE + ICON_GAP) or 10, 0)
+  local hasTexture = item.texture ~= nil
+  local hasIcon = not hasTexture and item.icon ~= nil
+  local visualSize = hasTexture and TEXTURE_SIZE or ICON_SIZE
+  row._label:SetPoint("LEFT", row, "LEFT", (hasTexture or hasIcon) and (10 + visualSize + ICON_GAP) or 10, 0)
   if row._icon then
-    if item.icon then
+    if hasTexture then
+      row._icon:SetSize(TEXTURE_SIZE, TEXTURE_SIZE)
+      row._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+      row._icon:SetVertexColor(1, 1, 1, 1)
+      row._icon:SetTexture(item.texture)
+      row._icon:Show()
+    elseif hasIcon then
+      row._icon:SetSize(ICON_SIZE, ICON_SIZE)
+      row._icon:SetTexCoord(0, 1, 0, 1)
+      row._icon:SetVertexColor(1, 1, 1, 1)
       row._icon:Show()
       Theme.Icon(row._icon, item.icon, active and "acc" or "text")
     else
+      row._icon:SetSize(ICON_SIZE, ICON_SIZE)
+      row._icon:SetTexCoord(0, 1, 0, 1)
+      row._icon:SetVertexColor(1, 1, 1, 1)
       row._icon:Hide()
     end
   end
@@ -233,6 +249,9 @@ function Menu.Show(anchor, items)
     row:ClearAllPoints()
     row:Show()
     row._icon:SetShown(false)
+    row._icon:SetSize(ICON_SIZE, ICON_SIZE)
+    row._icon:SetTexCoord(0, 1, 0, 1)
+    row._icon:SetVertexColor(1, 1, 1, 1)
     row._key:SetText("")
     row._check:SetShown(false)
     row._line:Hide()
@@ -264,7 +283,9 @@ function Menu.Show(anchor, items)
       row:SetSize(MIN_W - 2 * PAD, ROW_H)
       local labelW = Theme.MeasureText(row._label) or 0
       local w = 10 + labelW + 10 + 2 * PAD
-      if item.icon then
+      if item.texture ~= nil then
+        w = w + TEXTURE_SIZE + ICON_GAP
+      elseif item.icon then
         w = w + ICON_SIZE + ICON_GAP
       end
       local key = KeyOf(item)

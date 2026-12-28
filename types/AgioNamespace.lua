@@ -37,6 +37,7 @@
 ---@field DisenchantLearning AgioDisenchantLearning
 ---@field DisenchantYields AgioDisenchantYields
 ---@field RecipeItems AgioRecipeItems
+---@field EnchantTargets AgioEnchantTargets
 ---@field PrebuiltLists table
 ---@field Enums table
 ---@field Events AgioEvents
@@ -511,6 +512,15 @@ Agio = nil
 
 ---@class AgioRecipeItems
 ---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
+
+---@class AgioEnchantTargetGroup
+---@field class integer item class id
+---@field inv integer bitmask of inventory types (0 = any)
+---@field sub integer bitmask of item subclasses (0 = any)
+---@field recipes integer[] spell ids in this group
+
+---@class AgioEnchantTargets
+---@field GROUPS AgioEnchantTargetGroup[]
 
 ---@class AgioBisShort
 ---@field classes { id: integer, token: string }[] the nine classes, in the order of the game's ids

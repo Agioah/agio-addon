@@ -32,13 +32,23 @@ local COL_W = { cost = COST_W, sale = SALE_W, profit = PROFIT_W, mkt = MKT_W }
 local CELLS_ROW = { cost = true, sale = true, profit = true, mkt = true }
 local CELLS_LINE = { cost = true, sale = true }
 local CELLS_NONE = {}
-local RECIPE_MIN_W = 216
+-- The recipe name's room when the table scrolls: a name that does not fit wraps onto more lines (the row grows).
+local RECIPE_MIN_W = 140
+local COLUMN_GAP = 8 -- the one gap between two value columns
+local COLUMN_MIN_W = 36
+-- The queue cell: the Max button (small caps, 3 px a side around its text) and the input and the steps (16 px) beside it.
+local QUEUE_BTN_H = 18
+local QUEUE_BTN_FONT = "caps"
+local QUEUE_TEXT_PAD = 6
+local QUEUE_GAP = 2
+local QUEUE_STEP_W = 16
+local QUEUE_INPUT_W = 26
 local CELL_GAP = 6
-local ICON_X = 24
+local ICON_X = 20
 local ICON_SIZE = 20
+local ICON_NAME_GAP = 5
 local GRID_LEFT, GRID_RIGHT = 1, 8
 local GRID_BAR_GAP = 3
-local QUEUE_PIN_W = 152
 local SELL_PER_DAY_MIN = 2.5
 local FAV_KEY = "profFavorites"
 local IGN_KEY = "profIgnored"
@@ -281,6 +291,32 @@ function RecipesTable.Create(listPanel, frame, deps)
 	local shownMovable, shownSet = {}, {}
 	local colW = {}
 	local gridFixedW = RECIPE_MIN_W
+	-- The queue cell: the Max button is as wide as its widest "Max N" of the list (at least "Max 9") plus QUEUE_TEXT_PAD; the plus,
+	-- the input and the minus sit beside it. QueueWidths sets both widths; ComputeGrid calls it with the counts of the shown rows.
+	local queueMaxW, queuePinW = 40, 104
+	local queueProbe = nil
+	local function QueueWidths(counts)
+		if not queueProbe then
+			queueProbe = Theme.CreateText(frame, QUEUE_BTN_FONT)
+			queueProbe:SetAlpha(0)
+		end
+		local widest, seen = 0, {}
+		local function Take(n)
+			if seen[n] then
+				return
+			end
+			seen[n] = true
+			queueProbe:SetText(T("adv_max_btn", n))
+			widest = math.max(widest, Theme.MeasureText(queueProbe, 0) or 0)
+		end
+		Take(9)
+		for _, n in ipairs(counts or {}) do
+			Take(n)
+		end
+		queueMaxW = math.max(32, math.ceil(widest) + QUEUE_TEXT_PAD)
+		queuePinW = queueMaxW + 3 * QUEUE_GAP + 2 * QUEUE_STEP_W + QUEUE_INPUT_W
+	end
+	QueueWidths(nil)
 	local gridScrollW = 0
 	local gridColX = {}
 	local hOffset = 0
@@ -479,44 +515,78 @@ function RecipesTable.Create(listPanel, frame, deps)
 		end
 	end
 
-	---@param key string
-	---@return number
-	local function MeasureColumn(key)
+	-- The text a recipe row draws in a shown column (the strings Render writes).
+	local COLUMN_TEXT = {
+		cost = function(r) return r.cost > 0 and Agio.Money.FormatCompact(r.cost) or "—" end,
+		sale = function(r) return r.sale > 0 and Agio.Money.FormatCompact(r.sale) or "—" end,
+		profit = function(r) return ProfitText(r) end,
+		mkt = function(r) return MarketPctText(r) end,
+	}
+	local measuredSig = nil -- the texts and labels the widths were measured for
+
+	--- The width of each shown column: its widest text over every recipe row of the list (not only the visible ones) and
+	--- its header label. Measured again only when a text or a label changes, so a column does not move while the list scrolls.
+	local function MeasureColumns()
 		if not measureCell then
 			if not frame then
-				return CELL_GAP
+				return
 			end
 			measureCell = Theme.CreateText(frame, "cell")
 			measureHead = Theme.CreateText(frame, "colhead")
 			measureCell:SetAlpha(0)
 			measureHead:SetAlpha(0)
 		end
-		local sample
-		if key == "mkt" then
-			sample = "999%"
-		else
-			sample = Agio.Money.FormatCompact(9999999)
-			if key == "profit" then
-				sample = "+" .. sample
+		if not (measureCell and measureHead) then
+			return
+		end
+		local lists, seen, sig = {}, {}, {}
+		for i = 1, #shownMovable do
+			local key = shownMovable[i]
+			lists[key], seen[key] = {}, {}
+			sig[#sig + 1] = "\2" .. key .. "\2" .. T(HEADER_LABEL_KEY[key] or key)
+		end
+		for i = 1, #flat do
+			local entry = flat[i]
+			if entry.kind == "row" and entry.row then
+				for j = 1, #shownMovable do
+					local key = shownMovable[j]
+					local text = COLUMN_TEXT[key] and COLUMN_TEXT[key](entry.row) or ""
+					if not seen[key][text] then
+						seen[key][text] = true
+						lists[key][#lists[key] + 1] = text
+					end
+				end
 			end
 		end
-		local cell, mhead = measureCell, measureHead
-		if not (cell and mhead) then
-			return CELL_GAP
+		for i = 1, #shownMovable do
+			local key = shownMovable[i]
+			for _, text in ipairs(lists[key]) do
+				sig[#sig + 1] = text
+			end
 		end
-		cell:SetText(sample)
-		mhead:SetText(T(HEADER_LABEL_KEY[key] or key))
-		local w = math.max(Theme.MeasureText(cell, 0) or 0, Theme.MeasureText(mhead, 0) or 0)
-		return math.ceil(w) + CELL_GAP
+		local signature = table.concat(sig, "\1")
+		if signature == measuredSig then
+			return
+		end
+		measuredSig = signature
+		for i = 1, #shownMovable do
+			local key = shownMovable[i]
+			measureHead:SetText(T(HEADER_LABEL_KEY[key] or key))
+			local w = Theme.MeasureText(measureHead, 0) or 0
+			for _, text in ipairs(lists[key]) do
+				measureCell:SetText(text)
+				w = math.max(w, Theme.MeasureText(measureCell, 0) or 0)
+			end
+			colW[key] = math.max(COLUMN_MIN_W, math.ceil(w))
+		end
 	end
 
 	---@return number[]
 	local function ScrollSlots()
+		MeasureColumns()
 		local slots = {}
 		for i = 1, #shownMovable do
-			local key = shownMovable[i]
-			colW[key] = MeasureColumn(key)
-			slots[i] = colW[key] + CELL_GAP
+			slots[i] = (colW[shownMovable[i]] or COLUMN_MIN_W) + COLUMN_GAP
 		end
 		return slots
 	end
@@ -524,7 +594,14 @@ function RecipesTable.Create(listPanel, frame, deps)
 	---@return table
 	local function ComputeGrid()
 		ReadColumns()
-		local availW = (viewport:GetWidth() or 0) - QUEUE_PIN_W
+		local counts = {}
+		for i = 1, #flat do
+			if flat[i].kind == "row" and flat[i].row then
+				counts[#counts + 1] = GetMaxCrafts(flat[i].row)
+			end
+		end
+		QueueWidths(counts)
+		local availW = (viewport:GetWidth() or 0) - GRID_RIGHT - queuePinW
 		if availW < RECIPE_MIN_W then
 			availW = RECIPE_MIN_W
 		end
@@ -540,6 +617,8 @@ function RecipesTable.Create(listPanel, frame, deps)
 		GridHScroll.Report(GRID_ID, plan)
 		hOffset = GridHScroll.ClampOffset(hOffset, plan.maxOffset)
 		gridFixedW = plan.fixedW
+		---@cast viewport table
+		viewport._gridFits = plan.fits == true -- read by the tests: the four value columns fit without a horizontal scroll
 		gridScrollW = scrollW
 		return plan
 	end
@@ -558,7 +637,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 		end
 		b._view:ClearAllPoints()
 		b._view:SetPoint("TOPLEFT", b, "TOPLEFT", gridFixedW, 0)
-		b._view:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -GRID_RIGHT - QUEUE_PIN_W, 0)
+		b._view:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -GRID_RIGHT - queuePinW, 0)
 		for _, key in ipairs(shownMovable) do
 			local fs = b._cells[key]
 			fs:ClearAllPoints()
@@ -590,26 +669,24 @@ function RecipesTable.Create(listPanel, frame, deps)
 
 		headView:ClearAllPoints()
 		headView:SetPoint("TOPLEFT", head, "TOPLEFT", GRID_LEFT + gridFixedW, 0)
-		headView:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -GRID_RIGHT - QUEUE_PIN_W, 0)
+		headView:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -2 * GRID_RIGHT - queuePinW, 0)
 		colQueue:ClearAllPoints()
-		colQueue:SetPoint("RIGHT", head, "RIGHT", -GRID_RIGHT - 4, 0)
-		colQueue:SetWidth(QUEUE_PIN_W)
+		colQueue:SetPoint("RIGHT", head, "RIGHT", -2 * GRID_RIGHT, 0)
+		colQueue:SetWidth(queuePinW)
 		colQueue:SetText(T("queue_col_queue"))
 		colQueue:Show()
 
-		local anchor, point, xoff = headStrip, "LEFT", gridScrollW - CELL_GAP - hOffset
-		for i = #shownMovable, 1, -1 do
+		for i = 1, #shownMovable do
 			local key = shownMovable[i]
 			local fs = colHdr[key]
 			fs:ClearAllPoints()
-			fs:SetPoint("RIGHT", anchor, point, xoff, 0)
+			fs:SetPoint("LEFT", headStrip, "LEFT", GridHScroll.CellX(gridFixedW + gridColX[key], gridFixedW, hOffset), 0)
 			fs:SetWidth(colW[key])
 			fs:SetJustifyH(Agio.GridColumns.Justify(Agio.GridColumns.AlignOf(GRID_ID, key)))
 			fs:Show()
 			colHit[key]:ClearAllPoints()
 			colHit[key]:SetAllPoints(fs)
 			colHit[key]:Show()
-			anchor, point, xoff = fs, "LEFT", -CELL_GAP
 		end
 		for key, fs in pairs(colHdr) do
 			if not shownSet[key] then
@@ -621,6 +698,9 @@ function RecipesTable.Create(listPanel, frame, deps)
 		hbar:SetRange(gridScrollW, plan.viewW)
 		hbar:SetOffset(hOffset, true)
 		hbar:SetShown(not plan.fits)
+		if plan.fits then
+			hbar:Hide() -- the range update above can show the bar again; it stays hidden when the columns fit
+		end
 		gridBottom = plan.fits and 1 or (1 + GridHScroll.BAR_H + GRID_BAR_GAP)
 		viewport:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -GRID_RIGHT, gridBottom)
 	end
@@ -786,14 +866,14 @@ function RecipesTable.Create(listPanel, frame, deps)
 		-- Pinned IN QUEUE controls outside horizontal scroll.
 		local qPin = CreateFrame("Frame", nil, b)
 		b._qPin = qPin
-		qPin:SetWidth(QUEUE_PIN_W)
+		qPin:SetWidth(queuePinW)
 		qPin:SetPoint("TOPRIGHT", b, "TOPRIGHT", -GRID_RIGHT, 0)
 		qPin:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -GRID_RIGHT, 0)
 		local qMax = Theme.Button.Create(qPin, {
 			variant = "small",
 			text = "Max 0",
-			width = 46,
-			height = 20,
+			width = queueMaxW,
+			height = QUEUE_BTN_H,
 			onClick = function()
 				if not b._row or not Agio.CraftQueue then
 					return
@@ -805,25 +885,31 @@ function RecipesTable.Create(listPanel, frame, deps)
 				end
 			end,
 		})
+		-- Pinned to queueMaxW (widest "Max N" in the list, at least "Max 9"); updated whenever QueueWidths changes.
+		qMax._twPinnedWidth = queueMaxW
+		qMax:SetWidth(queueMaxW)
 		b._qMax = qMax
-		qMax:SetPoint("RIGHT", qPin, "RIGHT", -2, 0)
-		local qAdd = Agio.Kit.CreateIgnoreButton(qPin, 18, T("queue_add_tip"), function()
+		qMax:SetPoint("RIGHT", qPin, "RIGHT", 0, 0)
+		local qAdd = Agio.Kit.CreateIgnoreButton(qPin, QUEUE_STEP_W, T("queue_add_tip"), function()
 			if b._row and Agio.CraftQueue then
 				Agio.CraftQueue.Add(b._row.recipeID, 1)
 				Render()
 			end
-		end, { iconName = "plus", iconSize = 11, restAlpha = 0.85 })
+		end, { iconName = "plus", iconSize = 10, restAlpha = 0.85 })
 		b._qAdd = qAdd
-		qAdd:SetPoint("RIGHT", qMax, "LEFT", -3, 0)
+		qAdd:SetPoint("RIGHT", qMax, "LEFT", -QUEUE_GAP, 0)
 
-		local qInput = Theme.Fields.CreateEditBox(qPin, { width = 36, height = 20, numeric = true, max = 999 }) --[[@as RecipesQueueInput]]
+		local qInput = Theme.Fields.CreateEditBox(qPin, { width = QUEUE_INPUT_W, height = QUEUE_BTN_H, numeric = true, max = 999 }) --[[@as RecipesQueueInput]]
 		b._qInput = qInput
 		qInput._updating = false
 		qInput._escaping = false
+		if qInput.SetTextInsets then
+			qInput:SetTextInsets(2, 2, 0, 0)
+		end
 		if qInput.SetJustifyH then
 			qInput:SetJustifyH("CENTER")
 		end
-		qInput:SetPoint("RIGHT", qAdd, "LEFT", -3, 0)
+		qInput:SetPoint("RIGHT", qAdd, "LEFT", -QUEUE_GAP, 0)
 		qInput:HookScript("OnEditFocusGained", function(selfInput)
 			---@cast selfInput RecipesQueueInput
 			selfInput._editRecipeID = selfInput._recipeID
@@ -857,14 +943,14 @@ function RecipesTable.Create(listPanel, frame, deps)
 			selfInput:ClearFocus()
 		end)
 
-		local qSub = Agio.Kit.CreateIgnoreButton(qPin, 18, T("queue_remove_tip"), function()
+		local qSub = Agio.Kit.CreateIgnoreButton(qPin, QUEUE_STEP_W, T("queue_remove_tip"), function()
 			if b._row and Agio.CraftQueue then
 				Agio.CraftQueue.Remove(b._row.recipeID, 1)
 				Render()
 			end
-		end, { iconName = "minus", iconSize = 11, restAlpha = 0.85 })
+		end, { iconName = "minus", iconSize = 10, restAlpha = 0.85 })
 		b._qSub = qSub
-		qSub:SetPoint("RIGHT", qInput, "LEFT", -3, 0)
+		qSub:SetPoint("RIGHT", qInput, "LEFT", -QUEUE_GAP, 0)
 
 		b:SetScript("OnEnter", function(selfRow)
 			if selfRow._kind == "row" then
@@ -966,8 +1052,8 @@ function RecipesTable.Create(listPanel, frame, deps)
 		end
 	end
 
-	-- A hidden line that measures the reagent names: one per table, created on the first draw.
-	local lineMeasure = nil
+	-- Hidden text probes for reagent and wrapped recipe name heights: created on the first draw.
+	local lineMeasure, wrapMeasure = nil, nil
 	Render = function()
 		if not frame then
 			return
@@ -988,7 +1074,11 @@ function RecipesTable.Create(listPanel, frame, deps)
 			lineMeasure = Theme.CreateText(holder, "cell")
 			lineMeasure:SetWordWrap(false)
 			lineMeasure:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+			wrapMeasure = Theme.CreateText(holder, "cell")
+			wrapMeasure:SetWordWrap(true)
+			wrapMeasure:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
 		end
+		---@cast wrapMeasure -nil
 		local heights = {}
 		for i = 1, total do
 			local entry = flat[i]
@@ -998,6 +1088,20 @@ function RecipesTable.Create(listPanel, frame, deps)
 				local room = (gridFixedW - CELL_GAP) - (28 + (l.depth or 0) * 14 + 22)
 				lineMeasure:SetText(string.format("%s x%d", tostring(l.name or ""), l.qty or 1))
 				heights[i] = (Theme.MeasureText(lineMeasure, 0) or 0) > room and LINE_H2 or LINE_H
+			elseif entry.kind == "row" and entry.row then
+				local room = math.max(1, (gridFixedW - CELL_GAP - 18) - (ICON_X + ICON_SIZE + ICON_NAME_GAP))
+				local name = tostring(entry.row.name or "")
+				wrapMeasure:SetWidth(room)
+				wrapMeasure:SetText(name)
+				local realH = wrapMeasure.GetStringHeight and wrapMeasure:GetStringHeight() or nil
+				if type(realH) == "number" and realH > 0 then
+					heights[i] = math.max(ROW_H, math.ceil(realH) + 8)
+				else
+					lineMeasure:SetText(name)
+					-- Fallback when the client gives no wrapped height: slack keeps a wrap from running into the next row.
+					local lines = math.max(1, math.ceil((Theme.MeasureText(lineMeasure, 0) or 0) / (room * 0.92)))
+					heights[i] = lines == 1 and ROW_H or (12 + 14 * lines) -- 2 lines: 40 px, as the reagent lines
+				end
 			end
 		end
 		-- The last offset that still fills the list: the rows above it are scrolled off.
@@ -1085,10 +1189,12 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._icon:SetTexture(deps.ItemIcon(r.outputItemID))
 					b._iconBox:Show()
 					b._name:ClearAllPoints()
-					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", 6, 0)
+					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", ICON_NAME_GAP, 0)
 					b._name:SetPoint("RIGHT", b, "LEFT", gridFixedW - CELL_GAP - 18, 0)
-					b._name:SetWordWrap(false) -- a pooled row may come from a reagent line, which wraps
-					FitCell(b._name, r.name or "")
+					-- The whole name: wrapped by words onto as many lines as it needs inside the row height, never cut.
+					b._name:SetText(r.name or "")
+					b._name:SetWordWrap(h > ROW_H)
+					b._name:SetMaxLines(0)
 					if quality and Theme.QualityColor then
 						b._name:SetTextColor(Theme.QualityColor(quality))
 					else
@@ -1137,6 +1243,10 @@ function RecipesTable.Create(listPanel, frame, deps)
 					end
 					if b._qMax then
 						b._qMax:SetText(T("adv_max_btn", maxCrafts))
+						-- The button and the queue cell follow the widest Max of the list (see QueueWidths).
+						b._qMax._twPinnedWidth = queueMaxW
+						b._qMax:SetWidth(queueMaxW)
+						b._qPin:SetWidth(queuePinW)
 						local enabled = maxCrafts > 0
 						b._qMax:SetAlpha(enabled and 1 or 0.38)
 						if b._qMax.SetEnabled then
@@ -1144,7 +1254,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 						end
 						Theme.Paint(b._qMax, "badge.acc", { outline = true })
 						if b._qMax._label then
-							Theme.Text.Apply(b._qMax._label, "button_small", enabled and "acc" or "muted")
+							Theme.Text.Apply(b._qMax._label, QUEUE_BTN_FONT, enabled and "acc" or "muted")
 						end
 					end
 					ValueCell(b._cost, r.cost > 0 and Agio.Money.FormatCompact(r.cost) or "—")

@@ -21,6 +21,7 @@
 ## Dependencies: Agio
 
 Data\RecipeItems.lua
+Data\EnchantTargets.lua
 Core\CraftMath.lua
 Core\HubNames.lua
 Core\HubPrices.lua

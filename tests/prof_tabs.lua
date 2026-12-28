@@ -475,6 +475,241 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	local function ListBox(root)
+		return Find(root, function(w)
+			return w._kind == "Frame" and w._children and #w._children > 0 and w._children[1]._children and w._scripts and w._scripts.OnMouseWheel
+		end)
+	end
+
+	Test("Recetas: at the default window (860 x 580) the four value columns fit without a horizontal scroll", function()
+		WithTabs(function()
+			Advisor.Open()
+			Advisor.ShowSection("recipes")
+			local root = _G.AgioProfitAdvisor
+			root:SetSize(860, 580)
+			Advisor.Refresh()
+			local vp = Find(root, function(w)
+				return w._gridFits ~= nil
+			end)
+			assert(vp, "prof_tabs: the grid viewport reports its layout")
+			vp._w = 535
+			if vp._scripts.OnSizeChanged then
+				vp._scripts.OnSizeChanged(vp)
+			end
+			Advisor.Refresh()
+			AssertEq(vp._gridFits, true, "COSTO, VENTA, GANANCIA and % MERC fit at the default width (no scroll)")
+		end)
+	end)
+
+	-- The rows of the list at the default width: their top edge (from the TOPLEFT offset) and their height.
+	local function VisibleRows(root)
+		local out = {}
+		Walk(root, function(w)
+			if w._qPin ~= nil and w._row and Shown(w, root) then
+				local top = nil
+				for _, pt in ipairs(w._points or {}) do
+					if pt[1] == "TOPLEFT" then top = -(pt[5] or 0) end
+				end
+				out[#out + 1] = { row = w, top = top or 0, h = w:GetHeight() or 0 }
+			end
+		end)
+		table.sort(out, function(a, b) return a.top < b.top end)
+		return out
+	end
+
+	Test("Recetas: at the default width no row overlaps the next and every name fits its row height", function()
+		WithTabs(function()
+			Advisor.Open()
+			Advisor.ShowSection("recipes")
+			local root = _G.AgioProfitAdvisor
+			local vp = Find(root, function(w) return w._gridFits ~= nil end)
+			assert(vp, "prof_tabs: the grid viewport reports its layout")
+			vp._w = 535
+			if vp._scripts.OnSizeChanged then
+				vp._scripts.OnSizeChanged(vp)
+			end
+			Advisor.Refresh()
+			local rows = VisibleRows(root)
+			AssertTrue(#rows > 0, "rows are shown")
+			for i = 1, #rows - 1 do
+				local a, b = rows[i], rows[i + 1]
+				AssertTrue(b.top >= a.top + a.h - 0.5, "row " .. i .. " does not run into row " .. (i + 1))
+			end
+			for _, r in ipairs(rows) do
+				local nameFs = r.row._name
+				local right = nil
+				for _, pt in ipairs(nameFs._points or {}) do
+					if pt[1] == "RIGHT" then right = pt[4] end
+				end
+				local room = math.max(1, (right or 0) - 50) -- the name runs from 50 px (icon and gap) to its RIGHT offset
+				local need = math.max(1, math.ceil((Agio.Theme.MeasureText(nameFs, 0) or 0) / (room * 0.92)))
+				AssertTrue(r.h >= 12 + 14 * need - 0.5 or need == 1,
+					"the name of a row fits its row height (" .. tostring(nameFs._text) .. ")")
+			end
+		end)
+	end)
+
+	Test("Recetas: at the default width no column header label is cut (its cell is at least as wide as its text)", function()
+		WithTabs(function()
+			Advisor.Open()
+			Advisor.ShowSection("recipes")
+			local root = _G.AgioProfitAdvisor
+			local vp = Find(root, function(w) return w._gridFits ~= nil end)
+			assert(vp, "prof_tabs: the grid viewport reports its layout")
+			vp._w = 535
+			if vp._scripts.OnSizeChanged then
+				vp._scripts.OnSizeChanged(vp)
+			end
+			Advisor.Refresh()
+			for _, key in ipairs({ "adv_col_cost", "adv_col_sale", "adv_col_profit", "adv_col_mkt" }) do
+				local label = T(key)
+				local head = Find(root, function(w)
+					return w._kind == "FontString" and w._text == label and Shown(w, root)
+				end)
+				AssertTrue(head ~= nil, label .. " header is shown")
+				AssertTrue(head:GetWidth() + 0.5 >= (Agio.Theme.MeasureText(head, 0) or 0),
+					label .. " header is not cut")
+			end
+		end)
+	end)
+
+	Test("Recetas: at viewport 525 with realistic widths every column fits in rows and header with matching x", function()
+		WithTabs(function()
+			local savedTree = TREES[1001]
+			local savedMeasure = Agio.Theme.MeasureText
+			local headerMkt = T("adv_col_mkt")
+			local realistic = {
+				[Agio.Money.FormatCompact(100)] = 51,
+				[Agio.Money.FormatCompact(300)] = 58,
+				["|cff0CD29D+|r" .. Agio.Money.FormatCompact(185)] = 68,
+				[headerMkt] = 45,
+			}
+			Agio.Theme.MeasureText = function(fs, minW)
+				local text = fs and (fs._text or (fs.GetText and fs:GetText())) or ""
+				local w = realistic[text]
+				if w then
+					return math.max(minW or 0, w)
+				end
+				return savedMeasure(fs, minW)
+			end
+			local ok, err = pcall(function()
+				Advisor.Open()
+				Advisor.ShowSection("recipes")
+				local root = _G.AgioProfitAdvisor
+				local vp = Find(root, function(w) return w._gridFits ~= nil end)
+				assert(vp, "prof_tabs: the grid viewport reports its layout")
+				vp._w = 525
+				if vp._scripts.OnSizeChanged then
+					vp._scripts.OnSizeChanged(vp)
+				end
+				Advisor.Refresh()
+				AssertEq(vp._gridFits, true, "all four value columns fit inside viewport 525")
+
+				local row = Find(root, function(w)
+					return w._qPin ~= nil and w._row and Shown(w, root)
+				end)
+				assert(row, "prof_tabs: visible recipe row not found")
+				local pinW = row._qPin:GetWidth()
+
+				-- Helper to read a horizontal anchor offset on a frame.
+				local function PointOffset(f, ptName)
+					for _, pt in ipairs(f._points or {}) do
+						if pt[1] == ptName then return pt[4] or 0, pt[2], pt[3] end
+					end
+					return nil
+				end
+
+				-- Row value view bounds relative to head (viewport starts at head.LEFT + 1, ends at head.RIGHT - 8).
+				local vpW = 525
+				local headW = vpW + 1 + 8
+				local rowViewLeft = PointOffset(row._view, "TOPLEFT")
+				local rowViewRightOff = PointOffset(row._view, "BOTTOMRIGHT")
+				local rowViewW = vpW - rowViewLeft + rowViewRightOff
+				local rowViewLeftInHead = 1 + rowViewLeft
+				local rowViewRightInHead = 1 + vpW + rowViewRightOff
+
+				-- Header value view bounds relative to head.
+				local colCostHdr = Find(root, function(w) return w._kind == "FontString" and w._text == T("adv_col_cost") and Shown(w, root) end)
+				assert(colCostHdr, "prof_tabs: cost header not found")
+				local headStrip = colCostHdr._parent
+				local headView = headStrip._parent
+				local headViewLeft = PointOffset(headView, "TOPLEFT")
+				local headViewRightOff = PointOffset(headView, "BOTTOMRIGHT")
+				local headViewW = headW - headViewLeft + headViewRightOff
+				local headViewRightInHead = headW + headViewRightOff
+
+				AssertEq(headViewLeft, rowViewLeftInHead, "header view left matches row view left")
+				AssertEq(headViewRightInHead, rowViewRightInHead, "header view right matches row view right")
+
+				-- Resolve header label x relative to headStrip (supports both LEFT-anchored and RIGHT-anchored layouts).
+				local function ResolveHeaderX(fs)
+					local leftOff = PointOffset(fs, "LEFT")
+					if leftOff ~= nil then
+						return leftOff
+					end
+					local rightOff, rel, relPt = PointOffset(fs, "RIGHT")
+					local anchorRight
+					if rel == headStrip then
+						anchorRight = relPt == "RIGHT" and headViewW or 0
+					elseif rel then
+						anchorRight = ResolveHeaderX(rel) + (relPt == "RIGHT" and (rel:GetWidth() or 0) or 0)
+					else
+						anchorRight = 0
+					end
+					return anchorRight + (rightOff or 0) - (fs:GetWidth() or 0)
+				end
+
+				local cols = {
+					{ key = "cost", fs = row._cost, label = T("adv_col_cost") },
+					{ key = "sale", fs = row._sale, label = T("adv_col_sale") },
+					{ key = "profit", fs = row._profit, label = T("adv_col_profit") },
+					{ key = "mkt", fs = row._mkt, label = headerMkt },
+				}
+				for _, c in ipairs(cols) do
+					local hfs = Find(headStrip, function(w) return w._kind == "FontString" and w._text == c.label and Shown(w, root) end)
+					assert(hfs, "prof_tabs: header not found for " .. c.key)
+					local rLeft = PointOffset(c.fs, "LEFT")
+					local rRight = rLeft + (c.fs:GetWidth() or 0)
+					local hLeft = ResolveHeaderX(hfs)
+					local hRight = hLeft + (hfs:GetWidth() or 0)
+					AssertTrue(rRight <= rowViewW + 0.01, c.key .. " row right edge fits inside row view (" .. rRight .. " <= " .. rowViewW .. ")")
+					AssertTrue(hRight <= headViewW + 0.01, c.key .. " header right edge fits inside header view (" .. hRight .. " <= " .. headViewW .. ")")
+					AssertEq(hLeft, rLeft, c.key .. " header left x equals row left x")
+					AssertEq(hRight, rRight, c.key .. " header right x equals row right x")
+				end
+				AssertTrue(pinW > 0, "queue pin width is positive")
+				local hbar = Find(vp._parent, function(w)
+					return rawget(w, "GetMaxOffset") ~= nil and w:GetHeight() == Agio.UI.GridHScroll.BAR_H
+				end)
+				assert(hbar, "prof_tabs: horizontal scroll bar not found")
+				AssertEq(hbar:IsShown(), false, "horizontal scroll bar stays hidden when columns fit")
+			end)
+			Agio.Theme.MeasureText = savedMeasure
+			TREES[1001] = savedTree
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Recetas: the Max button fits Max 9 and is 18 px high", function()
+		WithTabs(function()
+			Advisor.Open()
+			Advisor.ShowSection("recipes")
+			local root = _G.AgioProfitAdvisor
+			local row = Find(root, function(w)
+				return w._qPin ~= nil and w._row and Shown(w, root)
+			end)
+			assert(row, "prof_tabs: visible recipe row not found")
+			-- The button is as wide as the widest Max of the shown rows (at least "Max 9"); a count of 999 grows it.
+			for _, text in ipairs({ "Max 9" }) do
+				row._qMax:SetText(text)
+				local textW = Agio.Theme.MeasureText(row._qMax._label, 0) or 0
+				AssertTrue(textW > 0 and textW <= row._qMax:GetWidth() - 6, text .. " fits the Max button with its side padding")
+				AssertTrue(row._qMax:GetWidth() < row._qPin:GetWidth(), text .. " leaves room for the plus, the input and the minus")
+				AssertEq(row._qMax:GetHeight(), 18, "the Max button is 18 px high")
+			end
+		end)
+	end)
+
 	Test("Recetas (RecipesTable + QueueAside): pinned EN COLA column stays visible and inside bounds at 700 x 420", function()
 		WithTabs(function()
 			Advisor.Open()
@@ -491,24 +726,25 @@ return function(Test, AssertEq, AssertTrue)
 			if vp._scripts.OnSizeChanged then
 				vp._scripts.OnSizeChanged(vp)
 			end
-			local colQueue = Find(root, function(w)
-				return w._kind == "FontString" and w._text == T("queue_col_queue")
-			end)
-			AssertTrue(colQueue ~= nil and Shown(colQueue, root), "EN COLA header stays visible at 700 x 420")
-			AssertEq(colQueue:GetWidth(), 152, "EN COLA header keeps its pinned 152 px width")
 			local row = Find(root, function(w)
 				return w._qPin ~= nil and w._row and Shown(w, root)
 			end)
 			assert(row, "prof_tabs: visible recipe row not found")
+			local PIN_W = row._qPin:GetWidth()
+			local colQueue = Find(root, function(w)
+				return w._kind == "FontString" and w._text == T("queue_col_queue")
+			end)
+			AssertTrue(colQueue ~= nil and Shown(colQueue, root), "EN COLA header stays visible at 700 x 420")
+			AssertEq(colQueue:GetWidth(), PIN_W, "EN COLA header keeps the queue cell width")
 			AssertTrue(Shown(row._qPin, root), "pinned EN COLA row controls stay visible at 700 x 420")
-			AssertEq(row._qPin:GetWidth(), 152, "pinned EN COLA frame keeps its 152 px width")
+			AssertTrue(PIN_W > row._qMax:GetWidth(), "the queue cell is wider than its Max button")
 			AssertTrue(Shown(row._qMax, root) and Shown(row._qAdd, root) and Shown(row._qInput, root) and Shown(row._qSub, root),
 				"all four EN COLA controls stay visible")
 			local rightPoint = nil
 			for _, pt in ipairs(row._view._points or {}) do
 				if pt[1] == "BOTTOMRIGHT" then rightPoint = pt end
 			end
-			AssertTrue(rightPoint ~= nil and rightPoint[4] == -(8 + 152),
+			AssertTrue(rightPoint ~= nil and rightPoint[4] == -(8 + PIN_W),
 				"horizontally scrolled cell viewport stops before the pinned EN COLA column")
 		end)
 	end)

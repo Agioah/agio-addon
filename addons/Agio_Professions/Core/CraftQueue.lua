@@ -28,7 +28,7 @@ CraftQueue.EQUIPMENT_CHANGED_EVENT = "PLAYER_EQUIPMENT_CHANGED"
 
 local LOG = "prof.craftnext"
 local ENCHANT_RECIPE_TYPE = 3
-local REPLACE_WINDOW_SEC = 5
+local REPLACE_WINDOW_SEC = 20
 local PENDING_GRACE_SEC = 2
 local ENCHANT_POPUPS = {
 	"REPLACE_ENCHANT",
@@ -53,13 +53,105 @@ local SLOT_RULES = {
 	{ keys = { "off-hand", "off hand", "mano izquierda" }, locs = { INVTYPE_HOLDABLE = true, INVTYPE_SHIELD = true, INVTYPE_WEAPONOFFHAND = true } },
 	{ keys = { "weapon", "arma" }, locs = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true, INVTYPE_2HWEAPON = true } },
 	{ keys = { "chest", "pecho", "pechera", "tunica" }, locs = { INVTYPE_CHEST = true, INVTYPE_ROBE = true } },
-	{ keys = { "bracer", "wrist", "brazal", "muneca" }, locs = { INVTYPE_WRIST = true } },
-	{ keys = { "glove", "hand", "guante", "mano" }, locs = { INVTYPE_HAND = true } },
-	{ keys = { "boot", "feet", "bota", "pie" }, locs = { INVTYPE_FEET = true } },
+	{ keys = { "bracers", "bracer", "wrist", "brazales", "brazal", "muneca" }, locs = { INVTYPE_WRIST = true } },
+	{ keys = { "gloves", "glove", "hand", "guantes", "guante", "mano" }, locs = { INVTYPE_HAND = true } },
+	{ keys = { "boots", "boot", "feet", "botas", "bota", "pie" }, locs = { INVTYPE_FEET = true } },
 	{ keys = { "cloak", "back", "capa", "espalda" }, locs = { INVTYPE_CLOAK = true } },
 	{ keys = { "ring", "finger", "anillo", "dedo" }, locs = { INVTYPE_FINGER = true } },
 	{ keys = { "neck", "cuello" }, locs = { INVTYPE_NECK = true } },
 }
+
+-- Fixed mapping from item equipLoc strings to client inventory type numbers (for Agio.EnchantTargets bitmasks).
+local EQUIP_LOC_TO_INV_TYPE = {
+	INVTYPE_HEAD = 1,
+	INVTYPE_NECK = 2,
+	INVTYPE_SHOULDER = 3,
+	INVTYPE_BODY = 4,
+	INVTYPE_CHEST = 5,
+	INVTYPE_WAIST = 6,
+	INVTYPE_LEGS = 7,
+	INVTYPE_FEET = 8,
+	INVTYPE_WRIST = 9,
+	INVTYPE_HAND = 10,
+	INVTYPE_FINGER = 11,
+	INVTYPE_TRINKET = 12,
+	INVTYPE_WEAPON = 13,
+	INVTYPE_SHIELD = 14,
+	INVTYPE_RANGED = 15,
+	INVTYPE_CLOAK = 16,
+	INVTYPE_2HWEAPON = 17,
+	INVTYPE_BAG = 18,
+	INVTYPE_TABARD = 19,
+	INVTYPE_ROBE = 20,
+	INVTYPE_WEAPONMAINHAND = 21,
+	INVTYPE_WEAPONOFFHAND = 22,
+	INVTYPE_HOLDABLE = 23,
+	INVTYPE_THROWN = 25,
+	INVTYPE_RANGEDRIGHT = 26,
+}
+
+---@type table<number, AgioEnchantTargetGroup>|nil
+local enchantTargetIndex
+---@type table<number, boolean>
+local loggedUnknownEnchantRecipes = {}
+
+-- True when bit `index` (0-based) is set in integer `mask`. Plain arithmetic: Lua 5.1 has no bit operators.
+---@param mask number
+---@param index number
+---@return boolean
+local function HasBit(mask, index)
+	if type(mask) ~= "number" or type(index) ~= "number" or index < 0 then
+		return false
+	end
+	return math.floor(mask / (2 ^ index)) % 2 == 1
+end
+
+---@param recipeID number
+---@return AgioEnchantTargetGroup|nil
+local function GetEnchantTargetGroup(recipeID)
+	if not enchantTargetIndex then
+		local targetData = Agio.EnchantTargets
+		local groups = type(targetData) == "table" and targetData.GROUPS or nil
+		if type(groups) ~= "table" then
+			return nil
+		end
+		local idx = {}
+		for i = 1, #groups do
+			local group = groups[i]
+			local recipes = type(group) == "table" and group.recipes or nil
+			if type(recipes) == "table" then
+				for j = 1, #recipes do
+					idx[recipes[j]] = group
+				end
+			end
+		end
+		enchantTargetIndex = idx
+	end
+	return enchantTargetIndex[recipeID]
+end
+
+---@param group AgioEnchantTargetGroup
+---@param equipLoc string|nil
+---@param classID number|nil
+---@param subclassID number|nil
+---@return boolean
+local function ItemFitsEnchantGroup(group, equipLoc, classID, subclassID)
+	if classID ~= group.class then
+		return false
+	end
+	if group.inv ~= 0 then
+		local invType = type(equipLoc) == "string" and EQUIP_LOC_TO_INV_TYPE[equipLoc] or nil
+		if not invType or not HasBit(group.inv, invType) then
+			return false
+		end
+	end
+	if group.sub ~= 0 then
+		if type(subclassID) ~= "number" or not HasBit(group.sub, subclassID) then
+			return false
+		end
+	end
+	return true
+end
 
 -- The most crafts one recipe holds in the queue, whatever the materials in the bags are: the queue plans the materials to
 -- buy, so it never waits for them. Add, SetCount and a saved queue are all held to it (the queue cell's Max is the bags'
@@ -85,6 +177,8 @@ CraftQueue.MAX_COUNT = 999
 ---@field icon number|string|nil
 ---@field quality number|nil
 ---@field equipLoc string|nil
+---@field classID number|nil
+---@field subclassID number|nil
 ---@field currentEnchant string|nil
 ---@field hasEnchant boolean|nil
 ---@field where string|nil
@@ -463,19 +557,23 @@ end
 ---@return string|nil name
 ---@return number|nil quality
 ---@return number|string|nil icon
+---@return number|nil classID
+---@return number|nil subclassID
 local function ReadItemMeta(itemLink)
 	if type(itemLink) ~= "string" or itemLink == "" then
-		return nil, nil, nil, nil, nil
+		return nil, nil, nil, nil, nil, nil, nil
 	end
 	local idStr = string.match(itemLink, "item:(%d+)")
 	local itemID = idStr and tonumber(idStr) or nil
-	local equipLoc, icon
+	local equipLoc, icon, classID, subclassID
 	local instant = (_G.C_Item and _G.C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
 	if type(instant) == "function" then
-		local ok, _, _, _, loc, ic = Agio.SafeCall(LOG, "item.instant", instant, itemLink)
+		local ok, _, _, _, loc, ic, cid, scid = Agio.SafeCall(LOG, "item.instant", instant, itemLink)
 		if ok then
 			equipLoc = type(loc) == "string" and loc ~= "" and loc or nil
 			icon = ic
+			classID = tonumber(cid)
+			subclassID = tonumber(scid)
 		end
 	end
 	local name, quality
@@ -496,7 +594,7 @@ local function ReadItemMeta(itemLink)
 			name = bracket
 		end
 	end
-	return itemID, equipLoc, name, quality, icon
+	return itemID, equipLoc, name, quality, icon, classID, subclassID
 end
 
 ---@return number
@@ -782,7 +880,7 @@ end
 ---@param link string
 ---@return CraftQueueEnchantTarget
 local function MakeCandidate(guid, where, slot, bag, link)
-	local itemID, equipLoc, name, quality, icon = ReadItemMeta(link)
+	local itemID, equipLoc, name, quality, icon, classID, subclassID = ReadItemMeta(link)
 	local hasEnchant, enchantName = ReadCurrentEnchant(link, where, bag, slot)
 	return {
 		guid = guid,
@@ -792,6 +890,8 @@ local function MakeCandidate(guid, where, slot, bag, link)
 		icon = icon,
 		quality = quality,
 		equipLoc = equipLoc,
+		classID = classID,
+		subclassID = subclassID,
 		hasEnchant = hasEnchant,
 		currentEnchant = enchantName,
 		where = where,
@@ -895,9 +995,11 @@ function CraftQueue.GetEnchantTarget()
 	target.bag = bag
 	if link then
 		target.link = link
-		local itemID, equipLoc, name, quality, icon = ReadItemMeta(link)
+		local itemID, equipLoc, name, quality, icon, classID, subclassID = ReadItemMeta(link)
 		if itemID then target.itemID = itemID end
 		if equipLoc then target.equipLoc = equipLoc end
+		if classID ~= nil then target.classID = classID end
+		if subclassID ~= nil then target.subclassID = subclassID end
 		if name then target.name = name end
 		if quality then target.quality = quality end
 		if icon then target.icon = icon end
@@ -924,6 +1026,8 @@ function CraftQueue.SetEnchantTarget(entry)
 		icon = entry.icon,
 		quality = entry.quality,
 		equipLoc = entry.equipLoc,
+		classID = entry.classID,
+		subclassID = entry.subclassID,
 		hasEnchant = entry.hasEnchant,
 		currentEnchant = entry.currentEnchant,
 		where = entry.where,
@@ -1026,25 +1130,52 @@ function CraftQueue.IsEnchantTargetValid(recipeID, target)
 	if type(target) ~= "table" or type(target.guid) ~= "string" or target.guid == "" then
 		return false
 	end
+	local equipLoc = target.equipLoc
+	local classID = target.classID
+	local subclassID = target.subclassID
+	if (not equipLoc or classID == nil or subclassID == nil) and target.link then
+		local _, loc, _, _, _, cid, scid = ReadItemMeta(target.link)
+		if not equipLoc then equipLoc = loc end
+		if classID == nil then classID = cid end
+		if subclassID == nil then subclassID = scid end
+	end
+	if type(equipLoc) ~= "string" or string.sub(equipLoc, 1, 8) ~= "INVTYPE_" then
+		return false
+	end
+	local clientValid
 	local ts = _G.C_TradeSkillUI
 	if ts and type(ts.IsEnchantTargetValid) == "function" then
 		local ok, valid = Agio.SafeCall(LOG, "enchant.valid", ts.IsEnchantTargetValid, recipeID, target.guid)
 		if ok and type(valid) == "boolean" then
-			return valid
+			clientValid = valid
 		end
 	end
+	local group = GetEnchantTargetGroup(recipeID)
+	if group then
+		local ourRule = ItemFitsEnchantGroup(group, equipLoc, classID, subclassID)
+		if clientValid ~= nil then
+			return ourRule and clientValid
+		end
+		return ourRule
+	end
 	local allowed = InferSlotLocs(recipeID)
-	local equipLoc = target.equipLoc
-	if not equipLoc and target.link then
-		_, equipLoc = ReadItemMeta(target.link)
+	if allowed then
+		local ourRule = allowed[equipLoc] == true
+		if clientValid ~= nil then
+			return ourRule and clientValid
+		end
+		return ourRule
 	end
-	if type(equipLoc) ~= "string" or equipLoc == "" then
-		return false
+	if not loggedUnknownEnchantRecipes[recipeID] then
+		loggedUnknownEnchantRecipes[recipeID] = true
+		Agio.Log("warn", LOG, "enchant.unknown_recipe", "Enchant recipe is missing from EnchantTargets data and name rules", {
+			recipeID = recipeID,
+		})
 	end
-	if not allowed then
-		return string.sub(equipLoc, 1, 8) == "INVTYPE_"
+	if clientValid ~= nil then
+		return clientValid
 	end
-	return allowed[equipLoc] == true
+	return true
 end
 
 --- Lists items matching `recipeID` grouped into `equipped` and `bags`.
@@ -1078,7 +1209,10 @@ function CraftQueue.GetEnchantCandidates(recipeID)
 				if type(guid) == "string" and guid ~= "" and not seen[guid] then
 					local where, slot, bag, link = LocateGUID(guid)
 					if where and slot and link then
-						Push(MakeCandidate(guid, where, slot, bag, link))
+						local entry = MakeCandidate(guid, where, slot, bag, link)
+						if CraftQueue.IsEnchantTargetValid(recipeID, entry) then
+							Push(entry)
+						end
 					end
 				end
 			end
@@ -1279,6 +1413,18 @@ local function FindPendingEnchantIndex()
 	return nil
 end
 
+--- Newest pending enchant sent to a pinned target whose replace prompt has not been answered yet.
+---@return number|nil index
+local function FindPendingEnchantTargetIndex()
+	for i = #pendingCrafts, 1, -1 do
+		local p = pendingCrafts[i]
+		if p.isEnchant and p.way == "enchant_target" and not p.replaceAnswered then
+			return i
+		end
+	end
+	return nil
+end
+
 --- Whether a spellcast event belongs to a pending craft (enchant or normal): by its castGUID when the craft has one, else by
 --- its spell id (the recipe) when the craft has no castGUID yet.
 ---@param p CraftQueuePending
@@ -1409,14 +1555,11 @@ function CraftQueue.OnReplaceEnchant(event, existing, replacement)
 		return false
 	end
 	PruneStalePendingEnchants(nil)
-	local idx = FindPendingEnchantIndex()
+	local idx = FindPendingEnchantTargetIndex()
 	if not idx then
 		return false
 	end
 	local p = pendingCrafts[idx]
-	if p.way ~= "enchant_target" or p.replaceAnswered then
-		return false
-	end
 	if not p.targetGUID or (NowSeconds() - (p.sentAt or 0)) > REPLACE_WINDOW_SEC then
 		Agio.Log("warn", LOG, "enchant.replace_skipped", "Skipped auto-replace: outside window or missing target GUID", {
 			event = event,
@@ -1503,19 +1646,13 @@ function CraftQueue.OnInventoryChanged()
 	end
 end
 
---- Records a craft as sent (a pending entry) and toasts it. `unmet` is true when the client reported a requirement not met: then
---- the default "sent" notice is not shown, because it would promise a craft the client may refuse (the game shows its own
---- error). A `customToast` (an instruction, such as the enchant pick) is always shown.
----@param queue table[]
 ---@param recipeID number
 ---@param isEnchant boolean
 ---@param way string
----@param started number|nil
----@param customToast string|nil
 ---@param targetGUID string|nil
----@param unmet boolean|nil
-local function RecordSent(queue, recipeID, isEnchant, way, started, customToast, targetGUID, unmet)
-	pendingCrafts[#pendingCrafts + 1] = {
+---@return CraftQueuePending
+local function AddPending(recipeID, isEnchant, way, targetGUID)
+	local entry = {
 		recipeID = recipeID,
 		isEnchant = isEnchant,
 		way = way,
@@ -1526,6 +1663,30 @@ local function RecordSent(queue, recipeID, isEnchant, way, started, customToast,
 		sentAt = NowSeconds(),
 		replaceAnswered = false,
 	}
+	pendingCrafts[#pendingCrafts + 1] = entry
+	return entry
+end
+
+---@param entry CraftQueuePending
+local function RemovePending(entry)
+	for i = #pendingCrafts, 1, -1 do
+		if pendingCrafts[i] == entry then
+			table.remove(pendingCrafts, i)
+			return
+		end
+	end
+end
+
+--- Logs and toasts a craft that succeeded in being sent. `unmet` is true when the client reported a requirement not met:
+--- then the default "sent" notice is not shown, because it would promise a craft the client may refuse (the game shows its own
+--- error). A `customToast` (an instruction, such as the enchant pick) is always shown.
+---@param queue table[]
+---@param recipeID number
+---@param way string
+---@param started number|nil
+---@param customToast string|nil
+---@param unmet boolean|nil
+local function NotifySent(queue, recipeID, way, started, customToast, unmet)
 	local name = RecipeDisplayName(recipeID)
 	local total = 0
 	for i = 1, #queue do
@@ -1652,28 +1813,32 @@ function CraftQueue.CraftNext(queue)
 		if target and ts and type(ts.CraftEnchant) == "function" and type(GlobalAPI("ItemLocation")) == "table" then
 			local loc = BuildLocation(target.bag, target.slot)
 			if loc then
+				local pending = AddPending(recipeID, true, "enchant_target", target.guid)
 				local sent = Agio.SafeCall(LOG, "craft.enchant", ts.CraftEnchant, recipeID, 1, nil, loc)
 				if not sent then
+					RemovePending(pending)
 					Agio.Log("error", LOG, "end", "Craft Next enchant not sent: the client refused CraftEnchant", {
 						recipeID = recipeID,
 						way = "enchant_target",
 					}, Duration(started))
 					return false, "send_failed"
 				end
-				RecordSent(queue, recipeID, true, "enchant_target", started, nil, target.guid, unmet)
+				NotifySent(queue, recipeID, "enchant_target", started, nil, unmet)
 				return true, nil
 			end
 		end
 		if ts and type(ts.CraftRecipe) == "function" then
+			local pending = AddPending(recipeID, true, "cursor", nil)
 			local sent = Agio.SafeCall(LOG, "craft.enchant.cursor", ts.CraftRecipe, recipeID, 1)
 			if not sent then
+				RemovePending(pending)
 				Agio.Log("error", LOG, "end", "Craft Next enchant not sent: the client refused CraftRecipe", {
 					recipeID = recipeID,
 					way = "cursor",
 				}, Duration(started))
 				return false, "send_failed"
 			end
-			RecordSent(queue, recipeID, true, "cursor", started, Text("queue_enchant_pick_item"), nil, unmet)
+			NotifySent(queue, recipeID, "cursor", started, Text("queue_enchant_pick_item"), unmet)
 			return true, nil
 		end
 		Agio.Log("warn", LOG, "no_api", "Neither CraftEnchant nor CraftRecipe is available", { recipeID = recipeID })
@@ -1681,15 +1846,17 @@ function CraftQueue.CraftNext(queue)
 	end
 
 	if ts and type(ts.CraftRecipe) == "function" then
+		local pending = AddPending(recipeID, false, "normal", nil)
 		local sent = Agio.SafeCall(LOG, "craft.send", ts.CraftRecipe, recipeID, 1)
 		if not sent then
+			RemovePending(pending)
 			Agio.Log("error", LOG, "end", "Craft Next not sent: the client refused the craft call", {
 				recipeID = recipeID,
 				way = "normal",
 			}, Duration(started))
 			return false, "send_failed"
 		end
-		RecordSent(queue, recipeID, false, "normal", started, nil, nil, unmet)
+		NotifySent(queue, recipeID, "normal", started, nil, unmet)
 		return true, nil
 	end
 	Agio.Log("warn", LOG, "no_api", "C_TradeSkillUI.CraftRecipe is not available", { recipeID = recipeID })

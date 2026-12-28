@@ -133,10 +133,10 @@ return function(Test, AssertEq, AssertTrue)
 			end,
 			GetItemInfoInstant = function(link)
 				for _, it in pairs(equipped or {}) do
-					if it.link == link then return it.id, nil, nil, it.equipLoc, it.icon end
+					if it.link == link then return it.id, nil, nil, it.equipLoc, it.icon, it.classID, it.subclassID end
 				end
 				for _, it in pairs(bags or {}) do
-					if it.link == link then return it.id, nil, nil, it.equipLoc, it.icon end
+					if it.link == link then return it.id, nil, nil, it.equipLoc, it.icon, it.classID, it.subclassID end
 				end
 				return nil
 			end,
@@ -531,10 +531,10 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(replaced, 1, "still called once")
 			AssertTrue(#notifies >= 2, "replace notice emitted")
 
-			-- Late question ignored
+			-- Late question ignored (REPLACE_WINDOW_SEC = 20)
 			CQ.ResetPendingForTests()
 			CQ.CraftNext(q)
-			now = 120
+			now = 121
 			AssertEq(CQ.OnReplaceEnchant("REPLACE_TRADESKILL_ENCHANT", "Old", "New"), false, "late question ignored")
 
 			-- Cursor cast never auto-answers
@@ -589,6 +589,126 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#r4.equipped, 0, "empty equipped")
 			AssertEq(#r4.bags, 0, "empty bags")
 			AssertEq(#r4.all, 0, "empty all")
+		end)
+	end)
+
+	Test("EnchantTarget: synchronous replace event inside CraftEnchant is answered once and closes the box", function()
+		WithEnv(function()
+			local now = 100
+			_G.GetTime = function() return now end
+			local chest = { guid = "Item-Sync-1", id = 6001, link = "|Hitem:6001:1900|h[Chest]|h", name = "Chest", equipLoc = "INVTYPE_CHEST", classID = 4, subclassID = 1 }
+			MakeMockLocations({ [5] = chest }, {})
+			local replaced, hidden, syncAnswered = 0, {}, nil
+			_G.StaticPopup_Hide = function(ev) hidden[#hidden + 1] = ev end
+			_G.C_Item.ReplaceTradeskillEnchant = function() replaced = replaced + 1 end
+			_G.C_TradeSkillUI = {
+				GetRecipeSchematic = function() return { recipeType = 3, name = "Enchant Chest - Minor Health" } end,
+				IsEnchantTargetValid = function() return true end,
+				CraftEnchant = function()
+					syncAnswered = CQ.OnReplaceEnchant("REPLACE_TRADESKILL_ENCHANT", "Old", "New")
+				end,
+			}
+			CQ.SetEnchantTarget({ guid = chest.guid, itemID = chest.id, where = "equipped", slot = 5, equipLoc = chest.equipLoc, classID = chest.classID, subclassID = chest.subclassID })
+			local ok, reason = CQ.CraftNext(StoreQueue({ { recipeID = 7420, count = 1 } }))
+			AssertEq(ok, true, "CraftNext succeeded")
+			AssertEq(reason, nil, "no error")
+			AssertEq(syncAnswered, true, "synchronous replace event answered")
+			AssertEq(replaced, 1, "ReplaceTradeskillEnchant called once")
+			AssertEq(hidden[1], "REPLACE_TRADESKILL_ENCHANT", "popup closed")
+			AssertEq(CQ.OnReplaceEnchant("REPLACE_TRADESKILL_ENCHANT", "Old", "New"), false, "not answered twice")
+			AssertEq(replaced, 1, "still called once")
+		end)
+	end)
+
+	Test("EnchantTarget: failed CraftEnchant leaves nothing pending and sends no sent toast", function()
+		WithEnv(function(notifies)
+			local chest = { guid = "Item-Fail-1", id = 6002, link = "|Hitem:6002:0|h[Chest]|h", name = "Chest", equipLoc = "INVTYPE_CHEST", classID = 4, subclassID = 1 }
+			MakeMockLocations({ [5] = chest }, {})
+			_G.C_TradeSkillUI = {
+				GetRecipeSchematic = function() return { recipeType = 3, name = "Enchant Chest - Minor Health" } end,
+				IsEnchantTargetValid = function() return true end,
+				CraftEnchant = function() error("client refused") end,
+			}
+			CQ.SetEnchantTarget({ guid = chest.guid, itemID = chest.id, where = "equipped", slot = 5, equipLoc = chest.equipLoc, classID = chest.classID, subclassID = chest.subclassID })
+			local ok, reason = CQ.CraftNext(StoreQueue({ { recipeID = 7420, count = 1 } }))
+			AssertEq(ok, false, "CraftNext failed")
+			AssertEq(reason, "send_failed", "send_failed reason")
+			AssertEq(CQ.GetPendingCountForTests(), 0, "pending entry removed on failure")
+			AssertEq(#notifies, 0, "no sent toast emitted")
+		end)
+	end)
+
+	Test("EnchantTarget: EnchantTargets data filters candidates even when client says valid=true for everything", function()
+		WithEnv(function()
+			local bracer = { guid = "G-Bracer", id = 7001, link = "|Hitem:7001:0|h[Bracer]|h", name = "Bracer", equipLoc = "INVTYPE_WRIST", classID = 4, subclassID = 1 }
+			local chest = { guid = "G-Chest", id = 7002, link = "|Hitem:7002:0|h[Chest]|h", name = "Chest", equipLoc = "INVTYPE_CHEST", classID = 4, subclassID = 1 }
+			local robe = { guid = "G-Robe", id = 7003, link = "|Hitem:7003:0|h[Robe]|h", name = "Robe", equipLoc = "INVTYPE_ROBE", classID = 4, subclassID = 1 }
+			local twoH = { guid = "G-2H", id = 7004, link = "|Hitem:7004:0|h[Greataxe]|h", name = "Greataxe", equipLoc = "INVTYPE_2HWEAPON", classID = 2, subclassID = 1 }
+			local oneH = { guid = "G-1H", id = 7005, link = "|Hitem:7005:0|h[Sword]|h", name = "Sword", equipLoc = "INVTYPE_WEAPON", classID = 2, subclassID = 7 }
+			local shield = { guid = "G-Shield", id = 7006, link = "|Hitem:7006:0|h[Shield]|h", name = "Shield", equipLoc = "INVTYPE_SHIELD", classID = 4, subclassID = 6 }
+			local herb = { guid = "G-Herb", id = 7007, link = "|Hitem:7007:0|h[Herb]|h", name = "Herb", equipLoc = "", classID = 7, subclassID = 9 }
+			local allGuids = { bracer.guid, chest.guid, robe.guid, twoH.guid, oneH.guid, shield.guid, herb.guid }
+			MakeMockLocations(
+				{ [9] = bracer, [5] = chest, [16] = twoH, [17] = shield },
+				{ ["0:1"] = robe, ["0:2"] = oneH, ["0:3"] = herb }
+			)
+			local names = {
+				[7418] = "Enchant Bracer - Minor Health",
+				[7420] = "Enchant Chest - Minor Health",
+				[7745] = "Enchant 2H Weapon - Minor Impact",
+				[13378] = "Enchant Shield - Minor Stamina",
+				[7786] = "Enchant Weapon - Minor Beastslayer",
+				[999991] = "Encantar brazales desconocidos",
+				[999992] = "Enchant Mystery Thing",
+			}
+			_G.C_TradeSkillUI = {
+				GetRecipeSchematic = function(id) return { recipeType = 3, name = names[id] or "Unknown" } end,
+				IsEnchantTargetValid = function() return true end,
+				GetEnchantItems = function() return allGuids end,
+			}
+
+			local function GuidSet(list)
+				local s = {}
+				for i = 1, #list.all do s[list.all[i].guid] = true end
+				return s
+			end
+
+			-- Bracer (7418): only wrist
+			local rBracer = CQ.GetEnchantCandidates(7418)
+			AssertEq(#rBracer.all, 1, "bracer lists only wrist")
+			AssertTrue(GuidSet(rBracer)[bracer.guid], "wrist included")
+
+			-- Chest (7420): chest and robe
+			local rChest = CQ.GetEnchantCandidates(7420)
+			AssertEq(#rChest.all, 2, "chest lists chest and robe")
+			AssertTrue(GuidSet(rChest)[chest.guid] and GuidSet(rChest)[robe.guid], "chest and robe included")
+
+			-- 2H Weapon (7745): only two-handed weapons
+			local r2H = CQ.GetEnchantCandidates(7745)
+			AssertEq(#r2H.all, 1, "2H weapon lists only 2H")
+			AssertTrue(GuidSet(r2H)[twoH.guid], "2H weapon included")
+
+			-- Shield (13378): only shield
+			local rShield = CQ.GetEnchantCandidates(13378)
+			AssertEq(#rShield.all, 1, "shield lists only shield")
+			AssertTrue(GuidSet(rShield)[shield.guid], "shield included")
+
+			-- Weapon (7786): weapons, no shield, no herb
+			local rWeapon = CQ.GetEnchantCandidates(7786)
+			local ws = GuidSet(rWeapon)
+			AssertTrue(ws[twoH.guid] and ws[oneH.guid], "weapons included")
+			AssertTrue(not ws[shield.guid], "shield excluded from weapon enchant")
+			AssertTrue(not ws[herb.guid], "non-equippable herb excluded")
+
+			-- Unknown recipe with plural Spanish keyword ("brazales") falls back to SLOT_RULES
+			local rPlural = CQ.GetEnchantCandidates(999991)
+			AssertEq(#rPlural.all, 1, "plural keyword brazales matches only wrist")
+			AssertTrue(GuidSet(rPlural)[bracer.guid], "wrist matched by plural fallback")
+
+			-- Unknown recipe with no slot keyword uses client answer, still excludes non-equippable
+			local rUnknown = CQ.GetEnchantCandidates(999992)
+			AssertEq(#rUnknown.all, 6, "all equippable items allowed when client says true and no rule matches")
+			AssertTrue(not GuidSet(rUnknown)[herb.guid], "non-equippable item never listed")
 		end)
 	end)
 end

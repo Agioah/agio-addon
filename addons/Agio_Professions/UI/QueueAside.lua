@@ -11,6 +11,8 @@ Agio.UI.QueueAside = QueueAside
 local ASIDE_W = 248
 local QUEUE_EMPTY_TOP, QUEUE_EMPTY_H = 26, 60
 local ASIDE_LINE_H = 26
+local ICON_SIZE, NAME_X, NAME_QTY_GAP, QTY_GAIN_GAP = 18, 24, 4, 8
+local GAIN_COL_MIN_W, GAIN_COL_PAD, LINE_PAD_Y = 44, 2, 6
 local EMPTY_ICON, EMPTY_GAP, EMPTY_LINE_H, EMPTY_PAD_X = 28, 8, 16.8, 20
 local CRAFT_REFUSED_KEYS = {
 	invalid = "queue_craft_invalid",
@@ -280,7 +282,7 @@ function QueueAside.Create(asideHost, ctx)
 				end
 				menuItems[#menuItems + 1] = {
 					label = text,
-					icon = entry.icon,
+					texture = entry.icon or 134400,
 					onClick = function()
 						Agio.CraftQueue.SetEnchantTarget(entry)
 						RefreshAside()
@@ -419,7 +421,7 @@ function QueueAside.Create(asideHost, ctx)
 			local row = CreateFrame("Frame", nil, asideHost)
 			row:SetSize(ASIDE_W, ASIDE_LINE_H)
 			local iconBox = CreateFrame("Frame", nil, row)
-			iconBox:SetSize(18, 18)
+			iconBox:SetSize(ICON_SIZE, ICON_SIZE)
 			iconBox:SetPoint("LEFT", row, "LEFT", 0, 0)
 			local iconTex = iconBox:CreateTexture(nil, "ARTWORK")
 			iconTex:SetPoint("TOPLEFT", 1, -1)
@@ -430,13 +432,14 @@ function QueueAside.Create(asideHost, ctx)
 			gain:SetJustifyH("RIGHT")
 			gain:SetPoint("RIGHT", row, "RIGHT", 0, 0)
 			local qty = Theme.CreateText(row, "dim", 11)
-			qty:SetJustifyH("LEFT")
+			qty:SetJustifyH("RIGHT")
 			local name = Theme.CreateText(row, "text", 11)
 			name:SetJustifyH("LEFT")
-			name:SetWordWrap(false)
-			name:SetPoint("LEFT", iconBox, "RIGHT", 6, 0)
-			name:SetPoint("RIGHT", qty, "LEFT", -4, 0)
-			qty:SetPoint("RIGHT", gain, "LEFT", -6, 0)
+			name:SetWordWrap(true)
+			if name.SetMaxLines then
+				name:SetMaxLines(2)
+			end
+			name:SetPoint("LEFT", row, "LEFT", NAME_X, 0)
 			line = { row = row, iconBox = iconBox, icon = iconTex, name = name, qty = qty, gain = gain }
 			-- The shared item tooltip of the line (its crafted item, or the recipe's own spell), with the Max of the recipe.
 			row:SetScript("OnEnter", function()
@@ -524,6 +527,8 @@ function QueueAside.Create(asideHost, ctx)
 		end
 		aside.emptyText:Hide()
 		local y = 24
+		local gainW = GAIN_COL_MIN_W
+		local qtyW = 0
 		for i = 1, #items do
 			local item = items[i]
 			local line = AsideLine(i)
@@ -543,9 +548,34 @@ function QueueAside.Create(asideHost, ctx)
 			line.tip = outputID and { itemID = outputID, id = outputID, name = item.name } or { link = "spell:" .. tostring(item.recipeID), name = item.name }
 			line.maxCrafts = item.maxCrafts
 			line.gain:SetText(item.gain and SignedMoney(item.gain * item.count) or "—")
+			local gw = (Theme.MeasureText(line.gain, 0) or 0) + GAIN_COL_PAD
+			if gw > gainW then
+				gainW = gw
+			end
+			local qw = Theme.MeasureText(line.qty, 0) or 0
+			if qw > qtyW then
+				qtyW = qw
+			end
+		end
+		local qtyRight = -(gainW + QTY_GAIN_GAP)
+		local nameW = math.max(1, ASIDE_W - NAME_X - gainW - QTY_GAIN_GAP - qtyW - NAME_QTY_GAP)
+		for i = 1, #items do
+			local line = aside.lines[i]
+			line.gain:SetWidth(gainW)
+			line.gain:ClearAllPoints()
+			line.gain:SetPoint("RIGHT", line.row, "RIGHT", 0, 0)
+			line.qty:SetWidth(qtyW)
+			line.qty:ClearAllPoints()
+			line.qty:SetPoint("RIGHT", line.row, "RIGHT", qtyRight, 0)
+			line.name:SetWidth(nameW)
+			line.name:ClearAllPoints()
+			line.name:SetPoint("LEFT", line.row, "LEFT", NAME_X, 0)
+			local nameH = line.name.GetStringHeight and line.name:GetStringHeight() or 0
+			local rowH = math.max(ASIDE_LINE_H, math.ceil(nameH) + LINE_PAD_Y)
+			line.row:SetSize(ASIDE_W, rowH)
 			PlaceLeft(line.row, y)
 			line.row:Show()
-			y = y + ASIDE_LINE_H
+			y = y + rowH
 		end
 		for i = #items + 1, #aside.lines do
 			aside.lines[i].row:Hide()
