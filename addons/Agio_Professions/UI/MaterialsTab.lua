@@ -465,6 +465,10 @@ function MaterialsTab.Create(host, ctx)
 		if not self.host then
 			return false
 		end
+		local advisor = Agio.UI and Agio.UI.ProfitAdvisor
+		if advisor and type(advisor.IsShown) == "function" and not advisor.IsShown() then
+			return false
+		end
 		if type(self.host.IsVisible) == "function" then
 			return self.host:IsVisible() == true
 		end

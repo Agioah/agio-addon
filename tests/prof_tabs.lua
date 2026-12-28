@@ -770,6 +770,9 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(lastSearch.reagents[1].qty, 1, "search sends buy (1), never need (2)")
 
 			-- Live bag burst: coalesced into one refresh while shown, none while hidden
+			if Agio.UI.MaterialList and Agio.UI.MaterialList.Close then
+				Agio.UI.MaterialList.Close()
+			end
 			_G.C_Timer = {
 				After = function(_, cb)
 					queued[#queued + 1] = cb
