@@ -2,7 +2,7 @@ local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
 
--- Unknown recipes tab ("Sin conocer") of the Professions window (the prototype's table): the recipes the character does not
+-- Missing recipes tab ("Recetas que faltan" / "Missing recipes") of the Professions window (the prototype's table): the recipes the character does not
 -- know, a search, a Filtros button for the source (all, the Auction House, or a vendor or a representative), one row per
 -- recipe with its recipe icon, skill, source, the recipe's price and the search of the recipe, and the side panel. The icon
 -- shows the crafted item's tooltip, or the recipe's own spell tooltip when nothing is crafted (enchants).
@@ -13,6 +13,7 @@ Agio.UI = Agio.UI or {}
 -- selecting another section or closing the window cancels it.
 local UnknownTab = {}
 Agio.UI.ProfUnknownTab = UnknownTab
+Agio.UI.ProfMissingTab = UnknownTab
 
 local ROW_H = 24
 local SEARCH_ROW_H = 26
@@ -458,9 +459,25 @@ function UnknownTab.Create(host, asideHost, ctx)
 		Render()
 	end
 
-	-- The list: a header with the columns of the prototype and one row per recipe the filters let through.
+	-- The list: a player-click info note above the table (prototype's .pf-note), then the header and rows.
+	local note = CreateFrame("Frame", nil, host)
+	note:SetHeight(28)
+	note:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
+	note:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -6)
+	Theme.Paint(note, "panel.inset")
+	local noteIcon = note:CreateTexture(nil, "ARTWORK")
+	noteIcon:SetSize(14, 14)
+	noteIcon:SetPoint("LEFT", note, "LEFT", 8, 0)
+	Theme.Icons.Bind(noteIcon, "info", "info")
+	local noteText = Theme.CreateText(note, "dim", 11)
+	noteText:SetPoint("LEFT", noteIcon, "RIGHT", 6, 0)
+	noteText:SetPoint("RIGHT", note, "RIGHT", -8, 0)
+	noteText:SetJustifyH("LEFT")
+	noteText:SetWordWrap(false)
+	Theme.Text.SetComposed(noteText, function() return T("unk_buy_click_note") end)
+
 	local panel = CreateFrame("Frame", nil, host)
-	panel:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
+	panel:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -6)
 	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 8)
 	Theme.Paint(panel, "panel")
 
@@ -594,6 +611,10 @@ function UnknownTab.Create(host, asideHost, ctx)
 				Select(b._row)
 			end
 		end)
+		b:SetScript("OnEnter", function(self)
+			ShowIconTip(self, b._row)
+		end)
+		b:SetScript("OnLeave", HideIconTip)
 		pool[slot] = b
 		LayoutRow(b)
 		return b
@@ -713,6 +734,23 @@ function UnknownTab.Create(host, asideHost, ctx)
 		else
 			emptyText:Hide()
 		end
+		local hasTradeable = false
+		for i = 1, #state.filtered do
+			if state.filtered[i].tradeable == true then
+				hasTradeable = true
+				break
+			end
+		end
+		if searchAllBtn.SetEnabled then
+			searchAllBtn:SetEnabled(hasTradeable)
+		elseif hasTradeable and searchAllBtn.Enable then
+			searchAllBtn:Enable()
+		elseif not hasTradeable and searchAllBtn.Disable then
+			searchAllBtn:Disable()
+		end
+		if searchAllBtn.SetAlpha then
+			searchAllBtn:SetAlpha(hasTradeable and 1 or 0.45)
+		end
 		UpdateAside()
 		Render()
 	end
@@ -801,9 +839,12 @@ function UnknownTab.Create(host, asideHost, ctx)
 			search = searchBox,
 			filters = filters,
 			searchAll = searchAllBtn,
+			allBtn = searchAllBtn,
+			note = note,
 			head = head,
 			rows = box,
 			empty = emptyText,
+			detail = asideHost,
 		},
 		Refresh = Refresh,
 		Reprice = Reprice,

@@ -59,10 +59,39 @@ return function(Test, AssertEq, AssertTrue)
 					end
 				end
 				if k == "ClearAllPoints" then return function(self) self._points = {} end end
-				if k == "SetScript" or k == "HookScript" then
+				if k == "SetScript" then
 					return function(self, ev, fn) self._scripts[ev] = fn end
 				end
+				if k == "HookScript" then
+					return function(self, ev, fn)
+						local prev = self._scripts[ev]
+						self._scripts[ev] = function(...)
+							if prev then prev(...) end
+							return fn(...)
+						end
+					end
+				end
 				if k == "GetScript" then return function(self, ev) return self._scripts[ev] end end
+				if k == "HasFocus" then return function(self) return self._focused == true end end
+				if k == "SetFocus" then
+					return function(self)
+						self._focused = true
+						if self._scripts.OnEditFocusGained then self._scripts.OnEditFocusGained(self) end
+					end
+				end
+				if k == "ClearFocus" then
+					return function(self)
+						self._focused = false
+						if self._scripts.OnEditFocusLost then self._scripts.OnEditFocusLost(self) end
+					end
+				end
+				if k == "SetEnabled" then
+					return function(self, v)
+						self._enabled = (v and true) or false
+						self._disabled = not self._enabled
+					end
+				end
+				if k == "IsEnabled" then return function(self) return self._enabled ~= false end end
 				return function() end
 			end,
 		})
@@ -152,7 +181,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Advisor shell: four sections (Ganancia, Fabricación, Materiales, Alts) with navigation; Ganancia is the header", function()
+	Test("Advisor shell: four sections (Recetas, Materiales, Recetas que faltan, Cooldowns) with navigation; Recetas is the header", function()
 		WithClient(function()
 			Advisor.Prewarm()
 			local f = _G.AgioProfitAdvisor
@@ -161,10 +190,10 @@ return function(Test, AssertEq, AssertTrue)
 			for i, sec in ipairs(f.nav._sections) do
 				ids[i] = sec.id
 			end
-			AssertEq(table.concat(ids, ","), "profit,recipes,materials,alts,unknown", "the five sections of the window, in order")
-			AssertEq(f.headerTitle:GetText(), Agio.Strings.T("prof", "tab_craft"), "the section title is Ganancia")
-			AssertEq(f.headerSub:GetText(), "", "Ganancia has no subtitle text: its line is the profession picker")
-			AssertTrue(f.headerPicker ~= nil and f.headerPicker._shown == true, "the profession picker is the subtitle line of Ganancia")
+			AssertEq(table.concat(ids, ","), "recipes,materials,missing,alts", "the four sections of the window, in order")
+			AssertEq(f.headerTitle:GetText(), Agio.Strings.T("prof", "tab_recipes"), "the section title is Recetas")
+			AssertEq(f.headerSub:GetText(), "", "Recetas has no subtitle text: its line is the profession picker")
+			AssertTrue(f.headerPicker ~= nil and f.headerPicker._shown == true, "the profession picker is the subtitle line of Recetas")
 		end)
 	end)
 
@@ -240,7 +269,8 @@ return function(Test, AssertEq, AssertTrue)
 			assert(filters, "advisor_shell: the Filtros button of Ganancia was not found")
 			local labels = {
 				rent = Agio.Strings.T("prof", "adv_preset_rent"),
-				craft = Agio.Strings.T("prof", "adv_preset_craft"),
+				bags = Agio.Strings.T("prof", "adv_preset_bags"),
+				fav = Agio.Strings.T("prof", "adv_preset_fav"),
 				sell = Agio.Strings.T("prof", "adv_preset_sell"),
 			}
 			local function On(key)
@@ -254,13 +284,17 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(On("rent"), false, "the presets start off")
 			Choose("rent")
 			AssertEq(On("rent"), true, "a choice turns a preset on")
-			Choose("craft")
-			AssertEq(On("craft"), true, "presets combine")
+			Choose("bags")
+			AssertEq(On("bags"), true, "presets combine")
 			AssertEq(On("rent"), true, "the first preset stays on")
+			Choose("fav")
+			AssertEq(On("fav"), true, "the favorites preset turns on")
 			Choose("rent")
-			Choose("craft")
+			Choose("bags")
+			Choose("fav")
 			AssertEq(On("rent"), false, "a second choice turns it off")
-			AssertEq(On("craft"), false, "the other preset is off too")
+			AssertEq(On("bags"), false, "the bags preset is off too")
+			AssertEq(On("fav"), false, "the fav preset is off too")
 			AssertEq(On("sell"), false, "a preset that was never chosen stays off")
 			Agio.Theme.Menu.Hide()
 		end)

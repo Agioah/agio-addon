@@ -46,14 +46,14 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- The profession files that used to carry a copy: each one takes the shared helper and defines none of its own.
-	Test("Grid cells: the six profession tables use the shared FitCell and the two MutedCell users use the shared MutedCell, with no copy", function()
+	Test("Grid cells: the five profession tables use the shared FitCell and the two MutedCell users use the shared MutedCell, with no copy", function()
 		local function ReadSource(path)
 			local fh = assert(io.open(path, "r"), "cannot open " .. path)
 			local source = fh:read("*a")
 			fh:close()
 			return (source:gsub("\r\n", "\n"))
 		end
-		local fitUsers = { "Advisor.lua", "AltsTab.lua", "MaterialList.lua", "MaterialsTab.lua", "QueueTab.lua", "UnknownTab.lua" }
+		local fitUsers = { "AltsTab.lua", "MaterialList.lua", "MaterialsTab.lua", "RecipesTable.lua", "UnknownTab.lua" }
 		for _, name in ipairs(fitUsers) do
 			local src = ReadSource("Agio_Professions/UI/" .. name)
 			AssertTrue(src:find("local FitCell = Agio.Theme.FitCell", 1, true) ~= nil, name .. " uses the shared FitCell")

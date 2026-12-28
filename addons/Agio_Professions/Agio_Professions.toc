@@ -32,10 +32,11 @@ Core\CraftQueue.lua
 Modules\CraftProfit.lua
 UI\ProfessionsOverlay.lua
 UI\MaterialList.lua
-UI\QueueTab.lua
+UI\QueueAside.lua
 UI\MaterialsTab.lua
 UI\AltsTab.lua
 UI\UnknownTab.lua
+UI\RecipesTable.lua
 UI\Advisor.lua
 UI\ConfigProfessionsPage.lua
 UI\Tours\Professions.lua

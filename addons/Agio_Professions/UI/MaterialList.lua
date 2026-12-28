@@ -285,25 +285,33 @@ local function EnsureRow(slot)
 	b:SetScript("OnEnter", function(row)
 		local acc = Theme.Token("acc")
 		Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.20)
-		local tip = _G.GameTooltip
-		if tip and type(tip.SetOwner) == "function" and type(tip.SetText) == "function" and row._itemNeed ~= nil then
-			tip:SetOwner(row, "ANCHOR_RIGHT")
-			tip:SetText(tostring(row._itemName or "?"))
-			if type(tip.AddLine) == "function" then
-				tip:AddLine(T("matlist_tip_need", row._itemNeed))
-				tip:AddLine(T("matlist_tip_have", row._itemHave or 0))
-				if (row._itemBuy or 0) <= 0 then
-					tip:AddLine(T("mat_complete"))
-				else
-					tip:AddLine(T("matlist_tip_buy", row._itemBuy))
+		local shown = false
+		if row._itemID and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
+			shown = Agio.Kit.ShowItemTooltip(row, { itemID = row._itemID, id = row._itemID, name = row._itemName })
+		end
+		if not shown then
+			local tip = _G.GameTooltip
+			if tip and type(tip.SetOwner) == "function" and type(tip.SetText) == "function" and row._itemNeed ~= nil then
+				tip:SetOwner(row, "ANCHOR_RIGHT")
+				tip:SetText(tostring(row._itemName or "?"))
+				if type(tip.AddLine) == "function" then
+					tip:AddLine(T("matlist_tip_need", row._itemNeed))
+					tip:AddLine(T("matlist_tip_have", row._itemHave or 0))
+					if (row._itemBuy or 0) <= 0 then
+						tip:AddLine(T("mat_complete"))
+					else
+						tip:AddLine(T("matlist_tip_buy", row._itemBuy))
+					end
 				end
+				tip:Show()
 			end
-			tip:Show()
 		end
 	end)
 	b:SetScript("OnLeave", function(row)
 		Theme.Stripe(row._bg, row._idx % 2 == 0, 0.24, 0.10)
-		if _G.GameTooltip and type(_G.GameTooltip.Hide) == "function" then
+		if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+			Agio.Kit.HideItemTooltip()
+		elseif _G.GameTooltip and type(_G.GameTooltip.Hide) == "function" then
 			_G.GameTooltip:Hide()
 		end
 	end)
@@ -393,7 +401,7 @@ function MaterialList.Refresh()
 	for i = visible + 1, #pool do
 		pool[i]:Hide()
 	end
-	frame:SetStatus(T("matlist_status", total, Money(data.totalCost)))
+	frame:SetStatus(T("matlist_status", Money(data.totalCost)))
 end
 
 local function Build()

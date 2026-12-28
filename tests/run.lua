@@ -577,10 +577,11 @@ assert(loadfile("../tests/disenchant_skill.lua"))()(Test, AssertEq, AssertTrue)
 -- while its module is registered (configPage.build, Core/Modules.lua), and the window tests read the registered pages.
 assert(loadfile("Agio_Professions/UI/ProfessionsOverlay.lua"))()
 assert(loadfile("Agio_Professions/UI/MaterialList.lua"))()
-assert(loadfile("Agio_Professions/UI/QueueTab.lua"))()
+assert(loadfile("Agio_Professions/UI/QueueAside.lua"))()
 assert(loadfile("Agio_Professions/UI/MaterialsTab.lua"))()
 assert(loadfile("Agio_Professions/UI/AltsTab.lua"))()
 assert(loadfile("Agio_Professions/UI/UnknownTab.lua"))()
+assert(loadfile("Agio_Professions/UI/RecipesTable.lua"))()
 assert(loadfile("Agio_Professions/UI/Advisor.lua"))()
 assert(loadfile("Agio_Professions/UI/ConfigProfessionsPage.lua"))()
 -- The arbitrage module (Agio_Deals, in its TOC order): the texts, the rules, the window placeholder and the entry.

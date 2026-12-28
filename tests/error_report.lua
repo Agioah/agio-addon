@@ -19,7 +19,7 @@ local function SourceOf(path)
 	return (text:gsub("\r\n", "\n"))
 end
 local MAIL_READER_SRC = SourceOf("Agio_Mail/UI/Mail/MailReaderPanel.lua")
-local QUEUE_TAB_SRC = SourceOf("Agio_Professions/UI/QueueTab.lua")
+local QUEUE_TAB_SRC = SourceOf("Agio_Professions/UI/QueueAside.lua")
 
 -- The report's labels, as the configuration window passes them (the es texts are the player's language in the tests).
 local LABELS = {

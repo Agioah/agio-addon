@@ -458,6 +458,13 @@ function AdvisorModel.MaxCrafts(recipeID, opts)
 		local CP = Agio.MODULES and Agio.MODULES.CraftProfit
 		local cached = AdvisorModel.GetCachedRow(recipeID)
 		tree = cached and cached.tree or (CP and type(CP.BuildCraftTree) == "function" and CP.BuildCraftTree(recipeID, opts) or nil)
+		if (type(tree) ~= "table" or type(tree.reagents) ~= "table" or #tree.reagents == 0)
+			and CP and type(CP.ExtractSchematic) == "function" then
+			local schematic = CP.ExtractSchematic(recipeID)
+			if type(schematic) == "table" and type(schematic.reagents) == "table" and #schematic.reagents > 0 then
+				tree = schematic
+			end
+		end
 	end
 	if type(tree) ~= "table" or type(tree.reagents) ~= "table" or #tree.reagents == 0 then
 		return 0

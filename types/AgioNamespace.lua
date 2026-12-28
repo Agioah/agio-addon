@@ -1187,6 +1187,7 @@ Agio = nil
 ---@field Frames fun(): table[]
 
 ---@class AgioThemeIcons
+---@field PaintFavoriteMark fun(row: table, isFav: boolean, markSize: number|nil)
 ---@field Apply function
 ---@field Bind function
 ---@field BindFavorite fun(tex: table|nil, isFav: boolean)

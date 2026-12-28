@@ -36,6 +36,8 @@ local MutedCell = Agio.Theme.MutedCell
 ---@field _actionSlot Frame
 ---@field _action AgioThemeCreateButton|nil
 ---@field _idx number|nil
+---@field _itemID number|nil
+---@field _itemName string|nil
 
 ---@param text string
 ---@param tokenName string
@@ -334,9 +336,15 @@ function MaterialsTab.Create(host, ctx)
 		b:SetScript("OnEnter", function(row)
 			local acc = Theme.Token("acc")
 			Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.22)
+			if row._itemID and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
+				Agio.Kit.ShowItemTooltip(row, { itemID = row._itemID, id = row._itemID, name = row._itemName })
+			end
 		end)
 		b:SetScript("OnLeave", function(row)
 			Theme.Stripe(row._bg, row._idx % 2 == 0, 0.24, 0.10)
+			if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+				Agio.Kit.HideItemTooltip()
+			end
 		end)
 		self.pool[slot] = b
 		return b
@@ -395,6 +403,8 @@ function MaterialsTab.Create(host, ctx)
 				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
 				y = y + ROW_H
 				local need, have, buy = RowAmounts(row)
+				b._itemID = itemID
+				b._itemName = itemName
 				b._icon:SetTexture(ItemIcon(itemID))
 				FitCell(b._name, itemName)
 				FitCell(b._source, SourceTag(row.source))
@@ -404,10 +414,10 @@ function MaterialsTab.Create(host, ctx)
 				MutedCell(b._have)
 				if buy <= 0 then
 					b._buy:SetText(Colored(T("mat_complete"), "good"))
-					b._cost:SetText("-")
+					b._cost:SetText("—")
 				else
 					b._buy:SetText(Colored("×" .. tostring(buy), "acc"))
-					b._cost:SetText(row.cost ~= nil and Money(row.cost) or "-")
+					b._cost:SetText(row.cost ~= nil and Money(row.cost) or "—")
 				end
 				b:SetScript("OnClick", function()
 					if buy <= 0 then

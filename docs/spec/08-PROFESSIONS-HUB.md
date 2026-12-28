@@ -2,8 +2,8 @@
 
 ## 1. Scope
 
-`Agio_Professions` owns the Professions window (the profit advisor extended with the **Craft queue**, **Materials** and
-**Cooldowns** sections), the floating **Material list** widget, the craft queue and its **Craft Next** action, the live profit
+`Agio_Professions` owns the Professions window (its four sections: **Recipes**, **Materials**, **Missing recipes** and
+**Cooldowns**), the floating **Material list** widget, the craft queue and its **Craft Next** action, the live profit
 overlay and reagent search inside Blizzard's profession window, and the Professions page of the configuration window.
 
 The window is docked to the right of Blizzard's profession window. It never opens by itself: the player opens it from the
@@ -33,9 +33,11 @@ Core\CraftQueue.lua
 Modules\CraftProfit.lua
 UI\ProfessionsOverlay.lua
 UI\MaterialList.lua
-UI\QueueTab.lua
+UI\QueueAside.lua
 UI\MaterialsTab.lua
 UI\AltsTab.lua
+UI\UnknownTab.lua
+UI\RecipesTable.lua
 UI\Advisor.lua
 UI\ConfigProfessionsPage.lua
 ```
@@ -43,8 +45,9 @@ UI\ConfigProfessionsPage.lua
 Design rules:
 
 - **Pure logic, dumb UI.** `Core/AdvisorModel.lua`, `Core/CraftQueue.lua`, `Core/ProfessionCooldowns.lua` and
-  `Modules/CraftProfit.lua` do not create frames; `UI/Advisor.lua`, `UI/QueueTab.lua`, `UI/MaterialsTab.lua`,
-  `UI/MaterialList.lua`, `UI/AltsTab.lua` and `UI/ProfessionsOverlay.lua` render their rows and labels.
+  `Modules/CraftProfit.lua` do not create frames; `UI/Advisor.lua`, `UI/RecipesTable.lua`, `UI/QueueAside.lua`,
+  `UI/MaterialsTab.lua`, `UI/MaterialList.lua`, `UI/AltsTab.lua`, `UI/UnknownTab.lua` and `UI/ProfessionsOverlay.lua`
+  render their rows and labels.
 - **Prices and identity.** Prices only through `Agio.PriceEngine` / `Core/HubPrices.lua`; item identity only through
   the canonical `i:<id>` key; AH cut only through `Agio.Money.NetAfterCut`. Characters and their professions live in
   the core registry (`addons/Agio/Core/Characters.lua` and `Core/PlayerSkills.lua`).
@@ -62,10 +65,10 @@ Design rules:
 - Built on the shared window shell `Theme.Window.Create` (key `advisor`, layout key `profAdvisor`, frame
   `AgioProfitAdvisor`). Its size comes from `Theme.Window.SIZES.advisor`: default 860x580, minimum 700x420, maximum
   1200x900. The shell makes it movable and resizable and saves it under `windowLayout.profAdvisor`.
-- Five navigation sections: **Profit** (`profit`, icon `coin`), **Crafting** (`recipes`, short label `Craft`, icon
-  `hammer`), **Materials** (`materials`, rail label `Mats.`, icon `bag`, no aside), **Cooldowns** (`alts`, icon `users`;
-  the visible tab label is `Cooldowns` in es and en), and **Unknown** (`unknown`, es "Sin conocer", en "Unknown", icon
-  `search`; see section 4b).
+- Four navigation sections (in order): **Recipes** (`recipes`, default, icon `hammer`), **Materials** (`materials`, rail
+  label `Mats.`, icon `bag`, no aside), **Missing recipes** (`missing`, short label `Missing` / `Faltan`, icon `search`;
+  see section 4b), and **Cooldowns** (`alts`, icon `users`; the visible tab label is `Cooldowns` in es and en). Legacy
+  section IDs map automatically (`profit` -> `recipes`, `unknown` -> `missing`).
   The sections follow the active navigation mode (`Theme.Nav`: bottom tabs, side bar or icon rail) and relayout live on
   a look or navigation change.
 - It docks with `TOPLEFT` to `ProfessionsFrame`'s `TOPRIGHT` plus `DOCK_OFFSET_X = 66`, clearing the native profession
@@ -73,7 +76,7 @@ Design rules:
   it, restores the default size and docks again.
 - It never opens by itself: no profession event opens it (`TRADE_SKILL_SHOW` only captures data, see section 8). It opens
   only when the player asks: the "Profesiones" entry of the minimap menu, or the profession icon on the game's profession
-  window (section 3b). Opening it shows the Profit section. Once open it follows a change of profession made by the player,
+  window (section 3b). Opening it shows the Recipes section. Once open it follows a change of profession made by the player,
   and its own profession picker keeps it open. It closes on `TRADE_SKILL_CLOSE` (the game's window closed), with its own
   close button, and never comes back by itself. Escape does not close it: it is not in `UISpecialFrames` and has no Escape
   registration. When Escape closes Blizzard's profession window, the Advisor closes with it.
@@ -95,61 +98,76 @@ Design rules:
   `Blizzard_Professions`.
 - Title: the profession name from `C_TradeSkillUI.GetBaseProfessionInfo().professionName` (`adv_title_prof`). Each section
   has its own header title and subtitle:
-  - Profit: "Profit" and the price mode (`profHubPriceMode`: Minimum by default, `adv_prices_min`; Market, `adv_prices_market`) with the active AH cut.
-  - Craft queue: "Craft queue" and the number of recipes with the total cost.
-  - Materials: "Materials" and the number of material rows for the queue (purchase leaves).
-  - Cooldowns: "Cooldowns" and the number of characters with a profession.
+  - Recipes (`recipes`): "Recipes" and the profession picker.
+  - Materials (`materials`): "Materials" and the number of material rows for the queue (purchase leaves).
+  - Missing recipes (`missing`): "Missing recipes" and the recipe counts.
+  - Cooldowns (`alts`): "Cooldowns" and the number of characters with a profession.
 - Title bar gear (`adv_gear_tip`, icon `gear`): a `Theme.Menu` with the house cut (`profHubAHFeePct`: Auto, 5 %, 10 %,
   15 %) and the data age (`profHubMinDataAgeDays`: 1, 3, 7, 14, 30 days). It shows and writes the same keys and labels as
   the configuration page through `HubSettings`.
-- Footer: on Profit the hint to click a recipe for its materials and sub-recipes, and the recipe count, or a
+- Footer: on Recipes the hint to click a recipe for its materials and sub-recipes, and the recipe count, or a
   "calculating i/n" status while the rows build. On the other sections the status is the number of recipes in the queue.
-- Shared controller (`Agio.UI.ProfitAdvisor`): `Open`, `Close`, `Refresh`, `IsShown`, `GetRows`, `GetRow`, `SetSearch`,
-  `TooltipNetLine`, `ShowSection`, `GetActiveSection`, `GetQueueMaterials`, `SearchItemInAH`, `GetShowAll`, `UpdateHeader`.
+- **Recipes (`UI/Advisor.lua` + `UI/RecipesTable.lua` + `UI/QueueAside.lua`):** the toolbar has the shared item
+  search (`Buscar (separa con ;)`), ONE **Filtros** button (`Theme.Choice.CreateFilterButton`), **Buscar recetas que
+  faltan** (opens `missing`), and reload. Columns are **Recipe | Cost | Sale | Profit | %MKT | Demand** plus **IN QUEUE**
+  pinned on the right outside the horizontal scroll (`-`, typed number 0..999, `+`, and **Max N** always visible,
+  including at 700 x 420; **Max N** depends only on bag materials via `AdvisorModel.MaxCrafts` cached per build and
+  invalidated on bag updates, not missing prices). Clicking a recipe expands its materials and sub-recipes inline with a
+  summary total line and **Buscar materiales (N)** button (`adv_search_mats_count_btn`).
+- **Favorites and ignored recipes (per account):** stored in `AgioDB` (`profFavorites` and `profIgnored`, `Page.STATE`).
+  Each recipe row shows a bookmark ribbon (`Agio.Theme.Icons.PaintFavoriteMark`, 14x14 hit area with tooltip) over the
+  top-left corner of the icon and an ignore/restore icon (`Agio.Kit.CreateIgnoreButton`). Ignoring a recipe shows one
+  floating undo toast (`Theme.Toast.Create` + **Deshacer** / **Undo**, auto-hiding after 6 s and cleared on close,
+  profession change, or restore all) instead of a permanent banner. Favorites sort first when not viewing ignored recipes.
+- **Filtros menu:** **Mostrar** (`Con ganancia`, `Con materiales en bolsas` via `AdvisorModel.MaxCrafts`, `Solo
+  favoritas`, `Solo vendibles`), **Recetas** (`Conocidas` / `Todas`), **Precio** (`Mínimo` / `Mercado`), and
+  **Ignoradas** (`Ver ignoradas (N)`, `Restaurar todas`). A badge counts the changed groups.
+- **Missing recipes (`missing`, former `unknown`):** covers only the open profession, has no profit column, keeps
+  **Buscar todas en subasta** always visible in the header (disabled when no tradeable recipe matches), and shows an
+  info note stating that buying always requires the player's click.
+- **Item tooltips:** every row with an item or recipe in all four tabs and the floating `MaterialList` uses
+  `Agio.Kit.ShowItemTooltip` / `Agio.Kit.HideItemTooltip`.
+- **No `Nuevo` or `Experimental` labels:** every crafting profession is offered in the picker, and the module carries no
+  experimental badge.
+- **Guided tours (`UI/Tours/Professions.lua`):** four tours (`recipes`, `materials`, `missing`, `alts`) plus `matlist`,
+  with 4 to 6 steps each (titles up to 3 words, one sentence up to 110 characters in es and en).
 
-## 4. Profit section
+## 4. Recipes (`UI/Advisor.lua`, `UI/RecipesTable.lua`)
 
-- First row, left to right: the profession picker (`Theme.Choice.CreateMinimalPicker`, 150 wide), the shared item search
-  (`Widgets.SearchBox`, with the shared placeholder and tooltip), the "known / all recipes" segments, the market / minimum
-  price segments and the refresh icon (`adv_reload`, which clears the overlay cache and forces a refresh). The price
-  segments are **Mercado** on the left and **Mínimo** on the right; Minimum is selected by default and the choice is saved
-  as the preference `profHubPriceMode`, so it survives leaving Professions and a reload; a change on the configuration page
-  updates the open advisor. The scope segments, search and refresh are session-only. The Craft Next button is not in this
-  row: it lives in the Craft queue section.
+- First row, left to right: the shared item search (`Widgets.SearchBox`, with the shared placeholder and tooltip), the
+  **Filtros** button, **Buscar recetas que faltan**, and the refresh icon (`adv_reload`, which clears the overlay cache
+  and forces a refresh). The profession picker sits in the header subtitle line. Minimum is selected by default for
+  `profHubPriceMode` and survives reloads; a change on the configuration page updates the open advisor. The scope,
+  presets, search and refresh are session-only.
 - Profession picker: lists the character's professions that have recipes, from `GetProfessions` / `GetProfessionInfo`
   (positions 1, 2, 4, 5 and 6: the two primary professions, fishing, cooking and first aid; archaeology is not offered
   by the advisor picker). The open profession is selected. Choosing another profession is a player click that calls
   `C_TradeSkillUI.OpenTradeSkill` with its skill line; the window then follows the trade skill events. A missing or
   failing call is refused with a toast (`adv_prof_switch_unavailable`) and the picker shows the open profession again. A
-  change of profession clears the selection and the expansion.
-- Search uses `Agio.ItemMatch` (`;` separates searches; case and accents are ignored). Second row: filter presets as
-  toggles: "profitable only" (complete and profit > 0), "craftable only" (complete) and "sellable only" (2.5 sales a day or
-  more, the prototype's volume rule). Active presets combine (AND).
-- A click on a row selects the recipe (side panel) and expands or collapses its materials and sub-recipes; one recipe is
-  expanded at a time.
-- Side panel (the shell asides, 280 wide, scrolls when short). Without a selection: a hint to click a recipe and the
-  calculation settings. With a selection: a profit card with the signed profit and the net sale (`profit + cost`), or
-  "old price or no data" when incomplete; cost, sale, % of the normal price and sales per day; the materials (top-level
-  materials with name x qty, source AH, NPC or Craft in its palette colour, and cost); and the button that searches the
-  materials in the Auction House, with the count of distinct auction materials at every depth. The button emits
-  `PROFESSION_REAGENTS_SEARCH` for the recipe and toasts the count; with the house closed it is refused with a toast. The
-  settings show the AH cut and data age.
+  change of profession clears the expansion and any undo toast.
+- Search uses `Agio.ItemMatch` (`;` separates searches; case and accents are ignored). The **Filtros** menu combines
+  **Mostrar** (`Con ganancia`, `Con materiales en bolsas`, `Solo favoritas`, `Solo vendibles`), **Recetas**
+  (`Conocidas` / `Todas`), **Precio** (`Mínimo` / `Mercado`), and **Ignoradas** (`Ver ignoradas (N)`, `Restaurar todas`).
+- A click on a row expands or collapses its materials, sub-recipes, summary total line and inline **Buscar materiales (N)**
+  button; one recipe is expanded at a time.
 - List: panel `panel` + `column_header` + inset scrollable viewport, columns from the saved `profColumns` /
-  `profColumnOrder` / `profColumnAlign` layout: **Recipe | Cost | Sale | Profit | %MKT | Demand**, sorted by profit, with
-  the header note "sorted by profit". A recipe row shows its icon, name, cost, sale, signed profit (green, red or `—`),
-  `%MKT` (green at 110 % or more, red at 80 % or less, `—` when missing) and sales per day. A click expands the flattened
-  material lines (name x qty, cost, source Craft, NPC or AH, sub-recipes indented). Rows build in batches of 6 across
-  frames; refreshes coalesce and skip unchanged signatures younger than 20 s; virtualised pool with the shared slim
-  scroll bar.
+  `profColumnOrder` / `profColumnAlign` layout: **Recipe | Cost | Sale | Profit | %MKT | Demand** plus pinned **IN QUEUE**
+  on the right (`-`, typed number 0..999, `+`, **Max N**), sorted by profit (with favorites first when not viewing ignored
+  recipes). A recipe row shows its icon, name, cost, sale, signed profit (green, red or `—`), `%MKT` (green at 110 % or
+  more, red at 80 % or less, `—` when missing) and sales per day. A click expands the flattened material lines (name x
+  qty, cost, source Craft, NPC or AH, sub-recipes indented) and a total row with **Buscar materiales (N)**. Rows build in
+  batches of 6 across frames; refreshes coalesce and skip unchanged signatures younger than 20 s; virtualised pool with
+  the shared slim scroll bar.
 - Live refresh: `FULL_SCAN_FINISHED`, `PRICE_HISTORY_CHANGED`, `COMMODITY_SEARCH_RESULTS_UPDATED` and
-  `ITEM_SEARCH_RESULTS_UPDATED` debounce over 0.3 s and force a rebuild while shown. `CONFIG_CHANGED` on any
-  `profHub*` key invalidates the signature and refreshes. Opening or closing the Auction House rebuilds the rows at once
-  because the Auto cut changes. `profColumns`, `profColumnOrder` and `profColumnAlign` changes relayout immediately.
-  `TRADE_SKILL_LIST_UPDATE` refreshes the rows while the window is shown.
+  `ITEM_SEARCH_RESULTS_UPDATED` debounce over 0.3 s and force a rebuild while shown. `BAG_UPDATE_DELAYED` and `BAG_UPDATE`
+  invalidate the `MaxCrafts` cache and re-render while shown. `CONFIG_CHANGED` on any `profHub*` key invalidates the
+  signature and refreshes. Opening or closing the Auction House rebuilds the rows at once because the Auto cut changes.
+  `profColumns`, `profColumnOrder` and `profColumnAlign` changes relayout immediately. `TRADE_SKILL_LIST_UPDATE` refreshes
+  the rows while the window is shown.
 - Row tooltip `TooltipNetLine(row)`: for an auction sale it adds the net at Blackwater (15 %) using
   `Agio.Money.CutPctFor("neutral")`.
 
-## 4b. Unknown recipes (`UI/UnknownTab.lua`, "Sin conocer")
+## 4b. Missing recipes (`UI/UnknownTab.lua`, "Recetas que faltan")
 
 - The section lists the recipes of the open profession that the character has not learned (`AdvisorModel`, unknown recipes).
   One row per recipe: its recipe icon, name, skill, source, the price of its teaching item and the search of the recipe. The
@@ -171,28 +189,25 @@ Design rules:
   the profession, the character and its unlearned recipes are unchanged; a live price reprices only the rows whose teaching item
   moved. There is no craft tree here: the gain and the payback are not shown.
 
-## 5. Craft queue (`UI/QueueTab.lua` and `Core/CraftQueue.lua`)
+## 5. Craft queue (`UI/QueueAside.lua` and `Core/CraftQueue.lua`)
 
 - Queue storage (D23): per character in `Agio.db.profQueue[<character key>]` (saved state key `profQueue`, declared in
   `Core/ConfigSchema.lua`) as an ordered list of `{ recipeID = number, count = number }`, one entry per recipe.
   `CraftQueue` API: `GetQueue`, `GetNext`, `RecipeCount`, `TotalCount`, `Add(recipeID, count)`, `Remove(recipeID, count)`,
   `SetCount(recipeID, count)`, `Clear`, `CraftNext(queue)` and `ConfirmCraft()`. Every mutation emits
-  `PROFESSIONS_QUEUE_CHANGED` (with `{ reason, recipeID }`) so the Craft queue, Materials and the Material list follow live.
+  `PROFESSIONS_QUEUE_CHANGED` (with `{ reason, recipeID }`) so the queue aside, Materials and the Material list follow live.
 - Count limit: one recipe holds at most `CraftQueue.MAX_COUNT` = 999 crafts, whatever the materials in the bags are. `Add` and
   `SetCount` stop at 999, and a saved count above it is brought down to 999 when the queue is read. The queue cell's Max is the
   bags' count, which is never above 999.
 - Without a current character key nothing is written: `Add`, `Remove`, `SetCount`, `Clear`, `SetMaterialChecked` and
   `CraftNext` refuse, log a warning and store nothing under a guessed key. Reads see an empty queue.
-- First row of the section: the profession picker and the "known / all recipes" scope. The table below has columns
-  **RECIPE | COST | PROFIT | IN QUEUE**, sorted by profit (complete recipes first, profit descending, then name). Each row
-  has the icon and name, cost, signed profit (`-` when incomplete) and the in-queue controls: minus (disabled when the
-  recipe is not queued), an editable number with the queued count, plus (disabled when the recipe is incomplete) and a
-  Max **icon** button (no visible "Max" text; tooltips `queue_max_tip` / `queue_max_none`; disabled when the recipe is
-  incomplete or no material is in the bags). Typing sets the exact count (`SetCount`, zero removes the recipe). Max fills
-  the count with `AdvisorModel.MaxCrafts`: the maximum crafts the materials **in the player's bags** can pay for, crafting
-  sub-recipes from their own reagents when the sub-item is not in the bags; it never buys from the Auction House or an NPC.
-  Empty state: no recipes to show (`adv_no_recipes`).
-- Aside: the queue entries `name xq` with their signed profit, the total cost and the total profit, and:
+- The **IN QUEUE** column lives pinned on the right of the Recipes table (`UI/RecipesTable.lua`). Each row has minus
+  (disabled when the recipe is not queued), an editable number (`0..999`, saving on Enter or focus loss and restoring on
+  Escape), plus, and **Max N** (`adv_max_btn`, always visible). Max fills the count with `AdvisorModel.MaxCrafts`: the
+  maximum crafts the materials **in the player's bags** can pay for, crafting sub-recipes from their own reagents when the
+  sub-item is not in the bags; it never buys from the Auction House or an NPC.
+- Aside (`UI/QueueAside.lua`, shown alongside Recipes): the queue entries `name xq` with their signed profit, the total
+  cost and the total profit, calculation settings card pinned at the bottom, and:
   - Primary **Craft Next** (`adv_craft_next`). Its click calls `CraftQueue.CraftNext(queue)` directly, from the hardware
     click, one craft per click, with the profession window open. `CraftNext` checks `C_TradeSkillUI.GetRecipeRequirements`
     and `PROFESSIONS_REQUIRED_TOOLS`: a missing tool blocks the craft. When the client has the `PROFESSIONS_REQUIRED_TOOLS` text, the

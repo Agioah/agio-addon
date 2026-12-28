@@ -1,8 +1,8 @@
--- Offline tests of the Professions sections added by the redesign: Fabricación (QueueTab: table, queue +/- and aside,
--- total/subtitle/status, Fabricar siguiente toast, Lista de materiales switch, Vaciar cola confirmation), Materiales
--- (queue tree aggregation, source chips, total, single-reagent AH search), Lista de materiales (floating matlist: rows,
--- checked persistence in profMatChecked, stays open with the profession closed, live queue update) and Alts (core
--- character registry professions, skill/bar, cooldown, follow checkbox, aside KPI/detail).
+-- Offline tests of the Professions sections: Recetas (RecipesTable + QueueAside: table, queue inputs/Max/+/−, pinned
+-- EN COLA column, aside totals, Craft Next toast, Materials switch, Clear confirmation), Materiales (queue tree
+-- aggregation, source chips, total, single-reagent AH search), Lista de materiales (floating matlist: rows, checked
+-- persistence in profMatChecked, stays open with the profession closed, live queue update) and Alts (core character
+-- registry professions, skill/bar, cooldown, follow checkbox, aside KPI/detail).
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
 	local Advisor = Agio.UI.ProfitAdvisor
@@ -10,8 +10,8 @@ return function(Test, AssertEq, AssertTrue)
 	local CQ = Agio.CraftQueue
 	local Model = Agio.MODULES.AdvisorModel
 	assert(Advisor and CP and CQ and Model, "prof_tabs: the advisor modules must be loaded first")
-	assert(Agio.UI.QueueTab and Agio.UI.MaterialsTab and Agio.UI.MaterialList and Agio.UI.AltsTab,
-		"prof_tabs: QueueTab, MaterialsTab, MaterialList and AltsTab must be loaded")
+	assert(Agio.UI.RecipesTable and Agio.UI.QueueAside and Agio.UI.MaterialsTab and Agio.UI.MaterialList and Agio.UI.AltsTab,
+		"prof_tabs: RecipesTable, QueueAside, MaterialsTab, MaterialList and AltsTab must be loaded")
 
 	local function NewWidget(kind, name, parent)
 		local w = { _kind = kind, _name = name, _parent = parent, _text = "", _children = {}, _scripts = {}, _shown = true }
@@ -105,6 +105,30 @@ return function(Test, AssertEq, AssertTrue)
 					end
 				end
 				if k == "GetScript" then return function(self, ev) return self._scripts[ev] end end
+				if k == "HasFocus" then return function(self) return self._focused == true end end
+				if k == "SetFocus" then
+					return function(self)
+						self._focused = true
+						if self._scripts.OnEditFocusGained then
+							self._scripts.OnEditFocusGained(self)
+						end
+					end
+				end
+				if k == "ClearFocus" then
+					return function(self)
+						self._focused = false
+						if self._scripts.OnEditFocusLost then
+							self._scripts.OnEditFocusLost(self)
+						end
+					end
+				end
+				if k == "SetEnabled" then
+					return function(self, v)
+						self._enabled = (v and true) or false
+						self._disabled = not self._enabled
+					end
+				end
+				if k == "IsEnabled" then return function(self) return self._enabled ~= false end end
 				if k == "RegisterForClicks" or k == "RegisterForDrag" or k == "SetClipsChildren" or k == "EnableMouseWheel" then
 					return function() end
 				end
@@ -269,7 +293,7 @@ return function(Test, AssertEq, AssertTrue)
 		local ok, err = pcall(fn, notifies, emitted)
 		Agio.UI.MaterialList.Close()
 		Advisor.Close()
-		Advisor.ShowSection("profit")
+		Advisor.ShowSection("recipes")
 		_G.CreateFrame = saved.createFrame
 		_G.C_TradeSkillUI = saved.tradeSkill
 		_G.C_Timer = saved.timer
@@ -309,9 +333,17 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Model.MaxCrafts(9999, { bagCount = function() return 99 end }), 0, "a recipe without a tree has no crafts")
 	end)
 
-	Test("Fabricación (QueueTab): the queue cell has a typed number and a Max icon that uses only bags materials", function()
+	Test("Recetas (RecipesTable): Max N uses only bags and works even with a missing price (complete == false)", function()
 		WithTabs(function()
 			local savedGetCount = Agio.Inventory.GetCount
+			local savedTree1002 = TREES[1002]
+			TREES[1002] = {
+				name = "Frasco de Poder", outputItemID = 2002, outputQty = 1, craftCost = 0, outputValue = 0,
+				profit = 0, complete = false,
+				reagents = {
+					{ name = "Loto", itemID = 3001, qty = 2, unitCost = 0, totalCost = 0, bestSource = "ah" },
+				},
+			}
 			local counts = { [3001] = 10, [3002] = 10, [3004] = 6 }
 			Agio.Inventory.GetCount = function(key)
 				local id = tonumber(tostring(key):match("(%d+)"))
@@ -324,48 +356,49 @@ return function(Test, AssertEq, AssertTrue)
 				local function Rows()
 					local out = {}
 					Walk(root, function(w)
-						if w._qAdd and w._recipeID then out[#out + 1] = w end
+						if w._qAdd and w._row and w._row.recipeID and Shown(w, root) then
+							out[#out + 1] = w
+						end
 					end)
 					return out
 				end
-				local row = Rows()[1]
-				AssertTrue(row._countInput ~= nil, "the queue count is an editable number field")
-				AssertTrue(row._qMax ~= nil and row._qMax._max == 3, "the Max icon knows it can queue three crafts from the bags")
-				AssertEq(row._qMax._tooltip, T("queue_max_tip", 3), "the Max tooltip names the count from the bags")
-				Click(row._qMax)
+				local row1 = Rows()[1]
+				AssertTrue(row1._qInput ~= nil, "the queue count is an editable number field")
+				AssertTrue(row1._qMax ~= nil and row1._maxCrafts == 3, "Max knows it can queue three crafts from the bags")
+				AssertEq(row1._qMax:GetText(), T("adv_max_btn", 3), "Max button label shows Max 3")
+				Click(row1._qMax)
 				AssertEq(CQ.GetQueue()[1].count, 3, "Max sets the queue to the three crafts the bags can pay for")
-				-- Typing a number sets the exact queue count.
-				row = Rows()[1]
-				row._countInput:SetText("7")
-				row._countInput._scripts.OnTextChanged(row._countInput, true)
-				AssertEq(CQ.GetQueue()[1].count, 7, "a typed number sets the queue count")
-				-- Zero removes the recipe from the queue.
-				row = Rows()[1]
-				row._countInput:SetText("0")
-				row._countInput._scripts.OnTextChanged(row._countInput, true)
-				AssertEq(#CQ.GetQueue(), 0, "zero removes the recipe")
-				-- The incomplete recipe stays disabled for Max.
+				-- Incomplete recipe (complete == false) with materials in bags still enables and queues Max N.
+				local row2 = Rows()[2]
+				AssertEq(row2._row.recipeID, 1002, "second row is incomplete recipe 1002")
+				AssertEq(row2._maxCrafts, 5, "Max N for incomplete recipe computes 5 crafts from 10 Loto / 2")
+				AssertEq(row2._qMax:GetText(), T("adv_max_btn", 5), "incomplete Max button shows Max 5")
+				Click(row2._qMax)
+				local q1002 = nil
+				for _, e in ipairs(CQ.GetQueue()) do
+					if e.recipeID == 1002 then q1002 = e.count end
+				end
+				AssertEq(q1002, 5, "clicking Max N on incomplete recipe queues 5 crafts")
+				-- When bags have 0 materials, Max N is disabled.
+				CQ.Clear()
 				counts[3001] = 0
-				Advisor.ShowSection("recipes")
-				local incomplete = Rows()[2]
-				AssertTrue(incomplete._qMax._disabled == true, "Max is disabled when the recipe is incomplete")
+				Agio.Events.FireWoWEventForTests("BAG_UPDATE")
+				Advisor.Refresh()
+				AssertTrue(Rows()[2]._qMax._disabled == true, "Max is disabled when bags have no materials")
 			end)
+			TREES[1002] = savedTree1002
 			Agio.Inventory.GetCount = savedGetCount
 			if not ok then error(err, 0) end
 		end)
 	end)
 
-	Test("Fabricación (QueueTab): with no materials in the bags the typed count still goes to 999, and Max keeps the bags' count", function()
+	Test("Recetas (RecipesTable): typed number input keeps focus across Render, saves on Enter/FocusLost, restores on Escape, and never leaks across pooled rows", function()
 		WithTabs(function()
 			local savedGetCount = Agio.Inventory.GetCount
-			local counts = { [3001] = 10, [3002] = 10, [3004] = 6 }
+			local counts = { [3001] = 0, [3002] = 0, [3004] = 0 }
 			Agio.Inventory.GetCount = function(key)
 				local id = tonumber(tostring(key):match("(%d+)"))
 				return counts[id] or 0, {}
-			end
-			local function Fire(box, text)
-				box:SetText(text)
-				box._scripts.OnTextChanged(box, true)
 			end
 			local ok, err = pcall(function()
 				Advisor.Open()
@@ -374,61 +407,136 @@ return function(Test, AssertEq, AssertTrue)
 				local function Rows()
 					local out = {}
 					Walk(root, function(w)
-						if w._qAdd and w._recipeID then out[#out + 1] = w end
+						if w._qAdd and w._row and w._row.recipeID and Shown(w, root) then
+							out[#out + 1] = w
+						end
 					end)
 					return out
 				end
-				AssertEq(Rows()[1]._qMax._max, 3, "the bags pay for three crafts")
-				counts[3001], counts[3002], counts[3004] = 0, 0, 0
-				Advisor.ShowSection("recipes")
 				local row = Rows()[1]
-				AssertEq(row._qMax._max, 0, "Max is 0 without materials")
-				AssertEq(row._countInput._disabled, false, "the number box still takes typing without materials")
-				Fire(row._countInput, "50")
-				AssertEq(CQ.GetQueue()[1].count, 50, "50 is queued without any material")
+				local input = row._qInput
+				AssertEq(row._maxCrafts, 0, "Max is 0 without materials")
+				-- 1) Enter saves and clamps to 999.
+				input:SetFocus()
+				input:SetText("50")
+				-- Render while focused must NOT overwrite the user's in-progress text.
+				Agio.CraftQueue.Add(1002, 1)
+				AssertEq(input:GetText(), "50", "Render does not overwrite input while focused")
+				input._scripts.OnEnterPressed(input)
+				local qMap = {}
+				for _, e in ipairs(CQ.GetQueue()) do qMap[e.recipeID] = e.count end
+				AssertEq(qMap[1001], 50, "Enter saves 50 to the queue")
+				AssertEq(input:HasFocus(), false, "Enter clears focus")
+
+				-- 2) Typing 0212391293 + FocusLost saves 999.
 				row = Rows()[1]
-				Fire(row._countInput, "0212391293")
-				AssertEq(row._countInput:GetText(), "999", "a typed 0212391293 shows 999")
-				AssertEq(CQ.GetQueue()[1].count, 999, "and queues 999")
+				input = row._qInput
+				input:SetFocus()
+				input:SetText("0212391293")
+				input:ClearFocus()
+				qMap = {}
+				for _, e in ipairs(CQ.GetQueue()) do qMap[e.recipeID] = e.count end
+				AssertEq(qMap[1001], 999, "OnEditFocusLost clamps and saves 999")
+				Click(Rows()[1]._qAdd)
+				qMap = {}
+				for _, e in ipairs(CQ.GetQueue()) do qMap[e.recipeID] = e.count end
+				AssertEq(qMap[1001], 999, "the plus button at 999 stays at 999")
+
+				-- 3) Escape restores previous text without saving.
 				row = Rows()[1]
-				Click(row._qAdd)
-				AssertEq(CQ.GetQueue()[1].count, 999, "the plus button at 999 stays at 999")
-				counts[3001], counts[3002], counts[3004] = 10, 10, 6
-				Advisor.ShowSection("recipes")
+				input = row._qInput
+				input:SetFocus()
+				input:SetText("12")
+				input._scripts.OnEscapePressed(input)
+				AssertEq(input:GetText(), "999", "Escape restores the previous saved text")
+				qMap = {}
+				for _, e in ipairs(CQ.GetQueue()) do qMap[e.recipeID] = e.count end
+				AssertEq(qMap[1001], 999, "Escape does not save the aborted draft")
+
+				-- 4) Reusing a pooled row while focused saves to the original recipe, never the new pooled recipe.
+				CQ.Clear()
+				CQ.Add(1001, 4)
 				row = Rows()[1]
-				Click(row._qMax)
-				AssertEq(CQ.GetQueue()[1].count, 3, "Max gives the count the bags pay for")
+				input = row._qInput
+				input:SetFocus()
+				input:SetText("8")
+				-- Simulate scrolling / pool reuse binding the same widget to recipe 1002 while focused.
+				input._recipeID = 1002
+				input:ClearFocus()
+				qMap = {}
+				for _, e in ipairs(CQ.GetQueue()) do qMap[e.recipeID] = e.count end
+				AssertEq(qMap[1001], 8, "focused edit saves to the original recipe 1001")
+				AssertEq(qMap[1002], nil, "pooled row reuse while focused never saves to recipe 1002")
 			end)
 			Agio.Inventory.GetCount = savedGetCount
 			if not ok then error(err, 0) end
 		end)
 	end)
 
-	Test("Fabricación (QueueTab): table sorted by gain, +/- queue, add disabled for incomplete, subtitle and status", function()
+	Test("Recetas (RecipesTable + QueueAside): pinned EN COLA column stays visible and inside bounds at 700 x 420", function()
+		WithTabs(function()
+			Advisor.Open()
+			Advisor.ShowSection("recipes")
+			local root = _G.AgioProfitAdvisor
+			root:SetSize(700, 420)
+			-- Simulate the narrow list viewport width inside a 700 x 420 window (700 minus 248 aside & gutters).
+			local box = Find(root, function(w)
+				return w._kind == "Frame" and w._children and #w._children > 0 and w._children[1]._children and w._scripts and w._scripts.OnMouseWheel
+			end)
+			assert(box, "prof_tabs: list box not found")
+			local vp = box._children[1]
+			vp._w = 420
+			if vp._scripts.OnSizeChanged then
+				vp._scripts.OnSizeChanged(vp)
+			end
+			local colQueue = Find(root, function(w)
+				return w._kind == "FontString" and w._text == T("queue_col_queue")
+			end)
+			AssertTrue(colQueue ~= nil and Shown(colQueue, root), "EN COLA header stays visible at 700 x 420")
+			AssertEq(colQueue:GetWidth(), 148, "EN COLA header keeps its pinned 148 px width")
+			local row = Find(root, function(w)
+				return w._qPin ~= nil and w._row and Shown(w, root)
+			end)
+			assert(row, "prof_tabs: visible recipe row not found")
+			AssertTrue(Shown(row._qPin, root), "pinned EN COLA row controls stay visible at 700 x 420")
+			AssertEq(row._qPin:GetWidth(), 148, "pinned EN COLA frame keeps its 148 px width")
+			AssertTrue(Shown(row._qMax, root) and Shown(row._qAdd, root) and Shown(row._qInput, root) and Shown(row._qSub, root),
+				"all four EN COLA controls stay visible")
+			local rightPoint = nil
+			for _, pt in ipairs(row._view._points or {}) do
+				if pt[1] == "BOTTOMRIGHT" then rightPoint = pt end
+			end
+			AssertTrue(rightPoint ~= nil and rightPoint[4] == -(8 + 148),
+				"horizontally scrolled cell viewport stops before the pinned EN COLA column")
+		end)
+	end)
+
+	Test("Recetas (RecipesTable + QueueAside): table sorted by gain, +/- queue, aside totals, status and Clear confirmation", function()
 		WithTabs(function()
 			Advisor.Open()
 			Advisor.ShowSection("recipes")
 			local root = _G.AgioProfitAdvisor
 			local rows = {}
 			Walk(root, function(w)
-				if w._qAdd and w._recipeID then
+				if w._qAdd and w._row and w._row.recipeID and Shown(w, root) then
 					rows[#rows + 1] = w
 				end
 			end)
 			AssertEq(#rows, 2, "the two recipes of the open profession are listed")
-			AssertEq(rows[1]._recipeID, 1001, "the profitable recipe is first (sort by gain)")
-			AssertEq(rows[2]._recipeID, 1002, "the incomplete recipe goes last")
-			AssertTrue(rows[2]._qAdd._disabled == true, "add is disabled when the recipe is incomplete")
-			AssertEq(rows[2]._qAdd._tooltip, T("queue_add_disabled_tip"), "the disabled tooltip says prices or materials are missing")
+			AssertEq(rows[1]._row.recipeID, 1001, "the profitable recipe is first (sort by gain)")
+			AssertEq(rows[2]._row.recipeID, 1002, "the incomplete recipe goes last")
 			Click(rows[1]._qAdd)
 			AssertEq(#CQ.GetQueue(), 1, "a click on + adds the recipe")
 			AssertEq(CQ.GetQueue()[1].count, 1, "one craft in the queue")
 			Click(rows[1]._qAdd)
 			AssertEq(CQ.GetQueue()[1].count, 2, "a second click adds one more")
-			AssertEq(root.headerSub:GetText(), " · " .. T("queue_subtitle", 1, Agio.Money.FormatCompact(200)), "the subtitle follows the profession picker and names the queue recipes and total cost")
-			AssertEq(root.statusText:GetText(), T("queue_status_count", 1), "the footer status counts queue recipes")
+			AssertEq(root.headerSub:GetText(), "", "Recetas keeps the subtitle empty where the profession picker sits")
+			AssertEq(root.statusText:GetText(), T("adv_count", 2), "the Recetas footer status counts visible recipes")
+			AssertTrue(Find(root.asideBody, function(w)
+				return w._kind == "FontString" and Shown(w, root) and w._text == Agio.Money.FormatCompact(200)
+			end) ~= nil, "the aside shows the total queue cost")
 			local remove = Find(root, function(w)
-				return w._qSub and w._recipeID == 1001
+				return w._qSub and w._row and w._row.recipeID == 1001 and Shown(w, root)
 			end)
 			Click(remove._qSub)
 			AssertEq(CQ.GetQueue()[1].count, 1, "- takes one off")
@@ -441,11 +549,13 @@ return function(Test, AssertEq, AssertTrue)
 			Click(FindButton(root, T("queue_btn_clear")))
 			AssertEq(confirmTitle, T("queue_clear_title"), "Vaciar cola asks for confirmation")
 			AssertEq(#CQ.GetQueue(), 0, "confirmed: the queue is empty")
-			AssertEq(root.statusText:GetText(), T("queue_status_count", 0), "the status follows the empty queue")
+			AssertTrue(Find(root.asideBody, function(w)
+				return w._kind == "FontString" and Shown(w, root) and w._text == T("queue_empty_hint")
+			end) ~= nil, "the aside shows the empty queue hint after clearing")
 		end)
 	end)
 
-	Test("Craft queue (QueueTab): Craft Next sends one craft from its hardware click, the result takes it off, and the material list opens the Materials section", function()
+	Test("Craft queue (QueueAside): Craft Next sends one craft from its hardware click, the result takes it off, and the material list opens the Materials section", function()
 		WithTabs(function(notifies)
 			CQ.ResetPendingForTests()
 			Advisor.Open()
@@ -478,6 +588,7 @@ return function(Test, AssertEq, AssertTrue)
 			Click(FindButton(root, T("queue_btn_matlist")))
 			AssertEq(root.headerTitle:GetText(), T("tab_materials"), "the material list switches to the Materials section")
 			AssertEq(Advisor.GetActiveSection(), "materials", "the active section is Materials")
+			AssertEq(root.statusText:GetText(), T("queue_status_count", 0), "non-Recetas sections show queue recipe count in the footer")
 		end)
 	end)
 
@@ -578,7 +689,7 @@ return function(Test, AssertEq, AssertTrue)
 				end
 			end)
 			AssertEq(#rows, 4, "the list shows every material row")
-			AssertEq(root.statusText:GetText(), T("matlist_status", 4, Agio.Money.FormatCompact(105)), "the status counts rows and total money")
+			AssertEq(root.statusText:GetText(), T("matlist_status", Agio.Money.FormatCompact(105)), "the status shows total money left to buy")
 			local loto = nil
 			for _, r in ipairs(rows) do
 				if r._rowKey == "3001|AH" then
@@ -603,7 +714,7 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.Close()
 			AssertTrue(Agio.UI.MaterialList.IsShown(), "the floating list stays open when the profession window closes")
 			CQ.Clear()
-			AssertEq(root.statusText:GetText(), T("matlist_status", 0, Agio.Money.FormatCompact(0)), "the list follows the queue live")
+			AssertEq(root.statusText:GetText(), T("matlist_status", Agio.Money.FormatCompact(0)), "the list follows the queue live")
 			AssertTrue(root.empty._shown == true and root.empty._text == T("matlist_empty"), "an empty queue shows the empty text")
 		end)
 	end)
@@ -756,7 +867,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(loto ~= nil, "Loto row exists")
 			AssertEq(loto._have._text, "1", "Loto shows 1 in bags")
 			AssertTrue(loto._buy._text:find(T("mat_complete"), 1, true) ~= nil, "Loto shows Complete")
-			AssertEq(loto._cost._text, "-", "Complete row shows no cost")
+			AssertEq(loto._cost._text, "—", "Complete row shows em-dash cost")
 			local lotoSearch = Find(loto, function(w)
 				return w._kind == "Button" and w._label and w._label._text == T("mat_search") and w._shown ~= false
 			end)

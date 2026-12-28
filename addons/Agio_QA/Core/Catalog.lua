@@ -903,7 +903,7 @@ Add("accounting_farm_open", "t_acc_farm_open", function(ctx)
 end)
 
 -- ---------------------------------------------------------------------------
--- Professions (Agio_Professions, the profit advisor): the window on each of its five sections, with the prototype's recipes
+-- Professions (Agio_Professions, the profit advisor): the window on each of its four sections, with the prototype's recipes
 -- of Sastrería (Core/ClientProfessions.lua) and a throwaway craft queue. Teardown puts the queue, the client's profession calls
 -- and the advisor's caches and section back.
 -- ---------------------------------------------------------------------------
@@ -997,7 +997,7 @@ end
 --- Returns the window, or nil with a notice when it is not built.
 local function AdvisorOnSection(ctx, section)
 	local Advisor = Agio.UI and Agio.UI.ProfitAdvisor
-	local prior = Advisor and Advisor.GetActiveSection() or "profit"
+	local prior = Advisor and Advisor.GetActiveSection() or "recipes"
 	-- The restore runs after the stores and the client are back (Teardown): the caches are forgotten first, then the section.
 	ctx.onRestored(function()
 		ForgetProfessions()
@@ -1013,7 +1013,7 @@ local function AdvisorOnSection(ctx, section)
 		ctx.notice("n_no_view")
 		return nil
 	end
-	if section ~= "profit" then
+	if section ~= "recipes" then
 		Advisor.ShowSection(section)
 	end
 	return win
@@ -1026,14 +1026,6 @@ local function ProfessionsReady(ctx)
 		and Agio.MODULES.CraftProfit and Agio.CraftQueue)
 end
 
-Add("prof_profit", "t_prof_profit", function(ctx)
-	if not ProfessionsReady(ctx) then
-		return
-	end
-	ProfessionSampleStores(ctx, nil)
-	AdvisorOnSection(ctx, "profit")
-end)
-
 Add("prof_recipes", "t_prof_recipes", function(ctx)
 	if not ProfessionsReady(ctx) then
 		return
@@ -1042,12 +1034,12 @@ Add("prof_recipes", "t_prof_recipes", function(ctx)
 	AdvisorOnSection(ctx, "recipes")
 end)
 
-Add("prof_unknown", "t_prof_unknown", function(ctx)
+Add("prof_missing", "t_prof_missing", function(ctx)
 	if not ProfessionsReady(ctx) then
 		return
 	end
 	ProfessionSampleStores(ctx, nil)
-	AdvisorOnSection(ctx, "unknown")
+	AdvisorOnSection(ctx, "missing")
 end)
 
 Add("prof_materials", "t_prof_materials", function(ctx)
