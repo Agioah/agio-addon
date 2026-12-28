@@ -145,6 +145,16 @@ local function EaseOut(t)
 	return 1 - u * u * u
 end
 
+--- The ease-out curve of the sale animations and of Motion.Progress: out(x) = 1 - (1 - x)^3, for x from 0 to 1.
+Motion.Out = EaseOut
+
+--- The smoothstep curve of the sale animations: smooth(x) = x * x * (3 - 2 * x), for x from 0 to 1.
+---@param x number
+---@return number
+function Motion.Smooth(x)
+	return x * x * (3 - 2 * x)
+end
+
 local function Advance(step)
 	local runs = {}
 	for owner, run in pairs(progressRuns) do
@@ -157,7 +167,8 @@ local function Advance(step)
 			if run.t >= run.dur then
 				EndRun(owner, run)
 			else
-				Agio.SafeCall("motion", "progress.tick", run.fn, EaseOut(run.t / run.dur))
+				local linearP = run.t / run.dur
+				Agio.SafeCall("motion", "progress.tick", run.fn, run.linear and linearP or EaseOut(linearP))
 			end
 		end
 	end
@@ -241,13 +252,15 @@ function Motion.IsSuppressed()
 	return suppressed
 end
 
---- Runs fn(progress) from 0 to 1 over `duration` seconds on a shared driver, with an ease-out, and always ends with fn(1).
+--- Runs fn(progress) from 0 to 1 over `duration` seconds on a shared driver, and always ends with fn(1). By default the
+--- progress is eased (ease-out); with opts.linear = true it is the linear time, so the caller applies its own curve.
 --- A new run for the same owner replaces the old one (the old run's last call is dropped). Hiding the owner ends the run
 --- with fn(1). With animations off, or without a driver, fn(1) runs at once. The caller owns what the value draws.
 ---@param owner table|Frame the frame the run belongs to (its hide ends the run)
 ---@param duration number seconds
 ---@param fn fun(progress: number)
-function Motion.Progress(owner, duration, fn)
+---@param opts table|nil optional: linear = true gives fn the linear time (0 to 1) instead of the ease-out
+function Motion.Progress(owner, duration, fn, opts)
 	if not owner or type(fn) ~= "function" then
 		return
 	end
@@ -262,7 +275,7 @@ function Motion.Progress(owner, duration, fn)
 		return
 	end
 	HookOwner(owner)
-	progressRuns[owner] = { dur = dur, t = 0, fn = fn }
+	progressRuns[owner] = { dur = dur, t = 0, fn = fn, linear = type(opts) == "table" and opts.linear == true }
 	driver:SetScript("OnUpdate", OnProgressTick)
 	Agio.SafeCall("motion", "progress.start", fn, 0)
 end

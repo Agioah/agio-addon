@@ -657,13 +657,27 @@ with the source and the number of offers.
   price. The vendor warning (`Confirmar`, the NPC tag) does not move the box: it is the second step on Publicar. The
   `Tu precio` line marks where the posting lands in the competition list and slides there (0.22 s) when a row is clicked.
   Publicar's tooltip shows its reason only while it is disabled. Nothing is shown on the bag icons or the quantities.
-- **Posting feedback (#256, #172).** An accepted posting flies a copy of its bag icon to `Mis Subastas` (0.45 s) and the entry
-  jumps once in every navigation mode: in `side`/`rail` it targets `navBar:ButtonFor("auctions")` (or its counter when shown,
-  falling back to `navBar` with no jump), and in `tabs` (the default) it targets `tabButtons["auctions"]` (falling back to
-  `tabRow` with no jump). Nothing moves with the animations off or the entry hidden (see `design/DECISIONS.md`, Animations).
+- **Posting feedback (#256, #172).** An accepted posting flies a copy of its bag icon (32 px) to `Mis Subastas` in 0.95 s.
+  The copy grows from 1 to 1.5 while it lifts off its start (the first 16 % of the flight), then travels on a quadratic curve
+  from its start to the entry, with its control point raised by the smaller of 120 px and a quarter of the distance, and
+  shrinks from 1.5 to 0.7. It is fully opaque until 92 % of the flight and then fades out. Three copies trail it: each shows
+  the flight 0.05, 0.10 and 0.15 of the flight earlier, at 45, 30 and 15 % of the copy's alpha, and each is hidden while it is
+  still in the lift. On landing the entry jumps once in every navigation mode (scale 1 to 1.45 and back to 1 in 0.4 s, linear),
+  and a gold light over the entry fades from 0.55 to 0 in 0.6 s. The jump and the light go to the same frame: in `side`/`rail`
+  it targets `navBar:ButtonFor("auctions")` (or its counter when shown, falling back to `navBar` with no jump), and in `tabs`
+  (the default) it targets `tabButtons["auctions"]` (falling back to `tabRow` with no jump). Nothing moves with the animations
+  off or the entry hidden, and nothing is left on screen at the end (see `design/DECISIONS.md`, Animations).
 - **Live sale notice (#172).** When `CHAT_MSG_SYSTEM` matches `ERR_AUCTION_SOLD_S`, `OwnedAuctions` emits `AH_AUCTION_SOLD`
-  (`{ name = item }`) and `SaleNotice` shows a live sale toast with the shining coin (grouping sales within 1.0 s).
-  `AH_SALE_RECORDED` continues showing the exact-net gold toast when the sale mail is collected in Accounting.
+  (`{ name = item }`) and `SaleNotice` shows a live sale toast (sales within 1.0 s make one toast). `AH_SALE_RECORDED` shows the
+  exact-net gold toast when the sale mail is collected in Accounting. Both notices stay 5.5 s on screen, with the same width and
+  place. Their coin is 22 px and pops from 0.2 to 1.35 (first 60 %, ease-out) and back to 1 (last 40 %, smoothstep) in 0.4 s. A
+  light band 6 px wide crosses the coin twice, 0.6 s each, the second one starting 0.5 s after the first ends. A gold light over
+  the whole notice fades from 0.30 to 0 (ease-out) in 1.0 s. Six small coins (10 px) leave the coin's centre together, travel
+  out (ease-out) in 0.9 s to fixed offsets (x right, y up): (-34,20), (-18,34), (0,42), (18,36), (36,24), (52,12). They shrink to
+  0.6 and stay opaque until 60 % of their travel, then fade out; they are not clipped by the notice. The exact-gold notice
+  counts its amount from 0 up to the exact total in 1.2 s (ease-out) and ends on it. A sale that joins an open notice changes
+  its text and plays the pop and the burst again. With the animations off, or in QA, the final state shows at once and nothing
+  moves.
 
 ### Player searches go first
 

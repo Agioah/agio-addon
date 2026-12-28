@@ -969,6 +969,7 @@ Agio = nil
 ---@field FadeOut function
 ---@field IsProgressing function
 ---@field IsSuppressed function
+---@field Out fun(x: number): number
 ---@field Progress function
 ---@field Pulse function
 ---@field RestAlpha function
@@ -976,6 +977,7 @@ Agio = nil
 ---@field SetPulse function
 ---@field SetSuppressed function
 ---@field SlideY function
+---@field Smooth fun(x: number): number
 ---@field Stop function
 ---@field StopBlink function
 ---@field TickForTests function
