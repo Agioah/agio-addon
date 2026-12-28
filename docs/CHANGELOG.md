@@ -2,6 +2,15 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## Unreleased
+
+### Professions
+
+- Craft queue Materials and the floating Material list now subtract items already in your character's bags. Each row shows
+  what you need, what you have in your bags, and what is left to buy; items you already have enough of are marked Complete
+  with no cost or Search button, and cost totals and Auction House searches use only what is left to buy. Both views
+  update live as your bags change.
+
 ## 0.18.1
 
 ### Languages

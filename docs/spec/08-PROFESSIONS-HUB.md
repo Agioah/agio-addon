@@ -217,18 +217,24 @@ Design rules:
 
 - Rows aggregate the queue's craft trees with `AdvisorModel.GetQueueMaterials`: sub-recipes become `Craft` rows and the
   leaves are `AH` (auction) or `NPC` (vendor, `vendor` or `npc` source). The mapping follows the prototype:
-  `craft -> Craft`, `ah -> AH`, `vendor` or `npc` -> `NPC`. A sub-recipe row shows `—` cost; leaves show unit cost times
-  total quantity. Rows are sorted by cost descending and then id; total purchase money sums the leaf costs. The craft tree
-  comes from the cached session row (`AdvisorModel.BuildRow` keeps `row.tree`), from the live schematic or, when the
-  profession window is closed, from the generated `Agio.PROF_DB` fallback inside `CraftProfit.ExtractSchematic` and its
-  output lookup.
+  `craft -> Craft`, `ah -> AH`, `vendor` or `npc` -> `NPC`. Each row carries `need` (total for the queue), `have` (units
+  taken from the logged-in character's bags only, never more than `need`, from one shared stock in queue order so a unit
+  is never used twice between recipes or sources), and `buy = need - have`. Unknown bag counts (`nil`) count as `0`. An
+  intermediate `Craft` already in the bags reduces its own children: only the missing quantity is expanded. A sub-recipe
+  row or a row with `buy == 0` shows `-` cost; leaves show unit cost times `buy`. Rows are sorted by cost descending and
+  then id; total purchase money sums the leaf costs (using `buy` only). The craft tree comes from the cached session row
+  (`AdvisorModel.BuildRow` keeps `row.tree`), from the live schematic or, when the profession window is closed, from the
+  generated `Agio.PROF_DB` fallback inside `CraftProfit.ExtractSchematic` and its output lookup.
 - The section has no aside. Top row: **Detach** (`mat_detach`, tooltip `mat_detach_tip`) opens the floating Material list.
   Filter row: source multi-chips `AH`, `NPC`, `Craft` (all on by default, session state) and the right-aligned total
-  purchase money. Table columns: **MATERIAL | SOURCE | NEEDED | COST | action**, with the source label in its palette
-  colour, `xN`, cost or `—`, and a search button only on AH rows.
-- A row click or the search button sends one material to the Auction House via `PROFESSION_REAGENTS_SEARCH` with a
-  single-reagent payload `{ recipeID = 0, name, reagents = { { itemID, itemKey, name, qty } } }`. `AHFrame` handles it or
-  refuses it with its toast when the Auction House is closed.
+  purchase money (cost of what is left to buy). Table columns: **MATERIAL | SOURCE | NEEDED | IN BAGS | TO BUY | COST |
+  action**, with **TO BUY** emphasised, the source label in its palette colour, `×need`, `have`, `×buy` (or `Complete`
+  when `buy == 0`), cost or `-`, and a search button only on AH rows with `buy > 0`.
+- A row click or the search button sends `buy` to the Auction House via `PROFESSION_REAGENTS_SEARCH` with a
+  single-reagent payload `{ recipeID = 0, name, reagents = { { itemID, itemKey, name, qty } } }`. Rows with `buy == 0`
+  have no search button and clicking them searches nothing. `AHFrame` handles it or refuses it with its toast when the
+  Auction House is closed.
+- The tab follows bag changes live via `Agio.Inventory.Subscribe`, coalesced into one refresh per burst, only while shown.
 - Subtitle: the number of material rows for the queue (purchase leaves). Empty states: the queue is empty and the hint to
   add recipes in the Craft queue section, or no material for the source selected when the source filter hides every row.
 
@@ -236,13 +242,15 @@ Design rules:
 
 - Built on `Theme.Window.Create` with key `matlist`, frame `AgioMaterialListFrame`, default 360x460 (minimum 300x280,
   maximum 480x800, `Theme.Window.SIZES.matlist`), remembered under `windowLayout.matlist`. It has no navigation, a title
-  bar "Material list" and a footer status.
+  bar "Material list" and a footer status showing the row count and the remaining purchase cost (`buy`).
 - It stays open when Blizzard's profession window closes (`TRADE_SKILL_CLOSE` closes only the Advisor). It follows the
-  queue live through `PROFESSIONS_QUEUE_CHANGED` and exposes `Agio.UI.MaterialList.Open`, `Close`, `Refresh`, `IsShown`,
-  `GetRows`.
-- Rows are the same material rows as Materials, with no source filter: a square check box (`Theme.Choice.CreateCheck`, 16 px), item icon and
-  name, `xN`, source tag and a search icon for AH rows. A checked row (bought) is saved per character in
-  `Agio.db.profMatChecked[<character key>]` (saved state key `profMatChecked`, declared in `Core/ConfigSchema.lua`), keyed by
+  queue live through `PROFESSIONS_QUEUE_CHANGED` and bag changes live through `Agio.Inventory.Subscribe` (one refresh per
+  burst, only while shown), and exposes `Agio.UI.MaterialList.Open`, `Close`, `Refresh`, `IsShown`, `GetRows`.
+- Rows are the same `need`/`have`/`buy` material rows as Materials, with no source filter: a square check box
+  (`Theme.Choice.CreateCheck`, 16 px), item icon and name, `×buy` (or `Complete` when `buy == 0`), source tag and a search
+  icon only for AH rows with `buy > 0` (searching `buy`, never `need`; hovering a row shows `need`, `have` and `buy` in
+  its tooltip). A checked row (bought) is saved per character in `Agio.db.profMatChecked[<character key>]` (saved state
+  key `profMatChecked`, declared in `Core/ConfigSchema.lua`), keyed by
   `"<itemID>|<source>"`; only checked rows are stored. The checkbox writes the new state with
   `CraftQueue.SetMaterialChecked(rowKey, checked)`; the checked API is `GetChecked`, `IsMaterialChecked` and
   `SetMaterialChecked`. A bought row is dimmed and struck through. The search icon sends a single-reagent
@@ -297,9 +305,11 @@ Design rules:
   `SortRows(rows)` puts complete rows first by profit descending, and incomplete rows last by name.
 - `GetQueueMaterials(queue, opts, getRow)` aggregates the queue trees into `leaves`, `crafts`, `rows`, `totalCost` and
   `leavesCount`; each row has `id` or `itemID`, `name`, `source` or `src` (AH, NPC, Craft), `sourceKey` (ah, npc, craft),
-  `qty` or `n`, `cost`, `unitCost` (leaves) and `key` (`"<itemID>|<source>"`). Sub-recipe children are multiplied by the
-  parent quantity. This is the one source for Materials and the Material list, including when the profession window is
-  closed (PROF_DB fallback).
+  `need`, `have`, `buy`, `qty` or `n` (kept as `need` for callers reading the raw queue total), `cost` (leaves, based on
+  `buy` only), `unitCost` (leaves) and `key` (`"<itemID>|<source>"`). One shared bag stock of the logged-in character is
+  consumed in queue order; unknown bag counts (`nil`) count as `0`. Intermediate sub-recipes only expand their missing
+  quantity into children. This is the one source for Materials and the Material list, including when the profession window
+  is closed (PROF_DB fallback).
 - `CraftProfit.ExtractSchematic` normalizes `GetRecipeSchematic` and falls back to the generated `Agio.PROF_DB` recipe data
   (normalized through `CraftMath.NormalizeRecipe`) when the live API is absent or does not answer. The default sub-recipe
   lookup uses the live output index first and then `Agio.PROF_DB` (`ProfDbFindRecipeByOutput`).

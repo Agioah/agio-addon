@@ -11,10 +11,13 @@ Agio.UI.MaterialsTab = MaterialsTab
 
 local ROW_H = 24
 local LINE_H = 20
-local ACTION_W = 72
-local COST_W = 90
-local NEED_W = 70
-local SOURCE_W = 60
+local GAP = 4
+local ACTION_W = 60
+local COST_W = 68
+local BUY_W = 64
+local HAVE_W = 62
+local NEED_W = 62
+local SOURCE_W = 44
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 
 local FitCell = Agio.Theme.FitCell
@@ -27,10 +30,39 @@ local MutedCell = Agio.Theme.MutedCell
 ---@field _name FontString
 ---@field _source FontString
 ---@field _need FontString
+---@field _have FontString
+---@field _buy FontString
 ---@field _cost FontString
 ---@field _actionSlot Frame
 ---@field _action AgioThemeCreateButton|nil
 ---@field _idx number|nil
+
+---@param text string
+---@param tokenName string
+---@return string
+local function Colored(text, tokenName)
+	local c = Agio.Theme and Agio.Theme.Token(tokenName)
+	if type(c) ~= "table" or type(c.r) ~= "number" then
+		return text
+	end
+	return string.format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, text)
+end
+
+---@param row table
+---@return number need
+---@return number have
+---@return number buy
+local function RowAmounts(row)
+	local need = math.max(0, math.floor(tonumber(row.need) or tonumber(row.qty) or tonumber(row.n) or 1))
+	local have = math.max(0, math.floor(tonumber(row.have) or 0))
+	local buy = tonumber(row.buy)
+	if buy == nil then
+		buy = math.max(0, need - have)
+	else
+		buy = math.max(0, math.floor(buy))
+	end
+	return need, have, buy
+end
 
 ---@param key string
 ---@return string
@@ -172,25 +204,35 @@ function MaterialsTab.Create(host, ctx)
 
 	local hAction = Theme.CreateText(head, "colhead")
 	hAction:SetWidth(ACTION_W)
-	hAction:SetPoint("RIGHT", head, "RIGHT", -6, 0)
+	hAction:SetPoint("RIGHT", head, "RIGHT", -GAP, 0)
 	local hCost = Theme.CreateText(head, "colhead")
 	hCost:SetWidth(COST_W)
 	hCost:SetJustifyH("RIGHT")
-	hCost:SetPoint("RIGHT", hAction, "LEFT", -6, 0)
+	hCost:SetPoint("RIGHT", hAction, "LEFT", -GAP, 0)
 	hCost:SetText(T("mat_col_cost"))
+	local hBuy = Theme.CreateText(head, "colhead")
+	hBuy:SetWidth(BUY_W)
+	hBuy:SetJustifyH("RIGHT")
+	hBuy:SetPoint("RIGHT", hCost, "LEFT", -GAP, 0)
+	hBuy:SetText(T("mat_col_buy"))
+	local hHave = Theme.CreateText(head, "colhead")
+	hHave:SetWidth(HAVE_W)
+	hHave:SetJustifyH("RIGHT")
+	hHave:SetPoint("RIGHT", hBuy, "LEFT", -GAP, 0)
+	hHave:SetText(T("mat_col_have"))
 	local hNeed = Theme.CreateText(head, "colhead")
 	hNeed:SetWidth(NEED_W)
 	hNeed:SetJustifyH("RIGHT")
-	hNeed:SetPoint("RIGHT", hCost, "LEFT", -6, 0)
+	hNeed:SetPoint("RIGHT", hHave, "LEFT", -GAP, 0)
 	hNeed:SetText(T("mat_col_need"))
 	local hSource = Theme.CreateText(head, "colhead")
 	hSource:SetWidth(SOURCE_W)
 	hSource:SetJustifyH("LEFT")
-	hSource:SetPoint("RIGHT", hNeed, "LEFT", -6, 0)
+	hSource:SetPoint("RIGHT", hNeed, "LEFT", -GAP, 0)
 	hSource:SetText(T("mat_col_source"))
 	local hMaterial = Theme.CreateText(head, "colhead")
-	hMaterial:SetPoint("LEFT", head, "LEFT", 26, 0)
-	hMaterial:SetPoint("RIGHT", hSource, "LEFT", -6, 0)
+	hMaterial:SetPoint("LEFT", head, "LEFT", 24, 0)
+	hMaterial:SetPoint("RIGHT", hSource, "LEFT", -GAP, 0)
 	hMaterial:SetJustifyH("LEFT")
 	hMaterial:SetText(T("hdr_material"))
 
@@ -256,18 +298,26 @@ function MaterialsTab.Create(host, ctx)
 		b._need = Theme.CreateText(b, "cell")
 		b._need:SetWidth(NEED_W)
 		b._need:SetJustifyH("RIGHT")
+		b._have = Theme.CreateText(b, "cell")
+		b._have:SetWidth(HAVE_W)
+		b._have:SetJustifyH("RIGHT")
+		b._buy = Theme.CreateText(b, "cell")
+		b._buy:SetWidth(BUY_W)
+		b._buy:SetJustifyH("RIGHT")
 		b._cost = Theme.CreateText(b, "cell")
 		b._cost:SetWidth(COST_W)
 		b._cost:SetJustifyH("RIGHT")
 		b._action = nil
 		b._actionSlot = CreateFrame("Frame", nil, b)
 		b._actionSlot:SetWidth(ACTION_W)
-		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", -6, 0)
-		b._cost:SetPoint("RIGHT", b._actionSlot, "LEFT", -6, 0)
-		b._need:SetPoint("RIGHT", b._cost, "LEFT", -6, 0)
-		b._source:SetPoint("RIGHT", b._need, "LEFT", -6, 0)
-		b._name:SetPoint("LEFT", b._icon, "RIGHT", 6, 0)
-		b._name:SetPoint("RIGHT", b._source, "LEFT", -6, 0)
+		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", -GAP, 0)
+		b._cost:SetPoint("RIGHT", b._actionSlot, "LEFT", -GAP, 0)
+		b._buy:SetPoint("RIGHT", b._cost, "LEFT", -GAP, 0)
+		b._have:SetPoint("RIGHT", b._buy, "LEFT", -GAP, 0)
+		b._need:SetPoint("RIGHT", b._have, "LEFT", -GAP, 0)
+		b._source:SetPoint("RIGHT", b._need, "LEFT", -GAP, 0)
+		b._name:SetPoint("LEFT", b._icon, "RIGHT", GAP, 0)
+		b._name:SetPoint("RIGHT", b._source, "LEFT", -GAP, 0)
 		b:SetScript("OnEnter", function(row)
 			local acc = Theme.Token("acc")
 			Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.22)
@@ -330,31 +380,46 @@ function MaterialsTab.Create(host, ctx)
 				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
 				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
 				y = y + ROW_H
+				local need, have, buy = RowAmounts(row)
 				b._icon:SetTexture(ItemIcon(itemID))
 				FitCell(b._name, tostring(row.name or "?"))
 				FitCell(b._source, SourceTag(row.source))
-				b._need:SetText("×" .. tostring(row.qty or row.n or 1))
+				b._need:SetText("×" .. tostring(need))
 				MutedCell(b._need)
-				b._cost:SetText(row.cost ~= nil and Money(row.cost) or "-")
+				b._have:SetText(tostring(have))
+				MutedCell(b._have)
+				if buy <= 0 then
+					b._buy:SetText(Colored(T("mat_complete"), "good"))
+					b._cost:SetText("-")
+				else
+					b._buy:SetText(Colored("×" .. tostring(buy), "acc"))
+					b._cost:SetText(row.cost ~= nil and Money(row.cost) or "-")
+				end
 				b:SetScript("OnClick", function()
+					if buy <= 0 then
+						return
+					end
 					if ctx.SearchItem and itemID then
-						ctx.SearchItem(itemID, row.name, row.qty or row.n or 1)
+						ctx.SearchItem(itemID, row.name, buy)
 					end
 				end)
-				-- The Buscar button exists only for AH rows.
-				if b._action then
-					b._action:Hide()
-					b._action = nil
-				end
-				if row.source == "AH" then
-					local act = Theme.Button.Create(b._actionSlot, { text = T("mat_search"), width = ACTION_W, height = 20, onClick = function()
+				-- The Buscar button exists only for AH rows with units left to buy.
+				if row.source == "AH" and buy > 0 then
+					local act = b._action
+					if not act then
+						act = Theme.Button.Create(b._actionSlot, { text = T("mat_search"), width = ACTION_W, height = 20 })
+						---@cast act AgioThemeCreateButton
+						act:SetPoint("RIGHT", b._actionSlot, "RIGHT", 0, 0)
+						b._action = act
+					end
+					act:SetScript("OnClick", function()
 						if ctx.SearchItem and itemID then
-							ctx.SearchItem(itemID, row.name, row.qty or row.n or 1)
+							ctx.SearchItem(itemID, row.name, buy)
 						end
-					end })
-					---@cast act AgioThemeCreateButton
-					act:SetPoint("RIGHT", b._actionSlot, "RIGHT", 0, 0)
-					b._action = act
+					end)
+					act:Show()
+				elseif b._action then
+					b._action:Hide()
 				end
 				Theme.Stripe(b._bg, (self.offset + slot) % 2 == 0, 0.24, 0.10)
 				b:Show()
@@ -377,6 +442,51 @@ function MaterialsTab.Create(host, ctx)
 		if self.host and self.host.IsShown and self.host:IsShown() then
 			self.Render()
 		end
+	end
+
+	-- Follow live bag changes (one refresh per burst, only while shown).
+	local bagDirty = false
+	local bagPending = false
+	local function TabVisible()
+		if not self.host then
+			return false
+		end
+		if type(self.host.IsVisible) == "function" then
+			return self.host:IsVisible() == true
+		end
+		return self.host.IsShown ~= nil and self.host:IsShown() == true
+	end
+	if host and type(host.HookScript) == "function" then
+		host:HookScript("OnShow", function()
+			if bagDirty then
+				bagDirty = false
+				self.Render()
+			end
+		end)
+	end
+	if Agio.Inventory and type(Agio.Inventory.Subscribe) == "function" then
+		Agio.Inventory.Subscribe(function()
+			if not TabVisible() then
+				bagDirty = true
+				return
+			end
+			if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				if bagPending then
+					return
+				end
+				bagPending = true
+				_G.C_Timer.After(0, function()
+					bagPending = false
+					if TabVisible() then
+						self.Render()
+					else
+						bagDirty = true
+					end
+				end)
+			else
+				self.Render()
+			end
+		end)
 	end
 
 	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.

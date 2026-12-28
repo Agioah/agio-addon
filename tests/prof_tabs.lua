@@ -52,7 +52,19 @@ return function(Test, AssertEq, AssertTrue)
 				if k == "GetScale" or k == "GetEffectiveScale" then return function() return 1 end end
 				if k == "GetAlpha" then return function(self) return self._alpha or 1 end end
 				if k == "SetAlpha" then return function(self, a) self._alpha = a end end
-				if k == "IsShown" or k == "IsVisible" then return function(self) return self._shown end end
+				if k == "IsShown" then return function(self) return self._shown end end
+				if k == "IsVisible" then
+					return function(self)
+						local p = self
+						while p do
+							if p._shown == false then
+								return false
+							end
+							p = p._parent
+						end
+						return true
+					end
+				end
 				if k == "Show" then return function(self) self._shown = true end end
 				if k == "Hide" then return function(self) self._shown = false end end
 				if k == "SetShown" then return function(self, v) self._shown = (v and true) or false end end
@@ -577,6 +589,216 @@ return function(Test, AssertEq, AssertTrue)
 			CQ.Clear()
 			AssertEq(root.statusText:GetText(), T("matlist_status", 0, Agio.Money.FormatCompact(0)), "the list follows the queue live")
 			AssertTrue(root.empty._shown == true and root.empty._text == T("matlist_empty"), "an empty queue shows the empty text")
+		end)
+	end)
+
+	Test("Materiales #177: subtracts bags, shares stock in queue order, reduces craft children, uses buy for cost/search", function()
+		local function RowByKey(data, key)
+			for _, r in ipairs(data.rows or {}) do
+				if r.key == key then
+					return r
+				end
+			end
+			return nil
+		end
+		-- Partial cover, full cover, nil bag count (treated as 0)
+		local r1 = {
+			tree = {
+				reagents = {
+					{ itemID = 4001, name = "Herb", qty = 5, unitCost = 10, bestSource = "ah" },
+					{ itemID = 4002, name = "Vial", qty = 3, unitCost = 20, bestSource = "vendor" },
+					{ itemID = 4003, name = "Crystal", qty = 2, unitCost = 50, bestSource = "ah" },
+				},
+			},
+		}
+		local bags1 = { [4001] = 2, [4002] = 9, [4003] = nil }
+		local d1 = Model.GetQueueMaterials(
+			{ { recipeID = 9001, count = 1 } },
+			{ bagCount = function(id) return bags1[id] end },
+			function() return r1 end
+		)
+		local herb = RowByKey(d1, "4001|AH")
+		local vial = RowByKey(d1, "4002|NPC")
+		local crystal = RowByKey(d1, "4003|AH")
+		AssertEq(herb.need, 5, "partial: need 5")
+		AssertEq(herb.have, 2, "partial: have 2")
+		AssertEq(herb.buy, 3, "partial: buy 3")
+		AssertEq(herb.cost, 30, "partial: cost uses buy only")
+		AssertEq(vial.need, 3, "full: need 3")
+		AssertEq(vial.have, 3, "full: have capped at need")
+		AssertEq(vial.buy, 0, "full: buy 0")
+		AssertEq(vial.cost, 0, "full: cost 0")
+		AssertEq(crystal.need, 2, "nil bag: need 2")
+		AssertEq(crystal.have, 0, "nil bag: treated as 0")
+		AssertEq(crystal.buy, 2, "nil bag: buy 2")
+		AssertEq(crystal.cost, 100, "nil bag: full cost")
+		AssertEq(d1.totalCost, 130, "totalCost sums buy costs only")
+
+		-- Two recipes sharing a material (shared stock in queue order)
+		local rowsById = {
+			[9002] = { tree = { reagents = { { itemID = 5001, name = "Cloth", qty = 5, unitCost = 10, bestSource = "ah" } } } },
+			[9003] = { tree = { reagents = { { itemID = 5001, name = "Cloth", qty = 5, unitCost = 10, bestSource = "ah" } } } },
+		}
+		local d2 = Model.GetQueueMaterials(
+			{ { recipeID = 9002, count = 1 }, { recipeID = 9003, count = 1 } },
+			{ bagCount = function(id) return id == 5001 and 7 or 0 end },
+			function(id) return rowsById[id] end
+		)
+		local cloth = RowByKey(d2, "5001|AH")
+		AssertEq(cloth.need, 10, "shared recipes: need 10")
+		AssertEq(cloth.have, 7, "shared recipes: have 7 (never reused)")
+		AssertEq(cloth.buy, 3, "shared recipes: buy 3")
+		AssertEq(cloth.cost, 30, "shared recipes: cost uses buy only")
+
+		-- Same item with two different sources (AH and NPC): shared stock, never double counted
+		local r3 = {
+			tree = {
+				reagents = {
+					{ itemID = 6001, name = "Dust", qty = 4, unitCost = 15, bestSource = "ah" },
+					{ itemID = 6001, name = "Dust", qty = 4, unitCost = 10, bestSource = "vendor" },
+				},
+			},
+		}
+		local d3 = Model.GetQueueMaterials(
+			{ { recipeID = 9004, count = 1 } },
+			{ bagCount = function(id) return id == 6001 and 5 or 0 end },
+			function() return r3 end
+		)
+		local dustAH = RowByKey(d3, "6001|AH")
+		local dustNPC = RowByKey(d3, "6001|NPC")
+		AssertEq(dustAH.have, 4, "two sources: first takes 4")
+		AssertEq(dustAH.buy, 0, "two sources: first buy 0")
+		AssertEq(dustNPC.have, 1, "two sources: second gets remaining 1")
+		AssertEq(dustNPC.buy, 3, "two sources: second buy 3")
+		AssertEq(dustAH.have + dustNPC.have, 5, "two sources: total have equals bag stock")
+
+		-- Intermediate craft in bags reduces its own children (need 4 bolts, 3 in bags -> only materials for 1 bolt)
+		local r4 = {
+			tree = {
+				reagents = {
+					{
+						itemID = 7001,
+						name = "Bolt",
+						qty = 4,
+						bestSource = "craft",
+						children = {
+							{ itemID = 7002, name = "RawCloth", qty = 2, unitCost = 5, bestSource = "ah" },
+						},
+					},
+				},
+			},
+		}
+		local d4 = Model.GetQueueMaterials(
+			{ { recipeID = 9005, count = 1 } },
+			{ bagCount = function(id) return id == 7001 and 3 or 0 end },
+			function() return r4 end
+		)
+		local bolt = RowByKey(d4, "7001|Craft")
+		local rawCloth = RowByKey(d4, "7002|AH")
+		AssertEq(bolt.need, 4, "craft: need 4")
+		AssertEq(bolt.have, 3, "craft: have 3")
+		AssertEq(bolt.buy, 1, "craft: buy 1")
+		AssertEq(rawCloth.need, 2, "craft child: only materials for 1 bolt (2 raw cloth)")
+		AssertEq(rawCloth.buy, 2, "craft child: buy 2")
+		AssertEq(d4.totalCost, 10, "craft child: cost is 2 * 5")
+
+		-- Full intermediate craft in bags skips children completely
+		local d4Full = Model.GetQueueMaterials(
+			{ { recipeID = 9005, count = 1 } },
+			{ bagCount = function(id) return id == 7001 and 4 or 0 end },
+			function() return r4 end
+		)
+		AssertEq(RowByKey(d4Full, "7001|Craft").buy, 0, "full craft: buy 0")
+		AssertEq(RowByKey(d4Full, "7002|AH"), nil, "full craft: children skipped")
+		AssertEq(d4Full.totalCost, 0, "full craft: totalCost 0")
+	end)
+
+	Test("Materiales #177 UI: Complete row has no cost/search and click searches nothing; partial searches buy; bags refresh once while shown", function()
+		WithTabs(function(_, emitted)
+			local savedGetCount = Agio.Inventory.GetCount
+			local savedGetMats = Advisor.GetQueueMaterials
+			local matRenders = 0
+			local queued = {}
+			local savedAfter = _G.C_Timer
+			local bags = { [3001] = 1, [3002] = 0, [3003] = 0, [3004] = 1 }
+			Agio.Inventory.GetCount = function(itemKey)
+				local id = tonumber(tostring(itemKey):match("(%d+)$"))
+				return bags[id]
+			end
+			CQ.Add(1001, 1)
+			Advisor.Open()
+			Advisor.ShowSection("materials")
+			local root = _G.AgioProfitAdvisor
+			local byName = {}
+			Walk(root, function(w)
+				if w._actionSlot and w._name and w._need and w._buy and w._have then
+					byName[w._name._text] = w
+				end
+			end)
+			-- Loto: need 1, have 1, buy 0 -> Complete, no cost, no Search button
+			local loto = byName["Loto"]
+			AssertTrue(loto ~= nil, "Loto row exists")
+			AssertEq(loto._have._text, "1", "Loto shows 1 in bags")
+			AssertTrue(loto._buy._text:find(T("mat_complete"), 1, true) ~= nil, "Loto shows Complete")
+			AssertEq(loto._cost._text, "-", "Complete row shows no cost")
+			local lotoSearch = Find(loto, function(w)
+				return w._kind == "Button" and w._label and w._label._text == T("mat_search") and w._shown ~= false
+			end)
+			AssertTrue(lotoSearch == nil, "Complete row has no visible Search button")
+			local beforeCount = #emitted
+			Click(loto)
+			AssertEq(#emitted, beforeCount, "clicking a Complete row searches nothing")
+
+			-- Sub-hierba: need 2 (from Hierba qty 2), bags 1 -> buy 1, search sends qty = 1
+			local sub = byName["Sub-hierba"]
+			AssertTrue(sub ~= nil, "Sub-hierba row exists")
+			AssertEq(sub._need._text, "×2", "Sub-hierba need 2")
+			AssertEq(sub._have._text, "1", "Sub-hierba have 1")
+			AssertTrue(sub._buy._text:find("×1", 1, true) ~= nil, "Sub-hierba buy 1")
+			local subSearch = Find(sub, function(w)
+				return w._kind == "Button" and w._label and w._label._text == T("mat_search") and w._shown ~= false
+			end)
+			AssertTrue(subSearch ~= nil, "partial AH row has Search button")
+			Click(subSearch)
+			local lastSearch = nil
+			for _, e in ipairs(emitted) do
+				if e.name == "PROFESSION_REAGENTS_SEARCH" then
+					lastSearch = e.payload
+				end
+			end
+			AssertTrue(lastSearch ~= nil, "search emitted")
+			AssertEq(lastSearch.reagents[1].qty, 1, "search sends buy (1), never need (2)")
+
+			-- Live bag burst: coalesced into one refresh while shown, none while hidden
+			_G.C_Timer = {
+				After = function(_, cb)
+					queued[#queued + 1] = cb
+				end,
+			}
+			Advisor.GetQueueMaterials = function()
+				matRenders = matRenders + 1
+				return savedGetMats()
+			end
+			Agio.Events.Emit("INVENTORY_CHANGED")
+			Agio.Events.Emit("INVENTORY_CHANGED")
+			AssertEq(#queued, 1, "two INVENTORY_CHANGED events while shown schedule one timer")
+			AssertEq(matRenders, 0, "refresh waits for the coalesced timer")
+			local cb = queued[1]
+			queued = {}
+			cb()
+			AssertEq(matRenders, 1, "coalesced timer refreshes once")
+
+			-- Hidden: does not schedule or redraw
+			Advisor.Close()
+			matRenders = 0
+			Agio.Events.Emit("INVENTORY_CHANGED")
+			Agio.Events.Emit("INVENTORY_CHANGED")
+			AssertEq(#queued, 0, "hidden tab schedules no refresh")
+			AssertEq(matRenders, 0, "hidden tab does not redraw")
+
+			Advisor.GetQueueMaterials = savedGetMats
+			Agio.Inventory.GetCount = savedGetCount
+			_G.C_Timer = savedAfter
 		end)
 	end)
 

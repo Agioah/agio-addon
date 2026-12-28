@@ -518,13 +518,16 @@ local function MaterialSource(source)
 end
 
 -- Aggregates the queue's craft trees into the material rows of the Materials section and the material list:
---   leaves = rows bought at the Auction House (AH), from an NPC vendor (NPC) or a sub-recipe (Craft), with { id,
---            itemID, name, source, sourceKey, qty, unitCost, cost, key }
---   crafts = sub-recipes of the queue, with { id, itemID, name, source = "Craft", sourceKey = "craft", qty, cost = nil,
---            key = "<itemID>|Craft" }
--- The source tags follow the prototype: craft, ah and vendor map to Craft, AH and NPC. Queue entries are
--- { recipeID, count }; getRow(recipeID) can return a row built earlier (with its tree); otherwise the tree is built
--- with CraftProfit.BuildCraftTree (live schematic first, then the generated PROF_DB when the profession is closed).
+--   leaves = rows bought at the Auction House (AH), from an NPC vendor (NPC), with { id, itemID, name, source,
+--            sourceKey, need, have, buy, qty, n, unitCost, cost, key }
+--   crafts = sub-recipes of the queue, with { id, itemID, name, source = "Craft", sourceKey = "craft", need, have,
+--            buy, qty, n, cost = nil, key = "<itemID>|Craft" }
+-- Bag stock is read once per itemID from the logged-in character's bags only (BagCount, reusing Agio.Inventory.GetCount;
+-- unknown/nil counts as 0) and shared across the entire queue in queue order so a unit is never used twice. An
+-- intermediate Craft already in bags reduces its own children (only the missing quantity is expanded). Leaf cost and
+-- totalCost use buy only; qty/n keep need for callers that read the raw queue total. Queue entries are { recipeID, count };
+-- getRow(recipeID) can return a row built earlier (with its tree); otherwise the tree is built with
+-- CraftProfit.BuildCraftTree (live schematic first, then the generated PROF_DB when the profession is closed).
 ---@param queue table[]
 ---@param opts table|nil
 ---@param getRow (fun(recipeID: number): table|nil)|nil
@@ -539,7 +542,19 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 	cfg.maxDepth = MAX_TREE_DEPTH
 	local leavesByKey, leaves = {}, {}
 	local craftsByID, crafts = {}, {}
+	local stock = {}
 	local totalCost = 0
+
+	---@param id number
+	---@return number
+	local function RemainingStock(id)
+		local n = stock[id]
+		if n == nil then
+			n = BagCount(id, cfg)
+			stock[id] = n
+		end
+		return n
+	end
 
 	local function ItemName(id, hint)
 		if type(hint) == "string" and hint ~= "" and hint ~= "?" then
@@ -562,6 +577,10 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 				if id and id > 0 then
 					local qty = math.max(1, math.floor(tonumber(node.qty) or tonumber(node.n) or 1))
 					local totalQty = qty * mult
+					local available = RemainingStock(id)
+					local used = math.min(available, totalQty)
+					stock[id] = available - used
+					local missing = totalQty - used
 					local source, sourceKey = MaterialSource(node.bestSource or node.costSource or node.source)
 					if source == "Craft" then
 						local craft = craftsByID[id]
@@ -573,6 +592,9 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 								source = "Craft",
 								src = "Craft",
 								sourceKey = "craft",
+								need = 0,
+								have = 0,
+								buy = 0,
 								qty = 0,
 								n = 0,
 								cost = nil,
@@ -581,10 +603,13 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 							craftsByID[id] = craft
 							crafts[#crafts + 1] = craft
 						end
-						craft.qty = craft.qty + totalQty
-						craft.n = craft.qty
-						if type(node.children) == "table" and #node.children > 0 then
-							Walk(node.children, totalQty)
+						craft.need = craft.need + totalQty
+						craft.have = craft.have + used
+						craft.buy = craft.buy + missing
+						craft.qty = craft.need
+						craft.n = craft.need
+						if missing > 0 and type(node.children) == "table" and #node.children > 0 then
+							Walk(node.children, missing)
 						end
 					else
 						local key = tostring(id) .. "|" .. source
@@ -602,6 +627,9 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 								source = source,
 								src = source,
 								sourceKey = sourceKey,
+								need = 0,
+								have = 0,
+								buy = 0,
 								qty = 0,
 								n = 0,
 								unitCost = unit,
@@ -612,9 +640,12 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 							leaves[#leaves + 1] = leaf
 						end
 						leaf.unitCost = leaf.unitCost > 0 and leaf.unitCost or unit
-						leaf.qty = leaf.qty + totalQty
-						leaf.n = leaf.qty
-						leaf.cost = math.floor(leaf.unitCost * leaf.qty + 0.5)
+						leaf.need = leaf.need + totalQty
+						leaf.have = leaf.have + used
+						leaf.buy = leaf.buy + missing
+						leaf.qty = leaf.need
+						leaf.n = leaf.need
+						leaf.cost = math.floor(leaf.unitCost * leaf.buy + 0.5)
 					end
 				end
 			end

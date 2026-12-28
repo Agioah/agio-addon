@@ -13,7 +13,7 @@ local FRAME_NAME = "AgioMaterialListFrame"
 local LAYOUT_KEY = "matlist"
 local ROW_H = 30
 local SOURCE_W = 46
-local QTY_W = 42
+local QTY_W = 56
 
 local FitCell = Agio.Theme.FitCell
 
@@ -35,6 +35,36 @@ local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 ---@field _itemID number|nil
 ---@field _itemName string|nil
 ---@field _itemQty number|nil
+---@field _itemNeed number|nil
+---@field _itemHave number|nil
+---@field _itemBuy number|nil
+
+---@param text string
+---@param tokenName string
+---@return string
+local function Colored(text, tokenName)
+	local c = Agio.Theme and Agio.Theme.Token(tokenName)
+	if type(c) ~= "table" or type(c.r) ~= "number" then
+		return text
+	end
+	return string.format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, text)
+end
+
+---@param row table
+---@return number need
+---@return number have
+---@return number buy
+local function RowAmounts(row)
+	local need = math.max(0, math.floor(tonumber(row.need) or tonumber(row.qty) or tonumber(row.n) or 1))
+	local have = math.max(0, math.floor(tonumber(row.have) or 0))
+	local buy = tonumber(row.buy)
+	if buy == nil then
+		buy = math.max(0, need - have)
+	else
+		buy = math.max(0, math.floor(buy))
+	end
+	return need, have, buy
+end
 
 ---@class ProfMatListFrame: Frame
 ---@field titleText FontString
@@ -205,7 +235,7 @@ local function EnsureRow(slot)
 	b._source:SetWidth(SOURCE_W)
 	b._source:SetJustifyH("LEFT")
 	local findBtn = Agio.Kit.CreateIgnoreButton(b, ICON_BTN, T("matlist_search_ah"), function()
-		if b._itemID then
+		if b._itemID and (b._itemQty or 0) > 0 then
 			SearchItem(b._itemID, b._itemName, b._itemQty)
 		end
 	end, { iconName = "search", iconSize = 12, restAlpha = 0.75 })
@@ -229,9 +259,27 @@ local function EnsureRow(slot)
 	b:SetScript("OnEnter", function(row)
 		local acc = Theme.Token("acc")
 		Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.20)
+		local tip = _G.GameTooltip
+		if tip and type(tip.SetOwner) == "function" and type(tip.SetText) == "function" and row._itemNeed ~= nil then
+			tip:SetOwner(row, "ANCHOR_RIGHT")
+			tip:SetText(tostring(row._itemName or "?"))
+			if type(tip.AddLine) == "function" then
+				tip:AddLine(T("matlist_tip_need", row._itemNeed))
+				tip:AddLine(T("matlist_tip_have", row._itemHave or 0))
+				if (row._itemBuy or 0) <= 0 then
+					tip:AddLine(T("mat_complete"))
+				else
+					tip:AddLine(T("matlist_tip_buy", row._itemBuy))
+				end
+			end
+			tip:Show()
+		end
 	end)
 	b:SetScript("OnLeave", function(row)
 		Theme.Stripe(row._bg, row._idx % 2 == 0, 0.24, 0.10)
+		if _G.GameTooltip and type(_G.GameTooltip.Hide) == "function" then
+			_G.GameTooltip:Hide()
+		end
 	end)
 	pool[slot] = b
 	return b
@@ -277,11 +325,15 @@ function MaterialList.Refresh()
 		else
 			local itemID = tonumber(row.itemID) or tonumber(row.id)
 			local done = Agio.CraftQueue and Agio.CraftQueue.IsMaterialChecked(row.key) or false
+			local need, have, buy = RowAmounts(row)
 			b._idx = offset + slot
 			b._rowKey = row.key
 			b._itemID = itemID
 			b._itemName = row.name
-			b._itemQty = row.qty or row.n or 1
+			b._itemQty = buy
+			b._itemNeed = need
+			b._itemHave = have
+			b._itemBuy = buy
 			b:SetHeight(ROW_H)
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", ui.viewport, "TOPLEFT", 0, -y)
@@ -289,10 +341,14 @@ function MaterialList.Refresh()
 			y = y + ROW_H
 			b._icon:SetTexture(ItemIcon(itemID))
 			FitCell(b._name, tostring(row.name or "?"))
-			b._qty:SetText("×" .. tostring(row.qty or row.n or 1))
-			MutedCell(b._qty)
+			if buy <= 0 then
+				b._qty:SetText(Colored(T("mat_complete"), "good"))
+			else
+				b._qty:SetText("×" .. tostring(buy))
+				MutedCell(b._qty)
+			end
 			FitCell(b._source, SourceTag(row.source))
-			b._find:SetShown(row.source == "AH")
+			b._find:SetShown(row.source == "AH" and buy > 0)
 			if b._check then
 				b._check:SetChecked(done)
 			end
@@ -474,6 +530,32 @@ if Agio.Events and type(Agio.Events.On) == "function" and Agio.CraftQueue and Ag
 			MaterialList.Refresh()
 		else
 			dirty = true
+		end
+	end)
+end
+
+local bagPending = false
+if Agio.Inventory and type(Agio.Inventory.Subscribe) == "function" then
+	Agio.Inventory.Subscribe(function()
+		if not (frame and frame:IsShown()) then
+			dirty = true
+			return
+		end
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			if bagPending then
+				return
+			end
+			bagPending = true
+			_G.C_Timer.After(0, function()
+				bagPending = false
+				if frame and frame:IsShown() then
+					MaterialList.Refresh()
+				else
+					dirty = true
+				end
+			end)
+		else
+			MaterialList.Refresh()
 		end
 	end)
 end

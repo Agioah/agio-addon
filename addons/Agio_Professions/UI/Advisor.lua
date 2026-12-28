@@ -2438,6 +2438,9 @@ function Advisor.SearchItemInAH(itemID, name, qty)
 	if not id or id <= 0 then
 		return false
 	end
+	if qty ~= nil and (tonumber(qty) or 0) <= 0 then
+		return false
+	end
 	local names = Agio.MODULES and Agio.MODULES.HubNames
 	local itemName = (type(name) == "string" and name ~= "") and name
 		or (names and type(names.Name) == "function" and names.Name(id))
