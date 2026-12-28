@@ -275,6 +275,65 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	-- Tests G5: GetCurrentGold covers one character, all characters, realm isolation, live GetMoney(), missing data,
+	-- equality with the last point of GetGoldSeries, and forgotten characters.
+	Test("Current gold: one character, all, realm filter, live money, no data, chart match, and forgotten character", function()
+		Scenario(function()
+			local A = Agio.Accounting
+			local k1 = A.GetCharKey()
+			local k2 = k1:gsub("^[^%-]+", "Bruno")
+			local otherRealm = "Clara-OtherRealm"
+			local missingChar = k1:gsub("^[^%-]+", "Ghost")
+			local d0 = Agio.LocalTime.DayOf(NOW)
+
+			A.RecordGoldSnapshot(k1, 100000, NOW - 500)
+			A.RecordGoldSnapshot(k2, 50000, NOW - 200)
+			A.RecordGoldSnapshot(otherRealm, 999999, NOW - 100)
+
+			-- One character
+			local one = A.GetCurrentGold(k2)
+			AssertEq(one.copper, 50000, "one character gold")
+			AssertEq(one.characters, 1, "one character count")
+			AssertEq(one.updatedAt, nil, "GetCurrentGold does not return updatedAt")
+
+			-- All characters (other realm excluded)
+			local all = A.GetCurrentGold("all")
+			AssertEq(all.copper, 150000, "all characters sum excludes other realm")
+			AssertEq(all.characters, 2, "all characters count excludes other realm")
+			AssertEq(all.updatedAt, nil, "all characters does not return updatedAt")
+
+			-- Matches the last point of GetGoldSeries
+			local sAll = A.GetGoldSeries("7D", d0, NOW, "all")
+			AssertEq(all.copper, sAll[#sAll].account, "all current gold equals last account point of chart")
+			local sOne = A.GetGoldSeries("7D", d0, NOW, k2)
+			AssertEq(one.copper, sOne[#sOne].character, "character current gold equals last character point of chart")
+
+			-- Character without data
+			local none = A.GetCurrentGold(missingChar)
+			AssertEq(none.copper, nil, "missing character returns nil copper")
+			AssertEq(none.characters, 0, "missing character count is 0")
+			AssertEq(none.updatedAt, nil, "missing character does not return updatedAt")
+
+			-- Live GetMoney() for the present character
+			_G.GetMoney = function() return 175000 end
+			local liveSelf = A.GetCurrentGold(k1)
+			AssertEq(liveSelf.copper, 175000, "present character uses live GetMoney")
+			local liveAll = A.GetCurrentGold("all")
+			AssertEq(liveAll.copper, 225000, "all characters uses live GetMoney for present character")
+			local sLive = A.GetGoldSeries("7D", d0, NOW, "all")
+			AssertEq(liveAll.copper, sLive[#sLive].account, "live all gold equals last account point of chart")
+			_G.GetMoney = nil
+
+			-- Forgotten character is no longer counted
+			A.ForgetCharacter(k2)
+			local afterForget = A.GetCurrentGold("all")
+			AssertEq(afterForget.copper, 100000, "forgotten character is excluded from all sum")
+			AssertEq(afterForget.characters, 1, "forgotten character is excluded from count")
+			local forgottenOne = A.GetCurrentGold(k2)
+			AssertEq(forgottenOne.copper, nil, "forgotten character returns nil copper")
+		end)
+	end)
+
 	-- Test N1: the totals of each period come from the movements of that period over the kept ledger (no running total is
 	-- stored): the expenses are the repairs and the posting deposits, the net is minus the expenses here (no sale), and the
 	-- quest rewards are other movements. The expected figures are computed from the movements the test wrote, not read back

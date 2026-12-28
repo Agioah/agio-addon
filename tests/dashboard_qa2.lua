@@ -145,6 +145,8 @@ return function(Test, AssertEq, AssertTrue)
 			uiparent = _G.UIParent,
 			build = Agio.AccountingWindow.Build,
 			goldSeries = Agio.Accounting.GetGoldSeries,
+			currentGold = Agio.Accounting.GetCurrentGold,
+			goldBreakdown = Agio.Accounting.GetGoldBreakdown,
 		}
 		_G.GetLocale = function() return locale end
 		_G.CreateFrame = function(kind, _, parent) return Widget(kind, parent) end
@@ -156,6 +158,8 @@ return function(Test, AssertEq, AssertTrue)
 		_G.UIParent = prev.uiparent
 		Agio.AccountingWindow.Build = prev.build
 		Agio.Accounting.GetGoldSeries = prev.goldSeries
+		Agio.Accounting.GetCurrentGold = prev.currentGold
+		Agio.Accounting.GetGoldBreakdown = prev.goldBreakdown
 		if not ok then
 			error(err, 0)
 		end
@@ -249,6 +253,8 @@ return function(Test, AssertEq, AssertTrue)
 			local periods = {}
 			StubBuild(periods)
 			Agio.Accounting.GetGoldSeries = function() return {} end
+			Agio.Accounting.GetCurrentGold = function() return { copper = 123456700, characters = 2 } end
+			Agio.Accounting.GetGoldBreakdown = function() return {} end
 			-- DashboardFrame.lua caches its window: loading it again builds a new one for this case.
 			assert(loadfile("Agio/UI/DashboardFrame.lua"))()
 			Agio.UI.ToggleDashboard()
@@ -257,20 +263,22 @@ return function(Test, AssertEq, AssertTrue)
 			dash._scripts.OnShow(dash)
 
 			AssertEq(periods[1], "7D", "the window reads the 7-day period by default")
+			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_gold"))), "the current gold card has its label")
 			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_net"))), "the net result card has its label")
 			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_sales"))), "the sales card has its label")
 			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_purchases"))), "the purchases card has its label")
 			AssertTrue(HasText(dash, Agio.Theme.Text.Upper(Agio.Strings.T("accounting_window", "kpi_expenses"))), "the expenses card has its label")
+			AssertTrue(HasText(dash, Agio.Money.FormatCompact(123456700)), "the current gold card shows the current gold")
 			AssertTrue(HasText(dash, Agio.Money.FormatCompact(FIGURES.totals.net, true)), "the net result card shows the net result")
 			AssertTrue(HasText(dash, Agio.Money.FormatCompact(FIGURES.totals.sales)), "the sales card shows the sales")
 			AssertTrue(HasText(dash, Agio.Money.FormatCompact(FIGURES.totals.purchases)), "the purchases card shows the purchases")
 		end)
 	end)
 
-	-- The four KPI cards resolve a key of the accounting window's string table: every key is registered with its Spanish and
+	-- The five KPI cards resolve a key of the accounting window's string table: every key is registered with its Spanish and
 	-- English text, so no card ever shows a raw key.
-	Test("Dashboard QA2: the four KPI card labels are registered with their Spanish and English texts", function()
-		local keys = { "kpi_net", "kpi_sales", "kpi_purchases", "kpi_expenses" }
+	Test("Dashboard QA2: the five KPI card labels are registered with their Spanish and English texts", function()
+		local keys = { "kpi_gold", "kpi_net", "kpi_sales", "kpi_purchases", "kpi_expenses" }
 		for _, key in ipairs(keys) do
 			local entry = Agio.Strings.Entry("accounting_window", key)
 			AssertTrue(entry ~= nil, "the KPI key is registered: " .. key)
@@ -278,6 +286,56 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(type(entry.en) == "string" and entry.en ~= "", "the English text: " .. key)
 			AssertTrue(Agio.Strings.T("accounting_window", key) ~= key, "the card never shows its raw key: " .. key)
 		end
+	end)
+
+	Test("Dashboard QA2: a shortened signed net result keeps its sign and colour", function()
+		WithStubs("enUS", function()
+			local savedBuild = Agio.AccountingWindow.Build
+			local savedGold = Agio.Accounting.GetCurrentGold
+			local savedSeries = Agio.Accounting.GetGoldSeries
+			local savedBreakdown = Agio.Accounting.GetGoldBreakdown
+			Agio.Accounting.GetCurrentGold = function() return { copper = 100000000, characters = 1 } end
+			Agio.Accounting.GetGoldSeries = function() return {} end
+			Agio.Accounting.GetGoldBreakdown = function() return {} end
+			local function CheckSigned(netValue, expectedSign)
+				Agio.AccountingWindow.Build = function()
+					return {
+						period = { key = "7D" },
+						rows = {},
+						top = {},
+						totals = { net = netValue, sales = 0, purchases = 0, expenses = 0, nSales = 0, nPurchases = 0 },
+						previous = { net = 0 },
+					}
+				end
+				local host = Widget("Frame")
+				local view = Agio.UI.SummaryTab.Create(host, SectionContext())
+				-- Force a narrow row so LayoutCards uses the shortened gold-only text for the net result card.
+				local kpiRow = host._children[1]
+				kpiRow:SetWidth(200)
+				for _, card in ipairs(view.tourParts.kpis) do
+					card.GetWidth = function() return 60 end
+					if card.value then
+						card.value.GetStringWidth = function() return 120 end
+					end
+				end
+				view.Refresh()
+				local text = view.tourParts.kpis[2].value._text or ""
+				local signColor = Agio.Money.SignColor(netValue >= 0)
+				AssertTrue(text:find(signColor, 1, true) == 1, "shortened net keeps sign colour: " .. text)
+				AssertTrue(text:find(expectedSign, 1, true) ~= nil, "shortened net keeps sign: " .. text)
+			end
+			local ok, err = pcall(function()
+				CheckSigned(12345670000, "+")
+				CheckSigned(-12345670000, "-")
+			end)
+			Agio.AccountingWindow.Build = savedBuild
+			Agio.Accounting.GetCurrentGold = savedGold
+			Agio.Accounting.GetGoldSeries = savedSeries
+			Agio.Accounting.GetGoldBreakdown = savedBreakdown
+			if not ok then
+				error(err, 0)
+			end
+		end)
 	end)
 
 	Test("Dashboard QA2: the gold chart hover reads the time of the point and its gold, on the Hoy range too", function()

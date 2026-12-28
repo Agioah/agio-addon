@@ -64,9 +64,17 @@ skin, accent or class colour at once, and it is right at login.
 
 ### Visión general (summary)
 
-- **Four KPI cards**: `Ganancia neta` (net result, with `▲ n%` or `▼ n%` against the previous period of the same length,
-  or `sin periodo anterior con datos` when that period has no movement), `Ventas` (count of sales), `Compras` (count of
-  purchases) and `Gastos` (hint `depósitos, reparación y otros`).
+- **Five KPI cards**: `Oro actual` (en `Current gold`, first in the row; current gold of the selected character, or the
+  sum of every character Agio has seen on the current realm when `Todos los personajes` is chosen. It is the gold of now,
+  so the period does not change it and an empty period still shows it. It uses live `GetMoney()` for the character being
+  played when available and shares the same realm helper as `GetGoldSeries`, so the card matches the chart's last point.
+  Under the figure: `%d personaje` / `%d personajes` for all characters, nothing for a selected character with data, or
+  `—` with `sin datos: entra con este personaje` / `no data: log in with this character` when a selected character has
+  no stored gold. Its tooltip shows the exact money and, for all characters, up to 10 characters sorted largest first as
+  `Name: gold`, `y %d más` / `and %d more` when there are more, and a note that only characters Agio has seen on this
+  realm count. It updates on `ACCOUNTING_UPDATED`), `Ganancia neta` (net result, with `▲ n%` or `▼ n%` against the
+  previous period of the same length, or `sin periodo anterior con datos` when that period has no movement), `Ventas`
+  (count of sales), `Compras` (count of purchases) and `Gastos` (hint `depósitos, comisiones, reparación`).
 - **Net result** = sales − purchases − expenses of the period (`Agio.AccountingWindow.Totals`).
   - Sales: the recorded sale totals shown gross, that is the money paid out by the Auction House (`total`) plus the
     auction cut stored on the movement (`consignment`). The ledger stores the net amount and the cut; the window adds
