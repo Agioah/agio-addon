@@ -34,7 +34,10 @@ if Agio.Strings and Agio.Strings.Register then
 		sniper_tip_price_name = { es = "Precio", en = "Price" },
 		sniper_tip_price_help = { es = "El precio por unidad de la oferta.", en = "The price per unit of the offer." },
 		sniper_tip_profit_name = { es = "Ganancia", en = "Profit" },
-		sniper_tip_profit_help = { es = "Lo que queda al revender a precio de mercado, descontada la comisión de la casa de subastas.", en = "What is left when reselling at the market price, after the auction house cut." },
+		sniper_tip_profit_help = {
+			es = "Lo que queda al revender, descontada la comisión de la casa de subastas. Se calcula con el precio de mercado o, si es menor, con el de las ofertas que competirían contigo.",
+			en = "What is left after reselling, minus the auction house cut. It uses the market price or, when it is lower, the price of the offers you would compete with.",
+		},
 		sniper_title = { es = "Sniper", en = "Sniper" },
 		sniper_sub = { es = "%d deals en %d objetos", en = "%d deals in %d items" },
 		sniper_sum_title = { es = "Resumen", en = "Summary" },
@@ -77,6 +80,9 @@ if Agio.Strings and Agio.Strings.Register then
 		sniper_stopped_by_user = { es = "Detenido por el usuario", en = "Stopped by the player" },
 		sniper_pause_group = { es = "Pausado (grupo expandido)", en = "Paused (group expanded)" },
 		sniper_stale_tag = { es = "[stale]", en = "[stale]" },
+		sniper_seller_more = { es = "%s +%d", en = "%s +%d" },
+		sniper_sellers_one = { es = "1 vendedor", en = "1 seller" },
+		sniper_sellers_many = { es = "%d vendedores", en = "%d sellers" },
 		sniper_toast_over_threshold = {
 			es = "El precio ya no está bajo el umbral del Sniper.",
 			en = "The price is no longer under the Sniper threshold.",
@@ -104,8 +110,32 @@ if Agio.Strings and Agio.Strings.Register then
 	})
 end
 
+--- The seller part of a lot row, after its quantity: the seller's name, "+N" for the other known sellers of the same row, or the
+--- number of sellers when the client gives no names (a commodity). Empty when nothing is known. Never logged.
+---@param a table a result row (owner, ownerCount)
+---@return string
+local function SellerPart(a)
+	local name = (type(a.owner) == "string" and a.owner ~= "") and a.owner or nil
+	local sellers = math.floor(tonumber(a.ownerCount) or 0)
+	if name then
+		if sellers > 1 then
+			return " · " .. Text("sniper_seller_more", name, sellers - 1)
+		end
+		return " · " .. name
+	end
+	if sellers == 1 then
+		return " · " .. Text("sniper_sellers_one")
+	end
+	if sellers > 1 then
+		return " · " .. Text("sniper_sellers_many", sellers)
+	end
+	return ""
+end
+
 local SniperView = {}
 Agio.UI.SniperView = SniperView
+--- Test hook: the seller part of a lot row (the view paints it; the tests read the text).
+SniperView.SellerPartForTests = SellerPart
 
 -- The guided tour's zones of the built view (set by Create; read through SniperView.TourZone when a step is shown). Nil before
 -- the view is built.
@@ -113,7 +143,8 @@ local tourZones = nil
 local tourReveal = nil
 
 local MAX_PCT_STEPS = { 50, 60, 70, 80, 85, 90 }
--- Non-stackable groups: more than N lots within 5 percentage points of the best price hides the whole item. 0 = off.
+-- The offer limit: more than N offers (weighted, see SniperEngine) under the max % or within 5 points of the best one hide the
+-- whole item; exactly N shows it. 0 = off.
 local CROWD_STEPS = { 0, 3, 5, 10 }
 
 -- Prototype metrics (design/prototype/app.css and windows/ah-more.js, Sniper section), 1 CSS px = 1 px.
@@ -1352,14 +1383,15 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				Theme.Color(row._bg, "fill", side.r, side.g, side.b, 0.5)
 
 				local count, stale = a.count or 1, a.stale
-				-- The Sniper never shows a seller (owner decision): the row is the quantity and the stale tag.
-				-- The stale tag is a render: it follows the language (Agio.Theme.Text.SetComposed).
+				-- The row is the quantity, the seller part (a name, "+N" or the seller count) and the stale tag. It is a render:
+				-- it follows the language (Agio.Theme.Text.SetComposed) and is cut with an ellipsis to its column (FitRowName).
 				Theme.Text.Apply(row._name, "dim", 11)
-				row._nameRender = nil
-				Agio.Theme.Text.SetComposed(row._name, function()
+				row._nameRender = function()
 					local staleTag = stale and ("  " .. Hex("warn") .. Text("sniper_stale_tag") .. "|r") or ""
-					return string.format("x%d%s", count, staleTag)
-				end)
+					return string.format("x%d%s%s", count, SellerPart(a), staleTag)
+				end
+				Agio.Theme.Text.SetComposed(row._name, row._nameRender)
+				FitRowName(row)
 
 				row._pct:SetText(string.format("%s%.0f%%|r", Hex(PctToken(math.floor((a.pctMarket or 0) + 0.5))), a.pctMarket or 0))
 				row._price:SetText(Agio.Money.FormatCompact(a.buyout or 0))

@@ -1897,7 +1897,6 @@ Agio.Strings.DefineLocale("pt", true, function()
 		["What do you want to see on every item?"] = "O que você quer ver em cada item?",
 		["What earns the most"] = "O que mais rende",
 		["What information Agio uses and where it comes from."] = "Quais informações o Agio usa e de onde elas vêm.",
-		["What is left when reselling at the market price, after the auction house cut."] = "O que sobra ao revender pelo preço de mercado, após a taxa da Casa de Leilões.",
 		["What is worth crafting and how much you earn."] = "O que vale a pena criar e quanto você ganha.",
 		["What it has (%d)"] = "O que contém (%d)",
 		["What it receives"] = "O que ele recebe",

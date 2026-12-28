@@ -4295,7 +4295,7 @@ Test("Sniper engine scans through the AH bridge, lists only offers under the thr
 	Agio.PriceEngine, Agio.Events, _G.CreateFrame, _G.GetTime = origPrice, origEvents, origCreate, origGetTime
 end)
 
-Test("Sniper crowd filter: lots crowded near the best price hide a non-stackable item; commodities and 0 are never hidden", function()
+Test("Sniper offer limit: lots crowded near the best price hide an item of any kind when more than N; exactly N shows; 0 never hides", function()
 	local Engine = Agio.MODULES.SniperEngine
 	local origDB = _G.AgioDB
 	_G.AgioDB = nil
@@ -4321,7 +4321,9 @@ Test("Sniper crowd filter: lots crowded near the best price hide a non-stackable
 	local ok, err = pcall(function()
 		Engine.SetResultsForTests(Lots(900, 10, false))
 		Agio.Config.Set("sniperMaxCrowdLots", 10)
-		AssertEq(#Engine.GetGroups(), 0, "10 lots within 5 points of the best hide the item")
+		AssertEq(#Engine.GetGroups(), 1, "exactly 10 lots within 5 points show the item at N = 10")
+		Agio.Config.Set("sniperMaxCrowdLots", 9)
+		AssertEq(#Engine.GetGroups(), 0, "10 lots are more than 9: hidden")
 		Agio.Config.Set("sniperMaxCrowdLots", 11)
 		AssertEq(#Engine.GetGroups(), 1, "11 as the limit keeps the 10-lot item")
 		Agio.Config.Set("sniperMaxCrowdLots", 0)
@@ -4331,11 +4333,13 @@ Test("Sniper crowd filter: lots crowded near the best price hide a non-stackable
 		Agio.Config.Set("sniperMaxCrowdLots", 5)
 		AssertEq(#Engine.GetGroups(), 1, "4 lots with a limit of 5 are shown")
 		Agio.Config.Set("sniperMaxCrowdLots", 4)
-		AssertEq(#Engine.GetGroups(), 0, "4 lots reach a limit of 4: the item is hidden")
+		AssertEq(#Engine.GetGroups(), 1, "4 lots at a limit of 4 show: exactly N shows")
+		Agio.Config.Set("sniperMaxCrowdLots", 3)
+		AssertEq(#Engine.GetGroups(), 0, "4 lots are more than 3: hidden")
 
 		Engine.SetResultsForTests(Lots(902, 20, true))
 		Agio.Config.Set("sniperMaxCrowdLots", 3)
-		AssertEq(#Engine.GetGroups(), 1, "a commodity is never hidden by the crowd filter")
+		AssertEq(#Engine.GetGroups(), 0, "a commodity counts too: 20 lots hide it at N = 3")
 	end)
 	Engine.ResetForTests()
 	Engine.ClearResults()
