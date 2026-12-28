@@ -41,9 +41,25 @@ return function(Test, AssertEq, AssertTrue)
 						return math.ceil(6 * #shown)
 					end
 				end
-				if k == "SetSize" then return function(self, w2, h2) self._w, self._h = w2, h2 end end
-				if k == "SetWidth" then return function(self, w2) self._w = w2 end end
-				if k == "SetHeight" then return function(self, h2) self._h = h2 end end
+				-- The client raises an error when a size is not a number, and the whole window is then left empty.
+				if k == "SetSize" then
+					return function(self, w2, h2)
+						assert(type(w2) == "number" and type(h2) == "number", "SetSize needs two numbers")
+						self._w, self._h = w2, h2
+					end
+				end
+				if k == "SetWidth" then
+					return function(self, w2)
+						assert(type(w2) == "number", "SetWidth needs a number")
+						self._w = w2
+					end
+				end
+				if k == "SetHeight" then
+					return function(self, h2)
+						assert(type(h2) == "number", "SetHeight needs a number")
+						self._h = h2
+					end
+				end
 				if k == "GetWidth" then return function(self) return self._w or 200 end end
 				if k == "GetHeight" then return function(self) return self._h or 200 end end
 				if k == "GetLeft" or k == "GetRight" or k == "GetTop" or k == "GetBottom" then return function() return 0 end end
