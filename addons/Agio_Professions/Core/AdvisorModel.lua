@@ -542,7 +542,8 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 	local totalCost = 0
 
 	local function ItemName(id, hint)
-		if type(hint) == "string" and hint ~= "" and hint ~= "?" then
+		if type(hint) == "string" and hint ~= "" and hint ~= "?"
+			and not (Names and type(Names.IsPlaceholder) == "function" and Names.IsPlaceholder(hint)) then
 			return hint
 		end
 		if Names and type(Names.Name) == "function" then
@@ -722,9 +723,9 @@ function AdvisorModel.ManualCutPct()
 	return tonumber(Config("profHubAHFeePct", 0)) or 0
 end
 
--- The positions of GetProfessions that hold a profession with recipes: the two primary professions, cooking and first
--- aid. Position 3 (archaeology) and 4 (fishing) have no recipe list, so they are not offered.
-local RECIPE_PROFESSION_SLOTS = { 1, 2, 5, 6 }
+-- The positions of GetProfessions that hold a profession with recipes: the two primary professions, fishing, cooking and
+-- first aid. Position 3 (archaeology) has no recipe list, so it is not offered.
+local RECIPE_PROFESSION_SLOTS = { 1, 2, 4, 5, 6 }
 
 --- The professions of the character that have recipes: the client's profession list (GetProfessions and
 --- GetProfessionInfo). Each entry is { id = skill line, label = name }; empty when the client has no profession API.

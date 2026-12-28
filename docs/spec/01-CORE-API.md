@@ -49,6 +49,10 @@
     `UnitName` and `UnitFullName` is the surname: a realm candidate equal to the surname (`Characters.IsSurnameRealm`) is no
     realm and is never stored. Postings are matched to sales and expirations by the normalized character key
     (`Characters.AccountingKey`).
+  - Character ruleset on `accountCharacters` (`#156`): each record may carry `ruleset` (`"normal"`, `"pvp"`, `"roleplay"`,
+    `"roleplay_pvp"`, `"hardcore"`), read only from the client's game rules (`Characters.ReadGameRuleset`, using
+    `C_GameRules.IsGameRuleActive`, never guessed from the realm name) during `RegisterCurrent` and updated when rules
+    become ready; older records without `ruleset` stay valid with no migration, and `Characters.GetAll`/`GetAlts` carry it.
   - Character professions and tracking (current saved shape on each `accountCharacters` record, no migrations): `professions = { { slot, skillLine, name, skill, maxSkill }, ... }`, `professionsUpdatedAt`, `cooldowns = { [skillLine] = { startedAt, readyAt, duration, recipeID?, name? } }` and `follow` (the "Seguir" checkbox). Captured on login (`RegisterCurrent`) and on the `TRADE_SKILL_SHOW` event (`Characters.CaptureProfessions`) from `PlayerSkills.Professions()` (`GetProfessions`/`GetProfessionInfo`); an unavailable or failed read keeps the saved data and returns nil. `Characters.GetAll`/`GetAlts` carry the fields; the API is `GetProfessions(target)`, `GetProfessionData(target)`, `CaptureProfessions(target)`, `SetProfessionCooldown(target, skillLine, info)`, `GetProfessionCooldown(target, skillLine, now)`, `ClearProfessionCooldown(target, skillLine)`, `GetCooldownRemaining(target, skillLine, now)`, `GetFollow(target)`, `SetFollow(target, follow)`; changes emit `CHARACTER_PROFESSIONS_UPDATED` (`Characters.PROFESSIONS_EVENT`). Used by Professions > Alts and Mail > Alts.
 - `Agio.ItemKey`: the canonical item key. `i:<id>` for a normal item and `i:<id>:<suffix>` for a random-enchant item (two
   rings with different stats are different keys); `p:<petID>` for a battle pet. `ToID` always returns the base id,
@@ -407,7 +411,8 @@ faction house and the neutral house).
 - A small control that only shows a glyph (hide, remove, block, ignore, favorite star) is **the icon alone**: no button frame, no background, no border, no text. The icon is dimmed at rest, full brightness on hover, and carries a translated tooltip that names the action.
 - Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
 - **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
-  no width yet takes the text whole), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
+  no width yet preserves the text whole and re-fits on `OnContainerShown` once laid out, and `Text.Fit` preserves the full
+  text instead of returning bare `"…"` when `maxW <= 0` or the width is smaller than the ellipsis), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
   each render. Every grid of the windows uses these two: no window keeps its own copy.
 - **Check boxes.** Every check box is the prototype's `.ck`: `Agio.Theme.Choice.CreateCheck(parent, { size, checked, enabled, onChange })`,
   a square (16 px by default; a place that is tight asks for its own size, such as 14 px in Professions > Alts), with a line border,

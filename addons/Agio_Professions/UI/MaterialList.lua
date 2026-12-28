@@ -71,6 +71,19 @@ local function SourceTag(source)
 end
 
 ---@param itemID number|nil
+---@param rawName any
+---@return string
+local function MaterialName(itemID, rawName)
+	local names = Agio.MODULES and Agio.MODULES.HubNames
+	if names and type(names.IsPlaceholder) == "function" and type(names.Name) == "function" then
+		if not rawName or names.IsPlaceholder(rawName) then
+			return itemID and names.Name(itemID) or "?"
+		end
+	end
+	return tostring(rawName or "?")
+end
+
+---@param itemID number|nil
 ---@return number|string
 local function ItemIcon(itemID)
 	local id = tonumber(itemID)
@@ -89,6 +102,19 @@ local function ItemIcon(itemID)
 		end
 	end
 	return 134400
+end
+
+---@param itemID number|nil
+---@param rawName any
+---@return string
+local function MaterialName(itemID, rawName)
+	local names = Agio.MODULES and Agio.MODULES.HubNames
+	if names and type(names.IsPlaceholder) == "function" and type(names.Name) == "function" then
+		if not rawName or names.IsPlaceholder(rawName) then
+			return itemID and names.Name(itemID) or "?"
+		end
+	end
+	return tostring(rawName or "?")
 end
 
 ---@param itemID number|nil
@@ -276,11 +302,12 @@ function MaterialList.Refresh()
 			b:Hide()
 		else
 			local itemID = tonumber(row.itemID) or tonumber(row.id)
+			local itemName = MaterialName(itemID, row.name)
 			local done = Agio.CraftQueue and Agio.CraftQueue.IsMaterialChecked(row.key) or false
 			b._idx = offset + slot
 			b._rowKey = row.key
 			b._itemID = itemID
-			b._itemName = row.name
+			b._itemName = itemName
 			b._itemQty = row.qty or row.n or 1
 			b:SetHeight(ROW_H)
 			b:ClearAllPoints()
@@ -288,7 +315,7 @@ function MaterialList.Refresh()
 			b:SetPoint("TOPRIGHT", ui.viewport, "TOPRIGHT", 0, -y)
 			y = y + ROW_H
 			b._icon:SetTexture(ItemIcon(itemID))
-			FitCell(b._name, tostring(row.name or "?"))
+			FitCell(b._name, itemName)
 			b._qty:SetText("×" .. tostring(row.qty or row.n or 1))
 			MutedCell(b._qty)
 			FitCell(b._source, SourceTag(row.source))
@@ -476,6 +503,47 @@ if Agio.Events and type(Agio.Events.On) == "function" and Agio.CraftQueue and Ag
 			dirty = true
 		end
 	end)
+end
+
+if Agio.Events then
+	local itemInfoPending = false
+	local function OnItemInfoReady(success)
+		if success == false then
+			return
+		end
+		if not frame or not frame:IsShown() then
+			dirty = true
+			return
+		end
+		if itemInfoPending then
+			return
+		end
+		itemInfoPending = true
+		local function Flush()
+			itemInfoPending = false
+			if frame and frame:IsShown() then
+				MaterialList.Refresh()
+			end
+		end
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0.2, function()
+				Agio.SafeCall("prof.matlist", "iteminfo.flush", Flush)
+			end)
+		else
+			Flush()
+		end
+	end
+	if type(Agio.Events.RegisterWoWEvent) == "function" then
+		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function(_, _, success)
+			OnItemInfoReady(success)
+		end)
+	end
+	if type(Agio.Events.On) == "function" then
+		local infoEvent = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.ITEM_INFO_LOADED) or "ITEM_INFO_LOADED"
+		Agio.Events.On(infoEvent, function()
+			OnItemInfoReady(true)
+		end)
+	end
 end
 
 return MaterialList

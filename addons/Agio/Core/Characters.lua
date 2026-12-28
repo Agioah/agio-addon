@@ -41,6 +41,65 @@ local function NormalizeFaction(val)
 	return FACTION_MAP[s:lower()]
 end
 
+local VALID_RULESETS = {
+	normal = true,
+	pvp = true,
+	roleplay = true,
+	roleplay_pvp = true,
+	hardcore = true,
+}
+
+---@param val any
+---@return string|nil
+local function CleanRuleset(val)
+	local s = CleanString(val)
+	if not s then
+		return nil
+	end
+	local code = s:lower()
+	return VALID_RULESETS[code] and code or nil
+end
+
+--- Reads the logged-in character's ruleset from the client's game rules (C_GameRules.IsGameRuleActive).
+--- Returns one of "normal", "pvp", "roleplay", "roleplay_pvp", "hardcore", or nil + reason when unavailable or unknown.
+--- Never guesses from the realm name.
+---@return string|nil ruleset, string|nil reason
+function Characters.ReadGameRuleset()
+	local gameRules = _G.C_GameRules
+	local gameRule = type(_G.Enum) == "table" and _G.Enum.GameRule or nil
+	if type(gameRules) ~= "table" or type(gameRules.IsGameRuleActive) ~= "function"
+		or type(gameRule) ~= "table" or gameRule.HardcoreRuleset == nil
+		or gameRule.RPRuleset == nil or gameRule.PvPRuleset == nil then
+		return nil, "rules_unavailable"
+	end
+	local function Active(ruleId)
+		local ok, value = Agio.SafeCall("characters", "rules.active", gameRules.IsGameRuleActive, ruleId)
+		if ok and not IsSecret(value) and type(value) == "boolean" then
+			return value
+		end
+		return nil
+	end
+	local hardcore = Active(gameRule.HardcoreRuleset)
+	local rp = Active(gameRule.RPRuleset)
+	local pvp = Active(gameRule.PvPRuleset)
+	if hardcore == nil or rp == nil or pvp == nil then
+		return nil, "rules_unknown"
+	end
+	if hardcore then
+		return "hardcore", nil
+	end
+	if rp and pvp then
+		return "roleplay_pvp", nil
+	end
+	if rp then
+		return "roleplay", nil
+	end
+	if pvp then
+		return "pvp", nil
+	end
+	return "normal", nil
+end
+
 ---@param realm string|nil
 ---@return string|nil
 local function NormalizeRealmKey(realm)
@@ -385,6 +444,7 @@ local function UpsertRecord(store, info, storedKey)
 	if incomingLevel and incomingLevel <= 0 then
 		incomingLevel = nil
 	end
+	local incomingRuleset = CleanRuleset(info.ruleset)
 
 	if type(rec) ~= "table" then
 		rec = {
@@ -401,6 +461,7 @@ local function UpsertRecord(store, info, storedKey)
 			race = incomingRace,
 			sex = incomingSex,
 			level = incomingLevel,
+			ruleset = incomingRuleset,
 			seen = incomingSeen,
 		}
 		store[key] = rec
@@ -424,6 +485,7 @@ local function UpsertRecord(store, info, storedKey)
 		if incomingRace then rec.race = incomingRace end
 		if incomingSex then rec.sex = incomingSex end
 		if incomingLevel then rec.level = incomingLevel end
+		if incomingRuleset then rec.ruleset = incomingRuleset end
 	else
 		if not CleanString(rec.realm) and realm then rec.realm = realm end
 		if not rec.baseName and baseName then rec.baseName = baseName end
@@ -434,6 +496,7 @@ local function UpsertRecord(store, info, storedKey)
 		if not rec.race and incomingRace then rec.race = incomingRace end
 		if not rec.sex and incomingSex then rec.sex = incomingSex end
 		if not rec.level and incomingLevel then rec.level = incomingLevel end
+		if not CleanRuleset(rec.ruleset) and incomingRuleset then rec.ruleset = incomingRuleset end
 		if existingSeen == 0 and incomingSeen > 0 then rec.seen = incomingSeen end
 	end
 	if guid then rec.guid = guid end
@@ -528,6 +591,8 @@ local function ReadCurrentCharacter()
 		end
 	end
 
+	local ruleset = Characters.ReadGameRuleset()
+
 	return {
 		name = name,
 		baseName = baseName,
@@ -542,6 +607,7 @@ local function ReadCurrentCharacter()
 		sex = sex,
 		level = level,
 		guid = guid,
+		ruleset = ruleset,
 		seen = NowSec(),
 	}
 end
@@ -1176,6 +1242,9 @@ function Characters.RegisterCurrent()
 	end
 	ForgottenSet()[me.name:lower()] = nil
 	local rec = UpsertRecord(store, me, storedKey)
+	if rec and me.ruleset then
+		rec.ruleset = me.ruleset
+	end
 	local wasResolved = sessionKey ~= nil
 	sessionKey = Characters.RegistryKey(me) or sessionKey
 	if rec then
@@ -1190,6 +1259,7 @@ function Characters.RegisterCurrent()
 			faction = rec.faction,
 			class = rec.class,
 			level = rec.level,
+			ruleset = rec.ruleset,
 		})
 	end
 	return rec
@@ -1246,6 +1316,7 @@ function Characters.GetAll(opts)
 					race = rec.race,
 					sex = rec.sex,
 					level = rec.level,
+					ruleset = CleanRuleset(rec.ruleset),
 					seen = rec.seen or 0,
 					professions = rec.professions,
 					professionsUpdatedAt = rec.professionsUpdatedAt,

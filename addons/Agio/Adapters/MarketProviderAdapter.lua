@@ -85,43 +85,23 @@ local function RulesetCode(ruleset)
 	return RULESET_CODES[ruleset:lower():match("^%s*(.-)%s*$")]
 end
 
+local RULESET_NAMES = {
+	normal = "Normal",
+	pvp = "PvP",
+	roleplay = "Roleplay",
+	roleplay_pvp = "Roleplay PvP",
+	hardcore = "Hardcore",
+}
+
 -- The ruleset from the game rules: Hardcore, Roleplay PvP, Roleplay, PvP or Normal. Returns nil and a reason when the
 -- rules API is missing or a value is not a boolean.
 ---@return string|nil ruleset, string|nil reason
 local function ReadRulesetFromGameRules()
-	local gameRules = _G.C_GameRules
-	local gameRule = type(_G.Enum) == "table" and _G.Enum.GameRule or nil
-	if type(gameRules) ~= "table" or type(gameRules.IsGameRuleActive) ~= "function"
-		or type(gameRule) ~= "table" or gameRule.HardcoreRuleset == nil
-		or gameRule.RPRuleset == nil or gameRule.PvPRuleset == nil then
-		return nil, "rules_unavailable"
+	if Agio.Characters and type(Agio.Characters.ReadGameRuleset) == "function" then
+		local code, reason = Agio.Characters.ReadGameRuleset()
+		return code and RULESET_NAMES[code] or nil, reason
 	end
-	local function Active(ruleId)
-		local ok, value = Agio.SafeCall("provider", "rules.active", gameRules.IsGameRuleActive, ruleId)
-		if ok and type(value) == "boolean" then
-			return value
-		end
-		return nil
-	end
-	local hardcore = Active(gameRule.HardcoreRuleset)
-	local rp = Active(gameRule.RPRuleset)
-	local pvp = Active(gameRule.PvPRuleset)
-	if hardcore == nil or rp == nil or pvp == nil then
-		return nil, "rules_unknown"
-	end
-	if hardcore then
-		return "Hardcore", nil
-	end
-	if rp and pvp then
-		return "Roleplay PvP", nil
-	end
-	if rp then
-		return "Roleplay", nil
-	end
-	if pvp then
-		return "PvP", nil
-	end
-	return "Normal", nil
+	return nil, "rules_unavailable"
 end
 
 -- Ruleset of the logged-in character. The game rules come first; only when C_GameRules is unavailable is the

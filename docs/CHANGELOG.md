@@ -32,6 +32,9 @@ What changed for players in each version. The section of a version is also its t
 - The auction house window opens 10% wider. A window you already moved or resized keeps its size.
 - Browse Auction House: the Categories tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
   no query to the auction house; an empty box brings the category back.
+- My Auctions and Professions materials: item names no longer get stuck as `"…"` while item data loads or before a table lays out, and materials update automatically as soon as names arrive.
+- Professions: the profession picker now includes Fishing alongside the crafting professions.
+- Character registry: stores each logged-in character's ruleset from the game rules when available.
 
 ## 0.18.0
 

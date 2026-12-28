@@ -41,6 +41,7 @@ local FONT_OFFSET_DEFAULT = 1
 ---@field _twJustify string|nil
 ---@field _twRender (fun(): string)|nil
 ---@field _twReplay boolean|nil
+---@field _twFitCellText string|nil
 
 ---@class AgioThemeContainerFrame: Frame
 ---@field _twShownOnce boolean|nil
@@ -218,6 +219,15 @@ local function CurrentTextOf(fs)
 end
 
 local function Retext(fs, current)
+	local fitText = fs._twFitCellText
+	if type(fitText) == "string" then
+		local w = fs.GetWidth and fs:GetWidth() or 0
+		if type(w) == "number" and w > 0 then
+			fs._twFitCellText = nil
+			Text.Fit(fs, fitText, w)
+			return
+		end
+	end
 	Composing(fs, function()
 		fs:SetText(current .. " ")
 		local saved = fs._twReplay
@@ -325,7 +335,15 @@ local function RewriteInContainers(containers)
 			if matched and visible then
 				local current = CurrentTextOf(fs)
 				if current then
-					if RetextLater(spec) then
+					if type(fs._twFitCellText) == "string" then
+						local w = fs.GetWidth and fs:GetWidth() or 0
+						if type(w) == "number" and w > 0 then
+							local fitText = fs._twFitCellText
+							fs._twFitCellText = nil
+							Text.Fit(fs, fitText, w)
+							pending[fs] = nil
+						end
+					elseif RetextLater(spec) then
 						Retext(fs, current)
 						pending[fs] = nil
 					else
@@ -714,6 +732,7 @@ local function HookSetText(fs)
 	function fs:SetText(value)
 		if not self._twComposing then
 			self._twRender = nil
+			self._twFitCellText = nil
 			if not (self._twSource and type(value) == "string" and self._twSourceText == value) then
 				self._twSource = type(value) == "string" and Agio.Strings.SourceOf(value) or nil
 				self._twSourceText = self._twSource and value or nil
@@ -962,7 +981,7 @@ end
 local function FitInto(fs, full, maxW)
 	fs:SetText(full)
 	local width = Text.Measure(fs, nil)
-	if not width or not maxW or width <= maxW then
+	if not width or not maxW or maxW <= 0 or width <= maxW then
 		return full, width
 	end
 	local chars, open = Tokens(full)
@@ -978,6 +997,13 @@ local function FitInto(fs, full, maxW)
 	end
 	local shown = Prefix(chars, open, lo)
 	fs:SetText(shown)
+	if lo == 0 and full ~= "" then
+		local ew = fs.GetStringWidth and fs:GetStringWidth()
+		if type(ew) == "number" and math.ceil(ew) > maxW then
+			fs:SetText(full)
+			return full, width
+		end
+	end
 	return shown, width
 end
 
@@ -1049,15 +1075,19 @@ function Text.Caps(text)
 end
 
 --- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule). A cell with no width
---- yet (before its first layout) takes the text whole.
+--- yet (before its first layout) takes the text whole and re-fits once laid out on show.
 ---@param fs FontString
 ---@param text string
 function Text.FitCell(fs, text)
+	---@cast fs AgioThemeFontString
+	local full = tostring(text or "")
 	local w = fs:GetWidth() or 0
 	if w > 0 then
-		Text.Fit(fs, text, w)
+		fs._twFitCellText = nil
+		Text.Fit(fs, full, w)
 	else
-		fs:SetText(text)
+		fs:SetText(full)
+		fs._twFitCellText = full
 	end
 end
 
