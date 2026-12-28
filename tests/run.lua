@@ -89,6 +89,7 @@ local function Test(name, fn)
 		_G.TestAddonNs.PricebookClientStatus = nil
 		_G.TestAddonNs.PricebookHistory = nil
 		_G.TestAddonNs.PricebookHouses = nil
+		_G.TestAddonNs.PricebookRealms = nil
 		_G.TestAddonNs.PricebookExtras = { schema = "agio_vault.extras", schema_version = 1, updated_at = nil, datasets = {} }
 	end
 	-- The registry starts empty too: a table published by a test (tests/pricebook_registry.lua) never leaks into the next.
@@ -719,6 +720,7 @@ assert(loadfile("../tests/item_ids.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_retention.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/pricebook_history_reader.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/pricebook_registry.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/realm_files.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/latest_price.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_wanted.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_view_days_packed.lua"))()(Test, AssertEq, AssertTrue)
@@ -795,6 +797,7 @@ Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", f
 		"Agio_History/Agio_History.toc",
 		"Agio_Prices/Agio_Prices.toc",
 		"Agio_Houses/Agio_Houses.toc",
+		"Agio_Realms/Agio_Realms.toc",
 	}
 	local scanned = 0
 	for t = 1, #tcos do

@@ -45,14 +45,15 @@ $DeployableModules = @(
     'Agio_Deals',
     'Agio_History',
     'Agio_Prices',
-    'Agio_Houses'
+    'Agio_Houses',
+    'Agio_Realms'
 )
 $DevOnlyModules = @('Agio_QA')
 # Retired modules (not installed any more). Any installed copy is removed. Agio_HistorySeed was retired in 0.10.0; the
 # Dashboard is part of the core since 0.18.0 and Agio_Backup was removed in the same change. Agio_Arbitrage became Agio_Deals.
 $DisabledModules = @('Agio_HistorySeed', 'Agio_Dashboard', 'Agio_Backup', 'Agio_Arbitrage')
 # Files the Agio Sync app writes into an installed module (sync/core writer.rs and bridge.rs); a deploy keeps them. The
-# pricebook files live in Agio_Prices, Agio_History and Agio_Houses: every module folder is protected the same way.
+# pricebook files live in Agio_Prices, Agio_History, Agio_Houses and Agio_Realms: every module folder is protected the same way.
 $SyncOwnedPatterns = @('.etag-state.json', 'pricebook_*.lua', 'pricebook_*.json')
 
 # Dev: everything. Player build: the release list only. Only the Agio modules this script manages are ever removed;

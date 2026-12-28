@@ -14,6 +14,7 @@ local MODULES = {
 	{ dir = "Agio_History",     toc = "Agio_History/Agio_History.toc" },
 	{ dir = "Agio_Prices",      toc = "Agio_Prices/Agio_Prices.toc" },
 	{ dir = "Agio_Houses",      toc = "Agio_Houses/Agio_Houses.toc" },
+	{ dir = "Agio_Realms",      toc = "Agio_Realms/Agio_Realms.toc" },
 	-- Development only (never in the release, copied by deploy.ps1 -Dev): the QA tester, checked like the others.
 	{ dir = "Agio_QA", toc = "Agio_QA/Agio_QA.toc" },
 }

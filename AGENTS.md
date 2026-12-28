@@ -10,7 +10,7 @@ This file is the only Markdown file at the root. Documents go in `docs/`; the co
 
 - `addons/`: one folder per module. The core `Agio` (Dashboard, configuration and minimap button included), `Agio_AH`,
   `Agio_Mail`, `Agio_Tooltips`, `Agio_Professions`, `Agio_Farm`, `Agio_History`, `Agio_Deals`, `Agio_Accounting`,
-  `Agio_Prices`, `Agio_Houses`, and `Agio_QA` (development only, never released).
+  `Agio_Prices`, `Agio_Houses`, `Agio_Realms`, and `Agio_QA` (development only, never released).
 - `tests/`: offline tests and invented fixtures. `types/`: generated types of the client API.
 - `scripts/`: checks, smoke run, package, copy into the game and release. The Lua ones run from `addons/`.
 - `docs/spec/`: how each part works today. `docs/CHANGELOG.md`: what changed for players. `docs/release.md`: releases.
@@ -100,7 +100,7 @@ otherwise); no window closes. Icons come from the one icon registry (`UI/Theme/I
 
 **Zero `MOCK_MODE` and zero `MockData` inside the deployable addon modules** (`Agio`, `Agio_AH`, `Agio_Mail`,
 `Agio_Tooltips`, `Agio_Professions`, `Agio_Farm`, `Agio_History`, `Agio_Deals`, `Agio_Accounting`, `Agio_Prices`,
-`Agio_Houses`). The game
+`Agio_Houses`, `Agio_Realms`). The game
 always operates with real client APIs and real saved data: when the Auction House, the shopping lists, the mailbox or
 accounting are empty, the UI shows a clean empty state (`0`, an empty list or an empty chart), never invented items,
 lists, auctions, prices or movements. `Agio.MOCK_MODE` does not exist.

@@ -179,11 +179,88 @@ local function ResolveRegion(portal, hardcore, rulesetReason)
 	return (hardcore and "Forever-HC-" or "Forever-") .. portal, nil
 end
 
+local warnedActiveScope = false
+local warnedHousesScope = false
+local warnedHistoryScope = false
+local REALMS_ADDON = "Agio_Realms"
+local realmsLoadAttempted = false
+local realmSlot = nil
+local realmBook = nil
+local realmBookScope = nil
+local realmHouseCache = { house = nil, cols = nil, count = nil }
+local selectingRealm = false
+local UpdateRealmSelection
+
+-- Cached scope decisions keyed by table identity, scope function identity and scopeCacheVersion.
+-- Cleared whenever scopes refresh, a pricebook table is published, or tests reset.
+local scopeCacheVersion = 0
+local activeCheck = { pb = nil, fn = nil, seriesFn = nil, version = -1, result = nil }
+local housesCheck = { book = nil, fn = nil, version = -1, result = nil }
+local otherRealmCheck = { activePb = nil, housesBook = nil, scope = nil, version = -1, result = false }
+local realmBookCheck = { fn = nil, version = -1, result = nil }
+
+--- Drops all cached scope decisions so the next read checks the current tables and scope.
+local function InvalidateScopeCache()
+	scopeCacheVersion = scopeCacheVersion + 1
+	activeCheck.version = -1
+	housesCheck.version = -1
+	otherRealmCheck.version = -1
+	realmBookCheck.version = -1
+end
+
+--- Returns the region.ruleset code of an active pricebook header (for example "us.normal"), or nil.
+---@param pb table|nil
+---@return string|nil
+local function ActivePricebookScope(pb)
+	if type(pb) ~= "table" or type(pb.series) ~= "table" then
+		return nil
+	end
+	local s = pb.series
+	if type(s.region) ~= "string" or type(s.ruleset) ~= "string" then
+		return nil
+	end
+	local code = RulesetCode(s.ruleset)
+	if not code then
+		return nil
+	end
+	return Slug(s.region) .. "." .. code
+end
+
+--- Returns the region.ruleset code of a houses or realm-slot book, or nil when empty or missing headers.
+---@param book table|nil
+---@return string|nil
+local function HousesBookScope(book)
+	if type(book) ~= "table" or type(book.houses) ~= "table" or next(book.houses) == nil then
+		return nil
+	end
+	if type(book.region) ~= "string" or type(book.ruleset) ~= "string" then
+		return nil
+	end
+	return Slug(book.region) .. "." .. Slug(book.ruleset)
+end
+
+--- Returns the active region.ruleset code, falling back to the prefix of GetActiveSeriesId for offline tests.
+---@return string|nil
+local function ActiveScopeCode()
+	local scope = Bridge.GetActiveRegionRuleset()
+	if scope then
+		return scope
+	end
+	if type(Bridge.GetActiveSeriesId) == "function" then
+		local series = Bridge.GetActiveSeriesId()
+		if type(series) == "string" then
+			return series:match("^([^%.]+%.[^%.]+)%.")
+		end
+	end
+	return nil
+end
+
 -- Recomputes the active realm and region scopes. Called lazily after a change of the identity or the portal, on login
 -- (Agio.OnReady) and by Bridge.RefreshScopes.
 local function RefreshScopes()
 	scopesDirty = false
 	dataVersion = dataVersion + 1
+	InvalidateScopeCache()
 	local identity = ReadIdentity()
 	local portal = ReadPortal()
 	local ruleset, rulesetSource, rulesetReason = ReadRuleset(identity)
@@ -213,6 +290,9 @@ local function RefreshScopes()
 		if rulesetCode and regionCode then
 			Agio.WebPrices.ApplyScope(Slug(regionCode), rulesetCode)
 		end
+	end
+	if UpdateRealmSelection then
+		UpdateRealmSelection("scope_resolved")
 	end
 	Agio.Log("debug", "provider", "scope.resolved", "Active scopes resolved", {
 		realmKnown = realm ~= nil,
@@ -254,11 +334,12 @@ local PUBLISHED_FIELD = {
 	extras = "PricebookExtras",
 	history = "PricebookHistory",
 	houses = "PricebookHouses",
+	realms = "PricebookRealms",
 }
 
 --- The Agio Sync table of one kind: the registry's, published by its addon, else the core namespace field (the offline
 --- tests inject the tables there). nil while neither has it.
----@param kind string  "active" | "status" | "extras" | "history" | "houses"
+---@param kind string  "active" | "status" | "extras" | "history" | "houses" | "realms"
 ---@return table|nil
 local function Published(kind)
 	local registry = Agio.Pricebook
@@ -274,8 +355,287 @@ local function Published(kind)
 	return nil
 end
 
+---@return number  milliseconds of the client's profiler clock (0 when the client has none)
+local function ProfileMs()
+	if type(_G.debugprofilestop) == "function" then
+		return _G.debugprofilestop()
+	end
+	return 0
+end
+
+--- True when a published active or houses file belongs to a different realm than `scope`. Cached per table identity.
+---@param scope string
+---@return boolean
+local function CurrentFilesAreOtherRealm(scope)
+	local activePb = Published("active")
+	local housesBook = Published("houses")
+	if otherRealmCheck.version == scopeCacheVersion and otherRealmCheck.scope == scope
+		and otherRealmCheck.activePb == activePb and otherRealmCheck.housesBook == housesBook then
+		return otherRealmCheck.result
+	end
+	local result = false
+	local activeScope = ActivePricebookScope(activePb)
+	if activeScope and activeScope ~= scope then
+		result = true
+	else
+		local housesScope = HousesBookScope(housesBook)
+		if housesScope and housesScope ~= scope then
+			result = true
+		end
+	end
+	otherRealmCheck.activePb = activePb
+	otherRealmCheck.housesBook = housesBook
+	otherRealmCheck.scope = scope
+	otherRealmCheck.version = scopeCacheVersion
+	otherRealmCheck.result = result
+	return result
+end
+
+--- Drops caches derived from the selected realm slot and bumps dataVersion.
+local function ClearRealmDerivedCaches()
+	allKeysCache = nil
+	bisCache = nil
+	realmHouseCache = { house = nil, cols = nil, count = nil }
+	dataVersion = dataVersion + 1
+	InvalidateScopeCache()
+end
+
+--- Keeps the realm slot matching `scope` and frees every other slot in the published table.
+---@param scope string
+---@return any slot, table|nil book
+local function SelectRealmSlot(scope)
+	local raw = Published("realms")
+	if type(raw) ~= "table" then
+		return nil, nil
+	end
+	local matchedSlot, matchedBook = nil, nil
+	for slot, book in pairs(raw) do
+		if HousesBookScope(book) == scope then
+			matchedSlot, matchedBook = slot, book
+			break
+		end
+	end
+	for slot in pairs(raw) do
+		if slot ~= matchedSlot then
+			raw[slot] = nil
+		end
+	end
+	realmSlot = matchedSlot
+	realmBook = matchedBook
+	realmBookScope = matchedBook and scope or nil
+	ClearRealmDerivedCaches()
+	return matchedSlot, matchedBook
+end
+
+--- Loads Agio_Realms once per session when the character's realm is known and the current-realm files belong to another realm.
+---@param reason string
+---@return table|nil
+local function EnsureRealms(reason)
+	local scope = Bridge.GetActiveRegionRuleset()
+	if not scope or not CurrentFilesAreOtherRealm(scope) then
+		return nil
+	end
+	if realmBook and realmBookScope == scope then
+		return realmBook
+	end
+	if selectingRealm then
+		return nil
+	end
+	selectingRealm = true
+	if Published("realms") ~= nil then
+		local slot, book = SelectRealmSlot(scope)
+		selectingRealm = false
+		if book then
+			Agio.Log("info", "pricebook", "realms.load", "Other realm prices selected from published slots", {
+				addon = REALMS_ADDON,
+				reason = reason,
+				slot = slot,
+				region = book.region,
+				ruleset = book.ruleset,
+			})
+		end
+		return book
+	end
+	if realmsLoadAttempted then
+		selectingRealm = false
+		return nil
+	end
+	realmsLoadAttempted = true
+	local addons = Agio.AddonsAdapter
+	if not addons or type(addons.Load) ~= "function" then
+		selectingRealm = false
+		Agio.Log("warn", "pricebook", "realms.load.failed", "The addon list is missing: other realm prices stay off", {
+			addon = REALMS_ADDON,
+			reason = reason,
+			activeScope = scope,
+		})
+		return nil
+	end
+	local started = ProfileMs()
+	local loaded = addons.Load(REALMS_ADDON)
+	local ms = math.floor(ProfileMs() - started + 0.5)
+	if not loaded then
+		selectingRealm = false
+		Agio.Log("warn", "pricebook", "realms.load.failed", "Other realm prices did not load: they stay off until a reload", {
+			addon = REALMS_ADDON,
+			reason = reason,
+			loaded = false,
+			activeScope = scope,
+		}, ms)
+		return nil
+	end
+	local slot, book = SelectRealmSlot(scope)
+	selectingRealm = false
+	if book then
+		Agio.Log("info", "pricebook", "realms.load", "Other realm prices loaded on demand", {
+			addon = REALMS_ADDON,
+			reason = reason,
+			slot = slot,
+			region = book.region,
+			ruleset = book.ruleset,
+		}, ms)
+		return book
+	end
+	Agio.Log("info", "pricebook", "realms.no_match", "No realm slot matches the active region and ruleset", {
+		addon = REALMS_ADDON,
+		reason = reason,
+		activeScope = scope,
+	}, ms)
+	return nil
+end
+
+--- Re-evaluates realm slot selection when the character's scope is resolved or changes.
+UpdateRealmSelection = function(reason)
+	local scope = Bridge.GetActiveRegionRuleset()
+	if realmBook and realmBookScope ~= scope then
+		realmSlot = nil
+		realmBook = nil
+		realmBookScope = nil
+		ClearRealmDerivedCaches()
+	end
+	if scope and CurrentFilesAreOtherRealm(scope) then
+		EnsureRealms(reason)
+	end
+end
+
+--- Returns the selected realm slot book matching the active scope, loading Agio_Realms on demand if needed.
+---@param reason string|nil
+---@return table|nil
+local function ActiveRealmBook(reason)
+	local scopeFn = Bridge.GetActiveRegionRuleset
+	if realmBookCheck.version == scopeCacheVersion and realmBookCheck.fn == scopeFn then
+		return realmBookCheck.result
+	end
+	local scope = scopeFn()
+	local result = nil
+	if scope then
+		if realmBook and realmBookScope == scope then
+			result = realmBook
+		elseif CurrentFilesAreOtherRealm(scope) then
+			result = EnsureRealms(reason or "prices")
+		end
+	end
+	realmBookCheck.fn = scopeFn
+	realmBookCheck.version = scopeCacheVersion
+	realmBookCheck.result = result
+	return result
+end
+
+--- Returns the selected realm book and the block of the character's own faction, or nil.
+---@param reason string|nil
+---@return table|nil book, table|nil house
+local function RealmOwnHouseBlock(reason)
+	local book = ActiveRealmBook(reason)
+	if not book then
+		return nil, nil
+	end
+	EnsureScopes()
+	local faction = active.faction and Slug(active.faction) or nil
+	if not faction then
+		return book, nil
+	end
+	local house = book.houses[faction]
+	if type(house) ~= "table" or type(house.data) ~= "table" then
+		return book, nil
+	end
+	return book, house
+end
+
+--- Returns the column index map for a realm slot house block, cached per house table.
+---@param house table|nil
+---@return table<string, integer>|nil
+local function GetRealmHouseColumns(house)
+	if realmHouseCache.house == house and realmHouseCache.cols then
+		return realmHouseCache.cols
+	end
+	local cols = house and house.columns
+	if type(cols) ~= "table" then
+		return nil
+	end
+	local idx = {}
+	for i = 1, #cols do
+		idx[cols[i]] = i
+	end
+	realmHouseCache = { house = house, cols = idx, count = nil }
+	return idx
+end
+
+--- Returns the row count of a realm slot house block, cached per house table.
+---@param house table|nil
+---@return integer
+local function CountRealmHouseItems(house)
+	if realmHouseCache.house == house and realmHouseCache.count ~= nil then
+		return realmHouseCache.count
+	end
+	local data = house and house.data
+	local n = 0
+	if type(data) == "table" then
+		for _ in pairs(data) do
+			n = n + 1
+		end
+	end
+	realmHouseCache = { house = house, cols = realmHouseCache.house == house and realmHouseCache.cols or nil, count = n }
+	return n
+end
+
+--- Returns the active pricebook when it belongs to the active region and ruleset, else nil.
+--- Cached by table identity and scopeCacheVersion so item reads do no string work.
+---@return table|nil
 local function GetPricebookData()
-	return Published("active")
+	local pb = Published("active")
+	if type(pb) ~= "table" then
+		return nil
+	end
+	local scopeFn = Bridge.GetActiveRegionRuleset
+	local seriesFn = Bridge.GetActiveSeriesId
+	if activeCheck.pb == pb and activeCheck.version == scopeCacheVersion
+		and activeCheck.fn == scopeFn and activeCheck.seriesFn == seriesFn then
+		return activeCheck.result
+	end
+	---@type table|nil
+	local result = pb
+	local fileScope = ActivePricebookScope(pb)
+	if fileScope then
+		local scope = ActiveScopeCode()
+		if not scope then
+			result = nil
+		elseif fileScope ~= scope then
+			if not warnedActiveScope then
+				warnedActiveScope = true
+				Agio.Log("warn", "provider", "active.scope", "Active pricebook is of another region or ruleset: not read", {
+					fileScope = fileScope,
+					activeScope = scope,
+				})
+			end
+			result = nil
+		end
+	end
+	activeCheck.pb = pb
+	activeCheck.fn = scopeFn
+	activeCheck.seriesFn = seriesFn
+	activeCheck.version = scopeCacheVersion
+	activeCheck.result = result
+	return result
 end
 
 -- Column name -> position, from items.columns of the pricebook (schema 2: lowest, typical, longTerm, salesPerDay,
@@ -323,43 +683,18 @@ local function DayKeyOfIso(text)
 	return era * 146097 + doe - 719468
 end
 
--- The pricebook row of an item key ("i:<id>" or "i:<id>:<suffix>"): the values of the columns it has, nil for a column
--- without a value. A random-enchant suffix reads its own "<id>:<suffix>" row first and falls back to the item's blended
--- "<id>" row, so an older pricebook without suffix rows keeps working.
----@param itemKey string
+--- Converts one packed or table row into the pricebook item figures shape.
+---@param rawRow any
+---@param colCount integer
+---@param idx table<string, integer>
+---@param noVal number
+---@param asOfDate any
 ---@return table|nil
-local function ReadPricebookItem(itemKey)
-	local pb = GetPricebookData()
-	local data = pb and pb.items and pb.items.data
-	if type(data) ~= "table" then
-		return nil
-	end
-	---@cast pb -nil -- data is read from pb: a table here, so pb is set
-	local idStr, suffixStr
-	if type(itemKey) == "string" then
-		idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
-		if not idStr then
-			idStr = itemKey:match("^i:(%d+)")
-		end
-	end
-	if not idStr then
-		return nil
-	end
-	local row
-	local suffix = tonumber(suffixStr)
-	if suffix and suffix > 0 then
-		row = data[idStr .. ":" .. tostring(math.floor(suffix))]
-	end
-	row = row or data[tonumber(idStr)] or data[idStr]
-	local idx = GetPricebookColumns(pb)
-	if not idx then
-		return nil
-	end
-	row = PackedRow.Cached(row, #pb.items.columns)
+local function RowFigures(rawRow, colCount, idx, noVal, asOfDate)
+	local row = PackedRow.Cached(rawRow, colCount)
 	if type(row) ~= "table" then
 		return nil
 	end
-	local noVal = tonumber(pb.no_value) or 0
 	local function positive(colName)
 		local pos = idx[colName]
 		local v = pos and tonumber(row[pos]) or nil
@@ -378,8 +713,57 @@ local function ReadPricebookItem(itemKey)
 		-- The row's dates: asOfHour (UTC hour key, the exact time of the row) and asOfDay (its UTC day key, else the
 		-- pricebook's as_of_date). Nil when the pricebook gives neither.
 		asOfHour = positive("asOfHour"),
-		asOfDay = positive("asOfDay") or DayKeyOfIso(pb.as_of_date),
+		asOfDay = positive("asOfDay") or DayKeyOfIso(asOfDate),
 	}
+end
+
+-- The pricebook row of an item key ("i:<id>" or "i:<id>:<suffix>"): the values of the columns it has, nil for a column
+-- without a value. A random-enchant suffix reads its own "<id>:<suffix>" row first and falls back to the item's blended
+-- "<id>" row, so an older pricebook without suffix rows keeps working.
+---@param itemKey string
+---@return table|nil
+local function ReadPricebookItem(itemKey)
+	local pb = GetPricebookData()
+	if pb then
+		local data = pb.items and pb.items.data
+		if type(data) ~= "table" then
+			return nil
+		end
+		local idStr, suffixStr
+		if type(itemKey) == "string" then
+			idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
+			if not idStr then
+				idStr = itemKey:match("^i:(%d+)")
+			end
+		end
+		if not idStr then
+			return nil
+		end
+		local row
+		local suffix = tonumber(suffixStr)
+		if suffix and suffix > 0 then
+			row = data[idStr .. ":" .. tostring(math.floor(suffix))]
+		end
+		row = row or data[tonumber(idStr)] or data[idStr]
+		local idx = GetPricebookColumns(pb)
+		if not idx then
+			return nil
+		end
+		return RowFigures(row, #pb.items.columns, idx, tonumber(pb.no_value) or 0, pb.as_of_date)
+	end
+	local book, house = RealmOwnHouseBlock("prices")
+	if not book or not house then
+		return nil
+	end
+	local id = Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil
+	if not id then
+		return nil
+	end
+	local idx = GetRealmHouseColumns(house)
+	if not idx then
+		return nil
+	end
+	return RowFigures(house.data[id] or house.data[tostring(id)], #house.columns, idx, tonumber(book.no_value) or 0, house.as_of_date)
 end
 
 local function CountPricebookItems(pb)
@@ -406,7 +790,11 @@ end
 ---@return boolean
 function Bridge.HasActivePricebook()
 	local pb = GetPricebookData()
-	return pb ~= nil and CountPricebookItems(pb) > 0
+	if pb ~= nil and CountPricebookItems(pb) > 0 then
+		return true
+	end
+	local _, house = RealmOwnHouseBlock("has_active")
+	return house ~= nil and CountRealmHouseItems(house) > 0
 end
 
 --- Reads an extra dataset published by Agio Sync in pricebook_extras.lua (`ns.PricebookExtras.datasets[key]`)
@@ -1151,32 +1539,39 @@ function Bridge.GetActiveRegionRuleset()
 	return Slug(region) .. "." .. code
 end
 
-local warnedHousesScope = false
-
--- The loaded houses file when it is for the active region and ruleset, else nil. A file of another market is never read
--- (its prices would not be this realm's); the mismatch is logged once.
+-- The loaded houses file when it is for the active region and ruleset, else the matching realm slot, else nil. A file
+-- of another market is never read (its prices would not be this realm's); the mismatch is logged once.
 ---@return table|nil
 local function HousesBook()
 	local book = Published("houses")
-	if type(book) ~= "table" or type(book.houses) ~= "table" or next(book.houses) == nil then
-		return nil
+	local scopeFn = Bridge.GetActiveRegionRuleset
+	if housesCheck.book == book and housesCheck.version == scopeCacheVersion and housesCheck.fn == scopeFn then
+		return housesCheck.result
 	end
-	local scope = Bridge.GetActiveRegionRuleset()
-	if not scope then
-		return nil
-	end
-	local fileScope = tostring(book.region) .. "." .. tostring(book.ruleset)
-	if fileScope ~= scope then
-		if not warnedHousesScope then
-			warnedHousesScope = true
-			Agio.Log("warn", "provider", "houses.scope", "Pricebook houses are of another region or ruleset: not read", {
-				fileScope = fileScope,
-				activeScope = scope,
-			})
+	local scope = scopeFn()
+	local result = nil
+	if scope then
+		if type(book) == "table" and type(book.houses) == "table" and next(book.houses) ~= nil then
+			local fileScope = tostring(book.region) .. "." .. tostring(book.ruleset)
+			if fileScope == scope then
+				result = book
+			elseif not warnedHousesScope then
+				warnedHousesScope = true
+				Agio.Log("warn", "provider", "houses.scope", "Pricebook houses are of another region or ruleset: not read", {
+					fileScope = fileScope,
+					activeScope = scope,
+				})
+			end
 		end
-		return nil
+		if not result then
+			result = ActiveRealmBook("houses")
+		end
 	end
-	return book
+	housesCheck.book = book
+	housesCheck.fn = scopeFn
+	housesCheck.version = scopeCacheVersion
+	housesCheck.result = result
+	return result
 end
 
 -- ---------------------------------------------------------------------------
@@ -1253,14 +1648,6 @@ local housesUnavailable = false
 local HOUSES_PRELOAD_DELAY_S = 10
 local preloadScheduled = false
 
----@return number  milliseconds of the client's profiler clock (0 when the client has none)
-local function ProfileMs()
-	if type(_G.debugprofilestop) == "function" then
-		return _G.debugprofilestop()
-	end
-	return 0
-end
-
 --- Loads Agio_Houses when the houses file is not published yet. True when it is published afterwards. A load is logged with
 --- its duration; a failure is one warn, and no other attempt is made in this session.
 ---@param reason string  who needs the other houses, for the log
@@ -1268,6 +1655,13 @@ end
 local function EnsureHouses(reason)
 	if Published("houses") ~= nil then
 		return true
+	end
+	if ActiveRealmBook(reason) ~= nil then
+		return true
+	end
+	local scope = Bridge.GetActiveRegionRuleset()
+	if scope and CurrentFilesAreOtherRealm(scope) then
+		return false
 	end
 	if housesUnavailable then
 		return false
@@ -1600,8 +1994,19 @@ local function ActiveHistory()
 	if not hist then
 		return nil
 	end
-	local active = Bridge.GetActiveSeriesId()
-	if active == nil or HeaderSeriesId(hist.series) ~= active then
+	local activeSeries = Bridge.GetActiveSeriesId()
+	if activeSeries == nil then
+		return nil
+	end
+	local fileSeries = HeaderSeriesId(hist.series)
+	if fileSeries ~= activeSeries then
+		if fileSeries ~= nil and not warnedHistoryScope then
+			warnedHistoryScope = true
+			Agio.Log("warn", "provider", "history.scope", "Pricebook history is of another region, ruleset or faction: not read", {
+				fileSeries = fileSeries,
+				activeSeries = activeSeries,
+			})
+		end
 		return nil
 	end
 	return hist
@@ -1811,12 +2216,19 @@ function Bridge.GetAllItemKeys()
 		for k in pairs(pbData) do
 			Visit(Memo(k))
 		end
-	elseif Agio.WebPrices then
-		local own = OwnHouseKey()
-		local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
-		if webTbl and type(webTbl.items) == "table" then
-			for k in pairs(webTbl.items) do
+	else
+		local _, realmHouse = RealmOwnHouseBlock("item_keys")
+		if realmHouse and type(realmHouse.data) == "table" then
+			for k in pairs(realmHouse.data) do
 				Visit(Memo(k))
+			end
+		elseif Agio.WebPrices then
+			local own = OwnHouseKey()
+			local webTbl = own and Agio.WebPrices.GetHouse(own) or nil
+			if webTbl and type(webTbl.items) == "table" then
+				for k in pairs(webTbl.items) do
+					Visit(Memo(k))
+				end
 			end
 		end
 	end
@@ -1894,6 +2306,12 @@ function Bridge.GetStats()
 	EnsureScopes()
 	local pb = GetPricebookData()
 	local rows = pb and CountPricebookItems(pb) or 0
+	if rows == 0 then
+		local _, realmHouse = RealmOwnHouseBlock("stats")
+		if realmHouse then
+			rows = CountRealmHouseItems(realmHouse)
+		end
+	end
 	local clientStatus = Bridge.GetClientStatus()
 	local downloadTime = 0
 	if clientStatus then
@@ -1929,6 +2347,16 @@ function Bridge.ResetForTests()
 	active = {}
 	scopesDirty = true
 	warnedUnresolved = false
+	warnedActiveScope = false
+	warnedHousesScope = false
+	warnedHistoryScope = false
+	realmsLoadAttempted = false
+	realmSlot = nil
+	realmBook = nil
+	realmBookScope = nil
+	realmHouseCache = { house = nil, cols = nil, count = nil }
+	selectingRealm = false
+	InvalidateScopeCache()
 	allKeysCache = nil
 	keyBase = nil
 	extBlocks = {}
@@ -1958,6 +2386,7 @@ function Bridge.DebugTables()
 	end
 	Put("pricebook_active", Published("active"))
 	Put("pricebook_houses", Published("houses"))
+	Put("pricebook_realms", realmBook)
 	Put("pricebook_history", Published("history"))
 	Put("pricebook_extras", Published("extras"))
 	Put("pricebook_status", Published("status"))
@@ -1978,6 +2407,7 @@ Agio.Events.On(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, function()
 	bisCache = nil
 	historyCache = { tbl = nil, items = {}, count = nil }
 	PackedRow.Clear()
+	InvalidateScopeCache()
 	dataVersion = dataVersion + 1
 end)
 

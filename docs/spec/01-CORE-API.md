@@ -365,11 +365,11 @@ Used by the valuable loot alert (`docs/spec/09-FARM.md`) and by the sound picker
 
 ## Pricebook registry (`Agio.Pricebook`)
 
-The Agio Sync tables live in three addon folders (`Agio_Prices`, `Agio_History`, `Agio_Houses`), and each addon has its own
+The Agio Sync tables live in four addon folders (`Agio_Prices`, `Agio_History`, `Agio_Houses`, `Agio_Realms`), and each addon has its own
 namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`; the folders and their publish files are in
 `docs/spec/02`, "Where the Agio Sync tables are").
 
-- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history` or `houses`.
+- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
   A value that is not a table, or an unknown kind, is not published. A publish is logged (`pricebook.published`, with the row
   count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`.
 - `Agio.Pricebook.Get(kind) -> table|nil`: the published table, nil while its addon is not loaded.
