@@ -183,8 +183,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- The footer of Recetas: the recipes shown, then the queued crafts (the window counts them in the language set).
 	local function RecipesFooter(n, queued)
-		local en = Agio.Config.Get("uiLanguage") == "en"
-		return T("adv_count", n) .. " · " .. tostring(queued) .. " " .. (en and "in queue" or "en cola")
+		return T(n == 1 and "adv_count_one" or "adv_count", n) .. " · " .. T("queue_units_count", queued)
 	end
 
 
