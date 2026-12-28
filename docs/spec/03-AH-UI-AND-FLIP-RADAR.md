@@ -760,6 +760,14 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - **Chart ranges.** `1D` plots 24 hourly slots ending with the current hour and `7D` plots 28 six-hour buckets aligned to
   local 00, 06, 12 and 18 (`Agio.PriceEngine.BuildHourlySeries`, see `docs/spec/02-HISTORY365-MARKET-PROVIDER.md`). A slot with no
   real reading is a gap: the curve breaks there and is not interpolated. An isolated reading between gaps is drawn as a short mark.
+- **Historical line (`14D` to `90D`).** Every day of a daily range has a historical average (`Histórico` / `Historical`, the
+  `longTerm` line). A day keeps the `longTerm` stored for it. A day without one gets the median of the daily prices of the 60
+  days that end on it: the daily price of a day is its typical, else its lowest, and the median is the middle value, or the
+  mean of the two middle values rounded to the copper. Only days with a reading count, so the window never reaches before
+  the item's first reading, and a day with no known price up to it has no average. The medians come from the `90D` series, so
+  a day has the same value in `14D`, `30D`, `60D` and `90D`. With fewer than two days with a reading, the chart keeps its
+  reference line (the item's `longTerm`). `1D` and `7D` keep their rule: when fewer than two points carry a stored `longTerm`, the
+  line is a moving average of up to 5 prices (the typical, else the lowest). The chart works on copies: the series of `Agio.PriceEngine` is never changed.
 - **Chart period.** The chart period is chosen with the minimal picker (`Theme.Choice.CreateMinimalPicker`): `Periodo`
   with the current range as underlined text and a chevron, opening a menu headed `Periodo`. The six ranges are
   `Último día`, `Últimos 7 días`, `Últimos 14 días`, `Últimos 30 días`, `Últimos 60 días` and `Últimos 90 días` (en:
