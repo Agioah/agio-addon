@@ -3279,12 +3279,12 @@ Test("Config tooltipLineOrder: GetTooltipLineOrder, sanitize, MoveTooltipLine, R
 	Agio.Config.Init()
 
 	local cat = Agio.Config.GetTooltipLineCatalog()
-	AssertEq(#cat, 6, "tooltip line catalog has 6 canonical lines (the disenchant line is the last)")
+	AssertEq(#cat, 7, "tooltip line catalog has 7 canonical lines (the disenchant line is the last)")
 
 	-- Sanitize corrupt/duplicate/legacy-removed/missing keys
 	Agio.db.tooltipLineOrder = { "stock", "flipMargin", "vendorBuy", "lastSold", "avgCost", "bogusKey", "stock", "typical" }
 	local clean = Agio.Config.GetTooltipLineOrder()
-	AssertEq(#clean, 6, "GetTooltipLineOrder backfills all 6 canonical keys and strips removed ones (avgCost included)")
+	AssertEq(#clean, 7, "GetTooltipLineOrder backfills all 7 canonical keys and strips removed ones (avgCost included)")
 	AssertEq(clean[1], "stock", "sanitized order preserves first valid key")
 	AssertEq(clean[2], "typical", "sanitized order deduplicates and skips removed/invalid keys")
 

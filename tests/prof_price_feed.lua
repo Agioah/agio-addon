@@ -551,7 +551,7 @@ return function(Test, AssertEq, AssertTrue)
 		WithFixture(function(env)
 			Feed.ClearLive("test")
 			local savedTaught = Agio.RecipeItems.BY_SPELL
-			Agio.RecipeItems.BY_SPELL = { [3001] = 9001 }
+			Agio.RecipeItems.BY_SPELL = { [3001] = 9001, [3002] = 9002 }
 			local ok, err = pcall(function()
 				local job = Model.StartUnknownBuild()
 				while Model.StepUnknownBuild(job) == "running" do
@@ -565,7 +565,7 @@ return function(Test, AssertEq, AssertTrue)
 				end
 				AssertEq(rows[1], r3002, "the lower skill comes first (3002 at 250, then 3001 at 300)")
 				AssertEq(r3001.recipePrice, 50000, "the teaching item's price")
-				AssertEq(r3002.recipePrice, nil, "a recipe with no teaching item has no price")
+				AssertEq(r3002.recipePrice, nil, "a teaching item nobody sells has no price")
 				AssertEq(r3001.craftGain, nil, "no craft gain on the row")
 
 				-- The teaching item moves: only 3001 is repriced, in place.

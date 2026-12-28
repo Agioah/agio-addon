@@ -471,7 +471,7 @@ Agio.Strings.Register("prof", {
 	unk_btn_search = { es = "Buscar", en = "Search" },
 	unk_btn_search_one = { es = "Buscar receta en subasta", en = "Search recipe on AH" },
 	unk_list_note = { es = "Solo se muestran recetas que se venden en la subasta. Pulsa Buscar para verlas ahí.", en = "Only recipes sold on the Auction House are shown. Click Search to see them there." },
-	unk_empty = { es = "Sin recetas que falten para este filtro", en = "No missing recipes for this filter" },
+	unk_empty = { es = "Nada coincide.", en = "Nothing matches." },
 	unk_no_prof = { es = "Abre una profesión para ver sus recetas que faltan.", en = "Open a profession to see its missing recipes." },
 
 	-- Errors / toasts --------------------------------------------------------
