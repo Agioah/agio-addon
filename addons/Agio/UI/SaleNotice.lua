@@ -12,6 +12,8 @@ if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("ah", {
 		sale_notice = { es = "Vendido: %s. Recibes %s.", en = "Sold: %s. You receive %s." },
 		sale_notice_many = { es = "%d ventas · +%s", en = "%d sales · +%s" },
+		sale_sold_live = { es = "Vendido en subasta: %s", en = "Sold at auction: %s" },
+		sale_sold_live_many = { es = "%d subastas vendidas", en = "%d auctions sold" },
 	})
 end
 
@@ -207,9 +209,103 @@ function SaleNotice.Add(sale)
 	return true
 end
 
+local function LiveTextOf(record)
+	if record.count > 1 then
+		return Agio.Strings.T("ah", "sale_sold_live_many", record.count)
+	end
+	return Agio.Strings.T("ah", "sale_sold_live", record.name)
+end
+
+local function AnimateCoinOnly(toast, record)
+	local coin = EnsureCoin(toast)
+	Agio.Theme.Icons.Bind(coin._tex, "coin")
+	coin:ClearAllPoints()
+	coin:SetPoint("LEFT", toast, "LEFT", COIN_LEFT, 0)
+	coin:Show()
+	toast._msg:ClearAllPoints()
+	toast._msg:SetPoint("LEFT", toast, "LEFT", COIN_LEFT + COIN + TEXT_GAP, 0)
+	toast._msg:SetPoint("RIGHT", toast, "RIGHT", -12, 0)
+	toast._msg:SetText(LiveTextOf(record))
+
+	Agio.Motion.Progress(coin, SHINE_SEC, function(p)
+		local shine = coin._shine
+		if p >= 1 then
+			shine:Hide()
+			return
+		end
+		shine:ClearAllPoints()
+		shine:SetPoint("CENTER", coin, "CENTER", -COIN / 2 + COIN * p, 0)
+		shine:SetAlpha(SHINE_ALPHA * math.sin(math.pi * p))
+		shine:Show()
+	end)
+end
+
+local function PresentLive(record)
+	local animate = Agio.Motion.AnimationsEnabled()
+	local opts = {
+		onShown = function(toast)
+			record.toast = toast
+			owners[toast] = record
+			if animate then
+				AnimateCoinOnly(toast, record)
+			else
+				toast._msg:SetText(LiveTextOf(record))
+			end
+		end,
+	}
+	Agio.Kit.Notify(LiveTextOf(record), "success", nil, opts)
+end
+
+local function RefreshLive(record)
+	local toast = record.toast
+	if toast and owners[toast] == record and toast:IsShown() then
+		toast._msg:SetText(LiveTextOf(record))
+	end
+end
+
+local openLive = nil ---@type table|nil the live sale notice whose window is open
+local liveToken = 0 -- the window of the newest live sale; an older timer does nothing
+
+--- Adds a live auction sale notice (from ERR_AUCTION_SOLD_S, before the mail is collected).
+--- Groups sales within WINDOW_SEC into one toast showing the count.
+---@param sale { name: string }
+---@return boolean added false when the sale has no valid item name
+function SaleNotice.AddLive(sale)
+	if type(sale) ~= "table" or type(sale.name) ~= "string" or sale.name == "" then
+		return false
+	end
+	local timer = _G.C_Timer
+	local windowed = timer ~= nil and timer.After ~= nil
+	if openLive and openLive.open then
+		openLive.count = openLive.count + 1
+		RefreshLive(openLive)
+	else
+		local record = { name = sale.name, count = 1, open = windowed }
+		PresentLive(record)
+		if windowed then
+			openLive = record
+		end
+	end
+	if windowed and openLive then
+		liveToken = liveToken + 1
+		local mine = liveToken
+		local record = openLive
+		timer.After(WINDOW_SEC, function()
+			if mine == liveToken then
+				record.open = false
+				openLive = nil
+			end
+		end)
+	end
+	return true
+end
+
 if Agio.Events and Agio.Events.On then
 	Agio.Events.On("AH_SALE_RECORDED", function(sale)
 		SaleNotice.Add(sale)
+	end)
+	Agio.Events.On("AH_AUCTION_SOLD", function(sale)
+		SaleNotice.AddLive(sale)
 	end)
 end
 

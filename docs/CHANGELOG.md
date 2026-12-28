@@ -35,6 +35,8 @@ What changed for players in each version. The section of a version is also its t
 - Browse Auction House: items with no price quote are hidden from the category list, text search, best sellers, category
   counts and header count, and appear once a price arrives. The live auction house is unchanged.
 - Auction House, best sellers: a text left in the search box no longer stops the list from loading.
+- Auction house: the posting flight animation now works in the default tab navigation mode, and a live sale notice toast
+  appears when an auction sells (#172).
 
 ## 0.18.0
 
