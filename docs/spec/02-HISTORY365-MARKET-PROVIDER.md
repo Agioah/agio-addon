@@ -25,12 +25,13 @@ each folder hands its tables to the core through a registry:
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
 | `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
+| `Agio_Realms`                     | `pricebook_realm_1.lua`..`pricebook_realm_3.lua`                       | on demand, see "Other realms on demand"|
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
-  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
+  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
   of its own namespace, and only the tables are published.
 - `Agio/Core/Pricebook.lua` is the registry. `Agio.Pricebook.Get(kind)` returns the published table, or nil while its addon is
-  not loaded. The kinds are `active`, `status`, `extras`, `history` and `houses`. `Set` logs `pricebook.published` (the
+  not loaded. The kinds are `active`, `status`, `extras`, `history`, `houses` and `realms`. `Set` logs `pricebook.published` (the
   kind and, for the item tables, the row count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`; the market provider drops
   its derived caches of the active pricebook on it.
 - The market provider reads every table through the registry first. The namespace field of the same name (`ns.PricebookData`
@@ -156,6 +157,26 @@ Agio Sync price (see "Which row answers an item" below).
   pricebook-history fallback, and the charts show only what is loaded.
 - **The price history charts** call `Agio.PriceEngine.EnsureHistory(reason)` before they read the series (the side chart of
   the Auction House does, `Agio_AH/UI/SideChartPanel.lua`).
+
+## Other realms on demand (`Agio_Realms`)
+
+- A realm is a region and ruleset (`us.normal`, `eu.pvp`, etc.) with three houses (`alliance`, `horde`, `neutral`).
+- Agio Sync writes the current realm to `Agio_Prices/pricebook_active.lua`, `Agio_Houses/pricebook_houses.lua` and
+  `Agio_History/pricebook_history.lua`, and up to 3 other realms to `Agio_Realms/pricebook_realm_1.lua`..`_3.lua`.
+- The active pricebook (`pricebook_active.lua`) and the history file (`pricebook_history.lua`) are checked against the
+  character's realm before use: prices or history of another realm are never shown as the character's own.
+- When the character's region and ruleset are known and the active or houses file belongs to another realm,
+  `MarketProviderAdapter.lua` loads `Agio_Realms` once per session (`Agio.AddonsAdapter.Load("Agio_Realms")`).
+- `Agio_Realms/Publish.lua` keeps only the slot matching the character's region and ruleset and frees the other slots.
+- When a slot matches, the character's faction block acts as the own house and the other blocks act as the other houses
+  through the existing readers (`GetItemPrices`, `GetHouseItemPrices`, `GetHouseItemIds`, `GetHouseAsOfDay`,
+  `GetHouseAsOfHour`, `GetAllItemKeys`, `GetStats`, `HasActivePricebook`).
+- When no slot matches (or `Agio_Realms` is missing, disabled or holds placeholders only), the addon behaves as with no Sync
+  data for this realm.
+- For a player with one realm, `Agio_Realms` is never loaded.
+- If the character's identity is known late at login, `RefreshScopes` decides again.
+- Loads and misses are logged with `Agio.Log` (`pricebook.realms.load`, `pricebook.realms.no_match`,
+  `pricebook.realms.load.failed`), including reason, duration, slot, region and ruleset, with no character name.
 
 ## Single entry point: `Agio.PriceEngine`
 

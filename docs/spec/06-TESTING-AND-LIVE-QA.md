@@ -44,7 +44,7 @@
 - Branches: `dev` is the work branch; `main` holds what was tested in the game; `curse-prod` is the curated release that is
   published to CurseForge (see the root `AGENTS.md`, "Branches and releases").
 - The release modules are the folders listed in `scripts/release-modules.txt`: `Agio`, `Agio_Prices`, `Agio_AH`,
-  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
+  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Realms`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
   (`mise run deploy:release`) contain exactly these. `Agio_Professions`, `Agio_Farm`, `Agio_Deals` and
   `Agio_QA` are not in the list, so they are not in the release ZIP.
 - A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.

@@ -11,6 +11,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio_Farm = "|cffDCA77FAgio|r Farm",
 		Agio_History = "|cffDCA77FAgio|r History",
 		Agio_Houses = "|cffDCA77FAgio|r Houses",
+		Agio_Realms = "|cffDCA77FAgio|r Realms",
 		Agio_Mail = "|cffDCA77FAgio|r Mail",
 		Agio_Prices = "|cffDCA77FAgio|r Prices",
 		Agio_Professions = "|cffDCA77FAgio|r Professions",
