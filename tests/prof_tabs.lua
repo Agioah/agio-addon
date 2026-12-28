@@ -291,6 +291,7 @@ return function(Test, AssertEq, AssertTrue)
 				realEmit(name, payload)
 			end
 		end
+		Advisor.ResetForTests()
 		local ok, err = pcall(fn, notifies, emitted)
 		Agio.UI.MaterialList.Close()
 		Advisor.Close()

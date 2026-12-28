@@ -1421,6 +1421,16 @@ function Advisor.ForgetSession()
 	end
 end
 
+--- Test helper: forgets the built window, so a test never draws in a window built with another test's widgets.
+function Advisor.ResetForTests()
+	Advisor.Close()
+	Advisor.ForgetSession()
+	frame, ui, recipesTable = nil, {}, nil
+	profPickers, sectionTabs, filterButtons = {}, {}, {}
+	refreshQueued, priceRefreshPending, bagRefreshPending, itemInfoPending = false, false, false, false
+	activeSection = "recipes"
+end
+
 function Advisor.ResetLayout()
 	if not frame then
 		return
