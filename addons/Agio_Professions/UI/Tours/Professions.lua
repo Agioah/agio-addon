@@ -56,8 +56,8 @@ local TEXTS = {
 	-- Professions window: Materials (section "materials") ----------------------
 	materials_total_title = { es = "Total de compra", en = "Total purchase" },
 	materials_total_text = {
-		es = "Ves cuánto cuesta comprar todo lo que pide la cola; Despegar la abre en su propia ventana.",
-		en = "See what buying everything the queue needs costs; Detach opens it in its own window.",
+		es = "Ves cuánto cuesta comprar lo que falta para la cola, sin lo de tus bolsas; Despegar la abre en otra ventana.",
+		en = "See what buying what is missing costs, not counting your bags; Detach opens it in its own window.",
 	},
 	materials_filters_title = { es = "Filtros", en = "Filters" },
 	materials_filters_text = {
@@ -66,8 +66,8 @@ local TEXTS = {
 	},
 	materials_rows_title = { es = "Buscar material", en = "Search material" },
 	materials_rows_text = {
-		es = "Haz clic en una fila AH para buscar ese material en la Subasta.",
-		en = "Click an AH row to search that material at the Auction House.",
+		es = "Cada fila muestra lo necesario, lo de bolsas y lo que falta; clic en una fila AH para buscarla en la Subasta.",
+		en = "Each row shows the need, the bags and what is left; click an AH row to search it at the Auction House.",
 	},
 	materials_empty_title = { es = "Cola vacía", en = "Empty queue" },
 	materials_empty_text = {
@@ -110,8 +110,8 @@ local TEXTS = {
 	},
 	unknown_rows_title = { es = "Recetas sin conocer", en = "Unknown recipes" },
 	unknown_rows_text = {
-		es = "Haz clic en Buscar para ver la receta en la Subasta; PRECIO es el de su objeto de enseñanza.",
-		en = "Click Search to look the recipe up at the Auction House; PRICE is that of its teaching item.",
+		es = "Haz clic en Buscar para ver la receta en la Subasta; PRECIO es el del objeto de enseñanza más barato.",
+		en = "Click Search to look the recipe up at the Auction House; PRICE is that of its cheapest teaching item.",
 	},
 	unknown_empty_title = { es = "Sin profesión", en = "No profession" },
 	unknown_empty_text = {
@@ -127,13 +127,13 @@ local TEXTS = {
 	},
 	matlist_rows_title = { es = "Materiales a comprar", en = "Materials to buy" },
 	matlist_rows_text = {
-		es = "Marca la casilla al comprar: la fila se tacha y queda guardada en tu personaje.",
-		en = "Tick the box when you buy: the row is struck through and saved for your character.",
+		es = "La cantidad es lo que falta; Completo significa que ya lo tienes en bolsas; marca la casilla al comprarlo.",
+		en = "The quantity is what is left to buy; Complete means your bags hold it; tick the box when you buy it.",
 	},
 	matlist_status_title = { es = "Resumen", en = "Summary" },
 	matlist_status_text = {
-		es = "Abajo ves cuántos materiales hay y lo que cuesta comprarlos todos.",
-		en = "At the bottom, see how many materials there are and what buying them all costs.",
+		es = "Abajo ves cuántos materiales hay y cuánto cuesta comprar lo que falta, sin lo de tus bolsas.",
+		en = "At the bottom, see how many materials there are and what buying what is left costs.",
 	},
 	matlist_empty_title = { es = "Lista vacía", en = "Empty list" },
 	matlist_empty_text = {
