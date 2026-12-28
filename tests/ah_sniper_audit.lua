@@ -524,4 +524,316 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Engine.GetThresholds().maxPct, 90, "the restarted scan reads the new threshold")
 		end)
 	end)
+
+		-- Offer limit, resale rule and sellers (issue #185). Prices are copper: M = 1,000,000 copper is 100 g, and Pct(p) is p % of M.
+		local M = 1000000
+		local function Pct(p)
+			return math.floor(p * M / 100 + 0.5)
+		end
+		-- One offer of another player at p % of the market, with qty units and an optional seller count.
+		local function Off(id, p, qty, sellers)
+			local count = qty or 1
+			local unit = Pct(p)
+			return {
+				id = id, auctionID = id, searchIndex = id, unitPrice = unit, price = unit * count, qty = count,
+				isMine = false, isMarket = false, ownerCount = sellers,
+			}
+		end
+		-- Offers from pairs of percent and quantity: Book(50, 1, 95, 30) is one unit at 50 % and 30 units at 95 %.
+		local nextBookId = 100
+		local function Book(...)
+			local args, out = { ... }, {}
+			for i = 1, #args, 2 do
+				nextBookId = nextBookId + 1
+				out[#out + 1] = Off(nextBookId, args[i], args[i + 1])
+			end
+			return out
+		end
+		-- One complete answer of an item (or commodity) search through the Sniper; returns the groups.
+		local function AnswerWith(env, item, commodity)
+			Query.SearchItem(item.itemKey, "sniper")
+			Engine.WaitAnswerForTests(item, M)
+			env.handlers[commodity and "COMMODITY_SEARCH_RESULTS_UPDATED" or "ITEM_SEARCH_RESULTS_UPDATED"]()
+			return Engine.GetGroups()
+		end
+		local function NonStackable(id)
+			local item = Item(id, 1, false)
+			item.maxStack = 1
+			return item
+		end
+		local function Stackable(id)
+			local item = Item(id, 1, false)
+			item.maxStack = 20
+			return item
+		end
+
+		Test("Sniper offer limit: exactly N offers under the max % show the item; one more hides it", function()
+			local item = Stackable(940)
+			local opts = { offers = { Off(1, 50), Off(2, 60), Off(3, 70) }, offerCommodity = false, fullItem = true, maxCrowdLots = 3 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 1, "three offers (50, 60, 70 %) show the item at N = 3")
+				opts.offers = { Off(1, 50), Off(2, 60), Off(3, 70), Off(4, 75) }
+				AssertEq(#AnswerWith(env, item), 0, "a fourth offer at 75 % hides it at N = 3")
+			end)
+		end)
+
+		Test("Sniper offer limit: a stackable item over N hides too", function()
+			local item = Stackable(941)
+			local opts = { offers = { Off(1, 50, 5), Off(2, 60, 5), Off(3, 70, 5), Off(4, 75, 5) }, offerCommodity = false, fullItem = true, maxCrowdLots = 3 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 0, "four stackable offers are four lots: hidden at N = 3")
+				Agio.Config.Set("sniperMaxCrowdLots", 4)
+				AssertEq(#AnswerWith(env, item), 1, "exactly four shows at N = 4")
+			end)
+		end)
+
+		Test("Sniper offer limit: one row of 7 units of a non-stackable item counts 7", function()
+			local item = NonStackable(942)
+			local opts = { offers = { Off(1, 50, 7), Off(2, 90, 8) }, offerCommodity = false, fullItem = true, maxCrowdLots = 3 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 0, "one row of 7 units hides the item at N = 3")
+				Agio.Config.Set("sniperMaxCrowdLots", 7)
+				AssertEq(#AnswerWith(env, item), 1, "exactly 7 units shows at N = 7")
+			end)
+		end)
+
+		Test("Sniper offer limit: N = 0 shows every item", function()
+			local item = Stackable(943)
+			local opts = { offers = { Off(1, 50), Off(2, 60), Off(3, 70), Off(4, 75) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 1, "no limit shows the item with four offers")
+			end)
+		end)
+
+		Test("Sniper offer limit: a later answer with fewer offers shows the item again, stale rows included", function()
+			local item = Stackable(944)
+			local opts = { offers = { Off(1, 50), Off(2, 60), Off(3, 70), Off(4, 75) }, offerCommodity = false, fullItem = true, maxCrowdLots = 3 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 0, "four offers hide the item at N = 3")
+				opts.offers = { Off(1, 50), Off(2, 60) }
+				opts.fullItem = false
+				local groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "two offers now count 2: the item shows again")
+				AssertEq(#groups[1].auctions, 4, "the two stale rows stay with the two updated ones")
+				for i = 1, #groups[1].auctions do
+					AssertEq(groups[1].auctions[i].crowdLots, 2, "every row takes the count of the newest answer")
+				end
+			end)
+		end)
+
+		Test("Sniper offer limit: a commodity offer counts its sellers", function()
+			local item = Item(946, 1, true)
+			local function Lot(id, p, sellers)
+				return { id = id, searchIndex = id, unitPrice = Pct(p), price = Pct(p), qty = 1, isMarket = true, isMine = false, ownerCount = sellers }
+			end
+			local opts = { offers = { Lot(1, 50, 2), Lot(2, 60, 2) }, offerCommodity = true, fullCommodity = true, maxCrowdLots = 3 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item, true), 0, "2 + 2 sellers are 4 at N = 3")
+				Agio.Config.Set("sniperMaxCrowdLots", 4)
+				local groups = AnswerWith(env, item, true)
+				AssertEq(#groups, 1, "exactly 4 sellers shows at N = 4")
+				AssertEq(groups[1].auctions[1].owner, "", "a commodity lot has no seller name")
+			end)
+		end)
+
+		Test("Sniper sellers: a row keeps its seller name and count, and the text reads the name, +N or the count", function()
+			local item = Stackable(947)
+			local opts = {
+				offers = { { id = 1, auctionID = 1, searchIndex = 1, unitPrice = Pct(50), price = Pct(50), qty = 1, isMine = false, isMarket = false, seller = "Ann", ownerCount = 3 } },
+				offerCommodity = false, fullItem = true, maxCrowdLots = 0,
+			}
+			WithEngineStub(opts, function(env)
+				local groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "the item is listed")
+				AssertEq(groups[1].auctions[1].owner, "Ann", "the row keeps the seller name")
+				AssertEq(groups[1].auctions[1].ownerCount, 3, "and the count of its sellers")
+			end)
+			local View = Agio.UI.SniperView
+			AssertTrue(View ~= nil and View.SellerPartForTests ~= nil, "the view exposes the seller text for tests")
+			local T = Agio.Strings.T
+			AssertEq(View.SellerPartForTests({ owner = "Ann", ownerCount = 3 }), " · " .. T("ah", "sniper_seller_more", "Ann", 2), "a name and two more sellers read Ann +2")
+			AssertEq(View.SellerPartForTests({ owner = "Ann", ownerCount = 1 }), " · Ann", "one seller reads the name")
+			AssertEq(View.SellerPartForTests({ owner = "", ownerCount = 1 }), " · " .. T("ah", "sniper_sellers_one"), "one seller count is singular")
+			AssertEq(View.SellerPartForTests({ owner = "", ownerCount = 4 }), " · " .. T("ah", "sniper_sellers_many", 4), "four sellers read the count")
+			AssertEq(View.SellerPartForTests({ owner = "", ownerCount = nil }), "", "an unknown seller shows nothing")
+		end)
+
+		Test("AuctionQueryService: an unknown or secret owner is never the Vendedor placeholder", function()
+			local SECRET = {}
+			local savedSecret = _G.issecretvalue
+			local saved = {
+				avail = Api.IsAvailable, has = Api.Has, canRead = Api.CanReadItemResults, num = Api.GetNumItemSearchResults,
+				info = Api.GetItemSearchResultInfo, caps = Api.GetPurchaseCapabilities,
+			}
+			local rows = {
+				{ buyoutAmount = 100, quantity = 1, auctionID = 1, owners = { "Ann", "Bob" } },
+				{ buyoutAmount = 200, quantity = 1, auctionID = 2, owners = {} },
+				{ buyoutAmount = 300, quantity = 1, auctionID = 3, owners = { SECRET } },
+			}
+			_G.issecretvalue = function(v) return v == SECRET end
+			Api.IsAvailable = function() return true end
+			Api.Has = function() return false end
+			Api.CanReadItemResults = function() return true end
+			Api.GetNumItemSearchResults = function() return #rows end
+			Api.GetItemSearchResultInfo = function(_, i) return rows[i] end
+			Api.GetPurchaseCapabilities = function() return {} end
+			local ok, err = pcall(function()
+				local offers = Query.GetSearchOffers({ itemID = 960, itemLevel = 0, itemSuffix = 0 }, false)
+				AssertEq(#offers, 3, "three rows are read")
+				AssertEq(offers[1].seller, "Ann", "the first readable name is the seller")
+				AssertEq(offers[1].ownerCount, 2, "and the count of its owners")
+				AssertEq(offers[2].seller, nil, "no owners: no seller")
+				AssertEq(offers[3].seller, nil, "a secret owner: no seller")
+				for i = 1, #offers do
+					AssertTrue(offers[i].seller ~= "Vendedor", "the placeholder is never a seller")
+				end
+			end)
+			_G.issecretvalue = savedSecret
+			Api.IsAvailable, Api.Has, Api.CanReadItemResults = saved.avail, saved.has, saved.canRead
+			Api.GetNumItemSearchResults, Api.GetItemSearchResultInfo, Api.GetPurchaseCapabilities = saved.num, saved.info, saved.caps
+			if not ok then
+				error(err, 0)
+			end
+		end)
+
+		Test("Sniper resale: the owner's table gives the resale price and the normal-supply decision", function()
+			local R = Engine.ResaleRuleForTests
+			local cases = {
+				{ name = "1 at 50", offers = Book(50, 1), resale = M, normal = false },
+				{ name = "1 at 50, 30 at 95", offers = Book(50, 1, 95, 30), resale = Pct(95), normal = false },
+				{ name = "1 at 50, 1 at 55, 30 at 90", offers = Book(50, 1, 55, 1, 90, 30), resale = Pct(90), normal = false },
+				{ name = "1 at 70, 30 at 75", offers = Book(70, 1, 75, 30), resale = Pct(75), normal = false },
+				{ name = "10 at 50, 1 at 90", offers = Book(50, 10, 90, 1), resale = Pct(90), normal = true },
+			}
+			for i = 1, #cases do
+				local c = cases[i]
+				local r = R(c.offers, M)
+				AssertEq(r.resale, c.resale, "resale price of " .. c.name)
+				AssertEq(r.normalSupply, c.normal, "normal supply of " .. c.name)
+			end
+		end)
+
+		Test("Sniper resale: a tie picks the cheaper level; several units count in one row; own and over-market offers never count", function()
+			local R = Engine.ResaleRuleForTests
+			local tie = R(Book(50, 1, 80, 5, 90, 5), M)
+			AssertEq(tie.resale, Pct(80), "equal wall levels: the cheaper one (80 %) is the resale price")
+			local several = R(Book(50, 3, 90, 1), M)
+			AssertEq(several.normalSupply, true, "one row of 3 units at 50 % is a normal-supply level")
+			AssertEq(several.cheapUnits, 3, "the cheapest level counts the 3 units of the row")
+			local two = R(Book(50, 2, 80, 5), M)
+			AssertEq(two.normalSupply, false, "2 units at the cheapest level are not normal supply")
+			AssertEq(two.resale, Pct(80), "the wall is the 80 % level")
+			local own = Off(900, 30, 10)
+			own.isMine = true
+			local mine = { own }
+			for _, o in ipairs(Book(50, 1, 95, 30)) do
+				mine[#mine + 1] = o
+			end
+			AssertEq(R(mine, M).resale, Pct(95), "an own offer at 30 % never counts")
+			AssertEq(R(Book(50, 1, 120, 30), M).resale, M, "an offer over the market never counts")
+		end)
+
+		Test("Sniper resale: the list applies the examples, the estimated profit uses the resale price", function()
+			local item = NonStackable(950)
+			local opts = { offers = {}, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				opts.offers = Book(50, 1)
+				local groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "1 at 50 is listed")
+				AssertEq(groups[1].auctions[1].resale, M, "with resale 100 %")
+
+				opts.offers = Book(50, 1, 95, 30)
+				groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "1 at 50 with 30 at 95 is listed")
+				AssertEq(groups[1].auctions[1].resale, Pct(95), "with resale 95 %")
+				AssertEq(groups[1].auctions[1].estProfit, Agio.Money.NetAfterCut(Pct(95)) - Pct(50), "the profit uses the resale price")
+
+				opts.offers = Book(50, 1, 55, 1, 90, 30)
+				groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "the 50 and 55 lots are listed with resale 90 %")
+				AssertEq(#groups[1].auctions, 2, "the 90 lots are over the max %, so they are not rows")
+				AssertEq(groups[1].auctions[1].resale, Pct(90), "with resale 90 %")
+
+				opts.offers = Book(70, 1, 75, 30)
+				AssertEq(#AnswerWith(env, item), 0, "1 at 70 with 30 at 75 is hidden: no margin")
+				opts.offers = Book(50, 10, 90, 1)
+				AssertEq(#AnswerWith(env, item), 0, "10 at 50 with 1 at 90 is hidden: normal supply")
+			end)
+		end)
+
+		Test("Sniper resale: a tie lists the lots against the cheaper level", function()
+			local item = NonStackable(951)
+			local opts = { offers = Book(50, 1, 80, 5, 90, 5), offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				local groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "the 50 lot is listed")
+				AssertEq(#groups[1].auctions, 1, "the 80 lot is hidden: no margin against the 80 % resale")
+				AssertEq(groups[1].auctions[1].resale, Pct(80), "the resale is the cheaper wall")
+			end)
+		end)
+
+		Test("Sniper resale: a stackable item keeps the market rule and the max %", function()
+			local offers = { Off(1, 75) }
+			WithEngineStub({ offers = offers, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				local groups = AnswerWith(env, Stackable(952))
+				AssertEq(#groups, 1, "a stackable 75 % lot is listed (the max % is 80)")
+				AssertEq(groups[1].auctions[1].resale, M, "its resale is the market")
+				AssertEq(groups[1].auctions[1].estProfit, Agio.Money.NetAfterCut(M) - Pct(75), "its profit uses the market")
+			end)
+			WithEngineStub({ offers = { Off(1, 75) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				AssertEq(#AnswerWith(env, NonStackable(953)), 0, "the same lot of a non-stackable item is hidden: no margin at 75 %")
+			end)
+		end)
+
+		Test("Sniper resale: allowed(M) is linear between its points and flat outside them", function()
+			local A = Engine.AllowedPctForTests
+			AssertEq(A(50), 10, "below 1 s: 10 %")
+			AssertEq(A(100), 10, "at 1 s: 10 %")
+			AssertEq(A(300), 20, "between 1 s and 5 s: halfway, 20 %")
+			AssertEq(A(500), 30, "at 5 s: 30 %")
+			AssertEq(A(1000), 50, "at 10 s: 50 %")
+			AssertEq(A(2000), 52.5, "between 10 s and 50 s: 52.5 %")
+			AssertEq(A(5000), 60, "at 50 s: 60 %")
+			AssertEq(A(10000), 70, "at 1 g: 70 %")
+			AssertTrue(math.abs(A(M) - 70.39616) < 0.001, "100 g is between 1 g and 2500 g: about 70.4 %")
+			AssertEq(A(25000000), 80, "at 2500 g: 80 %")
+			AssertEq(A(30000000), 80, "above 2500 g: 80 %")
+		end)
+
+		Test("Sniper resale: normal supply removes the rows of a complete answer; a partial answer keeps them stale", function()
+			local item = NonStackable(954)
+			local opts = { offers = { Off(1, 50), Off(2, 95, 30) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				AssertEq(#AnswerWith(env, item), 1, "the first answer lists the 50 % lot")
+				opts.offers = { Off(1, 50), Off(2, 90, 30) }
+				local groups = AnswerWith(env, item)
+				AssertEq(groups[1].auctions[1].resale, Pct(90), "the row takes the new resale price")
+				opts.offers = { Off(1, 50, 10), Off(3, 90, 1) }
+				opts.fullItem = false
+				groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "a partial answer that makes it normal supply keeps the row")
+				AssertTrue(groups[1].auctions[1].stale == true, "and marks it stale")
+				opts.fullItem = true
+				AssertEq(#AnswerWith(env, item), 0, "a complete answer that makes it normal supply removes the row")
+			end)
+		end)
+
+		Test("Sniper resale: the purchase check refuses a lot the list would refuse", function()
+			local item = NonStackable(955)
+			local opts = { offers = Book(60, 1, 90, 30), offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				local groups = AnswerWith(env, item)
+				AssertEq(#groups, 1, "60 % is listed against the 90 % resale")
+				local ok = Engine.CheckBuy(groups[1].auctions[1], { maxPct = 80 })
+				AssertEq(ok, true, "the purchase check accepts the same lot")
+				opts.offers = Book(65, 1, 90, 30)
+				AssertEq(#AnswerWith(env, item), 0, "the list hides 65 %")
+			end)
+			local lot = { isCommodity = false, maxStack = 1, unitPrice = Pct(65), buyout = Pct(65), count = 1, typical = M, resale = Pct(90) }
+			local ok, reason = Engine.CheckBuy(lot, { maxPct = 80 })
+			AssertEq(ok, false, "the purchase check refuses the lot the list refuses")
+			AssertEq(reason, "over_threshold", "for the margin of its resale price")
+			lot.maxStack = nil
+			AssertEq((Engine.CheckBuy(lot, { maxPct = 80 })), true, "a stackable lot keeps the market rule")
+		end)
 end

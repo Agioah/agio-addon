@@ -1897,7 +1897,6 @@ Agio.Strings.DefineLocale("ko", true, function()
 		["What do you want to see on every item?"] = "각 아이템에 무엇을 표시할까요?",
 		["What earns the most"] = "가장 수익이 큰 항목",
 		["What information Agio uses and where it comes from."] = "Agio가 사용하는 정보와 출처입니다.",
-		["What is left when reselling at the market price, after the auction house cut."] = "경매장 수수료를 제외하고 시세에 되팔았을 때 남는 금액입니다.",
 		["What is worth crafting and how much you earn."] = "제작할 가치가 있는 아이템과 예상 수익입니다.",
 		["What it has (%d)"] = "포함된 항목 (%d)",
 		["What it receives"] = "받을 항목",

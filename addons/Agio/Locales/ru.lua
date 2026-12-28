@@ -1897,7 +1897,6 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["What do you want to see on every item?"] = "Что показывать для каждого предмета?",
 		["What earns the most"] = "Самое прибыльное",
 		["What information Agio uses and where it comes from."] = "Какие данные использует Agio и откуда они берутся.",
-		["What is left when reselling at the market price, after the auction house cut."] = "Сколько останется при перепродаже по рыночной цене после комиссии аукциона.",
 		["What is worth crafting and how much you earn."] = "Что выгодно создавать и сколько ты заработаешь.",
 		["What it has (%d)"] = "Что внутри (%d)",
 		["What it receives"] = "Что получает",

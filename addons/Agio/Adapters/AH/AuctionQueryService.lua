@@ -819,8 +819,11 @@ function Query.GetSearchOffers(itemKey, isCommodity)
 				end
 				if buyout > 0 then
 					local ownersTbl = (not Api.IsSecret(r.owners)) and type(r.owners) == "table" and r.owners or nil
-					local owner = (ownersTbl and ownersTbl[1]) or "Vendedor"
-					if Api.IsSecret(owner) then owner = "Vendedor" end
+					-- The first owner's name when the client gives a readable one; nil otherwise (no owners, or a secret value).
+					-- Never a placeholder: a caller that cannot show a name shows the owner count instead.
+					local owner = ownersTbl and ownersTbl[1] or nil
+					if owner and Api.IsSecret(owner) then owner = nil end
+					if type(owner) ~= "string" or owner == "" then owner = nil end
 					local ownerCount = (ownersTbl and #ownersTbl > 0) and #ownersTbl or nil
 					local isMine = SafeBool(r.containsOwnerItem)
 					local qty = SafeNum(r.quantity) or 1
@@ -831,7 +834,7 @@ function Query.GetSearchOffers(itemKey, isCommodity)
 						itemID = itemKey.itemID,
 						itemKey = itemKey,
 						isCommodity = false,
-						seller = isMine and Agio.Strings.T("auction_adapter", "seller_you") or tostring(owner),
+						seller = isMine and Agio.Strings.T("auction_adapter", "seller_you") or owner,
 						isMine = isMine,
 						mineQty = isMine and qty or 0,
 						ownerCount = ownerCount,

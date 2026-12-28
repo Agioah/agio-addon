@@ -1238,9 +1238,52 @@ menú ⋯.` The unresolved group is always last, stays open, has no group action
   is a soft cap: over it, only the oldest `stale` row is dropped, never an active row.
 - Sniper and Buy never read each other's answers: `Agio.AH.Query.SearchOwner` records the module of the last search,
   normalized for both `itemKey` tables and item IDs. The Sniper only reads `sniper` answers; Buy ignores `sniper` ones.
-- A non-stackable item with at least `sniperMaxCrowdLots` real offers within 5 percentage points of its best price is hidden as
-  normal supply. The count uses every non-own offer of the answer, including lots over `sniperMaxPct`. The
-  preference starts at 0 ("Sin límite" / "No limit").
+- **Offer limit (`sniperMaxCrowdLots`).** Every item counts, whatever its kind. The count is the offers of other players that
+  are under `sniperMaxPct` or within 5 percentage points of the item's best offer, the lots over `sniperMaxPct` included. Each
+  offer adds a weight:
+  - a commodity offer adds its number of sellers (at least 1);
+  - a non-stackable item's offer adds its quantity, the auctions of that one client row (at least 1, and at least its number of sellers);
+  - any other offer adds its number of sellers (at least 1).
+
+  More than `sniperMaxCrowdLots` hides the item as normal supply; exactly that number shows it. 0 ("Sin límite" / "No limit")
+  hides nothing. Every row of the item takes the count of the newest answer, also when it is lower, so an item shows again
+  when its offers drop. A change of the limit applies to the shown list at once.
+- **Resale price of a non-stackable item (owner request, 2026-12-28).** Only for an item whose `maxStack` is 1 and that is not a
+  commodity; a stackable item, or one whose `maxStack` is unknown, keeps the rule of the market price and the max %. Let `M` be the
+  market value the Sniper uses (all prices per unit; own offers never count):
+  1. **Ladder.** The offers of other players with a price from 0 to `M`, sorted by price. The units of an offer are those of the
+     offer limit (`CrowdWeight`: one row can hold several equal auctions).
+  2. **Levels.** Walking up from the cheapest offer, an offer joins the open level when its price is at most 5 % over the lowest
+     price of that level; otherwise it opens a new level. A level's price is its lowest price.
+  3. **Wall.** The level with the most units among the levels above the cheapest one; on a tie, the cheaper level. A resale must
+     compete with it.
+  4. **Resale price `R`** is the wall's price, or `M` when there is no level above the cheapest one. It never goes over `M`.
+  5. **Normal supply.** When the cheapest level has at least 3 units and at least as many as the wall (or there is no wall), the
+     cheapest level is the real price now and the item is hidden. A complete new answer removes its rows; a partial answer keeps
+     the rows stale, as it does for any item.
+  6. **Margin by price range.** A lot is listed (and bought) only when its price is at most `R * min(max %, allowed(M)) / 100`,
+     it is under the max % of `M` as today, and `NetAfterCut(R)` minus its price is above zero. `allowed(M)` is linear between
+     these points (copper, `M` in copper): 1s 10 %, 5s 30 %, 10s 50 %, 50s 60 %, 1g 70 %, 2500g 80 %; below 1s it is 10 %, and
+     from 2500g on it is 80 %. The points come from a published sniper guide for WoW Classic: a cheap item needs a wider margin.
+  7. The estimated profit uses `R`, not `M`; the % of market column stays against `M`. A row keeps `R` (`resale`), and a row
+     without it falls back to the market.
+
+  Examples (`M` = 100g; a percentage is of `M`):
+
+  | Offers | Result |
+  |---|---|
+  | 1 at 50 | listed, resale 100 % |
+  | 1 at 50, 30 at 95 | listed, resale 95 % |
+  | 1 at 50, 1 at 55, 30 at 90 | both listed, resale 90 % |
+  | 1 at 70, 30 at 75 | hidden: resale 75 %, no margin |
+  | 10 at 50, 1 at 90 | hidden: 50 % is the normal price |
+
+  The purchase check (`SniperEngine.CheckBuy`) applies the same margin and profit rule to the captured lot, so it refuses a lot
+  the list would refuse.
+- **Sellers of a lot.** An auction row shows its seller after its quantity (`x3 · Name`). When one row holds several known
+  sellers it shows the first name and the rest as a count (`Name +2`). A commodity lot has no names from the client, so its
+  row shows the number of sellers (`x3 · 4 sellers`; `1 seller` for one) and nothing when that number is unknown. The
+  client's placeholder is never shown as a name, and own lots never appear. Seller names are never written to the log.
 - The two thresholds are set in the **Sniper window**. This is the Sniper exception to the configuration rule (`AGENTS.md`): the
   configuration window does not show these preferences. Each button advances one step on a click and writes its preference
   through `Agio.Config.Set`: **% Mercado máx.** (`sniperMaxPct`, default 80 %; steps 50, 60, 70, 80, 85, 90 %) and **Oferta máx.** (`sniperMaxCrowdLots`,
