@@ -417,6 +417,20 @@ end
 -- Browse results
 -- ---------------------------------------------------------------------------
 
+local ELLIPSIS = "\226\128\166"
+
+---@param name any
+---@return string|nil
+local function ValidItemName(name)
+	if type(name) ~= "string" then
+		return nil
+	end
+	if name == "" or name == "..." or name == ELLIPSIS then
+		return nil
+	end
+	return name
+end
+
 --- Resolves display metadata for a browse itemKey using C_AuctionHouse.GetItemKeyInfo, falling back immediately to
 --- the item cache while ITEM_KEY_ITEM_INFO_RECEIVED is in flight.
 ---@param key table
@@ -428,7 +442,7 @@ end
 ---@return boolean pending
 function Query.ResolveItemDisplay(key, keyStr)
 	local info = Api.GetItemKeyInfo(key)
-	local name = info and info.itemName or nil
+	local name = ValidItemName(info and info.itemName or nil)
 	local quality = info and info.quality or nil
 	local icon = info and info.iconFileID or nil
 	local isCommodity = info and info.isCommodity == true or false
@@ -436,16 +450,22 @@ function Query.ResolveItemDisplay(key, keyStr)
 
 	local itemID = tonumber(key and key.itemID)
 	if (not name or not icon or not quality) and itemID and itemID > 0 then
-		local n, q, ic = Api.GetItemDisplay(itemID)
-		if not name and n and n ~= "" then name = n end
-		if not quality and type(q) == "number" then quality = q end
-		if not icon and ic then icon = ic end
+		if not name then
+			local coreName = Agio.ItemInfo and type(Agio.ItemInfo.Name) == "function" and Agio.ItemInfo.Name(itemID) or nil
+			name = ValidItemName(coreName)
+		end
+		if not name or not icon or not quality then
+			local n, q, ic = Api.GetItemDisplay(itemID)
+			if not name then name = ValidItemName(n) end
+			if not quality and type(q) == "number" then quality = q end
+			if not icon and ic then icon = ic end
+		end
 	end
 
-	if pending and itemID and itemID > 0 then
+	if (pending or not name) and itemID and itemID > 0 then
 		pendingItemInfo[itemID] = true
 	end
-	if not name or name == "" then
+	if not name then
 		name = Agio.Strings.T("auction_adapter", "item_number", itemID or 0)
 		pending = true
 	end
@@ -1087,22 +1107,19 @@ function Query.GetOwnedList()
 				local key = info.itemKey
 				local keyInfo = key and Api.GetItemKeyInfo(key) or nil
 				local itemID = tonumber(key and key.itemID) or 0
-				local name = keyInfo and keyInfo.itemName or nil
-				if type(name) ~= "string" or name == "" or name == "..." then
-					name = nil
-				end
+				local name = ValidItemName(keyInfo and keyInfo.itemName or nil)
 				local quality = keyInfo and keyInfo.quality or nil
 				-- The key info arrives later (ITEM_KEY_ITEM_INFO_RECEIVED): while it has no name, show the item's name from
 				-- its id when the client already has it (the same fallback as browse rows), for sold and active rows alike.
 				if (not name or not quality) and itemID > 0 then
 					local coreName = Agio.ItemInfo and type(Agio.ItemInfo.Name) == "function" and Agio.ItemInfo.Name(itemID) or nil
-					if not name and type(coreName) == "string" and coreName ~= "" and coreName ~= "..." then
-						name = coreName
+					if not name then
+						name = ValidItemName(coreName)
 					end
 					if not name or not quality then
 						local displayName, displayQuality = Api.GetItemDisplay(itemID)
-						if not name and type(displayName) == "string" and displayName ~= "" and displayName ~= "..." then
-							name = displayName
+						if not name then
+							name = ValidItemName(displayName)
 						end
 						if not quality and type(displayQuality) == "number" then
 							quality = displayQuality

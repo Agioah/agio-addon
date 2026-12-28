@@ -2152,6 +2152,7 @@ local function Build()
 		end,
 		UpdateChrome = UpdateChrome,
 		Notify = Agio.Kit and Agio.Kit.Notify,
+		managedItemInfo = true,
 	}
 	ui.context = ctx
 	if Agio.UI and Agio.UI.QueueTab and type(Agio.UI.QueueTab.Create) == "function" and ui.asideHosts.recipes then
@@ -2504,7 +2505,41 @@ local function OnPriceUpdate()
 	end
 end
 
+local itemInfoPending = false
+local function OnItemInfoReady(success)
+	if success == false then
+		return
+	end
+	if not frame or not frame:IsShown() or itemInfoPending then
+		return
+	end
+	itemInfoPending = true
+	local function Flush()
+		itemInfoPending = false
+		if not frame or not frame:IsShown() then
+			return
+		end
+		if activeSection == "materials" and sectionTabs.materials and type(sectionTabs.materials.Refresh) == "function" then
+			sectionTabs.materials.Refresh()
+		elseif activeSection == "recipes" and sectionTabs.recipes and type(sectionTabs.recipes.Refresh) == "function" then
+			sectionTabs.recipes.Refresh()
+		elseif activeSection == "profit" then
+			Render()
+		end
+	end
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0.2, function()
+			Agio.SafeCall("prof.advisor", "iteminfo.flush", Flush)
+		end)
+	else
+		Flush()
+	end
+end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function(_, _, success)
+		OnItemInfoReady(success)
+	end)
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_SHOW", function()
 		-- The advisor never opens by itself with WoW's profession window: only its minimap entry and the icon on that window
 		-- open it (docs/spec/08). An open window refreshes its rows for the profession that opened.
@@ -2558,7 +2593,41 @@ local function StartPrewarm()
 		})
 	end
 end
+local itemInfoPending = false
+local function OnItemInfoReady(success)
+	if success == false then
+		return
+	end
+	if not frame or not frame:IsShown() or itemInfoPending then
+		return
+	end
+	itemInfoPending = true
+	local function Flush()
+		itemInfoPending = false
+		if not frame or not frame:IsShown() then
+			return
+		end
+		if activeSection == "materials" and sectionTabs.materials and type(sectionTabs.materials.Refresh) == "function" then
+			sectionTabs.materials.Refresh()
+		elseif activeSection == "recipes" and sectionTabs.recipes and type(sectionTabs.recipes.Refresh) == "function" then
+			sectionTabs.recipes.Refresh()
+		elseif activeSection == "profit" then
+			Render()
+		end
+	end
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0.2, function()
+			Agio.SafeCall("prof.advisor", "iteminfo.flush", Flush)
+		end)
+	else
+		Flush()
+	end
+end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function(_, _, success)
+		OnItemInfoReady(success)
+	end)
 	if _G.IsLoggedIn and _G.IsLoggedIn() then
 		StartPrewarm()
 	else
@@ -2586,6 +2655,10 @@ if Agio.Events and Agio.Events.On then
 		end
 	end)
 	Agio.Events.On("PRICE_HISTORY_CHANGED", OnPriceUpdate)
+	local infoEvent = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.ITEM_INFO_LOADED) or "ITEM_INFO_LOADED"
+	Agio.Events.On(infoEvent, function()
+		OnItemInfoReady(true)
+	end)
 	-- The queue (and the checked material rows) changed: the Craft queue, Materials and the MaterialList follow live.
 	if Agio.CraftQueue and Agio.CraftQueue.CHANGED_EVENT then
 		Agio.Events.On(Agio.CraftQueue.CHANGED_EVENT, function()

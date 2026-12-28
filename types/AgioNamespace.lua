@@ -307,6 +307,7 @@ Agio = nil
 ---@field IsSelf function
 ---@field NormalizeIdentity function
 ---@field PROFESSIONS_EVENT unknown
+---@field ReadGameRuleset fun(): string|nil, string|nil
 ---@field RegisterCurrent unknown
 ---@field Remove function
 ---@field RESOLVED_EVENT unknown

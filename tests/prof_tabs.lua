@@ -859,4 +859,73 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(detailSkill >= 2, "the selected detail shows the skill")
 		end)
 	end)
+
+	Test("Materials #142/#167: ITEM_INFO_LOADED and GET_ITEM_INFO_RECEIVED update placeholder material names in MaterialsTab and MaterialList", function()
+		WithTabs(function()
+			local Names = Agio.MODULES.HubNames
+			Names.ResetForTests()
+			local savedTree = TREES[1001]
+			TREES[1001] = {
+				name = "Elixir de Salud", outputItemID = 2001, outputQty = 1, craftCost = 100, outputValue = 300,
+				profit = 185, complete = true,
+				reagents = {
+					{ name = "?", itemID = 3099, qty = 2, unitCost = 50, totalCost = 100, bestSource = "ah" },
+				},
+			}
+			local loadedName = nil
+			_G.C_Item = {
+				GetItemInfo = function(id)
+					if id == 3099 then
+						return loadedName
+					end
+					return nil
+				end,
+				RequestLoadItemDataByID = function() end,
+			}
+			local timers = {}
+			_G.C_Timer = {
+				After = function(_, fn) timers[#timers + 1] = fn end,
+			}
+
+			local ok, err = pcall(function()
+				CQ.Add(1001, 1)
+				Advisor.Open()
+				Advisor.ShowSection("materials")
+				local advisorRoot = _G.AgioProfitAdvisor
+				local mlFrame = Agio.UI.MaterialList.Open()
+
+				local function RowNames(root)
+					local out = {}
+					Walk(root, function(w)
+						if w._kind == "Button" and w._name and Shown(w, root) and w._name._text then
+							out[#out + 1] = w._name._text
+						end
+					end)
+					return out
+				end
+
+				AssertEq(RowNames(advisorRoot)[1], "?", "MaterialsTab initially shows placeholder while item is uncached")
+				AssertEq(RowNames(mlFrame)[1], "?", "MaterialList initially shows placeholder while item is uncached")
+
+				-- Simulate client resolving item info and firing ITEM_INFO_LOADED + GET_ITEM_INFO_RECEIVED burst.
+				loadedName = "Flor de loto dorada"
+				timers = {}
+				Agio.Events.Emit("ITEM_INFO_LOADED", 3099)
+				Agio.Events.FireWoWEventForTests("GET_ITEM_INFO_RECEIVED", 3099, true)
+				AssertTrue(#timers >= 1, "debounced refresh timers were scheduled")
+				local pending = timers
+				timers = {}
+				for i = 1, #pending do
+					pending[i]()
+				end
+
+				AssertEq(RowNames(advisorRoot)[1], "Flor de loto dorada", "MaterialsTab updates material name after item load")
+				AssertEq(RowNames(mlFrame)[1], "Flor de loto dorada", "MaterialList updates material name after item load")
+			end)
+
+			TREES[1001] = savedTree
+			Names.ResetForTests()
+			if not ok then error(err, 0) end
+		end)
+	end)
 end

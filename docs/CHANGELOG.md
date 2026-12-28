@@ -46,6 +46,9 @@ What changed for players in each version. The section of a version is also its t
 - Auction House, best sellers: a text left in the search box no longer stops the list from loading.
 - Auction house: the posting flight animation now works in the default tab navigation mode, and a live sale notice toast
   appears when an auction sells (#172).
+- My Auctions and Professions materials: item names no longer get stuck as `"…"` while item data loads or before a table lays out, and materials update automatically as soon as names arrive.
+- Professions: the profession picker now includes Fishing alongside the crafting professions.
+- Character registry: stores each logged-in character's ruleset from the game rules when available.
 
 ## 0.18.0
 

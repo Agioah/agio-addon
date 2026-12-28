@@ -117,7 +117,7 @@ Design rules:
   updates the open advisor. The scope segments, search and refresh are session-only. The Craft Next button is not in this
   row: it lives in the Craft queue section.
 - Profession picker: lists the character's professions that have recipes, from `GetProfessions` / `GetProfessionInfo`
-  (positions 1, 2, 5 and 6: the two primary professions, cooking and first aid; archaeology and fishing are not offered
+  (positions 1, 2, 4, 5 and 6: the two primary professions, fishing, cooking and first aid; archaeology is not offered
   by the advisor picker). The open profession is selected. Choosing another profession is a player click that calls
   `C_TradeSkillUI.OpenTradeSkill` with its skill line; the window then follows the trade skill events. A missing or
   failing call is refused with a toast (`adv_prof_switch_unavailable`) and the picker shows the open profession again. A
@@ -237,6 +237,9 @@ Design rules:
 - The tab follows bag changes live via `Agio.Inventory.Subscribe`, coalesced into one refresh per burst, only while shown.
 - Subtitle: the number of material rows for the queue (purchase leaves). Empty states: the queue is empty and the hint to
   add recipes in the Craft queue section, or no material for the source selected when the source filter hides every row.
+- Item names: placeholder values (`"?"`, `"..."`, `"…"`, `"Objeto #<id>"`) are never frozen in queue materials, and
+  `Advisor`, `MaterialsTab` and `MaterialList` listen to `ITEM_INFO_LOADED` and `GET_ITEM_INFO_RECEIVED` (debounced) to
+  re-render material names once the client loads them.
 
 ## 7. Material list (`UI/MaterialList.lua`, floating window `matlist`)
 

@@ -181,4 +181,109 @@ return function(Test, AssertEq, AssertTrue)
 		Query.SearchItem = saved.searchItem
 		if not ok then error(err, 0) end
 	end)
+
+	Test("My auctions & Browse #142: Unicode ellipsis and '...' are filtered in GetOwnedList and ResolveItemDisplay", function()
+		local saved = {
+			ah = _G.C_AuctionHouse,
+			keyInfo = Api.GetItemKeyInfo,
+			display = Api.GetItemDisplay,
+			coreName = Agio.ItemInfo.Name,
+		}
+		_G.C_AuctionHouse = {
+			GetNumOwnedAuctions = function() return 2 end,
+			GetOwnedAuctionInfo = function(idx)
+				if idx == 1 then
+					return { auctionID = 201, itemKey = { itemID = 4306 }, quantity = 1, buyoutAmount = 100, saleStatus = 0, timeLeftSeconds = 3600 }
+				end
+				return { auctionID = 202, itemKey = { itemID = 4338 }, quantity = 1, buyoutAmount = 200, saleStatus = 0, timeLeftSeconds = 3600 }
+			end,
+		}
+		Api.GetItemKeyInfo = function(key)
+			if key.itemID == 4306 then
+				return { itemName = "\226\128\166", quality = 1 }
+			end
+			return { itemName = "...", quality = 1 }
+		end
+		Agio.ItemInfo.Name = function(id)
+			if id == 4306 then return "Paño de seda" end
+			return nil
+		end
+		Api.GetItemDisplay = function(id)
+			if id == 4338 then return "Paño de tejido mágico", 1, 132906 end
+			return nil, nil, nil
+		end
+
+		local ok, err = pcall(function()
+			local list = Query.GetOwnedList()
+			AssertEq(#list, 2, "two owned rows")
+			AssertEq(list[1].name, "Paño de seda", "Unicode ellipsis in GetOwnedList falls back to ItemInfo.Name")
+			AssertEq(list[2].name, "Paño de tejido mágico", "'...' in GetOwnedList falls back to Api.GetItemDisplay")
+
+			local n1, _, _, _, pending1 = Query.ResolveItemDisplay({ itemID = 4306 }, "i:4306")
+			AssertEq(n1, "Paño de seda", "Unicode ellipsis in ResolveItemDisplay falls back to ItemInfo.Name")
+			AssertEq(pending1, false, "resolved fallback is not pending")
+
+			local n2, _, _, _, pending2 = Query.ResolveItemDisplay({ itemID = 99999 }, "i:99999")
+			AssertEq(n2, Agio.Strings.T("auction_adapter", "item_number", 99999), "unresolvable item falls back to Objeto #<id>")
+			AssertEq(pending2, true, "unresolvable item is pending")
+		end)
+
+		_G.C_AuctionHouse = saved.ah
+		Api.GetItemKeyInfo = saved.keyInfo
+		Api.GetItemDisplay = saved.display
+		Agio.ItemInfo.Name = saved.coreName
+		if not ok then error(err, 0) end
+	end)
+
+	Test("My auctions #142: LayoutColumns fits row names with resolved itemW instead of initial zero width", function()
+		local saved = {
+			create = _G.CreateFrame,
+			getOwned = Query.GetOwnedList,
+		}
+		local rowNames = {}
+		_G.CreateFrame = function(kind)
+			local w = NewWidget(kind)
+			if kind == "Frame" then
+				local origCreateFS = w.CreateFontString
+				w.CreateFontString = function(...)
+					local fs = origCreateFS(...)
+					-- New FontStrings start with width 0 before LayoutColumns sets itemW.
+					fs._w = 0
+					rowNames[#rowNames + 1] = fs
+					return fs
+				end
+			end
+			return w
+		end
+		Query.GetOwnedList = function()
+			return {
+				{
+					id = 301, itemId = 2589, itemKey = { itemID = 2589 },
+					name = "Paño de lino tejido muy largo", quality = 1, qty = 1, unitPrice = 500, totalPrice = 500,
+					saleStatus = 0, status = "active", timeLeft = "8h", timeLeftSeconds = 28800,
+				},
+			}
+		end
+
+		local ok, err = pcall(function()
+			local root = NewWidget("Frame")
+			local view = Agio.UI.AuctionsView.Create(root)
+			view:SetShown(true)
+			view:Refresh()
+			local foundName = nil
+			for _, fs in ipairs(rowNames) do
+				if fs._text and fs._text:find("Paño de lino", 1, true) then
+					foundName = fs
+					break
+				end
+			end
+			AssertTrue(foundName ~= nil, "row name FontString exists and holds readable text")
+			AssertTrue(foundName._w > 100, "LayoutColumns assigned a positive itemW before FitText")
+			AssertTrue(foundName._text ~= "\226\128\166", "row name is never truncated to bare ellipsis")
+		end)
+
+		_G.CreateFrame = saved.create
+		Query.GetOwnedList = saved.getOwned
+		if not ok then error(err, 0) end
+	end)
 end

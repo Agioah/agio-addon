@@ -88,6 +88,19 @@ local function SourceTag(source)
 end
 
 ---@param itemID number|nil
+---@param rawName any
+---@return string
+local function MaterialName(itemID, rawName)
+	local names = Agio.MODULES and Agio.MODULES.HubNames
+	if names and type(names.IsPlaceholder) == "function" and type(names.Name) == "function" then
+		if not rawName or names.IsPlaceholder(rawName) then
+			return itemID and names.Name(itemID) or "?"
+		end
+	end
+	return tostring(rawName or "?")
+end
+
+---@param itemID number|nil
 ---@return number|string
 local function ItemIcon(itemID)
 	local id = tonumber(itemID)
@@ -374,6 +387,7 @@ function MaterialsTab.Create(host, ctx)
 				b = b or EnsureRow(slot)
 				---@cast b ProfMaterialRow
 				local itemID = tonumber(row.itemID) or tonumber(row.id)
+				local itemName = MaterialName(itemID, row.name)
 				b._idx = self.offset + slot
 				b:SetHeight(ROW_H)
 				b:ClearAllPoints()
@@ -382,7 +396,7 @@ function MaterialsTab.Create(host, ctx)
 				y = y + ROW_H
 				local need, have, buy = RowAmounts(row)
 				b._icon:SetTexture(ItemIcon(itemID))
-				FitCell(b._name, tostring(row.name or "?"))
+				FitCell(b._name, itemName)
 				FitCell(b._source, SourceTag(row.source))
 				b._need:SetText("×" .. tostring(need))
 				MutedCell(b._need)
@@ -400,7 +414,7 @@ function MaterialsTab.Create(host, ctx)
 						return
 					end
 					if ctx.SearchItem and itemID then
-						ctx.SearchItem(itemID, row.name, buy)
+						ctx.SearchItem(itemID, itemName, buy)
 					end
 				end)
 				-- The Buscar button exists only for AH rows with units left to buy.
@@ -414,7 +428,7 @@ function MaterialsTab.Create(host, ctx)
 					end
 					act:SetScript("OnClick", function()
 						if ctx.SearchItem and itemID then
-							ctx.SearchItem(itemID, row.name, buy)
+							ctx.SearchItem(itemID, itemName, buy)
 						end
 					end)
 					act:Show()
@@ -487,6 +501,43 @@ function MaterialsTab.Create(host, ctx)
 				self.Render()
 			end
 		end)
+	end
+
+	if not ctx.managedItemInfo and Agio.Events then
+		local itemInfoPending = false
+		local function OnItemInfoReady(success)
+			if success == false then
+				return
+			end
+			if not (self.host and self.host.IsShown and self.host:IsShown()) or itemInfoPending then
+				return
+			end
+			itemInfoPending = true
+			local function Flush()
+				itemInfoPending = false
+				if self.host and self.host.IsShown and self.host:IsShown() then
+					self.Refresh()
+				end
+			end
+			if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				_G.C_Timer.After(0.2, function()
+					Agio.SafeCall("prof.materials", "iteminfo.flush", Flush)
+				end)
+			else
+				Flush()
+			end
+		end
+		if type(Agio.Events.RegisterWoWEvent) == "function" then
+			Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function(_, _, success)
+				OnItemInfoReady(success)
+			end)
+		end
+		if type(Agio.Events.On) == "function" then
+			local infoEvent = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.ITEM_INFO_LOADED) or "ITEM_INFO_LOADED"
+			Agio.Events.On(infoEvent, function()
+				OnItemInfoReady(true)
+			end)
+		end
 	end
 
 	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.

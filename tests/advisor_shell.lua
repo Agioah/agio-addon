@@ -267,7 +267,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- The client's profession list: GetProfessions gives the positions, GetProfessionInfo the name (1) and the skill line (7).
-	-- Positions 3 (archaeology) and 4 (fishing) have no recipes and are not offered.
+	-- Position 3 (archaeology) has no recipes and is not offered; position 4 (fishing) and the crafting professions are offered.
 	local function WithProfessions(fn)
 		local savedList, savedInfo = _G.GetProfessions, _G.GetProfessionInfo
 		local infos = {
@@ -317,7 +317,7 @@ return function(Test, AssertEq, AssertTrue)
 				for i, item in ipairs(picker._items) do
 					labels[i] = item.label
 				end
-				AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Cocina,Primeros auxilios", "the professions with recipes, in the client's order")
+				AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Pesca,Cocina,Primeros auxilios", "the professions with recipes (Fishing included, Archaeology excluded), in the client's order")
 				AssertEq(picker._active, 171, "the open profession is selected by its skill line")
 				AssertEq(picker._label._text, "Alquimia", "the picker shows the open profession")
 			end)

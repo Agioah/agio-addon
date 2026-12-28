@@ -250,4 +250,96 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 	end)
+
+	Test("Characters ruleset #156: saves each ruleset from game rules, never guesses, updates when ready, handles alts and existing values", function()
+		WithRegistry(function()
+			local savedRules, savedEnum = _G.C_GameRules, _G.Enum
+			local rules = nil
+			local function SetRules(r)
+				rules = r
+				if r == nil then
+					_G.C_GameRules = nil
+					_G.Enum = nil
+					return
+				end
+				_G.Enum = { GameRule = { HardcoreRuleset = 1, RPRuleset = 2, PvPRuleset = 3 } }
+				_G.C_GameRules = {
+					IsGameRuleActive = function(id)
+						if r == "secret" then
+							return "secret_value"
+						end
+						if id == 1 then return r.hardcore == true end
+						if id == 2 then return r.rp == true end
+						if id == 3 then return r.pvp == true end
+						return false
+					end,
+				}
+			end
+
+			local ok, err = pcall(function()
+				-- 1. Rules not ready: nothing saved, never guessed from realm name ("Realm 1 Normal").
+				SetRules(nil)
+				local rec = C.RegisterCurrent()
+				AssertTrue(rec ~= nil, "character registered without rules")
+				AssertEq(rec.ruleset, nil, "ruleset stays nil when C_GameRules is unavailable")
+
+				-- Non-boolean / secret rules keep ruleset nil.
+				SetRules("secret")
+				rec = C.RegisterCurrent()
+				AssertEq(rec.ruleset, nil, "ruleset stays nil when game rules return non-boolean")
+
+				-- 2. Older record without ruleset stays valid with no migration.
+				Agio.db.accountCharacters["Legacy@normal"] = {
+					name = "Legacy", realm = "Realm 1 Normal", realmKey = "normal", faction = "Alliance", class = "MAGE", level = 60, seen = 10,
+				}
+				local allBefore = C.GetAll()
+				AssertEq(#allBefore, 2, "legacy record without ruleset stays valid in GetAll")
+
+				-- 3. Rules become ready: updates current record.
+				SetRules({ hardcore = true, rp = true, pvp = true })
+				rec = C.RegisterCurrent()
+				AssertEq(rec.ruleset, "hardcore", "hardcore wins and updates the existing record once rules are ready")
+
+				-- 4. Existing different ruleset value gets updated when live game rules report a new value.
+				local cases = {
+					{ flags = {}, expected = "normal" },
+					{ flags = { pvp = true }, expected = "pvp" },
+					{ flags = { rp = true }, expected = "roleplay" },
+					{ flags = { rp = true, pvp = true }, expected = "roleplay_pvp" },
+					{ flags = { hardcore = true }, expected = "hardcore" },
+				}
+				for _, c in ipairs(cases) do
+					SetRules(c.flags)
+					local updated = C.RegisterCurrent()
+					AssertEq(updated.ruleset, c.expected, "ruleset updates to " .. c.expected)
+				end
+
+				-- If rules later become unavailable again, keep existing saved ruleset.
+				SetRules(nil)
+				local kept = C.RegisterCurrent()
+				AssertEq(kept.ruleset, "hardcore", "unavailable game rules never wipe an already saved ruleset")
+
+				-- 5. Second character saves its own ruleset independently.
+				_G.UnitName = function() return "AltTwo" end
+				_G.UnitGUID = function() return "Player-1-ALTTWO" end
+				_G.UnitFullName = function() return "AltTwo", "Realm 1 Normal" end
+				SetRules({ rp = true, pvp = true })
+				local alt = C.RegisterCurrent()
+				AssertEq(alt.ruleset, "roleplay_pvp", "second character saves its own ruleset")
+				AssertEq(Agio.db.accountCharacters["Tester@normal"].ruleset, "hardcore", "first character keeps its own ruleset")
+
+				local foundRoleplayPvp = false
+				for _, entry in ipairs(C.GetAll()) do
+					if entry.name == "AltTwo" then
+						foundRoleplayPvp = entry.ruleset == "roleplay_pvp"
+					end
+				end
+				AssertTrue(foundRoleplayPvp, "GetAll exposes the saved ruleset")
+			end)
+
+			_G.C_GameRules = savedRules
+			_G.Enum = savedEnum
+			if not ok then error(err, 0) end
+		end)
+	end)
 end
