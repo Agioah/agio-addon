@@ -657,6 +657,86 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	-- A frame's rect on one axis, as the client resolves it: a size set on the frame, or two opposite points. A frame with neither
+	-- has no rect on that axis, and nothing anchored to it has one either (the stand-in sets no default size).
+	local function AxisKnown(f, axis)
+		if axis == "x" then
+			if f._w ~= nil then return true end
+		elseif f._h ~= nil then
+			return true
+		end
+		local first, second = axis == "x" and "LEFT" or "TOP", axis == "x" and "RIGHT" or "BOTTOM"
+		local a, b = false, false
+		for _, p in ipairs(f._points or {}) do
+			if p[1]:find(first, 1, true) then a = true end
+			if p[1]:find(second, 1, true) then b = true end
+		end
+		return a and b
+	end
+
+	Test("Materiales: every column of a material row is anchored to a frame that has a rect, so each column is drawn and no name is cut", function()
+		WithTabs(function()
+			CQ.Add(1001, 1)
+			Advisor.Open()
+			Advisor.ShowSection("materials")
+			local root = _G.AgioProfitAdvisor
+			local rows = {}
+			Walk(root, function(w)
+				if w._actionSlot and w._name and w._need then
+					rows[#rows + 1] = w
+				end
+			end)
+			AssertTrue(#rows > 0, "the materials list has rows")
+			for _, row in ipairs(rows) do
+				AssertTrue(AxisKnown(row, "x") and AxisKnown(row, "y"), "a material row has a rect")
+				for _, key in ipairs({ "_name", "_source", "_need", "_have", "_buy", "_cost", "_actionSlot" }) do
+					local cell = row[key]
+					AssertTrue(cell ~= nil, key .. " exists")
+					for _, p in ipairs(cell._points or {}) do
+						local rel = p[2]
+						if type(rel) == "table" and rel ~= row then
+							AssertTrue(AxisKnown(rel, "x") and AxisKnown(rel, "y"), key .. " is anchored to a frame with no rect")
+						end
+					end
+				end
+				local text = row._name._text or ""
+				AssertTrue(not text:find("…", 1, true) and not text:find("...", 1, true), "the material name is whole, never cut with dots: " .. text)
+			end
+		end)
+	end)
+	Test("Materiales: a long material name is written whole in the tab, the detached list and the recipe's lines", function()
+		WithTabs(function()
+			local saved = TREES[1001]
+			local long = "Madeja de pano de lino encantado de los antiguos tejedores del bosque de la cancion eterna"
+			TREES[1001] = {
+				name = "Largo", outputItemID = 2001, outputQty = 1, craftCost = 10, outputValue = 50, profit = 35, complete = true,
+				reagents = { { name = long, itemID = 3001, qty = 2, unitCost = 5, totalCost = 10, bestSource = "ah" } },
+			}
+			local ok, err = pcall(function()
+				CQ.Add(1001, 1)
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				local function Has(host, want)
+					return Find(host, function(w) return w._name and w._name._text == want end) ~= nil
+				end
+				Advisor.ShowSection("materials")
+				AssertTrue(Has(root, long), "the tab writes the whole name")
+				Agio.UI.MaterialList.Open()
+				AssertTrue(Has(_G.AgioMaterialListFrame, long), "the detached list writes the whole name")
+				Advisor.ShowSection("recipes")
+				local row = Find(root, function(w) return w._arrow and w._name and w._name._text == "Largo" end)
+				if row then
+					Click(row)
+					AssertTrue(Has(root, long .. " x2"), "the recipe's line writes the whole name")
+				else
+					error("the recipe row was not found")
+				end
+			end)
+			TREES[1001] = saved
+			if not ok then error(err, 0) end
+		end)
+	end)
+
 	Test("Materiales: aggregates the queue craft trees by source, totals, filters sources and searches one material in the AH", function()
 		WithTabs(function(_, emitted)
 			CQ.Add(1001, 1)

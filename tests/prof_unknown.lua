@@ -486,7 +486,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- The widths of the cells for a price of 12.345g 67s 89c (6 px a character in the test font, plus the cell's padding).
 	local WIDEST_PRICE_W = 6 * #"12345g 67s 89c" + 8
-	local CELLS = { skillW = 40, priceW = WIDEST_PRICE_W, actionW = 76, sourceW = 100 }
+	local CELLS = { priceW = WIDEST_PRICE_W, actionW = 76 }
 
 	Test("Unknown recipes tab: at the default and the minimum width every cell fits the list, the price is never cut and the name takes the rest", function()
 		for _, availW in ipairs({ 520, 420, 300 }) do
@@ -504,18 +504,76 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Unknown recipes tab: the row action goes first when the name would be too narrow, and the side panel keeps the search", function()
 		local wide = Agio.UI.ProfUnknownTab.PlanColumns(520, CELLS)
 		AssertEq(wide.showAction, true, "the action is shown at the default width")
-		local narrow = Agio.UI.ProfUnknownTab.PlanColumns(420, CELLS)
+		local narrow = Agio.UI.ProfUnknownTab.PlanColumns(300, CELLS)
 		AssertEq(narrow.showAction, false, "the action is dropped at the minimum width")
-		AssertEq(narrow.sourceW, 100, "the source keeps its width while the action can still go")
+		AssertEq(narrow.priceW, WIDEST_PRICE_W, "the price keeps its width when the action goes")
 		AssertTrue(narrow.nameW >= 96, "the name takes the freed space")
 	end)
 
-	Test("Unknown recipes tab: the source gives up its width before the price does", function()
+	Test("Unknown recipes tab: at the minimum width the action is dropped first and the price is never cut", function()
 		local p = Agio.UI.ProfUnknownTab.PlanColumns(300, CELLS)
 		AssertEq(p.showAction, false, "the action is dropped first")
-		AssertEq(p.sourceW, 48, "the source shrinks to its minimum")
 		AssertEq(p.priceW, WIDEST_PRICE_W, "the price keeps its width")
 		AssertTrue(p.priceX + p.priceW <= 300 - 6, "the price stays inside the list")
+	end)
+
+	-- The left edge and the width of a cell as the tab placed it (PlaceAt: a LEFT anchor and a width).
+	local function CellBox(fs)
+		local x = nil
+		for _, p in ipairs(fs._points or {}) do
+			if p[1] == "LEFT" then
+				x = p[4]
+			end
+		end
+		return x, fs._w
+	end
+
+	Test("Unknown recipes tab: no level or source is drawn in the rows, the header or the side card, and the name, the price and the action never overlap", function()
+		WithTab({
+			Recipe(301, "Poción", { skill = 200, output = 7301, hyperlink = "|Hspell:301|h[Poción]|h" }),
+			Recipe(302, "Encantar botas", { skill = 200, hyperlink = "|Hspell:302|h[Encantar botas]|h" }),
+		}, { [301] = 6301, [302] = 6302 }, function(env)
+			local host = NewWidget("Frame", nil, nil)
+			local aside = NewWidget("Frame", nil, nil)
+			local tab = Agio.UI.ProfUnknownTab.Create(host, aside, {})
+			tab.Refresh()
+			env.Pump()
+			local banned = { "Nivel", "NIVEL", "Level", "LEVEL", "Origen", "ORIGEN", "Source", "SOURCE", "Skill", "SKILL" }
+			local drawn = 0
+			for _, root in ipairs({ host, aside }) do
+				Walk(root, function(w)
+					if w._kind == "FontString" and type(w._text) == "string" and w._text ~= "" and w._shown then
+						drawn = drawn + 1
+						for _, word in ipairs(banned) do
+							AssertTrue(w._text:find(word, 1, true) == nil, "no level or source text is drawn: '" .. w._text .. "'")
+						end
+					end
+				end)
+			end
+			AssertTrue(drawn > 0, "the tab draws its texts")
+			local row = RowButton(host, 301)
+			AssertEq(row._skill, nil, "the row has no level cell")
+			AssertEq(row._source, nil, "the row has no source text")
+			AssertEq(row._sourcePill, nil, "the row has no source pill")
+			AssertEq(row._sourceDash, nil, "the row has no source dash")
+			for _, width in ipairs({ 560, 420, 300 }) do
+				tab.tourParts.head._w = width
+				tab.Refresh()
+				env.Pump()
+				local b = RowButton(host, 301)
+				AssertTrue(b ~= nil, "the row is drawn at " .. width)
+				local nx, nw = CellBox(b._name)
+				local px, pw = CellBox(b._price)
+				AssertTrue(nx ~= nil and nw ~= nil and px ~= nil and pw ~= nil, "the name and the price are placed at " .. width)
+				AssertTrue(nx + nw <= px, "the name ends before the price at " .. width)
+				if b._act._shown then
+					local ax = CellBox(b._act)
+					AssertTrue(px + pw <= ax, "the price ends before the action at " .. width)
+				end
+				local hPrice = Find(tab.tourParts.head, function(w) return w._kind == "FontString" and w._text == T("unk_col_price") end)
+				AssertEq(CellBox(hPrice), px, "the price header sits over the price cells at " .. width)
+			end
+		end)
 	end)
 
 	Test("Unknown recipes tab: the table has no gain column and no gain text; the icon hovers the crafted item's tooltip or the spell's; a click on the icon selects the row", function()
@@ -676,8 +734,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Unknown recipes tab: both languages show the same texts of the tab, with the es and en entries of every key", function()
 		local keys = {
-			"unk_no_tradeable", "unk_ah_closed", "unk_search_all_ah", "unk_btn_search_one", "unk_col_skill",
-			"unk_col_source", "unk_col_price", "unk_col_recipe", "unk_btn_search", "unk_list_note",
+			"unk_no_tradeable", "unk_ah_closed", "unk_search_all_ah", "unk_btn_search_one", "unk_col_price", "unk_col_recipe", "unk_btn_search", "unk_list_note",
 			"unk_empty", "unk_no_prof", "loading",
 		}
 		for _, key in ipairs(keys) do
@@ -687,7 +744,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		AssertEq(Agio.Strings.Entry("prof", "unk_col_gain"), nil, "the gain column text is removed")
 		AssertEq(Agio.Strings.Entry("prof", "unk_payback"), nil, "the payback text is removed")
-		for _, dead in ipairs({ "unk_bound", "unk_not_tradeable", "unk_source_note", "unk_subtitle", "unk_filter_all", "unk_filter_ah", "unk_filter_other", "unk_buy_click_note" }) do
+		for _, dead in ipairs({ "unk_bound", "unk_not_tradeable", "unk_source_note", "unk_subtitle", "unk_filter_all", "unk_filter_ah", "unk_filter_other", "unk_buy_click_note", "unk_col_skill", "unk_col_source", "unk_aside_skill", "source" }) do
 			AssertEq(Agio.Strings.Entry("prof", dead), nil, dead .. " is removed (the source filter and the bound texts are gone)")
 		end
 		local savedConfig = Agio.Config

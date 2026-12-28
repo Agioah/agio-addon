@@ -1216,7 +1216,6 @@
   "Own skins": "내 스킨",
   "PAUSED": "일시 정지",
   "PENDING": "미판매",
-  "PER DAY": "일일",
   "PHASE": "단계",
   "PREVIEW": "미리보기",
   "PREVIEW (hover a header to see what it means)": "미리보기 (머리글에 마우스를 올리면 설명이 표시됩니다)",
@@ -1629,7 +1628,6 @@
   "Sort by price or % of market to compare before you buy.": "구입 전에 비교할 수 있도록 가격이나 시세 %순으로 정렬하세요.",
   "Sort the list": "목록 정렬",
   "Sound": "소리",
-  "Source": "출처",
   "Spell": "주문",
   "Spent": "지출",
   "Spider Silk Cloak": "거미줄 망토",
@@ -1869,7 +1867,6 @@
     "Unidades publicadas en el último escaneo completo.": "마지막 전체 스캔에 등록된 수량입니다.",
     "Unidades publicadas en el último escaneo.": "마지막 스캔에 등록된 수량입니다."
   },
-  "Units sold per day.": "하루에 판매되는 수량입니다.",
   "Units sold.": "판매한 수량입니다.",
   "Units you have now.": "현재 보유 중인 수량입니다.",
   "Unknown": {
@@ -2178,6 +2175,5 @@
   "%d to buy for the queue": "대기열용 구입 필요 %d개",
   "%d in queue": "대기열에 %d개",
   "AH price": "경매장 가격",
-  "Level %d": "레벨 %d",
   "%d on AH": "경매장에 %d개"
 }

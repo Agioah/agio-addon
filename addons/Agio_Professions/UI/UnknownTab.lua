@@ -2,13 +2,13 @@ local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
 
--- Missing recipes tab ("Recetas que faltan" / "Missing recipes") of the Professions window (the prototype's table): the recipes the character does not
--- know, a search, one row per
--- recipe with its recipe icon, skill, source, the recipe's price and the search of the recipe, and the side panel. The icon
--- shows the crafted item's tooltip, or the recipe's own spell tooltip when nothing is crafted (enchants).
+-- Missing recipes tab ("Recetas que faltan" / "Missing recipes") of the Professions window (the prototype's table): the recipes the
+-- character does not know, a search, one row per recipe with its recipe icon, its name, the recipe's price and the search of the
+-- recipe, and the side panel. The icon shows the crafted item's tooltip, or the recipe's own spell tooltip when nothing is
+-- crafted (enchants). Only the recipes the Auction House sells are listed; the level and the origin are not shown.
 -- Every column fits the list's width: no horizontal scroll. The recipe name takes the rest and is cut with an ellipsis; the
--- source is cut before the price; the skill and the price keep their measured width; the row action goes first when the
--- name would be too narrow (the side panel keeps its search button).
+-- price keeps its measured width; the row action goes first when the name would be too narrow (the side panel keeps its
+-- search button).
 -- The list is built in slices (AdvisorModel.StartUnknownBuild): while it loads, the list shows the loading text, and
 -- selecting another section or closing the window cancels it.
 local UnknownTab = {}
@@ -20,8 +20,6 @@ local SEARCH_ROW_H = 26
 local CELL_GAP = 6
 -- Space kept on each side of a measured cell's text.
 local CELL_PAD = 4
-local SOURCE_MAX_W = 150
-local SOURCE_MIN_W = 48
 local NAME_MIN_W = 96
 local ACTION_MIN_W = 70
 local ACTION_INSET = 6
@@ -59,14 +57,6 @@ end
 
 local FitCell = Agio.Theme.FitCell
 
---- Paints a text in one of the theme's tokens.
----@param fs FontString
----@param token string
-local function PaintText(fs, token)
-	local c = Agio.Theme.Token(token)
-	Agio.Theme.SetTextColor(fs, c[1], c[2], c[3], c[4])
-end
-
 --- Sets a cell's left edge (measured from the row's left edge) and width.
 ---@param obj Frame|FontString
 ---@param frame Frame the row or the header line the cell sits in
@@ -78,52 +68,39 @@ local function PlaceAt(obj, frame, x, w)
 	obj:SetWidth(math.max(0, w))
 end
 
---- Plans the cells of a line for the width the list has. The icon and the name come first, then the skill, the source, the
---- price and the row action. The name takes the rest; the source gives up its width before the price does; the action is
---- dropped when the name would be narrower than NAME_MIN_W.
+--- Plans the cells of a line for the width the list has. The icon and the name come first, then the price and the row action.
+--- The name takes the rest; the action is dropped when the name would be narrower than NAME_MIN_W. The price keeps its width.
 ---@param availW number width of the header and of the rows
----@param m table { skillW, priceW, actionW, sourceW } the widths the cells keep (text plus CELL_PAD on each side)
----@return table plan { showAction, nameX, nameW, skillX, skillW, sourceX, sourceW, priceX, priceW, actionX, actionW }
+---@param m table { priceW, actionW } the widths the cells keep (text plus CELL_PAD on each side)
+---@return table plan { showAction, nameX, nameW, priceX, priceW, actionX, actionW }
 local function PlanColumns(availW, m)
-	local skillW, priceW, actionW = m.skillW, m.priceW, m.actionW
+	local priceW, actionW = m.priceW, m.actionW
 	local right = math.max(0, availW - CELL_GAP)
-	-- The name's width when the cells after it take srcW for the source, and the action is shown or not.
-	local function nameFor(srcW, showAction)
-		local used = skillW + srcW + priceW
-		local gaps = 3 -- name|skill, skill|source, source|price
+	-- The name's width when the action is shown or not.
+	local function nameFor(showAction)
+		local used = priceW
+		local gaps = 1 -- name|price
 		if showAction then
 			used = used + actionW
 			gaps = gaps + 1 -- price|action
 		end
 		return right - NAME_X - used - gaps * CELL_GAP
 	end
-	local showAction, srcW = true, m.sourceW
-	local nameW = nameFor(srcW, true)
+	local showAction = true
+	local nameW = nameFor(true)
 	if nameW < NAME_MIN_W then
 		showAction = false
-		nameW = nameFor(srcW, false)
-	end
-	if nameW < NAME_MIN_W and srcW > SOURCE_MIN_W then
-		srcW = math.max(SOURCE_MIN_W, srcW - (NAME_MIN_W - nameW))
-		nameW = nameFor(srcW, showAction)
-	end
-	if nameW < 0 then
-		srcW = math.max(0, srcW + nameW)
-		nameW = nameFor(srcW, showAction)
+		nameW = nameFor(false)
 	end
 	nameW = math.max(0, nameW)
 	local plan = {
 		showAction = showAction,
 		nameX = NAME_X,
 		nameW = nameW,
-		skillW = skillW,
-		sourceW = srcW,
 		priceW = priceW,
 		actionW = actionW,
 	}
-	plan.skillX = NAME_X + nameW + CELL_GAP
-	plan.sourceX = plan.skillX + skillW + CELL_GAP
-	plan.priceX = plan.sourceX + srcW + CELL_GAP
+	plan.priceX = NAME_X + nameW + CELL_GAP
 	plan.actionX = plan.priceX + priceW + CELL_GAP
 	return plan
 end
@@ -212,7 +189,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 		widths = nil,
 	}
 	local offset = 0 -- the first row of the list shown (in rows)
-	local layout = PlanColumns(0, { skillW = 0, priceW = 0, actionW = 0, sourceW = 0 })
+	local layout = PlanColumns(0, { priceW = 0, actionW = 0 })
 	local pool = {} -- the list's row buttons, by slot
 	local scroll = nil
 	local Render -- draws the list; set below, once the side panel exists
@@ -241,23 +218,20 @@ function UnknownTab.Create(host, asideHost, ctx)
 		return Theme.MeasureText(fs, 0)
 	end
 
-	--- The widths the cells keep for a list: the skill and the action keep their own; the source and the price take the widest
-	--- text of the list (the source up to SOURCE_MAX_W). Called once per list (a new list, a filter change), never per draw.
+	--- The widths the cells keep for a list: the price takes the widest text of the list, the action its own. Called once per
+	--- list (a new list, a filter change), never per draw.
 	---@param list table[] the rows the list shows
 	local function MeasureList(list)
-		local longestSource = Measure(measureHead, T("unk_col_source"))
 		local longestPrice = Measure(measureHead, T("unk_col_price"))
 		for i = 1, #list do
-			longestSource = math.max(longestSource, Measure(measureCell, list[i].source or "—"))
 			longestPrice = math.max(longestPrice, Measure(measureCell, FormatMoney(list[i].recipePrice, false)))
 		end
 		state.widths = {
-			skillW = math.max(Measure(measureHead, T("unk_col_skill")), Measure(measureCell, "999")) + 2 * CELL_PAD,
 			priceW = math.max(longestPrice, Measure(measureCell, FormatMoney(PRICE_SAMPLE, false))) + 2 * CELL_PAD,
 			actionW = math.max(ACTION_MIN_W, Measure(measureCell, T("unk_btn_search")) + 2 * ACTION_INSET + ACTION_PAD),
-			sourceW = math.min(SOURCE_MAX_W, longestSource + 2 * CELL_PAD),
 		}
 	end
+	MeasureList({})
 	MeasureList({})
 
 	--- True when the Auction House is open (the only place a search can be sent).
@@ -337,7 +311,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end)
 	searchAllBtn:Hide()
 
-	-- The search row: the search box takes the whole width (every recipe listed sells on the AH, so there is no source filter).
+	-- The search row: the search box takes the whole width.
 	local bar = CreateFrame("Frame", nil, host)
 	bar:SetHeight(SEARCH_ROW_H)
 	bar:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
@@ -360,12 +334,12 @@ function UnknownTab.Create(host, asideHost, ctx)
 	emptyText:Hide()
 
 	-- Aside panel (card matching the prototype's .pn.pad)
-	local asideCard, asideTitle, asideSub, asideSourceL, asideSourceV, asidePriceL, asidePriceV, asideBtn, asideIcon
+	local asideCard, asideTitle, asideSub, asidePriceL, asidePriceV, asideBtn, asideIcon
 	if asideHost then
 		asideCard = CreateFrame("Frame", nil, asideHost)
 		asideCard:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, 0)
 		asideCard:SetPoint("TOPRIGHT", asideHost, "TOPRIGHT", 0, 0)
-		asideCard:SetHeight(176)
+		asideCard:SetHeight(134)
 		Theme.Paint(asideCard, "panel")
 
 		asideIcon = NewIcon(asideCard)
@@ -387,18 +361,8 @@ function UnknownTab.Create(host, asideHost, ctx)
 		asideSub:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
 		asideSub:SetJustifyH("LEFT")
 
-		asideSourceL = Theme.CreateText(asideCard, "dim", 11)
-		asideSourceL:SetPoint("TOPLEFT", asideSub, "BOTTOMLEFT", 0, -10)
-		asideSourceL:SetJustifyH("LEFT")
-		Theme.Text.SetComposed(asideSourceL, function() return T("source") end)
-
-		asideSourceV = Theme.CreateText(asideCard, "text", 11)
-		asideSourceV:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
-		asideSourceV:SetPoint("TOP", asideSourceL, "TOP", 0, 0)
-		asideSourceV:SetJustifyH("RIGHT")
-
 		asidePriceL = Theme.CreateText(asideCard, "dim", 11)
-		asidePriceL:SetPoint("TOPLEFT", asideSourceL, "BOTTOMLEFT", 0, -6)
+		asidePriceL:SetPoint("TOPLEFT", asideSub, "BOTTOMLEFT", 0, -10)
 		asidePriceL:SetJustifyH("LEFT")
 
 		asidePriceV = Theme.CreateText(asideCard, "text", 11)
@@ -447,16 +411,13 @@ function UnknownTab.Create(host, asideHost, ctx)
 				profName = info.professionName
 			end
 		end
-		Theme.Text.SetComposed(asideSub, function()
-			return (profName ~= "" and (profName .. " · ") or "") .. T("unk_aside_skill", r.skill or 0)
-		end)
-		asideSourceV:SetText(r.source or "—")
+		asideSub:SetText(profName)
 		Theme.Text.SetComposed(asidePriceL, function()
 			return T("unk_aside_price")
 		end)
 		asidePriceV:SetText(FormatMoney(r.recipePrice, false))
 		asideBtn:SetShown((tonumber(r.recipeItemID) or 0) > 0)
-		asideCard:SetHeight(152)
+		asideCard:SetHeight(134)
 	end
 
 	--- Selects a recipe: the side panel shows it and the list marks its row.
@@ -525,10 +486,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 	local hName = HeaderText("unk_col_recipe")
 	hName:SetJustifyH("LEFT")
-	local hSkill = HeaderText("unk_col_skill")
-	hSkill:SetJustifyH("RIGHT")
-	local hSource = HeaderText("unk_col_source")
-	hSource:SetJustifyH("LEFT")
 	local hPrice = HeaderText("unk_col_price")
 	hPrice:SetJustifyH("RIGHT")
 
@@ -573,10 +530,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 	---@param b table the row button
 	local function LayoutRow(b)
 		PlaceAt(b._name, b, layout.nameX, layout.nameW)
-		PlaceAt(b._skill, b, layout.skillX, layout.skillW)
-		PlaceAt(b._sourcePill, b, layout.sourceX, layout.sourceW)
-		-- The dash starts where the pill's text starts (the pill's 7 px inset), on the same line.
-		PlaceAt(b._sourceDash, b, layout.sourceX + 7, layout.sourceW - 7)
 		PlaceAt(b._price, b, layout.priceX, layout.priceW)
 		PlaceAt(b._act, b, layout.actionX + ACTION_INSET, layout.actionW - 2 * ACTION_INSET)
 	end
@@ -594,10 +547,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 		---@field _bg Texture
 		---@field _icon AgioUnknownRecipeIcon the recipe icon: its tooltip, and the wheel and the click of the row through it
 		---@field _name FontString
-		---@field _skill FontString
-		---@field _sourcePill Frame
-		---@field _source FontString
-		---@field _sourceDash FontString
 		---@field _price FontString
 		---@field _act Button
 		local made = CreateFrame("Button", nil, viewport)
@@ -617,19 +566,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 		b._name = Theme.CreateText(b, "cell")
 		b._name:SetJustifyH("LEFT")
 		b._name:SetWordWrap(false)
-		b._skill = Theme.CreateText(b, "cell")
-		b._skill:SetJustifyH("RIGHT")
-		b._sourcePill = CreateFrame("Frame", nil, b)
-		b._sourcePill:SetHeight(18)
-		b._source = Theme.CreateText(b._sourcePill, "small", "text")
-		b._source:SetPoint("CENTER", b._sourcePill, "CENTER", 0, 0)
-		b._source:SetJustifyH("CENTER")
-		b._source:SetWordWrap(false)
-		-- A recipe the client gives no origin for shows the plain dash, with no pill around it.
-		b._sourceDash = Theme.CreateText(b, "small", "muted")
-		b._sourceDash:SetText("—")
-		b._sourceDash:SetJustifyH("LEFT")
-		b._sourceDash:SetWordWrap(false)
 		b._price = Theme.CreateText(b, "cell")
 		b._price:SetJustifyH("RIGHT")
 		b._price:SetWordWrap(false)
@@ -656,8 +592,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
 		layout = PlanColumns(availW, state.widths)
 		PlaceAt(hName, hdr, layout.nameX, layout.nameW)
-		PlaceAt(hSkill, hdr, layout.skillX, layout.skillW)
-		PlaceAt(hSource, hdr, layout.sourceX, layout.sourceW)
 		PlaceAt(hPrice, hdr, layout.priceX, layout.priceW)
 		for slot = 1, #pool do
 			LayoutRow(pool[slot])
@@ -713,17 +647,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 				else
 					local tc = Theme.Token("text")
 					Theme.SetTextColor(b._name, tc[1], tc[2], tc[3], tc[4])
-				end
-				b._skill:SetText(tostring(row.skill or 0))
-				local hasSource = type(row.source) == "string" and row.source ~= ""
-				b._sourcePill:SetShown(hasSource)
-				b._sourceDash:SetShown(not hasSource)
-				if hasSource then
-					b._source:SetText(row.source)
-					local pillW = math.min(layout.sourceW, math.max(36, (Theme.MeasureText(b._source, 0) or 0) + 14))
-					b._sourcePill:SetWidth(pillW)
-					Theme.Paint(b._sourcePill, "badge.acc")
-					PaintText(b._source, "acc")
 				end
 				FitCell(b._price, FormatMoney(row.recipePrice, false))
 				b._act._label:SetText(T("unk_btn_search"))

@@ -9,7 +9,9 @@ Agio.UI.RecipesTable = RecipesTable
 
 local ROW_H = 28
 local LINE_H = 24
-local COST_W, SALE_W, PROFIT_W, MKT_W, DAY_W = 92, 92, 104, 54, 62
+-- A reagent line whose name does not fit its room takes two lines: the row grows to fit them (the name wraps, it is never cut).
+local LINE_H2 = 40
+local COST_W, SALE_W, PROFIT_W, MKT_W = 92, 92, 104, 54
 local GRID_ID = "prof"
 local FIXED_KEY = "recipe"
 
@@ -23,12 +25,11 @@ Agio.GridColumns.Register(GRID_ID, {
 		{ key = "sale", labelKey = "adv_col_sale", nameKey = "adv_col_sale_name", helpKey = "adv_col_sale_help", weight = 1.0 },
 		{ key = "profit", labelKey = "adv_col_profit", nameKey = "adv_col_profit_name", helpKey = "adv_col_profit_help", weight = 1.1 },
 		{ key = "mkt", labelKey = "adv_col_mkt", nameKey = "adv_col_mkt_name", helpKey = "adv_col_mkt_help", weight = 0.9 },
-		{ key = "perDay", labelKey = "adv_col_perday", nameKey = "adv_col_perday_name", helpKey = "adv_col_perday_help", weight = 0.9 },
 	},
 })
 
-local COL_W = { cost = COST_W, sale = SALE_W, profit = PROFIT_W, mkt = MKT_W, perDay = DAY_W }
-local CELLS_ROW = { cost = true, sale = true, profit = true, mkt = true, perDay = true }
+local COL_W = { cost = COST_W, sale = SALE_W, profit = PROFIT_W, mkt = MKT_W }
+local CELLS_ROW = { cost = true, sale = true, profit = true, mkt = true }
 local CELLS_LINE = { cost = true, sale = true }
 local CELLS_NONE = {}
 local RECIPE_MIN_W = 216
@@ -73,7 +74,6 @@ local FitCell = Agio.Theme.FitCell
 ---@field _mkt FontString
 ---@field _sale FontString
 ---@field _cost FontString
----@field _perDay FontString
 ---@field _cells table<string, FontString>
 ---@field _view Frame
 ---@field _kind string|nil
@@ -494,8 +494,6 @@ function RecipesTable.Create(listPanel, frame, deps)
 		local sample
 		if key == "mkt" then
 			sample = "999%"
-		elseif key == "perDay" then
-			sample = "9999"
 		else
 			sample = Agio.Money.FormatCompact(9999999)
 			if key == "profit" then
@@ -693,9 +691,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 		b._sale:SetJustifyH(Agio.Kit.GetGridTextAlign())
 		b._cost = Theme.CreateText(strip, "cell")
 		b._cost:SetJustifyH(Agio.Kit.GetGridTextAlign())
-		b._perDay = Theme.CreateText(strip, "cell")
-		b._perDay:SetJustifyH(Agio.Kit.GetGridTextAlign())
-		b._cells = { cost = b._cost, sale = b._sale, profit = b._profit, mkt = b._mkt, perDay = b._perDay }
+		b._cells = { cost = b._cost, sale = b._sale, profit = b._profit, mkt = b._mkt }
 
 		local function PaintFav(row)
 			if not row._favBtn then
@@ -970,6 +966,8 @@ function RecipesTable.Create(listPanel, frame, deps)
 		end
 	end
 
+	-- A hidden line that measures the reagent names: one per table, created on the first draw.
+	local lineMeasure = nil
 	Render = function()
 		if not frame then
 			return
@@ -980,12 +978,46 @@ function RecipesTable.Create(listPanel, frame, deps)
 		if viewH < ROW_H then
 			viewH = Theme.Window.SIZES.advisor.def[2] - 130
 		end
-		local visible = math.max(1, math.floor(viewH / ROW_H))
 		local total = #flat
-		local maxOff = math.max(0, total - visible)
+		-- Each row's height: a reagent line whose name does not fit its room takes two lines (measured once per draw).
+		if not lineMeasure then
+			local holder = CreateFrame("Frame", nil, box)
+			holder:SetSize(1, 1)
+			holder:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+			holder:SetAlpha(0)
+			lineMeasure = Theme.CreateText(holder, "cell")
+			lineMeasure:SetWordWrap(false)
+			lineMeasure:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+		end
+		local heights = {}
+		for i = 1, total do
+			local entry = flat[i]
+			heights[i] = ROW_H
+			if entry.kind == "line" then
+				local l = entry.line
+				local room = (gridFixedW - CELL_GAP) - (28 + (l.depth or 0) * 14 + 22)
+				lineMeasure:SetText(string.format("%s x%d", tostring(l.name or ""), l.qty or 1))
+				heights[i] = (Theme.MeasureText(lineMeasure, 0) or 0) > room and LINE_H2 or LINE_H
+			end
+		end
+		-- The last offset that still fills the list: the rows above it are scrolled off.
+		local maxOff, used = total, 0
+		while maxOff > 0 and used + heights[maxOff] <= viewH do
+			used = used + heights[maxOff]
+			maxOff = maxOff - 1
+		end
 		offset = math.max(0, math.min(offset, maxOff))
+		-- The rows that fit from the first one shown.
+		local visible, acc = 0, 0
+		for i = offset + 1, total do
+			if visible > 0 and acc + heights[i] > viewH then
+				break
+			end
+			acc = acc + heights[i]
+			visible = visible + 1
+		end
 		if scroll then
-			scroll:SetRange(total, visible)
+			scroll:SetRange(total, math.max(1, visible))
 			scroll:SetOffset(offset, true)
 		end
 		local rows = deps.GetRows and deps.GetRows() or {}
@@ -1022,7 +1054,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 			if not entry then
 				b:Hide()
 			else
-				local h = (entry.kind == "line") and LINE_H or ROW_H
+				local h = heights[offset + slot] or ROW_H
 				b:SetHeight(h)
 				b:ClearAllPoints()
 				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
@@ -1055,6 +1087,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._name:ClearAllPoints()
 					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", 6, 0)
 					b._name:SetPoint("RIGHT", b, "LEFT", gridFixedW - CELL_GAP - 18, 0)
+					b._name:SetWordWrap(false) -- a pooled row may come from a reagent line, which wraps
 					FitCell(b._name, r.name or "")
 					if quality and Theme.QualityColor then
 						b._name:SetTextColor(Theme.QualityColor(quality))
@@ -1118,7 +1151,6 @@ function RecipesTable.Create(listPanel, frame, deps)
 					ValueCell(b._sale, r.sale > 0 and Agio.Money.FormatCompact(r.sale) or "—")
 					ValueCell(b._profit, ProfitText(r))
 					ValueCell(b._mkt, MarketPctText(r))
-					ValueCell(b._perDay, r.perDay and string.format("%.0f", r.perDay) or "—")
 					ShowCells(b, CELLS_ROW)
 					b:SetScript("OnClick", function()
 						local model = deps.Model and deps.Model()
@@ -1155,7 +1187,10 @@ function RecipesTable.Create(listPanel, frame, deps)
 					b._name:ClearAllPoints()
 					b._name:SetPoint("LEFT", b._iconBox, "RIGHT", 6, 0)
 					SetNameRight(b)
-					FitCell(b._name, string.format("%s x%d", tostring(l.name or ""), l.qty or 1))
+					-- The name is the whole text: it wraps to a second line when it does not fit, and is never cut.
+					b._name:SetText(string.format("%s x%d", tostring(l.name or ""), l.qty or 1))
+					b._name:SetWordWrap(true)
+					b._name:SetMaxLines(2)
 					if lQuality and Theme.QualityColor then
 						b._name:SetTextColor(Theme.QualityColor(lQuality))
 					else
@@ -1169,7 +1204,6 @@ function RecipesTable.Create(listPanel, frame, deps)
 					end)
 					b._profit:SetText("")
 					b._mkt:SetText("")
-					b._perDay:SetText("")
 					ShowCells(b, CELLS_LINE)
 					b:SetScript("OnClick", nil)
 				else

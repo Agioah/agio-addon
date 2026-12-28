@@ -1224,7 +1224,6 @@
   "Own skins": "Eigene Skins",
   "PAUSED": "PAUSIERT",
   "PENDING": "OFFEN",
-  "PER DAY": "PRO TAG",
   "PHASE": "PHASE",
   "PREVIEW": "VORSCHAU",
   "PREVIEW (hover a header to see what it means)": "VORSCHAU (fahre über eine Spalte für Details)",
@@ -1643,7 +1642,6 @@
   "Sort by price or % of market to compare before you buy.": "Sortiere nach Preis oder % vom Markt, um vor dem Kauf zu vergleichen.",
   "Sort the list": "Liste sortieren",
   "Sound": "Ton",
-  "Source": "Quelle",
   "Spell": "Zauber",
   "Spent": "Ausgegeben",
   "Spider Silk Cloak": "Spinnenseidenumhang",
@@ -1887,7 +1885,6 @@
   "Units bought.": "Gekaufte Stückzahl.",
   "Units in the movement.": "Stückzahl der Bewegung.",
   "Units listed in the last full scan.": "Eingestellte Einheiten beim letzten Full Scan.",
-  "Units sold per day.": "Verkaufte Stück pro Tag.",
   "Units sold.": "Verkaufte Stückzahl.",
   "Units you have now.": "Stückzahl, die du aktuell hast.",
   "Unknown": "Unbekannt",
@@ -2189,6 +2186,5 @@
   "%d to buy for the queue": "%d für Warteschlange zu kaufen",
   "%d in queue": "%d in Warteschlange",
   "AH price": "AH-Preis",
-  "Level %d": "Stufe %d",
   "%d on AH": "%d im AH"
 }

@@ -19,6 +19,21 @@ local HAVE_W = 78
 local NEED_W = 84
 local SOURCE_W = 58
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
+-- A material name that does not fit its room takes two lines: the row grows to fit them (the name wraps, it is never cut).
+local ROW_H2 = 40
+-- The columns' right edges, from the row's right edge: each column is anchored to the row with its own fixed offset (no cell hangs
+-- on another cell, so a missing size on one cell cannot blank the rest). The header uses the same offsets.
+local ACTION_RIGHT = -GAP
+local COST_RIGHT = ACTION_RIGHT - ACTION_W - GAP
+local BUY_RIGHT = COST_RIGHT - COST_W - GAP
+local HAVE_RIGHT = BUY_RIGHT - BUY_W - GAP
+local NEED_RIGHT = HAVE_RIGHT - HAVE_W - GAP
+local SOURCE_RIGHT = NEED_RIGHT - NEED_W - GAP
+-- The name runs from the icon (4 px, 20 px wide, then GAP) to the source column.
+local NAME_LEFT = 4 + 20 + GAP
+local NAME_RIGHT = SOURCE_RIGHT - SOURCE_W - GAP
+-- The list box's inset from the header: the rows' viewport starts 1 px in and ends 8 px before the header's right edge.
+local VIEW_LEFT, VIEW_RIGHT = 1, -8
 
 local FitCell = Agio.Theme.FitCell
 
@@ -236,39 +251,48 @@ function MaterialsTab.Create(host, ctx)
 	head:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -4, -4)
 	Theme.Paint(head, "table.header")
 
+	-- The header's cells sit on the same offsets as the row's cells.
 	local hAction = Theme.CreateText(head, "colhead")
 	hAction:SetWidth(ACTION_W)
-	hAction:SetPoint("RIGHT", head, "RIGHT", -8 - GAP, 0)
+	hAction:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + ACTION_RIGHT, 0)
 	local hCost = Theme.CreateText(head, "colhead")
 	hCost:SetWidth(COST_W)
 	hCost:SetJustifyH("RIGHT")
-	hCost:SetPoint("RIGHT", hAction, "LEFT", -GAP, 0)
+	hCost:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + COST_RIGHT, 0)
 	hCost:SetText(T("mat_col_cost"))
 	local hBuy = Theme.CreateText(head, "colhead")
 	hBuy:SetWidth(BUY_W)
 	hBuy:SetJustifyH("RIGHT")
-	hBuy:SetPoint("RIGHT", hCost, "LEFT", -GAP, 0)
+	hBuy:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + BUY_RIGHT, 0)
 	hBuy:SetText(T("mat_col_buy"))
 	local hHave = Theme.CreateText(head, "colhead")
 	hHave:SetWidth(HAVE_W)
 	hHave:SetJustifyH("RIGHT")
-	hHave:SetPoint("RIGHT", hBuy, "LEFT", -GAP, 0)
+	hHave:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + HAVE_RIGHT, 0)
 	hHave:SetText(T("mat_col_have"))
 	local hNeed = Theme.CreateText(head, "colhead")
 	hNeed:SetWidth(NEED_W)
 	hNeed:SetJustifyH("RIGHT")
-	hNeed:SetPoint("RIGHT", hHave, "LEFT", -GAP, 0)
+	hNeed:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + NEED_RIGHT, 0)
 	hNeed:SetText(T("mat_col_need"))
 	local hSource = Theme.CreateText(head, "colhead")
 	hSource:SetWidth(SOURCE_W)
 	hSource:SetJustifyH("LEFT")
-	hSource:SetPoint("RIGHT", hNeed, "LEFT", -GAP, 0)
+	hSource:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + SOURCE_RIGHT, 0)
 	hSource:SetText(T("mat_col_source"))
 	local hMaterial = Theme.CreateText(head, "colhead")
-	hMaterial:SetPoint("LEFT", head, "LEFT", 24, 0)
-	hMaterial:SetPoint("RIGHT", hSource, "LEFT", -GAP, 0)
+	hMaterial:SetPoint("LEFT", head, "LEFT", VIEW_LEFT + NAME_LEFT, 0)
+	hMaterial:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + NAME_RIGHT, 0)
 	hMaterial:SetJustifyH("LEFT")
 	hMaterial:SetText(T("hdr_material"))
+	-- A hidden line that measures the material names (the room of a name decides whether its row takes two lines).
+	local measureHolder = CreateFrame("Frame", nil, host)
+	measureHolder:SetSize(1, 1)
+	measureHolder:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
+	measureHolder:SetAlpha(0)
+	local measureName = Theme.CreateText(measureHolder, "cell")
+	measureName:SetWordWrap(false)
+	measureName:SetPoint("TOPLEFT", measureHolder, "TOPLEFT", 0, 0)
 
 	local box = CreateFrame("Frame", nil, panel)
 	box:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
@@ -308,6 +332,17 @@ function MaterialsTab.Create(host, ctx)
 		self.Render()
 	end)
 
+	--- The height of a material row: two lines when its name does not fit the room (the name wraps and the row grows), else one.
+	---@param measure FontString a hidden line of the name's font
+	---@param row table a material row
+	---@param room number the width the name has in a row
+	---@return number
+	local function RowHeightOf(measure, row, room)
+		local itemID = tonumber(row.itemID) or tonumber(row.id)
+		measure:SetText(MaterialName(itemID, row.name))
+		local w = Agio.Theme.MeasureText(measure, 0) or 0
+		return w > room and ROW_H2 or ROW_H
+	end
 	---@param slot number
 	---@return ProfMaterialRow
 	local function EnsureRow(slot)
@@ -345,17 +380,16 @@ function MaterialsTab.Create(host, ctx)
 		b._cost = Theme.CreateText(b, "cell")
 		b._cost:SetWidth(COST_W)
 		b._cost:SetJustifyH("RIGHT")
-		b._action = nil
 		b._actionSlot = CreateFrame("Frame", nil, b)
-		b._actionSlot:SetWidth(ACTION_W)
-		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", -GAP, 0)
-		b._cost:SetPoint("RIGHT", b._actionSlot, "LEFT", -GAP, 0)
-		b._buy:SetPoint("RIGHT", b._cost, "LEFT", -GAP, 0)
-		b._have:SetPoint("RIGHT", b._buy, "LEFT", -GAP, 0)
-		b._need:SetPoint("RIGHT", b._have, "LEFT", -GAP, 0)
-		b._source:SetPoint("RIGHT", b._need, "LEFT", -GAP, 0)
-		b._name:SetPoint("LEFT", b._iconBox, "RIGHT", GAP, 0)
-		b._name:SetPoint("RIGHT", b._source, "LEFT", -GAP, 0)
+		b._actionSlot:SetSize(ACTION_W, ROW_H)
+		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", ACTION_RIGHT, 0)
+		b._cost:SetPoint("RIGHT", b, "RIGHT", COST_RIGHT, 0)
+		b._buy:SetPoint("RIGHT", b, "RIGHT", BUY_RIGHT, 0)
+		b._have:SetPoint("RIGHT", b, "RIGHT", HAVE_RIGHT, 0)
+		b._need:SetPoint("RIGHT", b, "RIGHT", NEED_RIGHT, 0)
+		b._source:SetPoint("RIGHT", b, "RIGHT", SOURCE_RIGHT, 0)
+		b._name:SetPoint("LEFT", b, "LEFT", NAME_LEFT, 0)
+		b._name:SetPoint("RIGHT", b, "RIGHT", NAME_RIGHT, 0)
 		b:SetScript("OnEnter", function(row)
 			local acc = Theme.Token("acc")
 			Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.22)
@@ -392,17 +426,37 @@ function MaterialsTab.Create(host, ctx)
 		if viewH < ROW_H then
 			viewH = Agio.Theme.Window.SIZES.advisor.def[2] - 190
 		end
-		local visible = math.max(1, math.floor(viewH / ROW_H))
 		local total = #filtered
-		local maxOff = math.max(0, total - visible)
+		-- Each row's height: two lines for a name that does not fit its room, measured once per draw.
+		local viewW = viewport:GetWidth() or 0
+		local room = viewW > 0 and (viewW + NAME_RIGHT - NAME_LEFT) or math.huge
+		local heights = {}
+		for i = 1, total do
+			heights[i] = RowHeightOf(measureName, filtered[i], room)
+		end
+		-- The last offset that still fills the list: the rows above it are scrolled off.
+		local maxOff, used = total, 0
+		while maxOff > 0 and used + heights[maxOff] <= viewH do
+			used = used + heights[maxOff]
+			maxOff = maxOff - 1
+		end
 		if self.offset > maxOff then
 			self.offset = maxOff
 		end
 		if self.offset < 0 then
 			self.offset = 0
 		end
+		-- The rows that fit from the first one shown.
+		local visible, acc = 0, 0
+		for i = self.offset + 1, total do
+			if visible > 0 and acc + heights[i] > viewH then
+				break
+			end
+			acc = acc + heights[i]
+			visible = visible + 1
+		end
 		if self.scroll then
-			self.scroll:SetRange(total, visible)
+			self.scroll:SetRange(total, math.max(1, visible))
 			self.scroll:SetOffset(self.offset, true)
 		end
 		local showEmpty = total == 0
@@ -413,6 +467,7 @@ function MaterialsTab.Create(host, ctx)
 		local y = 0
 		for slot = 1, visible do
 			local row = filtered[self.offset + slot]
+			local h = heights[self.offset + slot] or ROW_H
 			local b = self.pool[slot]
 			if row then
 				b = b or EnsureRow(slot)
@@ -420,18 +475,21 @@ function MaterialsTab.Create(host, ctx)
 				local itemID = tonumber(row.itemID) or tonumber(row.id)
 				local itemName = MaterialName(itemID, row.name)
 				b._idx = self.offset + slot
-				b:SetHeight(ROW_H)
+				b:SetHeight(h)
 				b:ClearAllPoints()
 				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
 				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
-				y = y + ROW_H
+				y = y + h
 				local need, have, buy = RowAmounts(row)
 				b._itemID = itemID
 				b._itemName = itemName
 				local quality = itemID and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(itemID) or nil
 				Theme.PaintItemIcon(b._iconBox, quality)
 				b._icon:SetTexture(ItemIcon(itemID))
-				FitCell(b._name, itemName)
+				-- The name is the whole text: it wraps to a second line when it does not fit, and is never cut.
+				b._name:SetText(itemName)
+				b._name:SetWordWrap(true)
+				b._name:SetMaxLines(2)
 				if quality and Theme.QualityColor then
 					b._name:SetTextColor(Theme.QualityColor(quality))
 				else

@@ -1235,7 +1235,6 @@
   "Own skins": "Skin personali",
   "PAUSED": "IN PAUSA",
   "PENDING": "IN SOSPESO",
-  "PER DAY": "AL GIORNO",
   "PHASE": "FASE",
   "PREVIEW": "ANTEPRIMA",
   "PREVIEW (hover a header to see what it means)": "ANTEPRIMA (passa il mouse su un'intestazione per vedere cosa significa)",
@@ -1658,7 +1657,6 @@
   "Sort by price or % of market to compare before you buy.": "Ordina per prezzo o % del mercato per confrontare prima di comprare.",
   "Sort the list": "Ordina la lista",
   "Sound": "Suono",
-  "Source": "Origine",
   "Spell": "Incantesimo",
   "Spent": "Speso",
   "Spider Silk Cloak": "Mantello di Seta di Ragno",
@@ -1908,7 +1906,6 @@
     "Unidades publicadas en el último escaneo completo.": "Unità pubblicate nell'ultimo scan completo.",
     "Unidades publicadas en el último escaneo.": "Unità pubblicate nell'ultimo scan."
   },
-  "Units sold per day.": "Unità vendute al giorno.",
   "Units sold.": "Unità vendute.",
   "Units you have now.": "Unità che possiedi ora.",
   "Unknown": {
@@ -2217,6 +2214,5 @@
   "%d to buy for the queue": "%d da comprare per la coda",
   "%d in queue": "%d in coda",
   "AH price": "Prezzo AH",
-  "Level %d": "Livello %d",
   "%d on AH": "%d in asta"
 }

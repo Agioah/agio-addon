@@ -29,7 +29,7 @@ return function(Test, AssertEq, AssertTrue)
 		ResetAlign()
 		AssertEq(AlignsOf(GC.Visible("acc")), "name=l,sold=r,bought=r,avg_sale=r,avg_cost=r,margin=r,balance=r",
 			"accounting: the item column left, the default visible columns right")
-		AssertEq(AlignsOf(GC.Visible("prof")), "recipe=l,cost=r,sale=r,profit=r,mkt=r,perDay=r", "advisor: recipe left, numbers right")
+		AssertEq(AlignsOf(GC.Visible("prof")), "recipe=l,cost=r,sale=r,profit=r,mkt=r", "advisor: recipe left, numbers right")
 		AssertEq(AlignsOf(GC.Visible("deals")), "name=l,buy=r,sell=r,profit=r,margin=r,age=r", "arbitrage: name left, numbers right")
 		AssertEq(select(3, GC.Keys("acc")), "accColumnAlign", "the accounting alignment preference")
 		AssertEq(select(3, GC.Keys("prof")), "profColumnAlign", "the advisor alignment preference")

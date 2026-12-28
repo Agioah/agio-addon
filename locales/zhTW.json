@@ -1213,7 +1213,6 @@
   "Own skins": "自訂外觀",
   "PAUSED": "已暫停",
   "PENDING": "待售",
-  "PER DAY": "日銷量",
   "PHASE": "階段",
   "PREVIEW": "預覽",
   "PREVIEW (hover a header to see what it means)": "預覽（滑鼠移至標頭可查看含義）",
@@ -1629,7 +1628,6 @@
   "Sort by price or % of market to compare before you buy.": "依價格或市場價%排序，購買前方便比較。",
   "Sort the list": "排序清單",
   "Sound": "音效",
-  "Source": "來源",
   "Spell": "法術",
   "Spent": "已花",
   "Spider Silk Cloak": "蛛絲披風",
@@ -1869,7 +1867,6 @@
     "Unidades publicadas en el último escaneo completo.": "上次完整掃描中上架的數量。",
     "Unidades publicadas en el último escaneo.": "上次完整掃描中上架的數量。"
   },
-  "Units sold per day.": "每日售出數量。",
   "Units sold.": "售出數量。",
   "Units you have now.": "目前擁有的數量。",
   "Unknown": {
@@ -2175,6 +2172,5 @@
   "%d to buy for the queue": "%d 項佇列待購",
   "%d in queue": "%d 在佇列中",
   "AH price": "拍賣場價格",
-  "Level %d": "等級 %d",
   "%d on AH": "%d 在拍賣場"
 }

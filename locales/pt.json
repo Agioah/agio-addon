@@ -1226,7 +1226,6 @@
   "Own skins": "Skins próprias",
   "PAUSED": "PAUSADA",
   "PENDING": "PENDENTE",
-  "PER DAY": "POR DIA",
   "PHASE": "FASE",
   "PREVIEW": "PRÉVIA",
   "PREVIEW (hover a header to see what it means)": "PRÉVIA (passe o mouse sobre um cabeçalho para ver o que significa)",
@@ -1649,7 +1648,6 @@
   "Sort by price or % of market to compare before you buy.": "Ordene por preço ou % do mercado para comparar antes de comprar.",
   "Sort the list": "Ordenar a lista",
   "Sound": "Som",
-  "Source": "Origem",
   "Spell": "Feitiço",
   "Spent": "Gasto",
   "Spider Silk Cloak": "Manto de Seda de Aranha",
@@ -1899,7 +1897,6 @@
     "Unidades publicadas en el último escaneo completo.": "Unidades anunciadas no último escaneamento completo.",
     "Unidades publicadas en el último escaneo.": "Unidades anunciadas no último escaneamento."
   },
-  "Units sold per day.": "Unidades vendidas por dia.",
   "Units sold.": "Unidades vendidas.",
   "Units you have now.": "Unidades que você tem agora.",
   "Unknown": {
@@ -2211,6 +2208,5 @@
   "%d to buy for the queue": "%d para comprar para a fila",
   "%d in queue": "%d na fila",
   "AH price": "Preço na AH",
-  "Level %d": "Nível %d",
   "%d on AH": "%d na AH"
 }

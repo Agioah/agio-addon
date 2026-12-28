@@ -1225,7 +1225,6 @@
   "Own skins": "Свои скины",
   "PAUSED": "ПАУЗА",
   "PENDING": "ОЖИДАЕТ",
-  "PER DAY": "В ДЕНЬ",
   "PHASE": "ФАЗА",
   "PREVIEW": "ПРЕДПРОСМОТР",
   "PREVIEW (hover a header to see what it means)": "ПРЕДПРОСМОТР (наведи на заголовок, чтобы узнать значение)",
@@ -1648,7 +1647,6 @@
   "Sort by price or % of market to compare before you buy.": "Сортируй по цене или % от рынка, чтобы сравнить перед покупкой.",
   "Sort the list": "Сортировка списка",
   "Sound": "Звук",
-  "Source": "Источник",
   "Spell": "Заклинание",
   "Spent": "Потрачено",
   "Spider Silk Cloak": "Плащ из паучьего шелка",
@@ -1898,7 +1896,6 @@
     "Unidades publicadas en el último escaneo completo.": "Единиц, выставленных в последнем полном скане.",
     "Unidades publicadas en el último escaneo.": "Единиц, выставленных в последнем скане."
   },
-  "Units sold per day.": "Продано штук в день.",
   "Units sold.": "Продано штук.",
   "Units you have now.": "Сколько штук у тебя сейчас.",
   "Unknown": {
@@ -2207,6 +2204,5 @@
   "%d to buy for the queue": "Купить для очереди: %d",
   "%d in queue": "В очереди: %d",
   "AH price": "Цена на аукционе",
-  "Level %d": "Уровень %d",
   "%d on AH": "На аукционе: %d"
 }

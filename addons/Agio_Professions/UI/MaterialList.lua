@@ -12,6 +12,9 @@ Agio.UI.MaterialList = MaterialList
 local FRAME_NAME = "AgioMaterialListFrame"
 local LAYOUT_KEY = "matlist"
 local ROW_H = 30
+-- A material name that does not fit its room takes two lines: the row grows to fit them (the name wraps, it is never cut).
+local ROW_H2 = 40
+local measureName = nil -- a hidden line that measures the names (created on the first draw)
 local SOURCE_W = 46
 local QTY_W = 56
 
@@ -19,6 +22,10 @@ local FitCell = Agio.Theme.FitCell
 
 local MutedCell = Agio.Theme.MutedCell
 local ICON_BTN = 18
+-- The name runs from the icon (at 28 px, 16 px wide, then 6 px) to the quantity column (the search button, the source and the quantity
+-- sit at the right edge, 4 px apart).
+local NAME_LEFT = 28 + 16 + 6
+local NAME_RIGHT = 4 + ICON_BTN + 4 + SOURCE_W + 4 + QTY_W + 6
 local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 
 ---@class ProfMatListRow: Button
@@ -332,17 +339,48 @@ function MaterialList.Refresh()
 	if viewH < ROW_H then
 		viewH = Agio.Theme.Window.SIZES.matlist.def[2] - 100
 	end
-	local visible = math.max(1, math.floor(viewH / ROW_H))
 	local total = #rows
-	local maxOff = math.max(0, total - visible)
+	if not measureName then
+		local holder = CreateFrame("Frame", nil, ui.viewport)
+		holder:SetSize(1, 1)
+		holder:SetPoint("TOPLEFT", ui.viewport, "TOPLEFT", 0, 0)
+		holder:SetAlpha(0)
+		measureName = Agio.Theme.CreateText(holder, "cell")
+		measureName:SetWordWrap(false)
+		measureName:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+	end
+	-- Each row's height: two lines for a name that does not fit its room, measured once per draw.
+	local viewW = ui.viewport:GetWidth() or 0
+	local room = viewW > 0 and (viewW - NAME_LEFT - NAME_RIGHT) or math.huge
+	local heights = {}
+	for i = 1, total do
+		local itemID = tonumber(rows[i].itemID) or tonumber(rows[i].id)
+		measureName:SetText(MaterialName(itemID, rows[i].name))
+		heights[i] = (Agio.Theme.MeasureText(measureName, 0) or 0) > room and ROW_H2 or ROW_H
+	end
+	-- The last offset that still fills the list: the rows above it are scrolled off.
+	local maxOff, used = total, 0
+	while maxOff > 0 and used + heights[maxOff] <= viewH do
+		used = used + heights[maxOff]
+		maxOff = maxOff - 1
+	end
 	if offset > maxOff then
 		offset = maxOff
 	end
 	if offset < 0 then
 		offset = 0
 	end
+	-- The rows that fit from the first one shown.
+	local visible, acc = 0, 0
+	for i = offset + 1, total do
+		if visible > 0 and acc + heights[i] > viewH then
+			break
+		end
+		acc = acc + heights[i]
+		visible = visible + 1
+	end
 	if ui.scroll then
-		ui.scroll:SetRange(total, visible)
+		ui.scroll:SetRange(total, math.max(1, visible))
 		ui.scroll:SetOffset(offset, true)
 	end
 	ui.empty:SetShown(total == 0)
@@ -352,6 +390,7 @@ function MaterialList.Refresh()
 	local y = 0
 	for slot = 1, visible do
 		local row = rows[offset + slot]
+		local h = heights[offset + slot] or ROW_H
 		local b = pool[slot] or EnsureRow(slot)
 		---@cast b ProfMatListRow
 		if not row then
@@ -369,13 +408,16 @@ function MaterialList.Refresh()
 			b._itemNeed = need
 			b._itemHave = have
 			b._itemBuy = buy
-			b:SetHeight(ROW_H)
+			b:SetHeight(h)
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", ui.viewport, "TOPLEFT", 0, -y)
 			b:SetPoint("TOPRIGHT", ui.viewport, "TOPRIGHT", 0, -y)
-			y = y + ROW_H
+			y = y + h
 			b._icon:SetTexture(ItemIcon(itemID))
-			FitCell(b._name, itemName)
+			-- The name is the whole text: it wraps to a second line when it does not fit, and is never cut.
+			b._name:SetText(itemName)
+			b._name:SetWordWrap(true)
+			b._name:SetMaxLines(2)
 			if buy <= 0 then
 				b._qty:SetText(Colored(T("mat_complete"), "good"))
 			else

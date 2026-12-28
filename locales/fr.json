@@ -1241,7 +1241,6 @@
   "Own skins": "Skins perso",
   "PAUSED": "PAUSE",
   "PENDING": "EN ATTENTE",
-  "PER DAY": "PAR JOUR",
   "PHASE": "PHASE",
   "PREVIEW": "APERÇU",
   "PREVIEW (hover a header to see what it means)": "APERÇU (survole un en-tête pour voir sa signification)",
@@ -1664,7 +1663,6 @@
   "Sort by price or % of market to compare before you buy.": "Trie par prix ou % du marché pour comparer avant d'acheter.",
   "Sort the list": "Trier la liste",
   "Sound": "Son",
-  "Source": "Source",
   "Spell": "Sortilège",
   "Spent": "Dépensé",
   "Spider Silk Cloak": "Cape en soie d'araignée",
@@ -1911,7 +1909,6 @@
   "Units bought.": "Unités achetées.",
   "Units in the movement.": "Unités dans le mouvement.",
   "Units listed in the last full scan.": "Unités en vente lors du dernier Full Scan.",
-  "Units sold per day.": "Unités vendues par jour.",
   "Units sold.": "Unités vendues.",
   "Units you have now.": "Unités que tu possèdes actuellement.",
   "Unknown": {
@@ -2220,6 +2217,5 @@
   "%d to buy for the queue": "%d à acheter pour la file",
   "%d in queue": "%d en file",
   "AH price": "Prix HV",
-  "Level %d": "Niveau %d",
   "%d on AH": "%d à l'HV"
 }
