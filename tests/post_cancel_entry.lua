@@ -466,4 +466,28 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(entry.es, "Perderás el depósito: %s", "the Spanish text (neutral, no voseo)")
 		AssertEq(entry.en, "You will lose the deposit: %s", "the English text")
 	end)
+
+	Test("Cancel door: AUCTION_CANCELED frees the gate only when a matching cancel request owns the busy lock", function()
+		WithDoor({ goblin = true }, function(h)
+			-- While another request (bid/post/commodity) holds the busy lock, AUCTION_CANCELED must NOT free it.
+			Agio.AH.Gate.SetStateForTests(true, false)
+			Agio.AH.Gate.SetBusy(true, "bid")
+			h.fireWoW("AUCTION_CANCELED", 77)
+			AssertEq(Agio.AH.Gate.IsBusy(), true, "AUCTION_CANCELED does not free a bid busy lock")
+			AssertEq(Agio.AH.Gate.GetBusyKind(), "bid", "busy kind stays bid")
+
+			Agio.AH.Gate.SetStateForTests(true, false)
+			AssertEq(h.Post.Cancel(AUCTION), true, "cancel 77 sent")
+			AssertEq(Agio.AH.Gate.IsBusy(), true, "cancel 77 owns the busy lock")
+			AssertEq(Agio.AH.Gate.GetBusyKind(), "cancel", "busy kind is cancel")
+
+			-- A stray AUCTION_CANCELED for another auctionID does not free cancel 77's busy lock.
+			h.fireWoW("AUCTION_CANCELED", 88)
+			AssertEq(Agio.AH.Gate.IsBusy(), true, "other auctionID keeps the busy lock")
+
+			-- Matching auctionID frees it.
+			h.fireWoW("AUCTION_CANCELED", 77)
+			AssertEq(Agio.AH.Gate.IsBusy(), false, "matching AUCTION_CANCELED frees the busy lock")
+		end)
+	end)
 end

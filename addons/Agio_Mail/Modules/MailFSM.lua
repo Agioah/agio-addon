@@ -1362,7 +1362,8 @@ function MailFSM.ReadTakeItem(index, slot, key)
 	local attachments = #ReadAttachments(index, h.hasItem)
 	-- The 7-day history records what this take gave: the mail as it is now is the baseline, the next inbox update the reading.
 	readerTake = { before = HistorySnapshot(index, h), key = h.stableKey, hint = index }
-	MailFSM._api.TakeInboxItem(index, slot)
+	CaptureTake(index)
+	CallWithoutHooks(MailFSM._api.TakeInboxItem, index, slot)
 	LogReaderAction("read.take", "Took an item from mail", h, { kind = "item", slot = slot, attachments = attachments }, started)
 	return true, nil
 end

@@ -318,7 +318,8 @@ function Inventory.GetCount(itemKey, opts)
 end
 
 --- Units per item for a scope and the selected sources. Units only. The logged-in character's bags and bank are live:
---- their items are the ones named in opts.itemKeys, or else the items of its bags and bank snapshots.
+--- their items are the ones named in opts.itemKeys, or else the items of its bags and bank snapshots merged with live
+--- container item IDs so newly looted items are never missing while waiting for capture.
 ---@param opts table|nil  scope, charKey, sources, itemKeys
 ---@return table<string, number> totals  itemKey -> units (items with no units are absent)
 function Inventory.GetTotals(opts)
@@ -369,6 +370,8 @@ function Inventory.GetTotals(opts)
 		local ids = liveCandidates
 		if filter then
 			ids = filter
+		elseif Agio.InventoryCapture and type(Agio.InventoryCapture.AddLiveItemIDs) == "function" then
+			Agio.InventoryCapture.AddLiveItemIDs(ids, selected.bags == true, selected.bank == true)
 		end
 		for id in pairs(ids) do
 			local bags, bank = LiveBagsBank(id)

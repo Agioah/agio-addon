@@ -1143,5 +1143,41 @@ return function(Test, AssertEq, AssertTrue)
 		Restore()
 	end)
 
+	Test("Reader take item: announces MAIL_TAKE_CAPTURE before TakeInboxItem and brackets the call without hooks", function()
+		Fresh()
+		local c = NewClient({ ItemMail("Casa de Subastas", "Subasta expirada", 20, 1) })
+		local trace = {}
+		local EV = Agio.Contracts.EVENTS
+		local acct = Agio.Accounting
+		local savedCapture = acct and acct.CaptureInboxTake
+		local beginCount, endCount = 0, 0
+		if acct then
+			acct.CaptureInboxTake = function(index)
+				trace[#trace + 1] = "capture:" .. tostring(index) .. ":calls=" .. tostring(#c.calls)
+				return nil
+			end
+		end
+		Agio.Events.On(EV.MAIL_CLIENT_CALL_BEGIN, function() beginCount = beginCount + 1 end)
+		Agio.Events.On(EV.MAIL_CLIENT_CALL_END, function() endCount = endCount + 1 end)
+		local ok, err = pcall(function()
+			local key = FSM.ReadMail(1).stableKey
+			local took, why = FSM.ReadTakeItem(1, 1, key)
+			AssertEq(took, true, "ReadTakeItem succeeds: " .. tostring(why))
+		end)
+		if acct then
+			acct.CaptureInboxTake = savedCapture
+		end
+		if not ok then
+			error(err, 0)
+		end
+		AssertEq(#trace, 1, "CaptureTake announced once")
+		AssertEq(trace[1], "capture:1:calls=0", "captured before TakeInboxItem ran")
+		AssertEq(beginCount, 1, "MAIL_CLIENT_CALL_BEGIN emitted once")
+		AssertEq(endCount, 1, "MAIL_CLIENT_CALL_END emitted once")
+		AssertEq(#c.calls, 1, "TakeInboxItem called once")
+		AssertEq(c.calls[1].kind, "slot", "slot take call")
+		Restore()
+	end)
+
 	Restore()
 end
