@@ -2196,7 +2196,17 @@
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
   "▼ %d%%": "▼ %d%%",
-  "%d ready · %d followed": "%d prontos · %d seguidos",
+  "%d character with a profession": "%d personagem com profissão",
+  "%d followed": {
+    "%d seguido": "%d seguido",
+    "%d seguidos": "%d seguidos"
+  },
+  "%d material": "%d material",
+  "%d ready": {
+    "%d listo": "%d pronto",
+    "%d listos": "%d prontos"
+  },
+  "%d recipe": "%d receita",
   "%d materials": "%d materiais",
   "%d to buy for the queue": "%d para comprar para a fila",
   "%d in queue": "%d na fila",

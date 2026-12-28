@@ -738,7 +738,8 @@ function UnknownTab.Create(host, asideHost, ctx)
 	-- The subtitle after the profession picker: the recipes listed (all of them sell on the AH).
 	---@return string
 	local function Subtitle()
-		return " · " .. T("adv_count", #state.filtered)
+		local count = #state.filtered
+		return " · " .. T(count == 1 and "adv_count_one" or "adv_count", count)
 	end
 
 	--- Filters the rows again and keeps the selection on the same recipe (or the first row). The cell widths are measured only

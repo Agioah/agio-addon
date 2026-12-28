@@ -2160,7 +2160,17 @@
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
   "▼ %d%%": "▼ %d%%",
-  "%d ready · %d followed": "%d 已就緒 · %d 已追蹤",
+  "%d character with a profession": "%d個具專業技能的角色",
+  "%d followed": {
+    "%d seguido": "%d 已追蹤",
+    "%d seguidos": "%d 已追蹤"
+  },
+  "%d material": "%d 種材料",
+  "%d ready": {
+    "%d listo": "%d 已就緒",
+    "%d listos": "%d 已就緒"
+  },
+  "%d recipe": "%d個配方",
   "%d materials": "%d 種材料",
   "%d to buy for the queue": "%d 項佇列待購",
   "%d in queue": "%d 在佇列中",

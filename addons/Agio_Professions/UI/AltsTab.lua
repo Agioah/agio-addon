@@ -15,11 +15,11 @@ local ROW_H = 30
 local HEAD_H = 24 -- the column header row
 local BAR_W = 64
 local ASIDE_W = 248
-local FOLLOW_W = 82
-local CD_W = 96
+local FOLLOW_W = 98
+local CD_W = 88
 local SKILL_W = 124
 local SKILL_TEXT_W = 52 -- "375/375" at the grid text size, right of the 64 px bar
-local PROF_W = 104
+local PROF_W = 96
 local DEFAULT_MAX_SKILL = 375
 local ITEM_LEFT = 10 -- the character text starts this far from the left edge
 local NAME_MIN_W = 76 -- the pinned character column never gets narrower than this
@@ -237,10 +237,11 @@ function AltsTab.Create(host, asideHost, ctx)
 
 	--- The subtitle: "N characters with a profession".
 	function self.Subtitle()
-		return T("alts_subtitle", #BuildAlts())
+		local count = #BuildAlts()
+		return T(count == 1 and "alts_subtitle_one" or "alts_subtitle", count)
 	end
 
-	--- The footer status: "N listo · M seguidos".
+	--- The footer status: "N listo(s) · M seguido(s)".
 	function self.Status()
 		local now = type(_G.time) == "function" and _G.time() or 0
 		local ready, tracked = 0, 0
@@ -252,7 +253,9 @@ function AltsTab.Create(host, asideHost, ctx)
 				tracked = tracked + 1
 			end
 		end
-		return T("alts_ready_tracked", ready, tracked)
+		return T(ready == 1 and "alts_ready_one" or "alts_ready_many", ready)
+			.. " · "
+			.. T(tracked == 1 and "alts_followed_one" or "alts_followed_many", tracked)
 	end
 
 	local panel = CreateFrame("Frame", nil, host)

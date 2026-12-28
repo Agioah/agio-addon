@@ -2192,7 +2192,17 @@
   "≈ %d MB": "≈ %d МБ",
   "▲ %d%%": "▲ %d%%",
   "▼ %d%%": "▼ %d%%",
-  "%d ready · %d followed": "Готово: %d · Отслеживается: %d",
+  "%d character with a profession": "%d перс. с профессией",
+  "%d followed": {
+    "%d seguido": "Отслеживается: %d",
+    "%d seguidos": "Отслеживается: %d"
+  },
+  "%d material": "Материалы: %d",
+  "%d ready": {
+    "%d listo": "Готово: %d",
+    "%d listos": "Готово: %d"
+  },
+  "%d recipe": "Рецепты: %d",
   "%d materials": "Материалы: %d",
   "%d to buy for the queue": "Купить для очереди: %d",
   "%d in queue": "В очереди: %d",

@@ -2157,7 +2157,17 @@
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
   "▼ %d%%": "▼ %d%%",
-  "%d ready · %d followed": "%d 已就绪 · %d 已关注",
+  "%d character with a profession": "%d个带专业的角色",
+  "%d followed": {
+    "%d seguido": "%d 已关注",
+    "%d seguidos": "%d 已关注"
+  },
+  "%d material": "%d 种材料",
+  "%d ready": {
+    "%d listo": "%d 已就绪",
+    "%d listos": "%d 已就绪"
+  },
+  "%d recipe": "%d个配方",
   "%d materials": "%d 种材料",
   "%d to buy for the queue": "%d 项队列待购",
   "%d in queue": "%d 在队列中",

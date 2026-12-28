@@ -2163,7 +2163,17 @@
   "≈ %d MB": "≈ %d MB",
   "▲ %d%%": "▲ %d%%",
   "▼ %d%%": "▼ %d%%",
-  "%d ready · %d followed": "%d명 준비됨 · %d명 추적 중",
+  "%d character with a profession": "전문 기술 보유 캐릭터 %d명",
+  "%d followed": {
+    "%d seguido": "%d명 추적 중",
+    "%d seguidos": "%d명 추적 중"
+  },
+  "%d material": "재료 %d개",
+  "%d ready": {
+    "%d listo": "%d명 준비됨",
+    "%d listos": "%d명 준비됨"
+  },
+  "%d recipe": "도안 %d개",
   "%d materials": "재료 %d개",
   "%d to buy for the queue": "대기열용 구입 필요 %d개",
   "%d in queue": "대기열에 %d개",

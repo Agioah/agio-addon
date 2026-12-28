@@ -1055,6 +1055,119 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Singular counts (0, 1, 2) and Cooldowns Don't follow column width", function()
+		WithTabs(function()
+			local savedTrees = {}
+			for k, v in pairs(TREES) do savedTrees[k] = v end
+			-- 0, 1, 2 recipes via adv_count / adv_count_one in Advisor & UnknownTab
+			local savedGetAll = _G.C_TradeSkillUI.GetAllRecipeIDs
+			local ok, err = pcall(function()
+				-- 0 recipes
+				_G.C_TradeSkillUI.GetAllRecipeIDs = function() return {} end
+				Advisor.Open()
+				Advisor.ShowSection("recipes")
+				local root = _G.AgioProfitAdvisor
+				AssertEq(root.headerSub:GetText(), " · " .. T("adv_count", 0), "0 recipes uses plural adv_count")
+				AssertEq(root.statusText:GetText(), T("adv_count", 0) .. " · " .. T("queue_units_count", 0), "0 recipes footer uses plural")
+
+				-- 1 recipe
+				_G.C_TradeSkillUI.GetAllRecipeIDs = function() return { 1001 } end
+				Advisor.Refresh()
+				AssertEq(root.headerSub:GetText(), " · " .. T("adv_count_one", 1), "1 recipe uses singular adv_count_one")
+				AssertEq(root.statusText:GetText(), T("adv_count_one", 1) .. " · " .. T("queue_units_count", 0), "1 recipe footer uses singular")
+
+				-- 2 recipes
+				_G.C_TradeSkillUI.GetAllRecipeIDs = function() return { 1001, 1002 } end
+				Advisor.Refresh()
+				AssertEq(root.headerSub:GetText(), " · " .. T("adv_count", 2), "2 recipes uses plural adv_count")
+				AssertEq(root.statusText:GetText(), T("adv_count", 2) .. " · " .. T("queue_units_count", 0), "2 recipes footer uses plural")
+
+				-- UnknownTab: 0, 1, 2 recipes
+				Advisor.ShowSection("missing")
+				local unk = Agio.UI.UnknownTab
+				if unk then
+					AssertEq(root.headerSub:GetText(), " · " .. T("adv_count", 0), "UnknownTab 0 recipes uses plural")
+				end
+
+				-- MaterialsTab: 0, 1, 2 materials
+				Advisor.ShowSection("materials")
+				AssertEq(root.statusText:GetText(), T("mat_count", 0) .. " · " .. Agio.Money.FormatCompact(0), "0 materials uses plural mat_count")
+				TREES[1001] = {
+					name = "Solo Mat", outputItemID = 2001, outputQty = 1, craftCost = 10, outputValue = 50,
+					profit = 35, complete = true,
+					reagents = { { name = "Loto", itemID = 3001, qty = 1, unitCost = 10, totalCost = 10, bestSource = "ah" } },
+				}
+				CQ.Add(1001, 1)
+				Advisor.Refresh()
+				AssertEq(root.statusText:GetText(), T("mat_count_one", 1) .. " · " .. Agio.Money.FormatCompact(10), "1 material uses singular mat_count_one")
+				TREES[1001] = {
+					name = "Two Mats", outputItemID = 2001, outputQty = 1, craftCost = 20, outputValue = 50,
+					profit = 25, complete = true,
+					reagents = {
+						{ name = "Loto", itemID = 3001, qty = 1, unitCost = 10, totalCost = 10, bestSource = "ah" },
+						{ name = "Agua", itemID = 3002, qty = 1, unitCost = 10, totalCost = 10, bestSource = "vendor" },
+					},
+				}
+				Advisor.Refresh()
+				AssertEq(root.statusText:GetText(), T("mat_count", 2) .. " · " .. Agio.Money.FormatCompact(20), "2 materials uses plural mat_count")
+
+				-- AltsTab: 0 characters
+				Agio.db.accountCharacters = {}
+				Advisor.ShowSection("alts")
+				AssertEq(root.headerSub:GetText(), T("alts_subtitle", 0), "0 alts uses plural alts_subtitle")
+				AssertEq(root.statusText:GetText(), T("alts_ready_many", 0) .. " · " .. T("alts_followed_many", 0), "0 ready and 0 followed use plural")
+
+				-- AltsTab: 1 character, 1 ready, 1 followed
+				Agio.db.accountCharacters = {
+					["Alt1@normal"] = {
+						name = "Alt1", realm = "Realm 1 Normal", realmKey = "normal", class = "MAGE", level = 30, seen = 5,
+						professions = { { slot = 1, skillLine = 171, name = "Alquimia", skill = 300, maxSkill = 375 } },
+						follow = true,
+					},
+				}
+				Advisor.ShowSection("recipes")
+				Advisor.ShowSection("alts")
+				AssertEq(root.headerSub:GetText(), T("alts_subtitle_one", 1), "1 alt uses singular alts_subtitle_one")
+				AssertEq(root.statusText:GetText(), T("alts_ready_one", 1) .. " · " .. T("alts_followed_one", 1), "1 ready and 1 followed use singular")
+
+				-- AltsTab: 2 characters, 2 ready, 2 followed
+				Agio.db.accountCharacters["Alt2@normal"] = {
+					name = "Alt2", realm = "Realm 1 Normal", realmKey = "normal", class = "WARRIOR", level = 60, seen = 10,
+					professions = { { slot = 1, skillLine = 164, name = "Herrería", skill = 375, maxSkill = 375 } },
+					follow = true,
+				}
+				Advisor.ShowSection("recipes")
+				Advisor.ShowSection("alts")
+				AssertEq(root.headerSub:GetText(), T("alts_subtitle", 2), "2 alts uses plural alts_subtitle")
+				AssertEq(root.statusText:GetText(), T("alts_ready_many", 2) .. " · " .. T("alts_followed_many", 2), "2 ready and 2 followed use plural")
+
+				-- Check "Don't follow" fits inside its column (checkbox + 20 px offset + label width <= FOLLOW_W = 98)
+				Agio.db.accountCharacters["Alt1@normal"].follow = false
+				local savedLang = Agio.Config and Agio.Config.Get and Agio.Config.Get("uiLanguage")
+				if Agio.Config and Agio.Config.Set then
+					Agio.Config.Set("uiLanguage", "en")
+				end
+				Advisor.ShowSection("recipes")
+				Advisor.ShowSection("alts")
+				local row = Find(root, function(w)
+					return w._altKey == "Alt1@normal" and w._followCell and w._followLabel
+				end)
+				assert(row, "prof_tabs: Alt1 row not found for Don't follow width check")
+				local labelText = row._followLabel:GetText()
+				local colW = row._followCell:GetWidth()
+				local labelW = row._followLabel:GetStringWidth()
+				AssertEq(colW, 98, "FOLLOW_W is 98 px")
+				AssertTrue(20 + labelW <= colW, string.format("'%s' (20 + %d px) fits inside FOLLOW_W (%d px)", labelText, labelW, colW))
+				if savedLang and Agio.Config and Agio.Config.Set then
+					Agio.Config.Set("uiLanguage", savedLang)
+				end
+			end)
+			for k, v in pairs(savedTrees) do TREES[k] = v end
+			_G.C_TradeSkillUI.GetAllRecipeIDs = savedGetAll
+			if not ok then error(err, 0) end
+		end)
+	end)
+
 	Test("Materials #142/#167: ITEM_INFO_LOADED and GET_ITEM_INFO_RECEIVED update placeholder material names in MaterialsTab and MaterialList", function()
 		WithTabs(function()
 			local Names = Agio.MODULES.HubNames

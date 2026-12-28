@@ -139,7 +139,8 @@ local function UpdateStatus()
 		text = T("adv_loading", buildDone, buildTotal)
 	elseif activeSection == "recipes" then
 		local qUnits = QueuedUnits()
-		text = T("adv_count", visibleRecipes) .. " · " .. T("queue_units_count", qUnits)
+		local countKey = visibleRecipes == 1 and "adv_count_one" or "adv_count"
+		text = T(countKey, visibleRecipes) .. " · " .. T("queue_units_count", qUnits)
 	elseif tab and type(tab.Status) == "function" then
 		local ok, s = Agio.SafeCall("prof.advisor", "section.status", tab.Status)
 		text = (ok and type(s) == "string") and s or ""
@@ -714,7 +715,7 @@ end
 local function SectionSubtitle(id)
 	id = NormalizeSection(id)
 	if id == "recipes" then
-		return " · " .. T("adv_count", visibleRecipes)
+		return " · " .. T(visibleRecipes == 1 and "adv_count_one" or "adv_count", visibleRecipes)
 	end
 	local tab = sectionTabs[id]
 	if tab and type(tab.Subtitle) == "function" then

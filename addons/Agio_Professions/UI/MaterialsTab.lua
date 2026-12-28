@@ -167,7 +167,7 @@ function MaterialsTab.Create(host, ctx)
 	function self.Status()
 		local data = Materials()
 		local count = #(data.rows or {})
-		return T("mat_count", count) .. " · " .. Money(data.totalCost)
+		return T(count == 1 and "mat_count_one" or "mat_count", count) .. " · " .. Money(data.totalCost)
 	end
 
 	-- Detach button lives on the section header line (f.head, placed by Advisor.lua).
