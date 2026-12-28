@@ -64,10 +64,37 @@ end
 local CRAFT_REFUSED_KEYS = {
 	invalid = "queue_craft_invalid",
 	no_character = "queue_no_character",
+	in_combat = "queue_enchant_in_combat",
+	targeting = "queue_enchant_targeting",
+	casting = "queue_enchant_casting",
 	missing_tools = "queue_missing_tools",
+	target_mismatch = "queue_enchant_target_mismatch",
 	send_failed = "queue_craft_refused",
 	no_api = "queue_craft_refused",
 }
+
+local function QualityColoredName(name, quality)
+	local label = tostring(name or "")
+	local q = tonumber(quality)
+	if q and _G.ITEM_QUALITY_COLORS and _G.ITEM_QUALITY_COLORS[q] then
+		local c = _G.ITEM_QUALITY_COLORS[q]
+		if type(c.hex) == "string" and c.hex ~= "" then
+			return c.hex .. label .. "|r"
+		end
+	end
+	return label
+end
+
+---@class ProfQueueCraftButton: AgioThemeButton
+---@field _disabled boolean|nil
+---@field _tooltip string|nil
+
+---@class ProfQueueEnchantSlot: Button
+---@field _icon Texture
+---@field _label FontString
+---@field _clear ProfQueueIconButton
+---@field _target table|nil
+---@field _recipeID number|nil
 
 ---@class ProfQueueIconButton: Button
 ---@field _disabled boolean|nil
@@ -692,7 +719,127 @@ function QueueTab.Create(host, asideHost, ctx)
 	aside.totalGainL:SetJustifyH("LEFT")
 	aside.totalGainV = Theme.CreateText(asideHost, "text", 11)
 	aside.totalGainV:SetJustifyH("RIGHT")
-	aside.craftBtn = Button(asideHost, T("adv_craft_next"), ASIDE_W, function()
+
+	-- Enchant target slot (shown above Craft Next only when the next queued recipe is an enchant on an item).
+	local slot = CreateFrame("Button", nil, asideHost) --[[@as ProfQueueEnchantSlot]]
+	slot:SetSize(ASIDE_W, 32)
+	Theme.Paint(slot, "inset")
+	slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	slot._icon = slot:CreateTexture(nil, "ARTWORK")
+	slot._icon:SetSize(22, 22)
+	slot._icon:SetPoint("LEFT", slot, "LEFT", 5, 0)
+	slot._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	slot._label = Theme.CreateText(slot, "text", 11)
+	slot._label:SetJustifyH("LEFT")
+	slot._label:SetWordWrap(false)
+	slot._label:SetPoint("LEFT", slot._icon, "RIGHT", 6, 0)
+	slot._label:SetPoint("RIGHT", slot, "RIGHT", -24, 0)
+	local clearIcon = "x"
+	slot._clear = Agio.Kit.CreateIgnoreButton(slot, {
+		icon = clearIcon,
+		size = 14,
+		tooltip = T("queue_enchant_target_clear_tip"),
+		onClick = function()
+			if Agio.CraftQueue and type(Agio.CraftQueue.ClearEnchantTarget) == "function" then
+				Agio.CraftQueue.ClearEnchantTarget()
+			end
+			self.RefreshAside()
+		end,
+	}) --[[@as ProfQueueIconButton]]
+	slot._clear:SetPoint("RIGHT", slot, "RIGHT", -6, 0)
+	local function OpenEnchantMenu()
+		if not slot._recipeID or not Agio.CraftQueue or type(Agio.CraftQueue.GetEnchantCandidates) ~= "function" then
+			return
+		end
+		if not Theme.Menu or type(Theme.Menu.Show) ~= "function" then
+			return
+		end
+		local list = Agio.CraftQueue.GetEnchantCandidates(slot._recipeID)
+		local menuItems = {}
+		local function AppendGroup(headerKey, entries)
+			menuItems[#menuItems + 1] = { header = T(headerKey) }
+			if #entries == 0 then
+				menuItems[#menuItems + 1] = { label = T("queue_enchant_no_items"), disabled = true }
+				return
+			end
+			for i = 1, #entries do
+				local entry = entries[i]
+				local text = QualityColoredName(entry.name, entry.quality)
+				if entry.hasEnchant then
+					text = text .. " · " .. (entry.currentEnchant and T("queue_enchant_current", entry.currentEnchant) or T("queue_enchanted"))
+				end
+				menuItems[#menuItems + 1] = {
+					label = text,
+					icon = entry.icon,
+					onClick = function()
+						Agio.CraftQueue.SetEnchantTarget(entry)
+						self.RefreshAside()
+					end,
+				}
+			end
+		end
+		AppendGroup("queue_enchant_equipped", list.equipped or {})
+		menuItems[#menuItems + 1] = { separator = true }
+		AppendGroup("queue_enchant_bags", list.bags or {})
+		Theme.Menu.Show(slot, menuItems)
+	end
+	slot:SetScript("OnClick", function(_, button)
+		if button == "RightButton" then
+			if Agio.CraftQueue and type(Agio.CraftQueue.ClearEnchantTarget) == "function" then
+				Agio.CraftQueue.ClearEnchantTarget()
+			end
+			self.RefreshAside()
+			return
+		end
+		local getCursor = _G["GetCursorInfo"]
+		if type(getCursor) == "function" and getCursor() == "item" then
+			if Agio.CraftQueue and type(Agio.CraftQueue.SetEnchantTargetFromCursor) == "function" then
+				Agio.CraftQueue.SetEnchantTargetFromCursor()
+				self.RefreshAside()
+			end
+			return
+		end
+		OpenEnchantMenu()
+	end)
+	slot:SetScript("OnReceiveDrag", function()
+		if Agio.CraftQueue and type(Agio.CraftQueue.SetEnchantTargetFromCursor) == "function" then
+			Agio.CraftQueue.SetEnchantTargetFromCursor()
+			self.RefreshAside()
+		end
+	end)
+	slot:SetScript("OnEnter", function()
+		if slot._target and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
+			Agio.Kit.ShowItemTooltip(slot, slot._target)
+			if slot._target.hasEnchant and _G.GameTooltip then
+				local warn = slot._target.currentEnchant
+					and T("queue_enchant_will_replace", slot._target.currentEnchant)
+					or T("queue_enchant_will_replace_unknown")
+				if type(_G.GameTooltip.AddLine) == "function" then
+					_G.GameTooltip:AddLine(warn, 1, 0.72, 0.25)
+					if type(_G.GameTooltip.Show) == "function" then
+						_G.GameTooltip:Show()
+					end
+				end
+			end
+		elseif Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
+			Theme.Tooltip.Show(slot, T("queue_enchant_target_tip"))
+		end
+	end)
+	slot:SetScript("OnLeave", function()
+		if Agio.Kit and type(Agio.Kit.HideItemTooltip) == "function" then
+			Agio.Kit.HideItemTooltip()
+		end
+		if Theme.Tooltip and type(Theme.Tooltip.Hide) == "function" then
+			Theme.Tooltip.Hide()
+		end
+	end)
+	slot:Hide()
+	aside.enchantSlot = slot
+
+	local craftBtn = Button(asideHost, T("adv_craft_next"), ASIDE_W, function()
+		if aside.craftBtn._disabled then
+			return
+		end
 		if not Agio.CraftQueue then
 			return
 		end
@@ -709,7 +856,18 @@ function QueueTab.Create(host, asideHost, ctx)
 			Agio.Kit.Notify(T(refusedKey), "warn")
 		end
 		self.Refresh()
-	end, false) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	end, false) --[[@as ProfQueueCraftButton]] -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	aside.craftBtn = craftBtn
+	aside.craftBtn:HookScript("OnEnter", function()
+		if aside.craftBtn._tooltip and Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
+			Theme.Tooltip.Show(aside.craftBtn, aside.craftBtn._tooltip)
+		end
+	end)
+	aside.craftBtn:HookScript("OnLeave", function()
+		if Theme.Tooltip and type(Theme.Tooltip.Hide) == "function" then
+			Theme.Tooltip.Hide()
+		end
+	end)
 	aside.nextNote = Theme.CreateText(asideHost, "dim", 10)
 	aside.nextNote:SetWidth(ASIDE_W)
 	aside.nextNote:SetJustifyH("LEFT")
@@ -780,6 +938,11 @@ function QueueTab.Create(host, asideHost, ctx)
 			aside.totalCostV:Hide()
 			aside.totalGainL:Hide()
 			aside.totalGainV:Hide()
+			aside.enchantSlot:Hide()
+			aside.craftBtn:SetText(T("adv_craft_next"))
+			aside.craftBtn._disabled = false
+			aside.craftBtn._tooltip = nil
+			aside.craftBtn:SetAlpha(1)
 			PlaceLeft(aside.craftBtn, QUEUE_EMPTY_TOP + QUEUE_EMPTY_H + 8)
 			aside.craftBtn:Show()
 			aside.nextNote:Hide()
@@ -821,10 +984,58 @@ function QueueTab.Create(host, asideHost, ctx)
 		aside.totalGainL:Show()
 		aside.totalGainV:Show()
 		y = y + ASIDE_LINE_H + 8
+		local firstRecipeID = items[1].recipeID
+		local isEnchant = Agio.CraftQueue
+			and type(Agio.CraftQueue.IsEnchantRecipe) == "function"
+			and Agio.CraftQueue.IsEnchantRecipe(firstRecipeID)
+		local mismatch = false
+		if isEnchant then
+			local target = type(Agio.CraftQueue.GetEnchantTarget) == "function" and Agio.CraftQueue.GetEnchantTarget() or nil
+			aside.enchantSlot._recipeID = firstRecipeID
+			aside.enchantSlot._target = target
+			if target then
+				aside.enchantSlot._icon:SetTexture(target.icon or ItemIcon(target.itemID))
+				aside.enchantSlot._icon:Show()
+				aside.enchantSlot._label:SetText(QualityColoredName(target.name, target.quality))
+				aside.enchantSlot._label:ClearAllPoints()
+				aside.enchantSlot._label:SetPoint("LEFT", aside.enchantSlot._icon, "RIGHT", 6, 0)
+				aside.enchantSlot._label:SetPoint("RIGHT", aside.enchantSlot, "RIGHT", -24, 0)
+				aside.enchantSlot._clear:Show()
+				if type(Agio.CraftQueue.IsEnchantTargetValid) == "function" and not Agio.CraftQueue.IsEnchantTargetValid(firstRecipeID, target) then
+					mismatch = true
+				end
+			else
+				aside.enchantSlot._icon:Hide()
+				aside.enchantSlot._label:SetText(T("queue_enchant_target_empty"))
+				aside.enchantSlot._label:ClearAllPoints()
+				aside.enchantSlot._label:SetPoint("LEFT", aside.enchantSlot, "LEFT", 8, 0)
+				aside.enchantSlot._label:SetPoint("RIGHT", aside.enchantSlot, "RIGHT", -8, 0)
+				aside.enchantSlot._clear:Hide()
+			end
+			PlaceLeft(aside.enchantSlot, y)
+			aside.enchantSlot:Show()
+			y = y + 38
+			aside.craftBtn:SetText(T("adv_enchant_next"))
+		else
+			aside.enchantSlot:Hide()
+			aside.craftBtn:SetText(T("adv_craft_next"))
+		end
+		aside.craftBtn._disabled = mismatch
+		aside.craftBtn._tooltip = mismatch and T("queue_enchant_target_mismatch") or nil
+		aside.craftBtn:SetAlpha(mismatch and 0.45 or 1)
 		PlaceLeft(aside.craftBtn, y)
 		aside.craftBtn:Show()
 		y = y + 30
-		aside.nextNote:SetText(T("queue_next_note", tostring(items[1].name)))
+		if mismatch then
+			aside.nextNote:SetText(T("queue_enchant_target_mismatch"))
+		elseif isEnchant and aside.enchantSlot._target and aside.enchantSlot._target.hasEnchant then
+			local warn = aside.enchantSlot._target.currentEnchant
+				and T("queue_enchant_will_replace", aside.enchantSlot._target.currentEnchant)
+				or T("queue_enchant_will_replace_unknown")
+			aside.nextNote:SetText(warn)
+		else
+			aside.nextNote:SetText(T("queue_next_note", tostring(items[1].name)))
+		end
 		PlaceLeft(aside.nextNote, y)
 		aside.nextNote:Show()
 		y = y + 34
