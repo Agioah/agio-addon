@@ -563,7 +563,8 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 	local salesPerDay = (demand and demand.salesPerDay) or (provider and provider.salesPerDay) or nil
 
 	-- Full-scan facts of the latest stored day: units and listings seen, real counts (no market is derived from them).
-	local scanned = (recentEntry and recentEntry.totalQty) and recentEntry or nil
+	-- Only exposed when the units belong to the record's own day (qtyDay == day).
+	local scanned = (recentEntry and recentEntry.totalQty and recentEntry.qtyDay == recentEntry.day) and recentEntry or nil
 
 	local source = "none"
 	if todayEntry and todayEntry.lowest then
@@ -608,6 +609,40 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		quantity = scanned and scanned.totalQty or nil,
 		listings = scanned and scanned.listings or nil,
 	}
+end
+
+--- Lightweight reader of the latest scanned market stock (total units listed) for tooltips.
+--- Reads PriceLatest directly using qtyDay against LOCAL_MAX_AGE_DAYS, avoiding the full price table.
+--- Returns nil when a newer full scan of the active series did not see the item.
+---@param itemKey string|number|table
+---@param nowDay number|nil
+---@return number|nil units, number|nil ageDays
+function PriceEngine.GetMarketStock(itemKey, nowDay)
+	local key = NormalizeKey(itemKey)
+	if not key then
+		return nil, nil
+	end
+	local pl = Agio.PriceLatest
+	local latest = pl and pl.Get(key) or nil
+	if not latest or not latest.qtyDay then
+		return nil, nil
+	end
+	local qty = tonumber(latest.totalQty)
+	if not qty or qty <= 0 then
+		return nil, nil
+	end
+	local today = nowDay or TodayKey()
+	local age = today - latest.qtyDay
+	if age > LOCAL_MAX_AGE_DAYS then
+		return nil, nil
+	end
+	local adapter = ProviderAdapter()
+	local series = adapter and type(adapter.GetActiveSeriesId) == "function" and adapter.GetActiveSeriesId() or nil
+	local lastFullScanDay = series and pl.FullScanDay and pl.FullScanDay(series) or nil
+	if lastFullScanDay and lastFullScanDay > latest.qtyDay then
+		return nil, nil
+	end
+	return qty, math.max(0, age)
 end
 
 -- The reference of a GetPrice result (copper, age, tag). Without market: the latest lowest, else the market. With market:

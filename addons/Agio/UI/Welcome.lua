@@ -70,6 +70,7 @@ local TOOLTIP_ROWS = {
 	{ key = "tooltipShowLowest", name = "tip_lowest_name", desc = "tip_lowest_desc" },
 	{ key = "tooltipShowDemand", name = "tip_demand_name", desc = "tip_demand_desc" },
 	{ key = "tooltipShowStock", name = "tip_stock_name", desc = "tip_stock_desc" },
+	{ key = "tooltipShowMarketStock", name = "tip_market_stock_name", desc = "tip_market_stock_desc" },
 	{ key = "tooltipShowVendorSell", name = "tip_vendor_name", desc = "tip_vendor_desc" },
 	{ key = "tooltipShowDisenchant", name = "tip_disenchant_name", desc = "tip_disenchant_desc" },
 }
@@ -1106,6 +1107,7 @@ local function BuildTooltips(page)
 		if key == "tooltipShowLowest" then return Agio.Money.Format(20) end
 		if key == "tooltipShowDemand" then return Agio.PriceEngine.FormatDemandDaily(142) end
 		if key == "tooltipShowStock" then return CfgT("cfg_tt_stock_sample") end
+		if key == "tooltipShowMarketStock" then return CfgT("cfg_tt_market_stock_sample") end
 		if key == "tooltipShowVendorSell" then return Agio.Money.Format(9) end
 		return Agio.Money.Format(1275)
 	end

@@ -74,7 +74,7 @@ local function Register(page, steps)
 end
 
 local TOOLTIP_LINE_KEYS = { "tooltipLineOrder", "tooltipShowTypical", "tooltipShowLowest", "tooltipShowDemand",
-	"tooltipShowStock", "tooltipShowVendorSell", "tooltipShowDisenchant" }
+	"tooltipShowStock", "tooltipShowMarketStock", "tooltipShowVendorSell", "tooltipShowDisenchant" }
 
 Register("ui", {
 	Step("ui", "look", { rows = LookRows }),

@@ -586,14 +586,14 @@ local function DragRow(list, from, target, top)
 	list[target].__scripts.OnMouseUp(list[target], "LeftButton")
 end
 
--- The tooltip page's six rows, by their order position.
+-- The tooltip page's seven rows, by their order position.
 local function OpenTooltipRows()
 	local cfg = OpenConfigPage("cfg_mod_tooltips")
 	local rows = {}
 	for _, w in ipairs(Subtree(cfg)) do
 		if w.__type == "Button" and w._upBtn and w._orderIdx then rows[w._orderIdx] = w end
 	end
-	assert(#rows == 6, "the tooltip page does not show its six lines")
+	assert(#rows == 7, "the tooltip page does not show its seven lines")
 	return rows
 end
 
@@ -700,6 +700,7 @@ Test("Tooltip lines: every line shows its meaning under its name, in both langua
 			lowest = "El más bajo publicado ahora.",
 			demand = "Cuántas unidades se venden al día.",
 			stock = "Cuántos tienes entre todos tus personajes.",
+			marketStock = "Unidades publicadas en el último escaneo completo.",
 			vendorSell = "Lo que paga un vendedor.",
 			disenchant = "Lo que valen sus materiales al desencantar.",
 		}
