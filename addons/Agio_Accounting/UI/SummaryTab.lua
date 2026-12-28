@@ -166,7 +166,7 @@ local function FitCardValue(card, fullText, shortText)
 	card.value:SetText(fullText)
 	local cardW = (card.GetWidth and card:GetWidth()) or 0
 	local maxW = cardW - 2 * PAD_X
-	if shortText and maxW > 0 and card.value.GetStringWidth and card.value:GetStringWidth() > maxW then
+	if shortText and maxW > 0 and card.value.GetStringWidth and (card.value:GetStringWidth() or 0) > maxW then
 		card.value:SetText(shortText)
 	end
 end
