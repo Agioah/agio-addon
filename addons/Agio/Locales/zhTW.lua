@@ -1977,7 +1977,6 @@ Agio.Strings.DefineLocale("zhTW", true, function()
 		["Your items"] = "你的物品",
 		["Your last scan: %s"] = "你上次掃描：%s",
 		["Your look"] = "你的外觀",
-		["Your net gain is what you sold minus what you bought and spent; sales count gross."] = "淨收益等於銷售額減去購買與支出；銷售額以毛額計算。",
 		["Your other characters, which Agio knows once you log in with them. Pick one to see what it receives; with one character the list is empty."] = "你的其他角色，登入後Agio就會記錄。選擇一個可查看它接收的內容；只有一個角色時清單為空。",
 		["Your price"] = "你的價格",
 		["Yours"] = "你的",

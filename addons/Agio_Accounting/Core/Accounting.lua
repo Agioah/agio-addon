@@ -1059,6 +1059,101 @@ local function CashDelta(e)
 	return 0
 end
 
+-- Reads the current gold of the target realm (ruleset), shared by GetCurrentGold, GetGoldBreakdown and GetGoldSeries so
+-- the current gold card always equals the chart's last point. For the character being played, live GetMoney() is used
+-- when available so the value is never behind the last snapshot.
+---@param acc table
+---@param charKey string|nil
+---@return table { filterKey, targetRealm, selfKey, total, count, byChar }
+local function ReadRealmGold(acc, charKey)
+	local filterKey = nil
+	if charKey ~= nil and charKey ~= "" and charKey ~= "all" then
+		filterKey = Accounting.NormalizeCharKey(charKey) or charKey
+	end
+	local selfKey = Accounting.NormalizeCharKey(Accounting.GetCharKey())
+	local targetRealm = RealmFromCharKey(filterKey or selfKey)
+	local byChar = {}
+	local total, count = 0, 0
+	for k, v in pairs(acc.goldByChar) do
+		local nk = Accounting.NormalizeCharKey(k) or k
+		if not targetRealm or RealmFromCharKey(nk) == targetRealm then
+			local copper = (type(v) == "table" and tonumber(v.copper)) or 0
+			if byChar[nk] == nil then
+				count = count + 1
+			else
+				total = total - byChar[nk]
+			end
+			byChar[nk] = copper
+			total = total + copper
+		end
+	end
+	if selfKey and type(_G.GetMoney) == "function" and (not targetRealm or RealmFromCharKey(selfKey) == targetRealm) then
+		local live = tonumber(_G.GetMoney())
+		if live ~= nil then
+			local amt = math.max(0, math.floor(live))
+			if byChar[selfKey] == nil then
+				count = count + 1
+			else
+				total = total - byChar[selfKey]
+			end
+			byChar[selfKey] = amt
+			total = total + amt
+		end
+	end
+	return {
+		filterKey = filterKey,
+		targetRealm = targetRealm,
+		selfKey = selfKey,
+		total = total,
+		count = count,
+		byChar = byChar,
+	}
+end
+
+--- Current gold for one character or the whole realm ("all" or nil).
+--- A selected character with no stored gold (and not the live player) returns copper = nil, characters = 0.
+---@param charKey string|nil
+---@return table { copper: number|nil, characters: number }
+function Accounting.GetCurrentGold(charKey)
+	local acc = EnsureStore()
+	local data = ReadRealmGold(acc, charKey)
+	if data.filterKey then
+		local copper = data.byChar[data.filterKey]
+		if copper == nil then
+			return { copper = nil, characters = 0 }
+		end
+		return { copper = copper, characters = 1 }
+	end
+	return { copper = data.total, characters = data.count }
+end
+
+--- Per-character gold on the current realm, largest first (for the current gold card tooltip).
+---@return table[] { key, name, copper }
+function Accounting.GetGoldBreakdown()
+	local acc = EnsureStore()
+	local data = ReadRealmGold(acc, nil)
+	local out = {}
+	for nk, copper in pairs(data.byChar) do
+		local name = nk:match("^([^%-]+)") or nk
+		out[#out + 1] = {
+			key = nk,
+			name = name,
+			copper = copper,
+		}
+	end
+	table.sort(out, function(a, b)
+		if a.copper ~= b.copper then
+			return a.copper > b.copper
+		end
+		local na, nb = string.lower(a.name), string.lower(b.name)
+		if na ~= nb then
+			return na < nb
+		end
+		return a.key < b.key
+	end)
+	return out
+end
+
 -- The gold curve. "1D" (Hoy) is the 24 local hours that end with the current one (one point per hour); "7D" is the
 -- 7 local days that end with today (one point per day); the 30D and 90D ranges keep one point per recorded day. Both
 -- series are computed from the current gold (goldByChar of the realm) and the cash movements of the ledger of the window:
@@ -1075,23 +1170,10 @@ function Accounting.GetGoldSeries(rangeKey, nowDay, nowSec, charKey)
 	local now = tonumber(nowSec) or NowSec()
 	local today = nowDay or DayFromSec(now)
 	local range = Agio.LocalTime.NormalizePeriod(rangeKey)
-	local filterKey = nil
-	if charKey ~= nil and charKey ~= "" and charKey ~= "all" then
-		filterKey = Accounting.NormalizeCharKey(charKey) or charKey
-	end
-	local targetRealm = RealmFromCharKey(filterKey or Accounting.GetCharKey())
-	local currentAccount, charCount, charGold = 0, 0, {}
-	for k, v in pairs(acc.goldByChar) do
-		local nk = Accounting.NormalizeCharKey(k) or k
-		if not targetRealm or RealmFromCharKey(nk) == targetRealm then
-			local copper = (type(v) == "table" and tonumber(v.copper)) or 0
-			currentAccount = currentAccount + copper
-			if charGold[nk] == nil then
-				charCount = charCount + 1
-			end
-			charGold[nk] = copper
-		end
-	end
+	local data = ReadRealmGold(acc, charKey)
+	local filterKey = data.filterKey
+	local targetRealm = data.targetRealm
+	local currentAccount, charCount, charGold = data.total, data.count, data.byChar
 	local currentChar = filterKey and (charGold[filterKey] or 0) or nil
 
 	local function LoadMoves(fromDay)

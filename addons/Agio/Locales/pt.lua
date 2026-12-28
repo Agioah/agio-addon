@@ -1977,7 +1977,6 @@ Agio.Strings.DefineLocale("pt", true, function()
 		["Your items"] = "Seus itens",
 		["Your last scan: %s"] = "Seu último escaneamento: %s",
 		["Your look"] = "Sua aparência",
-		["Your net gain is what you sold minus what you bought and spent; sales count gross."] = "Seu ganho líquido é o que vendeu menos o que comprou e gastou; vendas contam no bruto.",
 		["Your other characters, which Agio knows once you log in with them. Pick one to see what it receives; with one character the list is empty."] = "Seus outros personagens, que o Agio conhece assim que você entra com eles. Escolha um para ver o que recebe; com apenas um personagem, a lista fica vazia.",
 		["Your price"] = "Seu preço",
 		["Yours"] = "Seu",

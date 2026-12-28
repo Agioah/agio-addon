@@ -134,6 +134,10 @@ Agio = nil
 
 ---@class AgioAccounting
 ---@field GetGoldSeries function
+---@field GetCurrentGold fun(charKey: string|nil): table
+---@field GetGoldBreakdown fun(): table[]
+---@field GetCharKey fun(): string
+---@field NormalizeCharKey fun(rawKey: string|nil): string|nil
 ---@field Store fun(): table
 ---@field RecordBuy function
 ---@field RecordSale function

@@ -1977,7 +1977,6 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["Your items"] = "Твои предметы",
 		["Your last scan: %s"] = "Твой последний скан: %s",
 		["Your look"] = "Твой стиль",
-		["Your net gain is what you sold minus what you bought and spent; sales count gross."] = "Чистый доход — это продажи минус покупки и расходы; продажи считаются грязными.",
 		["Your other characters, which Agio knows once you log in with them. Pick one to see what it receives; with one character the list is empty."] = "Твои другие персонажи, которых Agio запомнит после входа на них. Выбери одного, чтобы увидеть, что он получает; с одним персонажем список пуст.",
 		["Your price"] = "Твоя цена",
 		["Yours"] = "Твой",
