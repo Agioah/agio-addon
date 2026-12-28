@@ -20,8 +20,8 @@ Agio.Strings.Register(STRINGS, {
 	},
 	summary_figures_title = { es = "Cifras del periodo", en = "Period figures" },
 	summary_figures_text = {
-		es = "Tu oro actual no depende del periodo; tu ganancia neta es lo vendido menos lo comprado y lo gastado (las ventas cuentan en bruto).",
-		en = "Your current gold does not depend on the period; your net gain is what you sold minus what you bought and spent (sales count gross).",
+		es = "Tu oro de ahora y, del periodo, tu ganancia neta: lo vendido en bruto menos lo comprado y lo gastado.",
+		en = "Your gold now and, for the period, your net gain: gross sales minus what you bought and spent.",
 	},
 	summary_chart_title = { es = "Oro", en = "Gold" },
 	summary_chart_text = {
