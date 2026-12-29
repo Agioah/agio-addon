@@ -1,0 +1,124 @@
+# Changelog
+
+What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
+
+## 0.18.1
+
+### Languages
+
+- Agio can be shown in German, French, Italian, Portuguese, Russian, Korean, Simplified and Traditional Chinese, besides
+  Spanish and English. A language appears in the language list when its translation is complete. Automatic follows your game.
+- Korean and Chinese texts use the game's own font for those characters.
+- Item names come from the game in your language; Agio's own names show only until the game gives the name.
+- Settings: a change of language is shown at once in every text of every page, the help lines included.
+
+### Interface
+
+- The columns of the auction house offer list: one Left / Center / Right control at the top of the block sets the alignment of
+  every column at once, and the preview follows the alignment of each column.
+- The buy lists stay with the Auction House: a click or a drag of the Auction House or of its lists brings both over every
+  other Agio window (Deals, Accounting, Mail, Professions, settings, Find item and Welcome), and a window you
+  click comes over both.
+- Agio windows stack like the game's panels: a click anywhere in a window (its buttons and lists included) puts it over every
+  other window, the game's bags and panels included, and a click on a bag brings it over Agio's windows. The minimap menu
+  stays over all of them.
+- The buy lists window is drawn whole after it opens or is minimised, and after it or the Auction House moves.
+- Buy follows a scan: the catalogue and its categories count the items the scan priced, with no reload, and an open category
+  shows the items it gains. A category with nothing for sale says so.
+- Find item: an open item lists its characters and their units only, without the lines about old, incomplete or missing data.
+- Find item: hovering an item of the list shows its game tooltip with the lines of Agio, as the Auction House lists do.
+- Sell: the price box always opens on the lowest price for sale of the same item, your own auctions included. The recommended
+  price, its Use button and its dots are gone.
+- The auction house window opens 10% wider. A window you already moved or resized keeps its size.
+- Browse Auction House: the Categories tab has a search box under the mode switch. It searches the names of all the items Agio knows, with
+  no query to the auction house; an empty box brings the category back.
+
+## 0.18.0
+
+Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.
+Every action needs your click. Tell us what fails at agioah.com/report.
+
+### First steps
+
+- A short guided tour explains each window the first time you open it. The "?" in the title bar runs it again.
+- The welcome offers ready-made shopping lists: raid consumables and cheap dungeon consumables for the roles you pick.
+- The names of the lists that come with Agio follow the language you choose.
+- The welcome tells you how to start with a price history: scan for several days, or download it from the Agio website.
+
+### Performance
+
+- The auction house does much less work when it opens, above all after new prices arrive.
+- New prices no longer rebuild the whole item list: only the new items are added.
+- The shopping lists window is drawn once when it opens, instead of four times.
+- The daily background price reading waits until the window is open.
+- Timing measures run only in debug mode, which is off by default. It is on the Data page of the configuration.
+
+### Auction house
+
+- Non-stackable items can be bought again, one per click. The middle click marks the profitable ones, and the buy button
+  takes the cheapest first.
+- The quantity you typed stays after a purchase. Stack and Max appear only on stackable items.
+- With the auction house open, Shift + right click an item in your bags or another window to search it.
+- Only the middle click calculates the profit. A batch of one row shows its quantity.
+- The buy bar turns red when a price is over your limit. The post button says what is missing.
+- A category without results no longer stops the window.
+- My Auctions shows the name of every item as soon as the game has it.
+- Titles, names and lists fit again at once when you change the size of the window or of the text.
+- New icon next to the X of the game's own auction house: it brings you back to Agio.
+- Best sellers needs sales data (Agio Sync or TradeSkillMaster), so it stays hidden without it.
+
+### Shopping lists
+
+- The lists open with the auction house. Minimize them to a strip, or drag them to the other side.
+- The lists follow the auction house while you drag it, and stay whole on the screen when you drop it.
+- Other addons can no longer change your lists. List items no longer keep a quantity or a maximum price.
+
+### Sniper and Deals
+
+- The Sniper works without Agio Sync. It compares each auction with your own usual price, from your Full Scans of the last
+  14 days, and tells you when there are too few days and how to get more history.
+- The BiS scan works without Agio Sync, with gear for levels 55 to 60. Agio Sync adds the complete list.
+- Deals: an item that nobody sells leaves the list. Refresh checks every item of the route, with no Full Scan.
+- Deals shows prices up to 10 hours old, and tells you to scan both auction houses when it has no prices.
+
+### Prices and disenchanting
+
+- Agio can now read price and 30-day history files downloaded from agioah.com without running Agio Sync.
+- The price history that Agio records on its own is now saved between sessions, so the charts grow day by day.
+- Prices from another desktop app show their real age, and are no longer hidden when Agio Sync has no price.
+- New items that cannot be disenchanted no longer show a disenchant value.
+
+### Mail, professions and windows
+
+- Find item also finds what you keep in your bank and in your reagent bag. Open the bank once to read it.
+- The game's own mailbox and profession window have an icon next to the X that opens Agio.
+- New Mailbox page in the configuration. The gold you typed stays until you close the window.
+- Shorter notices, visible opening animations, the size of a window while you resize it, and clearer help texts.
+- Agio is open source (GPL-3.0).
+
+## 0.18.0-beta1
+
+This is a beta: tell us what fails at agioah.com/report.
+
+Agio brings the auction house, mail, professions, farming and accounting of World of Warcraft: Forever into one addon.
+Every window opens without Agio Sync. Every action needs your click.
+
+### What is new for players
+
+- Auction house: Buy, Sell, Sniper and My Auctions in one window, with shopping lists docked beside it.
+- Mail: take all attachments and gold, send items by rule to your alts, and read the last 7 days of player mail.
+- Accounting: overview with a gold chart, movements, items and farming sessions.
+- Professions: the profit advisor, crafting, materials, a craft queue and cooldowns of your alts.
+- Farm: a loot tracker in a full or compact window, with a loot feed and an alert for valuable loot.
+- Deals, item tooltips and Find item (Ctrl+F by default).
+- Looks: text size, accent, three layouts, and Spanish or English without a /reload.
+- Compatibility: Auctionator's price API for other addons (left alone when Auctionator is installed).
+
+### Commands
+
+- `/agio config`, `/agio welcome`, `/agio farm`, `/agio deals`. The alias `/ag` works too.
+
+### Agio Sync (optional, coming soon)
+
+Agio Sync is an optional Windows app that is not available yet. It will add a longer price history, the prices of the
+other auction houses and sales per day. Agio does not need it.
