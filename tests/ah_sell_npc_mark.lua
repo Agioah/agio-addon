@@ -312,6 +312,37 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Sell order: % of market compares the latest lowest, and an item with no price goes last", function()
+		WithNpcSell(function(env)
+			local realCreate, realSave = Agio.UI.SellBagsPanel.Create, Agio.Config.SaveLayout
+			local callbacks = nil
+			Agio.UI.SellBagsPanel.Create = function(root, S)
+				callbacks = S
+				return realCreate(root, S)
+			end
+			Agio.Config.SaveLayout = function() end
+			Agio.PriceFeed.ClearLive("test")
+			local lowest = { ["i:201"] = 1500, ["i:202"] = 500 }
+			Agio.PriceEngine.GetReference = function(key, opts)
+				if opts and opts.market then
+					return 1000, nil, "typical"
+				end
+				if lowest[key] then
+					return lowest[key], nil, "lowest"
+				end
+				return 1000, nil, "typical"
+			end
+			local ok, err = pcall(function()
+				local v = Open(env)
+				v.Show({ Ore(203, 5), Ore(201, 5), Ore(202, 5) })
+				callbacks.SetSellOrder("mkt")
+				AssertEq(v.Order(), "i:202,i:201,i:203", "50 %, 150 %, then the item with a market value only")
+			end)
+			Agio.UI.SellBagsPanel.Create, Agio.Config.SaveLayout = realCreate, realSave
+			AssertTrue(ok, tostring(err))
+		end)
+	end)
+
 	Test("NPC marks: a marked row shows the red Sell to NPC tag, an unmarked row shows none", function()
 		WithNpcSell(function(env)
 			env.npcBeats = { ["i:203"] = true }

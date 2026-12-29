@@ -592,8 +592,9 @@ quantity rule, the unit selector and the price checks are the same in both.
 
 - **Marking.** Every time the sell list is built (the Sell tab opens, and each rebuild of the bag list), each item is checked
   with the rule of the posting warning below (`PriceEngine.VendorVsAuction`, read through `SellView`'s vendor rule). The
-  price is the one the item opens on (its cheapest known offer, else the reference price) and the units are those of its
-  default posting. An item the NPC pays more for is **marked**. The check only reads prices the addon already has: no
+  price is its cheapest offer or the price read in this visit, else the latest lowest known of the open house, else the market
+  price, and the units are those of its default posting. The price is the same for a row that is selected and one that is not: a
+  selection whose answer is still awaited does not change the mark. An item the NPC pays more for is **marked**. The check only reads prices the addon already has: no
   auction house request is sent per row. An item without a known price is not marked.
 - **Red tag.** A marked row shows the red tag `NPC` (en: `NPC`) in the skin's red token, between its name and its held
   count. Unmarked rows show no tag.
@@ -815,7 +816,10 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   `Agio_AH/UI/FullScanStatus.lua` (`BarView`) from the scanner status; `AHFrame` applies them.
 - While the scanner status is not `idle` the bar shows the scan, and the scan takes the bar before a search loading. When the
   status is `idle` the bar shows the search loading while a search is still loading. At rest, with no scan and no search,
-  it shows `Último escaneo: <age>` (en: `Last scan: <age>`), the age of the player's last Full Scan of the open house written
+  while the Agio Sync app runs it shows `SYNC` and the age of its prices of the open house: the time since the last sync, or since
+  the end of the newest price's hour when that is older (a price names only its hour). `SYNC` is green and still under 30 minutes,
+  yellow and blinking from 30 to 40, red and blinking after 40; the age is read again every 30 seconds while the window is open.
+  With the app closed, or without prices of that house, it shows `Último escaneo: <age>` (en: `Last scan: <age>`), the age of the player's last Full Scan of the open house written
   as the side panel writes ages (minutes, hours or days), or `nunca` / `never` when there is none (`AHFrame.lua`, `LastScanLabel`).
 - **Start notice.** A press that starts a scan shows one info toast, `Full Scan iniciado: descargando subastas...` (en: `Full Scan
   started: downloading auctions...`, `start_started`).
@@ -1020,7 +1024,7 @@ auction house.
   prices, the metrics and the NPC line in the first column (1.3 parts), the market stats and the net stats in the other two (1 part
   each). The stat cards show in browse mode with the chart, not in place of it (`SideChartPanel:SetBrowseLayout`).
 - **Source line.** The title band shows where the prices come from and how old they are: with Agio Sync present, "Precios de Agio
-  Sync · <age>" (the age of the Agio Sync prices, in whole days, or "sin fecha"), then "Tu último escaneo: <age>" (or "nunca"), the
+  Sync · <age>" (the age of the newest Agio Sync price, in minutes, hours or days, or "sin fecha"), then "Tu último escaneo: <age>" (or "nunca"), the
   age of the player's last Full Scan. Without Agio Sync only the scan part shows. The line is hidden when it does not fit between
   the title and the close button.
 - **Left: the lists.** The Buy list has two modes in browse, the same as the Buy tab's navigation: **Categorías** (shown only
@@ -1466,10 +1470,12 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
 - **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
   (`BrowseIndex.MAX_RESULTS`) before the house answers, in the
-  order of the menu: the whole category is ordered first by the prices Agio knows, a few milliseconds per
-  frame, and only then its rows are built, in parts as the player scrolls. The prices are read once per item and kept until one
-  changes (`ListPrices.Stored`), and with an order by price they are read ahead while the window is open. The house's answer updates them over frames and the list
-  is ordered again with its prices once it ends. Browse mode lists them all, with the same order. The text
+  order of the menu, and its rows are built in parts as the player scrolls. The order by name takes the whole category. An order by
+  price or % reads prices, so it works in parts: the first 300 items in name order are read and ordered, a few milliseconds per frame,
+  and each next 100 when the player reaches them, ordered among themselves (a row already seen never moves). The prices are read once per item and kept until one
+  changes (`ListPrices.Stored`), only for a category the player opens: nothing is read ahead, and the price history of the items is
+  not kept in memory (`PriceEngine.GetListPrices`). The house's answer updates them over frames and the list
+  is ordered again with its prices once it ends. Browse mode lists them all, with the same order in parts. The text
   search of the Buy tab is not capped at 300 by the addon (see "Open points").
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
@@ -1531,6 +1537,12 @@ sort toggle stays session-only. None of them writes a configuration preference.
 - **Precio** is the minimum offer price the row shows (`ListPrices.Shown`: the live minimum of the session, else the stored
   minimum buyout). An item without a minimum goes last. **% del mercado** is that minimum over the market value
   (`PriceEngine`, `market`), the % the row shows; an item without a market value goes last.
+- **Sell, % of market:** the price read in this visit, else the latest lowest of the open house, over the market value. An item with
+  neither goes last.
+- **New prices.** While a price refresh runs, the prices change in place and no row moves (Buy, Sell and the quick buy list); the list is
+  ordered once, when it ends. The rows on screen whose item changed place fade in quickly (0.18 s, `OfferGrid.NewOrderFade`); the
+  others stay still, and the rows off screen are ordered at once. A scroll, another list or another order fades nothing, and with the
+  animations off there is no fade.
 - The selected item stays selected when the order changes, and its row stays visible (the list scrolls to it).
 - Each tab has its own control and its own state. Every visible text is es/en; the control scales with `uiFontOffset`.
 - Covered by tests: each order of the Buy menu (`tests/item_list_sort.lua`, the order texts and the sort rule), the Sell

@@ -250,6 +250,46 @@ end
 -- The loading rows of a list: an icon square, a name bar (its share of the row, by turns) and a price bar.
 local SKELETON = { ICON = 18, PAD = 8, BAR_H = 8, PRICE_W = 44, NAMES = { 0.48, 0.34, 0.56, 0.4, 0.3 }, LOW = 0.35, DUR = 1.2 }
 
+-- Seconds of the fade of a row that got another item because the list was ordered again.
+OfferGrid.ORDER_FADE_SEC = 0.18
+
+--- The quick fade of a list that is ordered again: only the rows on screen whose item changed place fade in, the others stay
+--- still. The list calls Drawn at the end of each draw. A draw with another `view` (a scroll, another list or order) fades nothing:
+--- the player asked for it.
+---@return table fade  Drawn(view, drawn)
+function OfferGrid.NewOrderFade()
+	local fade = { view = nil, keys = {}, faded = 0 }
+
+	---@param view string  what the list shows: its order, its scroll and its source
+	---@param drawn { row: table, key: any, still: boolean|nil }[]  the rows on screen, from the top; `still` never fades
+	function fade.Drawn(view, drawn)
+		local before = fade.keys
+		local keys = {}
+		local same = fade.view == view and #before == #drawn
+		fade.faded = 0
+		for i = 1, #drawn do
+			local row, key = drawn[i].row, drawn[i].key
+			keys[i] = key
+			if row._orderFade then
+				-- A draw in the middle of a fade ends it: a row never stays half seen.
+				row._orderFade = nil
+				Agio.Motion.Stop(row)
+				if not drawn[i].still then
+					row:SetAlpha(1)
+				end
+			end
+			if same and before[i] ~= key and not drawn[i].still then
+				row._orderFade = true
+				fade.faded = fade.faded + 1
+				Agio.Motion.FadeIn(row, OfferGrid.ORDER_FADE_SEC)
+			end
+		end
+		fade.view, fade.keys = view, keys
+	end
+
+	return fade
+end
+
 --- The loading state of a list box: rows with no text that breathe while the list is prepared (steady with the animations off).
 --- Set(true, rowH) shows as many rows as the box holds; Set(false) hides them.
 ---@param box Frame

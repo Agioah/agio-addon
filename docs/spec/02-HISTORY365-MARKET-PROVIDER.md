@@ -191,7 +191,8 @@ provider; its single adapter-access function is `ProviderAdapter`.
   `"typical"` or `"lowest"`, so a widget can label the fallback. `opts.nowDay`; `opts.maxAgeDays`: an older value
   is ignored and nil is returned.
 - `GetListPrices(itemKey, opts) -> lowest, market`: both prices from one reading of the item, each nil when there is none, for
-  the order of long lists. `opts.house` as in `GetReference`.
+  the order of long lists. `opts.house` as in `GetReference`. The pricebook history is read only when one of the two is missing, and
+  its points are not kept in memory.
 - `GetSellValue(itemKey, opts) -> copper, channel, ageDays`: the reference on channel `"auction"` (the AH cut applies);
   otherwise the NPC sell price on channel `"npc"`; otherwise `0, nil, nil`.
 - `GetCostValue(itemKey, opts) -> copper, channel, ageDays`: the cheaper of the NPC buy price (when an NPC sells the
@@ -389,6 +390,9 @@ item is selected (owner decision, 2026-12-29, #201):
   `Notify`, `MarkFullScan` and `GetFullScanAt`. The time of the last Full Scan of each house is kept apart, in
   `AgioDB.houseFullScan`.
 - The day of the last passive snapshot of each series is stored here too (`PriceLatest.PassiveDay`).
+
+- **Decoded points in memory.** The pricebook history stays packed; the points of an item are decoded when they are read, and those
+  of at most 200 items are kept (`MarketProviderAdapter.lua`, `HISTORY_KEEP`). The memory rule is in `AGENTS.md`.
 
 ### Usual price per house (`AgioHistoryUsual.usualLow`, `Agio_History/UsualPrice.lua`)
 

@@ -2016,7 +2016,20 @@ end
 
 -- Decoded points per item key, kept for the loaded history table (a new table resets it). `false` marks an item with
 -- no history, so the decode is not repeated. `count` is how many items the table holds for the active series.
-local historyCache = { tbl = nil, items = {}, count = nil }
+local historyCache = { tbl = nil, items = {}, count = nil, kept = 0 }
+-- Items whose decoded points are kept at most: one takes about 12 KB, so the lists the player scrolls through must not keep them all.
+local HISTORY_KEEP = 200
+
+-- Keeps the decoded points of one item; a full cache starts again.
+---@param key string
+---@param points table|false
+local function KeepHistory(key, points)
+	if (historyCache.kept or 0) >= HISTORY_KEEP then
+		historyCache.items, historyCache.kept = {}, 0
+	end
+	historyCache.items[key] = points
+	historyCache.kept = (historyCache.kept or 0) + 1
+end
 
 ---@return table|nil  the published pricebook history table (Agio_History), nil while that addon is not loaded
 local function GetHistoryData()
@@ -2117,10 +2130,12 @@ local function DecodePacked(packed)
 	return out
 end
 
--- The decoded history of one item key ("i:<id>") of the active series, or nil when there is none.
+-- The decoded history of one item key ("i:<id>") of the active series, or nil when there is none. The points stay in memory for
+-- the next reading, unless `once` is true: a pass over thousands of items must not keep the history of each.
 ---@param itemKey string
+---@param once boolean|nil
 ---@return table|nil  { hourly = {...}, daily = {...} }
-function Bridge.GetHistoryPoints(itemKey)
+function Bridge.GetHistoryPoints(itemKey, once)
 	local key = NormalizeKey(itemKey)
 	if not key then
 		return nil
@@ -2143,7 +2158,9 @@ function Bridge.GetHistoryPoints(itemKey)
 			local idStr = key:match("^i:(%d+)")
 			local packed = idStr and webTbl.history[tonumber(idStr)] or nil
 			cached = (type(packed) == "string" and DecodePacked(packed)) or false
-			historyCache.items[key] = cached
+			if not once then
+				KeepHistory(key, cached)
+			end
 		end
 		return cached or nil
 	end
@@ -2155,7 +2172,9 @@ function Bridge.GetHistoryPoints(itemKey)
 		local idStr = key:match("^i:(%d+)")
 		local packed = idStr and type(hist.items) == "table" and hist.items[tonumber(idStr)] or nil
 		cached = (type(packed) == "string" and DecodePacked(packed)) or false
-		historyCache.items[key] = cached
+		if not once then
+			KeepHistory(key, cached)
+		end
 	end
 	return cached or nil
 end

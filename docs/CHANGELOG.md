@@ -16,10 +16,14 @@ What changed for players in each version. The section of a version is also its t
 - An item the Auction House does not answer for no longer loads forever: the list says there is no quote and that it waits for a new
   one. If one arrives it is shown, and if not, the wait ends with a message (#234).
 - Browse Auction House shows every item Agio knows, with or without a price, and no longer stops at 300 per category.
-- The items of a category come in the order you chose from the start, with the prices Agio already knows, and load as you scroll, in
-  Buy and in Browse Auction House. Before, with an order other than Manual, Browse could show only the first 24.
+- The items of a category load as you scroll, in Buy and in Browse Auction House. By name the whole category is in order; by price or %
+  of market they are ordered in parts, the first 300 and then 100 more at a time. Before, Browse could show only the first 24.
+- Agio uses less memory: it no longer keeps the price history of every item it reads.
+- When the prices of a list are refreshed, the rows no longer jump: the list is ordered once at the end, with a quick fade.
+- With Agio Sync, the bottom bar shows "SYNC" with the age of its prices instead of your last scan.
 - Big categories open faster, and while a list is being prepared it shows loading rows.
 - A click on the category you are already seeing no longer loads it again.
+- Sell: the NPC tag no longer comes and goes when you select an item, and the order by % of market works again.
 - The first time you open the Auction House no category is picked and the list asks for one. After that, the last one stays while
   you play.
 - Categories no longer have the "Manual" order, which was the name order: they use "Name". In Top sellers it is now called "Sales".
