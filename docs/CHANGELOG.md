@@ -16,8 +16,8 @@ What changed for players in each version. The section of a version is also its t
 - An item the Auction House does not answer for no longer loads forever: the list says there is no quote and that it waits for a new
   one. If one arrives it is shown, and if not, the wait ends with a message (#234).
 - Browse Auction House shows every item Agio knows, with or without a price, and no longer stops at 300 per category.
-- Browse Auction House loads its list as you scroll in every order. With an order other than Manual, a category could show only its
-  first 24 items.
+- The items of a category come in the order you chose from the start, with the prices Agio already knows, and load as you scroll, in
+  Buy and in Browse Auction House. Before, with an order other than Manual, Browse could show only the first 24.
 
 ## 0.18.2
 

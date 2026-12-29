@@ -9,6 +9,8 @@ local VISIBLE_ITEM_ROWS = 18
 -- Lazy rows of the offline browse lists (a picked category): only this many rows are built at open and
 -- the next ones as the list scrolls, while the scrollbar keeps the whole list's length.
 local BROWSE_CHUNK = 24
+local ORDER_MS = 3 -- the time a frame gives to the order of a list, read every ORDER_CHECK items
+local ORDER_CHECK = 25
 -- The page header above the left column and the centre: the title and the catalogue count (see the page header in Create).
 
 -- The offers header card: its height with one line and with two, the gap between the lines and the star's button.
@@ -2293,6 +2295,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 	-- The order value of an index entry (id, key, name), the one its row would have, without building the row.
 	function N.HitOrderValue(entry)
+		if itemOrder == "name" and entry.folded then
+			return entry.folded
+		end
 		local probe = { id = entry.id, key = entry.key, name = entry.name }
 		if itemOrder == "price" or itemOrder == "mkt" then
 			probe.minPrice = StoredMinPrice(entry) or 0
@@ -2304,14 +2309,19 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	-- Shows the rows of `hits` (BrowseIndex entries) at once, built lazily a chunk at a time.
-	-- In browse mode the whole list is put in the menu's order before any row is built, so it loads in parts in every order.
-	function N.ShowLazyRows(hits)
+	-- `hits` come in the menu's order (OrderHits), so the list loads in parts in every order; `listed` are the same items, all of
+	-- them, in name order (the Manual order). `order` is the menu order `hits` have: while it is the menu's, the rows are drawn as they
+	-- are; else DisplayedItems orders the built rows.
+	function N.ShowLazyRows(hits, listed)
 		N.knownAllHidden = false
-		local listed = hits
-		if browseMode then
-			hits = Agio.MODULES.ItemListSort.SortByOrder(listed, itemOrder, N.HitOrderValue)
+		if hits == listed then
+			-- The list changes `hits` in place (a merge, a new order); `listed` stays whole.
+			hits = {}
+			for i = 1, #listed do
+				hits[i] = listed[i]
+			end
 		end
-		N.browseLazy = { hits = hits, rows = {}, listed = listed, order = browseMode and itemOrder or "" }
+		N.browseLazy = { hits = hits, rows = {}, listed = listed, order = itemOrder }
 		browseItems = N.browseLazy.rows
 		-- A list read again because a price arrived stays where the player had it (N.RefreshBrowseQuotes).
 		local keep = N.keepBrowseScroll or 0
@@ -2320,14 +2330,89 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		itemScrollOffset = keep
 	end
 
+	-- Orders index entries by the order menu, before any row is built, and gives the result to done(ordered). The values (two price
+	-- reads per item) are read a few milliseconds per frame, so a big category never stops the game; a short list ends in this call. A
+	-- newer order, a new query or a list that left the screen (N.known.gen) drops it.
+	function N.OrderHits(hits, done)
+		N.orderToken = (N.orderToken or 0) + 1
+		local token, gen = N.orderToken, N.known.gen
+		local key = itemOrder
+		if key == "" then
+			done(hits)
+			return
+		end
+		local clock = _G.debugprofilestop or function() return 0 end
+		local values, i, frames = {}, 1, 0
+		local function Slice()
+			if token ~= N.orderToken or gen ~= N.known.gen then
+				return
+			end
+			if key ~= itemOrder then
+				N.OrderHits(hits, done)
+				return
+			end
+			frames = frames + 1
+			local t0 = clock()
+			while i <= #hits do
+				values[hits[i]] = N.HitOrderValue(hits[i])
+				i = i + 1
+				if i % ORDER_CHECK == 0 and i <= #hits and clock() - t0 >= ORDER_MS then
+					_G.C_Timer.After(0, Slice)
+					return
+				end
+			end
+			local ordered = Agio.MODULES.ItemListSort.SortByOrder(hits, key, function(entry) return values[entry] end)
+			Agio.Log("debug", "ah", "browse.list.ordered", "List ordered before its rows are built", {
+				order = key, items = #hits, frames = frames,
+			})
+			done(ordered)
+		end
+		Slice()
+	end
+
+	-- The first `limit` entries of a list (the list itself when it is not longer).
+	function N.FirstHits(hits, limit)
+		if #hits <= limit then
+			return hits
+		end
+		local out = {}
+		for i = 1, limit do
+			out[i] = hits[i]
+		end
+		return out
+	end
+
+	-- Puts the list back in its Manual order (the name order, then the items the house added, as they came), rows and hits
+	-- together, with every row built. DisplayedItems orders it from there.
+	function N.RestoreManualOrder(lazy)
+		if lazy.order == "" then
+			return
+		end
+		N.MaterializeLazyRows(#lazy.hits)
+		local place = {}
+		for i = 1, #(lazy.listed or {}) do
+			place[lazy.listed[i].id] = i
+		end
+		local pairsOf = {}
+		for i = 1, #lazy.hits do
+			pairsOf[i] = { hit = lazy.hits[i], row = lazy.rows[i], at = place[lazy.hits[i].id] or (#lazy.listed + i) }
+		end
+		table.sort(pairsOf, function(a, b) return a.at < b.at end)
+		for i = 1, #pairsOf do
+			lazy.hits[i], lazy.rows[i] = pairsOf[i].hit, pairsOf[i].row
+		end
+		lazy.order = ""
+	end
+
 	-- The named items of a category filter the index holds, in name order, and their total. Never builds the index.
+	-- With the Auction House open the list takes at most MAX_RESULTS of them, once they are ordered (ListKnownCategory).
 	function N.KnownHits(filters)
 		local BI = Agio.MODULES.BrowseIndex
 		local index = BI.Peek()
 		if not index then
 			return nil, 0
 		end
-		return BI.Filter(index, filters, browseMode and math.max(1, #index.entries) or BI.MAX_RESULTS)
+		return BI.Filter(index, filters, math.max(1, #index.entries))
 	end
 
 	-- The text search of browse mode (Ver subasta, #158): the names of the index that match the text, no query to the client.
@@ -2360,10 +2445,15 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			if not N.browseSearchOn or GetSearchText() ~= q then
 				return
 			end
-			N.browseSearchDone = true
-			N.keepBrowseScroll = keep
-			N.ShowLazyRows(hits)
-			RenderItems()
+			N.OrderHits(hits, function(ordered)
+				if not N.browseSearchOn or GetSearchText() ~= q then
+					return
+				end
+				N.browseSearchDone = true
+				N.keepBrowseScroll = keep and itemScrollOffset
+				N.ShowLazyRows(ordered, hits)
+				RenderItems()
+			end)
 		end, math.max(1, #index.entries))
 	end
 
@@ -2394,11 +2484,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			local known, count = N.KnownHits(selectedCatFilters)
 			hits, total = known or {}, count or 0
 		end
-		N.ShowLazyRows(hits)
-		Agio.Log("info", "ah", "browse.list", "Browse list read from the known items", {
-			mode = navMode, results = #hits, loaded = #browseItems, total = total,
-		}, math.floor(clock() - t0 + 0.5))
-		RenderItems()
+		-- The list on screen stays until the new one is ordered; one read again keeps the player's place.
+		local keep = N.keepBrowseScroll ~= nil
+		N.keepBrowseScroll = nil
+		N.OrderHits(hits, function(ordered)
+			N.keepBrowseScroll = keep and itemScrollOffset or nil
+			N.ShowLazyRows(ordered, hits)
+			Agio.Log("info", "ah", "browse.list", "Browse list read from the known items", {
+				mode = navMode, results = #hits, loaded = #browseItems, total = total,
+			}, math.floor(clock() - t0 + 0.5))
+			RenderItems()
+		end)
 	end
 
 	-- The quotes changed (browse mode): the rows on screen are read again with their prices, and the list keeps its scroll.
@@ -2415,26 +2511,45 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end)
 	end
 
-	-- Lists the known rows of a category at once and returns their lazy list; nil when the category has none (the query
-	-- alone answers it, as it always did). The index must be built: this never builds it.
-	function N.ListKnownCategory(filters)
+	-- Lists the known rows of a category in the menu's order, then calls onListed(lazy): in this call, or some frames later for a
+	-- big category (OrderHits). Returns false when the category has none (the query alone answers it, as it always did). The
+	-- index must be built: this never builds it. N.known.ordering holds the answer that comes before the list (HoldAnswer).
+	function N.ListKnownCategory(filters, onListed)
 		local clock = _G.debugprofilestop or function() return 0 end
 		local t0 = clock()
 		local hits = N.KnownHits(filters) or {}
 		if #hits == 0 then
-			return nil
+			return false
 		end
-		N.ShowLazyRows(hits)
-		Agio.Log("info", "ah", "browse.known.listed", "Known items of the category listed before the answer", {
-			results = #hits,
-		}, math.floor(clock() - t0 + 0.5))
-		RenderItems()
-		return N.browseLazy
+		N.known.ordering, N.known.held = N.known.gen, false
+		N.OrderHits(hits, function(ordered)
+			N.known.ordering = nil
+			N.ShowLazyRows(N.FirstHits(ordered, Agio.MODULES.BrowseIndex.MAX_RESULTS), hits)
+			Agio.Log("info", "ah", "browse.known.listed", "Known items of the category listed before the answer", {
+				results = #N.browseLazy.hits, total = #hits, order = itemOrder,
+			}, math.floor(clock() - t0 + 0.5))
+			RenderItems()
+			onListed(N.browseLazy)
+			if N.known.held then
+				N.known.held = false
+				N.MergeKnownAnswer()
+			end
+		end)
+		return true
+	end
+
+	-- True when the house answered before the known rows of the category are ordered: the answer waits for them.
+	function N.HoldAnswer()
+		if N.known.ordering == nil or N.known.ordering ~= N.known.gen then
+			return false
+		end
+		N.known.held = true
+		return true
 	end
 
 	-- The rows the category's merge works on, in the order the list draws them (the sorted copy when a sort is active).
 	function N.KnownDisplayRows()
-		if itemOrder == "" and N.browseLazy then
+		if N.browseLazy and itemOrder == N.browseLazy.order then
 			return N.browseLazy.rows
 		end
 		return DisplayedItems()
@@ -2496,7 +2611,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			isVisible = function(i)
 				return i > itemScrollOffset and i <= itemScrollOffset + N.visibleItemRows + 1
 			end,
-			sorted = function() return itemOrder ~= "" end,
+			sorted = function() return itemOrder ~= lazy.order end,
 			noOffers = Agio.AH.Query.RecordBrowseAbsent,
 			displayRows = function() return N.KnownDisplayRows() end,
 			scroll = function() return itemScrollOffset end,
@@ -2514,6 +2629,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					N.known.job = nil
 				end
 				browseAwaiting = false
+				-- The rows and their prices are the house's now: the list is ordered again from its Manual order.
+				lazy.settled = true
+				N.RestoreManualOrder(lazy)
 				-- Every row of a full answer left: the list shows the empty state of the category (issue #231).
 				N.knownAllHidden = summary.full == true and summary.remaining == 0
 				HideLoading()
@@ -2546,7 +2664,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return
 		end
 		local job = N.known.job
-		if (job and job.phase ~= "idle") or (browseAwaiting and not job) then
+		if (job and job.phase ~= "idle") or (browseAwaiting and not job) or N.known.ordering == N.known.gen then
 			N.indexMergePending = true
 			return
 		end
@@ -2562,6 +2680,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 		end
 		local seen, added = {}, 0
+		N.RestoreManualOrder(lazy)
+		-- An item the list left out because of its limit does not join it now.
+		for i = 1, #(lazy.listed or {}) do
+			seen[lazy.listed[i].id] = true
+		end
 		for i = 1, #lazy.hits do
 			seen[lazy.hits[i].id] = true
 		end
@@ -2682,18 +2805,24 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				-- them (KnownBrowse). With no known rows the query waits behind the loading label, as it always did.
 				local BI = Agio.MODULES.BrowseIndex
 				local known = q == "" and impl == nil and type(flts) == "table" and #flts > 0
-				local lazy = nil
+				local lazy, queried, listing = nil, false, false
 				if known and BI.IsBuilt() then
-					lazy = N.ListKnownCategory(flts)
+					listing = N.ListKnownCategory(flts, function(listed)
+						lazy = listed
+						if queried then
+							N.StartKnownJob(listed, CatalogIndex(), flts)
+						end
+					end)
 				end
-				RunQuery("browse", lazy and Text("updating_offers") or Text("loading_search"), function()
+				RunQuery("browse", listing and Text("updating_offers") or Text("loading_search"), function()
 					local sent, reason = Agio.AH.Query.Browse(q, flts, impl)
 					browseAwaiting = sent ~= false
 					return sent, reason
 				end)
+				queried = true
 				if lazy then
 					N.StartKnownJob(lazy, CatalogIndex(), flts)
-				elseif known then
+				elseif known and not listing then
 					-- The index is built on the frames after this click, never on it: the known rows are listed when it is ready,
 					-- unless the answer came first or the player moved on.
 					local gen = N.known.gen
@@ -2701,13 +2830,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 						if gen ~= N.known.gen or N.known.answered == gen or navMode ~= "categories" then
 							return
 						end
-						local listed = N.ListKnownCategory(flts)
-						if listed then
+						N.ListKnownCategory(flts, function(listed)
 							N.StartKnownJob(listed, CatalogIndex(), flts)
 							if browseAwaiting then
 								SetLoadingLabel(Text("updating_offers"))
 							end
-						end
+						end)
 					end)
 				end
 			else
@@ -3522,12 +3650,36 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if Agio.Config and Agio.Config.SaveLayout then
 			Agio.Config.SaveLayout("ah", { itemOrder = itemOrder })
 		end
-		if N.browseLazy and browseMode then
-			N.ShowLazyRows(N.browseLazy.listed)
-		elseif N.browseLazy and itemOrder ~= "" then
-			N.MaterializeLazyRows(#N.browseLazy.hits)
-		end
 		N.SyncItemOrder(itemOrder)
+		local lazy = N.browseLazy
+		local job = N.known.job
+		if lazy and lazy.listed and not lazy.settled and not (job and job.phase ~= "idle") then
+			-- The house has not answered yet (or there is none): the whole category is ordered again and loads in parts.
+			N.OrderHits(lazy.listed, function(ordered)
+				if N.browseLazy ~= lazy then
+					return
+				end
+				job = N.known.job
+				if job and job.phase ~= "idle" then
+					N.MaterializeLazyRows(#lazy.hits)
+				else
+					-- In place: the merge that waits for the answer works on this same list.
+					local limit = browseMode and #ordered or Agio.MODULES.BrowseIndex.MAX_RESULTS
+					for i = 1, math.max(#lazy.hits, math.min(limit, #ordered)) do
+						lazy.hits[i] = i <= limit and ordered[i] or nil
+						lazy.rows[i] = nil
+					end
+					lazy.order = itemOrder
+					itemScrollOffset = 0
+				end
+				revealSelection = true
+				RenderItems()
+			end)
+			return
+		end
+		if lazy and itemOrder ~= lazy.order then
+			N.MaterializeLazyRows(#lazy.hits)
+		end
 		revealSelection = true
 		RenderItems()
 	end
@@ -3801,7 +3953,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return {}
 		end
 		if N.browseLazy then
-			N.MaterializeLazyRows(itemOrder == "" and math.min(#N.browseLazy.hits, PriceRefresh.CAP) or #N.browseLazy.hits)
+			N.MaterializeLazyRows(itemOrder == N.browseLazy.order and math.min(#N.browseLazy.hits, PriceRefresh.CAP) or #N.browseLazy.hits)
 		end
 		return PriceRefresh.Entries(DisplayedItems(), PriceRefresh.CAP)
 	end
@@ -4145,6 +4297,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 			-- A category on screen with known rows takes its answer in place (KnownBrowse), spread over frames. A price refresh's
 			-- answer keeps its own path. A repeated event of the answer being merged, or a late one, is ignored here.
+			if navMode == "categories" and browseAwaiting and not N.PriceRefreshRunning() and N.HoldAnswer() then
+				return
+			end
 			if N.known.job and navMode == "categories" and not N.PriceRefreshRunning() then
 				if browseAwaiting and root:IsShown() then
 					N.MergeKnownAnswer()
@@ -5116,7 +5271,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 						selectedCatId = node.id
 						selectedCatFilters = node.filters
 						N.tourProbe.openedCatId = node.id
-						N.ShowLazyRows(hits)
+						N.ShowLazyRows(N.FirstHits(Agio.MODULES.ItemListSort.SortByOrder(hits, itemOrder, N.HitOrderValue),
+							Agio.MODULES.BrowseIndex.MAX_RESULTS), hits)
 						RenderItems()
 						if N.PickShownForTour() then
 							return true

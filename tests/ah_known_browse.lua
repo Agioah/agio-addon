@@ -771,6 +771,97 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Known rows: the list comes in the saved order before the answer, and in the house's prices after it", function()
+		InWindow(function()
+			PRICES = { ["i:920001"] = 1234, ["i:920002"] = 560, ["i:920003"] = 900 }
+			-- The live prices an earlier test left do not count here.
+			local live = Agio.PriceFeed.Live()
+			for id = 920001, 920009 do
+				live["i:" .. id] = nil
+			end
+			local root, handlers = BuildBuy()
+			BI.Get()
+			root:SetItemOrderForTests("price")
+			local ok, err = pcall(function()
+				root:PickCategoryForTests("b:7")
+				AssertEq(root:BrowseLoadStateForTests().total, 3, "the whole category is listed at the click")
+				AssertEq(IdsOf(root), "920002,920003,920001", "the cheapest first, before any answer")
+				Answer(handlers, { Entry(920001, 100, 3), Entry(920002, 700, 1), Entry(920003, 300, 1), Entry(920009, 200, 1) })
+				RunAfters()
+				AssertEq(IdsOf(root), "920001,920009,920003,920002", "after the answer the house's prices order the list")
+				root:SetItemOrderForTests("")
+				AssertEq(IdsOf(root), "920001,920002,920003,920009", "Manual is the name order, the items the house added last")
+			end)
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Known rows: the order menu changes the list while the answer is awaited, and the answer still merges", function()
+		InWindow(function()
+			PRICES = { ["i:920001"] = 1234, ["i:920002"] = 560, ["i:920003"] = 900 }
+			-- The live prices an earlier test left do not count here.
+			local live = Agio.PriceFeed.Live()
+			for id = 920001, 920009 do
+				live["i:" .. id] = nil
+			end
+			local root, handlers = BuildBuy()
+			BI.Get()
+			root:PickCategoryForTests("b:7")
+			local ok, err = pcall(function()
+				root:SetItemOrderForTests("price")
+				AssertEq(IdsOf(root), "920002,920003,920001", "ordered by the stored prices")
+				root:SetItemOrderForTests("name")
+				AssertEq(IdsOf(root), "920001,920002,920003", "ordered by name")
+				root:SetItemOrderForTests("")
+				AssertEq(IdsOf(root), "920001,920002,920003", "Manual is the name order again")
+				root:SetItemOrderForTests("price")
+				Answer(handlers, { Entry(920001, 100, 3), Entry(920002, 700, 1) })
+				RunAfters()
+				AssertEq(IdsOf(root), "920001,920002", "the answer merged into the list on screen")
+				AssertEq(#Events("browse.known.merged"), 1, "once")
+			end)
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Known rows: a big category is ordered over several frames, and an answer that comes first waits for it", function()
+		InWindow(function()
+			local first, count = 930001, 400
+			keysNow = {}
+			for i = 1, count do
+				local id = first + i - 1
+				keysNow[i] = "i:" .. id
+				PRICES["i:" .. id] = 10000 - i
+			end
+			BI.ReadKnown = function(id) return string.format("Item %06d", id), 7, 5 end
+			BI.Invalidate("test")
+			local realStop = _G.debugprofilestop
+			local ms = 0
+			local root, handlers = BuildBuy()
+			BI.Get()
+			root:SetItemOrderForTests("price")
+			local ok, err = pcall(function()
+				-- Every reading of the clock is 2 ms later: a frame ends after a few checks.
+				_G.debugprofilestop = function() ms = ms + 2 return ms end
+				root:PickCategoryForTests("b:7")
+				AssertEq(#Events("browse.known.listed"), 0, "the list is not ready in the frame of the click")
+				Answer(handlers, { Entry(first, 5, 1) }, false)
+				AssertEq(#Events("browse.known.merged"), 0, "the answer waits for the list")
+				RunAfters()
+				AssertEq(#Events("browse.known.listed"), 1, "the list is shown once, ordered")
+				AssertEq(Events("browse.known.listed")[1].data.results, BI.MAX_RESULTS, "at most the limit of the open house")
+				local ids = "," .. IdsOf(root) .. ","
+				AssertTrue(ids:find("," .. (first + count - 1) .. ",", 1, true) ~= nil, "the cheapest item of the category is in it")
+				AssertEq(ids:sub(2, 7), tostring(first), "and the held answer merged: its item is the cheapest now")
+			end)
+			_G.debugprofilestop = realStop
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
 	Test("Known rows: the answer merges in place; the row objects, the order and the selection are kept", function()
 		InWindow(function()
 			PRICES = { ["i:920001"] = 1234 }

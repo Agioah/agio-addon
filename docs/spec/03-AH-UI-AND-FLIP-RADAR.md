@@ -1464,7 +1464,10 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   `windowLayout.ah.buyCategoryId` when it is picked, so it is the same in the next session. When the saved id is not in the
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
 - **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
-  (`BrowseIndex.MAX_RESULTS`) before the house answers, in name order; browse mode lists them all. The text
+  (`BrowseIndex.MAX_RESULTS`) before the house answers, in the
+  order of the menu (Manual is the name order): the whole category is ordered first by the prices Agio knows, a few milliseconds per
+  frame, and only then its rows are built, in parts as the player scrolls. The house's answer updates them over frames and the list
+  is ordered again with its prices once it ends. Browse mode lists them all, with the same order. The text
   search of the Buy tab is not capped at 300 by the addon (see "Open points").
 
 Above the offers table, on the click-legend line, sits the **`Actualizar ofertas`** (`Refresh offers`) button, right-aligned
