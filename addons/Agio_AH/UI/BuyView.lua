@@ -3419,7 +3419,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					-- The row's own button shows the state of this purchase.
 					stateKey = Agio.MODULES.BuyValidation.OfferKey(offer),
 				}
-				-- A purchase ends the category's merge and its paging: the page is never asked during one (issue #231).
+				-- A purchase keeps the list's rows; its next page waits while the purchase holds the gate (issue #231).
 				executePurchase({ source = "buy", item = selectedItem, offer = sweepOffer, qty = plan.units, onDone = AfterPurchaseDone })
 			end
 

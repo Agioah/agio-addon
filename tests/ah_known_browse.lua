@@ -517,6 +517,136 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Category of the open house: no page or browse query is sent while a purchase holds the gate", function()
+		InWindow(function()
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local before = IdsOf(root)
+				local sent = #client.sent
+				Gate.BeginPurchaseHold("confirm")
+				AssertEq(Gate.IsPurchaseHeld(), true, "the purchase holds the gate")
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no RequestMoreBrowseResults is sent during a purchase hold")
+				AssertEq(#client.sent, sent, "no browse query is sent during a purchase hold")
+				AssertEq(IdsOf(root), before, "the rows stay the same")
+			end)
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Category of the open house: after the purchase hold ends and its wait runs, the next page is asked once and joins after the rows seen", function()
+		InWindow(function()
+			PRICES = {}
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			root:SetItemOrderForTests("price")
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local sent = #client.sent
+				Gate.BeginPurchaseHold("confirm")
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no page is asked while the purchase holds the gate")
+				AssertEq(#client.sent, sent, "no browse query is sent while the purchase holds the gate")
+				Gate.EndPurchaseHold("result")
+				AssertEq(Gate.IsPurchaseHeld(), false, "the purchase hold ended")
+				Waits()
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 1, "the next page is asked once after the hold ends and waits run")
+				AssertEq(#client.sent, sent, "no extra browse query is sent")
+				local both = Stock(950001, 60)
+				both[61], both[62] = Entry(950101, 7, 1), Entry(950102, 5, 1)
+				Api.GetBrowseResults = function() return both end
+				Api.HasFullBrowseResults = function() return true end
+				handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED()
+				Frames()
+				local rows = root:GetBrowseItems()
+				AssertEq(#rows, 62, "the new page joins after the rows seen")
+				AssertEq(rows[1].id, 950001, "the first row already seen stays first")
+				AssertEq(rows[61].id .. "," .. rows[62].id, "950102,950101", "the new page goes after the rows on screen")
+			end)
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Category of the open house: when another query moved the ledger during a purchase hold, the list re-queries once it ends without duplicates or moving seen rows", function()
+		InWindow(function()
+			PRICES = {}
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			root:SetItemOrderForTests("price")
+			local realLedger = Query.BrowseLedger
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local seenBefore = IdsOf(root)
+				local sent = #client.sent
+				local ledgerBump = 0
+				Query.BrowseLedger = function()
+					local l = realLedger()
+					l.sent = l.sent + ledgerBump
+					return l
+				end
+				Gate.BeginPurchaseHold("confirm")
+				-- Another query replaced the client's results while the purchase held the gate.
+				ledgerBump = 1
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no page of the other query is asked during the hold")
+				AssertEq(#client.sent, sent, "no browse query is sent while the purchase holds the gate")
+				AssertEq(IdsOf(root), seenBefore, "the rows stay the same during the hold")
+				Gate.EndPurchaseHold("result")
+				Waits()
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no RequestMoreBrowseResults is sent for the replaced results")
+				AssertEq(#client.sent, sent + 1, "the list's own query is sent once after the hold ends")
+				local both = Stock(950001, 60)
+				both[61], both[62] = Entry(950101, 7, 1), Entry(950102, 5, 1)
+				Answer(handlers, both, true)
+				Frames()
+				local rows = root:GetBrowseItems()
+				AssertEq(#rows, 62, "no item is listed twice")
+				local seen = {}
+				for i = 1, #rows do
+					AssertEq(seen[rows[i].id], nil, "item " .. tostring(rows[i].id) .. " is not duplicated")
+					seen[rows[i].id] = true
+				end
+				for i = 1, 60 do
+					AssertEq(rows[i].id, 950000 + i, "seen row " .. i .. " did not move")
+				end
+				AssertEq(rows[61].id .. "," .. rows[62].id, "950102,950101", "new rows follow the seen rows")
+			end)
+			Query.BrowseLedger = realLedger
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
 	Test("Category of the open house: the answer of another query, or of the category before, is not listed", function()
 		InWindow(function()
 			local root, handlers = BuildBuy()
