@@ -48,4 +48,55 @@ Test("Text.Fit: a texture and an escaped bar are kept whole by a cut", function(
 	AssertEq(Text.Fit(fs, "a||bcdef", 6 * 3), "a||…", "the escaped bar is one piece")
 end)
 
+Test("Text.Fit & FitCell: maxW <= 0 preserves text and FitCell re-fits on OnContainerShown", function()
+	local fs = FontString()
+	local full = "Paño de lino tejido"
+	AssertEq(Text.Fit(fs, full, 0), full, "maxW = 0 preserves full text instead of bare ellipsis")
+	AssertEq(Text.Fit(fs, full, -10), full, "negative maxW preserves full text")
+	AssertEq(Text.Fit(fs, full, 2), full, "maxW smaller than ellipsis preserves full text")
+
+	local savedCreate, savedTimer = _G.CreateFrame, _G.C_Timer
+	local timers = {}
+	_G.CreateFrame = function() return {} end
+	_G.C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+	Text.ResetForTests()
+
+	local ok, err = pcall(function()
+		local container = { IsShown = function() return true end }
+		local cell = FontString()
+		cell._w = 0
+		cell.GetWidth = function(self) return self._w end
+		cell.GetParent = function() return container end
+		cell.IsShown = function() return true end
+		cell.SetFont = function() return true end
+		cell.SetShadowOffset = function() end
+		cell.SetTextColor = function() end
+		Text.Register(cell, "cell")
+
+		Text.FitCell(cell, full)
+		AssertEq(cell:GetText(), full, "FitCell with zero width keeps readable text")
+
+		-- Simulate layout completing and container showing.
+		cell._w = 6 * 6
+		timers = {}
+		Text.OnContainerShown(container)
+		local guard = 0
+		while #timers > 0 and guard < 10 do
+			guard = guard + 1
+			local pending = timers
+			timers = {}
+			for i = 1, #pending do
+				pending[i]()
+			end
+		end
+		AssertTrue(cell:GetText() ~= full, "after layout width is ready, OnContainerShown re-fits the cell")
+		AssertTrue(cell:GetStringWidth() <= 6 * 6 and cell:GetText() ~= "…", "re-fitted cell fits within 36 px with readable prefix")
+	end)
+
+	_G.CreateFrame = savedCreate
+	_G.C_Timer = savedTimer
+	Text.ResetForTests()
+	if not ok then error(err, 0) end
+end)
+
 end

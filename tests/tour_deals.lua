@@ -315,7 +315,7 @@ return function(Test, AssertEq, AssertTrue)
                     "step " .. i .. " has a known mouse hint")
             end
         end
-        AssertEq(def.steps[1].mouse, nil, "the route and the refresh are not a single mouse hint")
+        AssertEq(def.steps[1].mouse, nil, "the route is not a mouse hint")
         AssertEq(def.steps[4].mouse, "left", "the row click is a left click")
         AssertEq(def.steps[5].mouse, "left", "the ignore icon is a left click")
     end)
@@ -330,14 +330,14 @@ return function(Test, AssertEq, AssertTrue)
         end
     end
 
-    Test("DealsTour: with no prices, the zones resolve to shown frames, the refresh is skipped and nothing is written", function()
+    Test("DealsTour: with no prices, the zones resolve to shown frames, the refresh is shown but never pressed, and nothing is written", function()
         Scenario(false, function()
             local writes = 0
             Patch(Agio.Config, "Set", function() writes = writes + 1 end)
             W.Show()
             local results = ResolveAll()
-            AssertEq(#results[1], 1, "the route alone: the refresh is skipped without an Auction House open")
-            AssertEq(#results[2], 2, "the sections and the search box")
+            AssertEq(#results[1], 1, "the route alone")
+            AssertEq(#results[2], 3, "the sections, the search box and the refresh button")
             AssertEq(#results[3], 1, "the column header")
             AssertEq(#results[4], 1, "the aside")
             AssertEq(#results[5], 1, "the ignore toggle alone, with no row to point at")

@@ -25,12 +25,13 @@ each folder hands its tables to the core through a registry:
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
 | `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
+| `Agio_Realms`                     | `pricebook_realm_1.lua`..`pricebook_realm_3.lua`                       | on demand, see "Other realms on demand"|
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
-  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
+  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
   of its own namespace, and only the tables are published.
 - `Agio/Core/Pricebook.lua` is the registry. `Agio.Pricebook.Get(kind)` returns the published table, or nil while its addon is
-  not loaded. The kinds are `active`, `status`, `extras`, `history` and `houses`. `Set` logs `pricebook.published` (the
+  not loaded. The kinds are `active`, `status`, `extras`, `history`, `houses` and `realms`. `Set` logs `pricebook.published` (the
   kind and, for the item tables, the row count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`; the market provider drops
   its derived caches of the active pricebook on it.
 - The market provider reads every table through the registry first. The namespace field of the same name (`ns.PricebookData`
@@ -157,6 +158,26 @@ Agio Sync price (see "Which row answers an item" below).
 - **The price history charts** call `Agio.PriceEngine.EnsureHistory(reason)` before they read the series (the side chart of
   the Auction House does, `Agio_AH/UI/SideChartPanel.lua`).
 
+## Other realms on demand (`Agio_Realms`)
+
+- A realm is a region and ruleset (`us.normal`, `eu.pvp`, etc.) with three houses (`alliance`, `horde`, `neutral`).
+- Agio Sync writes the current realm to `Agio_Prices/pricebook_active.lua`, `Agio_Houses/pricebook_houses.lua` and
+  `Agio_History/pricebook_history.lua`, and up to 3 other realms to `Agio_Realms/pricebook_realm_1.lua`..`_3.lua`.
+- The active pricebook (`pricebook_active.lua`) and the history file (`pricebook_history.lua`) are checked against the
+  character's realm before use: prices or history of another realm are never shown as the character's own.
+- When the character's region and ruleset are known and the active or houses file belongs to another realm,
+  `MarketProviderAdapter.lua` loads `Agio_Realms` once per session (`Agio.AddonsAdapter.Load("Agio_Realms")`).
+- `Agio_Realms/Publish.lua` keeps only the slot matching the character's region and ruleset and frees the other slots.
+- When a slot matches, the character's faction block acts as the own house and the other blocks act as the other houses
+  through the existing readers (`GetItemPrices`, `GetHouseItemPrices`, `GetHouseItemIds`, `GetHouseAsOfDay`,
+  `GetHouseAsOfHour`, `GetAllItemKeys`, `GetStats`, `HasActivePricebook`).
+- When no slot matches (or `Agio_Realms` is missing, disabled or holds placeholders only), the addon behaves as with no Sync
+  data for this realm.
+- For a player with one realm, `Agio_Realms` is never loaded.
+- If the character's identity is known late at login, `RefreshScopes` decides again.
+- Loads and misses are logged with `Agio.Log` (`pricebook.realms.load`, `pricebook.realms.no_match`,
+  `pricebook.realms.load.failed`), including reason, duration, slot, region and ruleset, with no character name.
+
 ## Single entry point: `Agio.PriceEngine`
 
 Widgets and modules read prices only through `Agio.PriceEngine` (`Agio/Core/PriceEngine.lua`). They never call
@@ -270,7 +291,7 @@ The houses are `horde` and `alliance` (the player's own faction house, the one o
   `Agio.HouseLatest.RouteReading` and never reach the player's price history or the latest prices of the core:
   - the browse of the Buy tab (`AuctionQueryService.GetBrowseItems`): the history addon is not loaded for that reading and
     the item is not marked as viewed;
-  - the cheapest price of a search answer (`AuctionQueryService.RecordSearchAnswer`);
+  - the cheapest price of a search answer (the central recorder of the query adapter, see "Search answers" below);
   - the full scan (`History.RecordScan`) and the live minimum (`History.RecordLiveMin`), which return before they write.
     Readings of the own house are also written to `Agio.HouseLatest` (the timed last value, every house), and they still go to
     the player's price history as before.
@@ -326,9 +347,34 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
 
 - `AgioDB.latestPrices` (`Core/PriceLatest.lua`) keeps the latest value of every item the core has seen, for the
   player's series (region, ruleset and faction), so tooltips, the Sell tab, accounting and the price engine read prices at
-  login without the history addon. Each item is one record of six `;`-separated fields: `day`, `lowest`, `market`,
-  `longTerm`, `totalQty`, `listings`, in base-36 (an empty field is unknown).
+  login without the history addon. Each item is one record of seven `;`-separated fields: `day`, `lowest`, `market`,
+  `longTerm`, `totalQty`, `listings`, `qtyDay`, in base-36 (an empty field is unknown). Old six-field records decode with
+  `qtyDay = day` when `totalQty` is present. Publishing prices only preserves `totalQty`, `listings` and `qtyDay`.
+  The day of the last completed Full Scan of each series is stored alongside `passive` (`PriceLatest.FullScanDay`).
 - Every reading the history writer receives is published here, for every item, relevant or not (`PublishLatest`).
+
+### Search answers (the central recorder, `Agio.AH.Query`)
+
+Every price an item search answers is stored once, by one recorder of the query adapter, whichever window asked and whichever
+item is selected (owner decision, 2026-12-29, #201):
+
+- **Source.** The recorder listens to `COMMODITY_SEARCH_RESULTS_UPDATED` (the item id) and `ITEM_SEARCH_RESULTS_UPDATED` (the
+  item key). It reads the event's own item, never the selection of a window, and the search of the Sniper, of My Auctions, of
+  the Sell tab, of the Buy tab, of an undercut scan and of the reagent queue alike.
+- **Price.** The cheapest priced offer, read from the first row the client lists with a price: the results come sorted by
+  price, so no other row is read (`Query.CheapestUnitPrice` relies on the same order). An item search row with a stack keeps
+  its unit price (buyout divided by the quantity, the buyout itself for a non-stackable item). A stackable item search row is
+  the one the client lists first, which is not always the cheapest per unit: this is a known limit of the first-row rule.
+- **Writes.** A priced answer goes to `HouseLatest` for the open house (`RouteReading`, the own house included), and to the
+  player's price history (`History365.MarkViewed` and `RecordLiveMin`) only when the open house is the player's own. The live
+  price feed is published after the store. Once per answer: no window writes the same answer again.
+- **Absence is never the recorder's.** An answer with no priced offer stores nothing in the recorder. An absence (`"-:<time>"`)
+  is written only by the caller that knows the empty answer is the item's own: `Query.RecordSearchAbsent(itemKey)`. Today those
+  callers are the Buy tab (its selected item, and the offer check that found nobody), the Sell tab (its selected item), and the
+  Sniper (an empty answer the client holds in full). An undercut scan records nothing for an empty answer, as before, and the
+  reagent queue records no absence (it no longer reads the queue's item for an absence).
+- **Protected flows.** The recorder sends no query and changes no event order of the purchase coordinator: it only reads the
+  client's results and writes the stores.
 
 ### Last house readings (`AgioDB.houseLatest`, `Core/HouseLatest.lua`)
 
@@ -430,7 +476,8 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   without a stored change, so a fresh file fills `1D` and `7D` with their 24 and 168 points. The chart still breaks on a
   slot with no reading (an old file), and never interpolates.
 - `14D`, `30D`, `60D` and `90D` are one point per stored day with a reading, inside their window. An unknown range, such as
-  `1A`, returns an empty series.
+  `1A`, returns an empty series. `GetSeries` never fills a historical average: the side chart computes the missing ones
+  from the `90D` series (see "Historical line" in `docs/spec/03-AH-UI-AND-FLIP-RADAR.md`).
 - The price charts (the Auction House side chart) list the ranges in the order `1D 7D 14D 30D 60D 90D`. A range longer than the
   downloaded history (`priceDownload.historyRange`, below) is disabled with a tooltip; when the current range is no longer
   downloaded, the chart moves to the longest downloaded one.
@@ -546,3 +593,8 @@ bounded cache), the same reads from table rows and from packed rows, and the pac
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
 faction's house, the item levels that are not read, the price API (demand not divided), the age of a desktop-app row in
 `GetPrice` with and without Agio Sync, and the choice between an Agio Sync row and a desktop-app row.
+`tests/latest_prices_after_close.lua` covers the rule of the search answers ("Search answers" above): for each source of an
+open-house price (browse, a refresh run, an item search of the selected item or of another one, a commodity search, My Auctions,
+the Sniper, a Full Scan), the reading made at T is still the price after the house closes: it beats an Agio Sync row older than T,
+loses to a newer one, and reads the same in `GetPrice`, `GetReference`, `GetHouseQuote` and `GetHousePrices`. It also covers the
+neutral house (never the own price), the empty answers that are not an absence, the item the answer names, and a save and a load.

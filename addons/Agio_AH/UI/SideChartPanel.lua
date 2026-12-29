@@ -490,6 +490,88 @@ local function WithMovingAverage(series)
 	return out
 end
 
+-- The daily ranges (14D to 90D): every day gets a historical average. A stored positive longTerm is kept; a day without one gets
+-- the median of the daily prices of the 60 days that end on it. The daily price of a day is its typical, else its lowest.
+-- The window only holds days that have a reading, so it never reaches before the item's first reading (both ends stay inside
+-- the item's data), and a day with no known price in its window has no value.
+local DAILY_RANGES = { ["14D"] = true, ["30D"] = true, ["60D"] = true, ["90D"] = true }
+local LONG_TERM_WINDOW_DAYS = 60
+
+-- The daily price of one point: its typical, else its lowest. nil when it has neither.
+---@param pt table
+---@return number|nil
+local function DailyPriceOf(pt)
+	if type(pt.typical) == "number" and pt.typical > 0 then
+		return pt.typical
+	end
+	if type(pt.lowest) == "number" and pt.lowest > 0 then
+		return pt.lowest
+	end
+	return nil
+end
+
+-- The median of a list of copper values: the middle one, or the mean of the two middle ones rounded to the copper.
+---@param values number[]
+---@return number|nil
+local function Median(values)
+	local n = #values
+	if n == 0 then
+		return nil
+	end
+	table.sort(values)
+	local half = math.floor(n / 2)
+	if n % 2 == 1 then
+		return values[half + 1]
+	end
+	return math.floor((values[half] + values[half + 1]) / 2 + 0.5)
+end
+
+-- The longTerm of every day of the 90D series (the source of all daily ranges): a map from the day key to the median of the daily
+-- prices of the window that ends on that day. A day whose window has no price is absent from the map.
+---@param ninety table[]
+---@return table<number, number>
+local function DailyMediansOf(ninety)
+	local medians = {}
+	for i = 1, #ninety do
+		local day = ninety[i].at
+		local values = {}
+		for j = 1, #ninety do
+			local at = ninety[j].at
+			if at <= day and at > day - LONG_TERM_WINDOW_DAYS then
+				local price = DailyPriceOf(ninety[j])
+				if price then
+					values[#values + 1] = price
+				end
+			end
+		end
+		medians[day] = Median(values)
+	end
+	return medians
+end
+
+-- A copy of a daily range's series in which every day without a stored positive longTerm carries its median (see above). `ninety`
+-- is the 90D series of the item, read by PriceEngine.GetSeries: a day has the same value in every daily range. The points of
+-- PriceEngine are never changed: each one is copied.
+---@param series table[]
+---@param ninety table[]
+---@return table[]
+local function WithDailyMedians(series, ninety)
+	local medians = DailyMediansOf(ninety)
+	local out = {}
+	for i = 1, #series do
+		local pt = series[i]
+		local copy = {}
+		for k, v in pairs(pt) do
+			copy[k] = v
+		end
+		if not (type(pt.longTerm) == "number" and pt.longTerm > 0) then
+			copy.longTerm = medians[pt.at]
+		end
+		out[i] = copy
+	end
+	return out
+end
+
 -- The series the chart draws, with the prototype's x-axis: the first point carries its date, the last one "now" and the middle
 -- one no label. The labelled points are copies; the series of PriceEngine is not changed.
 local function AxisSeries(series, range)
@@ -1140,7 +1222,7 @@ function SideChart.Create(parent)
 		end)
 	end
 	panel:SetScript("OnSizeChanged", function()
-		Layout()
+		Theme.Window.Resized(panel, "sidechart.layout", Layout)
 	end)
 
 	-- Sets the house cards' texts for the item: the value of each house, its age line, and which house is current (the open
@@ -1239,20 +1321,26 @@ function SideChart.Create(parent)
 			end
 			local series = Agio.PriceEngine.GetSeries(key, range)
 			local longTermRef = nil
-			local ltCount = 0
-			for i = 1, #series do
-				local v = series[i].longTerm
-				if type(v) == "number" and v > 0 then
-					ltCount = ltCount + 1
+			if DAILY_RANGES[range] and #series >= 2 then
+				-- Daily ranges: each day without a stored longTerm gets the 60-day median, read from the 90D series.
+				local ninety = (range == "90D") and series or Agio.PriceEngine.GetSeries(key, "90D")
+				series = WithDailyMedians(series, ninety)
+			else
+				local ltCount = 0
+				for i = 1, #series do
+					local v = series[i].longTerm
+					if type(v) == "number" and v > 0 then
+						ltCount = ltCount + 1
+					end
 				end
-			end
-			if ltCount < 2 then
-				if #series >= 2 then
-					series = WithMovingAverage(series)
-				else
-					local pe = Agio.PriceEngine.GetPrice(key)
-					if pe and type(pe.longTerm) == "number" and pe.longTerm > 0 then
-						longTermRef = pe.longTerm
+				if ltCount < 2 then
+					if #series >= 2 then
+						series = WithMovingAverage(series)
+					else
+						local pe = Agio.PriceEngine.GetPrice(key)
+						if pe and type(pe.longTerm) == "number" and pe.longTerm > 0 then
+							longTermRef = pe.longTerm
+						end
 					end
 				end
 			end

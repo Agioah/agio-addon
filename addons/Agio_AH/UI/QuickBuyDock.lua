@@ -145,7 +145,7 @@ function Dock.NewDrag(opts)
 			return hilite
 		end
 		local h = _G.CreateFrame("Frame", nil, _G.UIParent) --[[@as AgioQuickHighlight]]
-		h:SetFrameStrata("HIGH")
+		h:SetFrameStrata("DIALOG")
 		h:EnableMouse(false)
 		local tex = h:CreateTexture(nil, "OVERLAY")
 		tex:SetAllPoints(h)

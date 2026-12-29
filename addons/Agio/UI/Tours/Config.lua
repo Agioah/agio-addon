@@ -74,7 +74,7 @@ local function Register(page, steps)
 end
 
 local TOOLTIP_LINE_KEYS = { "tooltipLineOrder", "tooltipShowTypical", "tooltipShowLowest", "tooltipShowDemand",
-	"tooltipShowStock", "tooltipShowVendorSell", "tooltipShowDisenchant" }
+	"tooltipShowStock", "tooltipShowMarketStock", "tooltipShowVendorSell", "tooltipShowDisenchant" }
 
 Register("ui", {
 	Step("ui", "look", { rows = LookRows }),
@@ -103,7 +103,6 @@ Register("ah", {
 })
 
 Register("mail", {
-	Step("mail", "rest", { rows = { "mailAutoRefreshOver50" } }),
 	Step("mail", "alts", { section = "cfg_sec_mail_alts" }),
 	Step("mail", "ignored", { section = "cfg_sec_mail_ignored" }),
 	BarStep("mail"),
@@ -216,11 +215,6 @@ Agio.Strings.Register("tour_config", {
 		en = "Show only the columns you need, in the order and alignment you prefer.",
 	},
 
-	mail_rest_title = { es = "Traer el resto", en = "Fetch the rest" },
-	mail_rest_text = {
-		es = "Si tienes más de 50 cartas, Agio trae las siguientes sin que las pidas tú.",
-		en = "With more than 50 letters, Agio fetches the next ones for you.",
-	},
 	mail_alts_title = { es = "Alts", en = "Alts" },
 	mail_alts_text = {
 		es = "Elige el alt que recibe lo que ninguna regla envía a otro alt.",

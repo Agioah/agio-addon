@@ -405,10 +405,11 @@ function CraftProfit.FormatProfit(eval)
 end
 
 -- Output index: the recipe that makes each output item, over the recipes of the open profession. It is built in chunks
--- of OUTPUT_CHUNK recipes per frame (C_Timer.After(0)), so opening a profession never stalls the game, and it is kept
--- between refreshes. The output item of a recipe is fixed by its ID, so a request reads only the recipes it does not
--- know yet and drops the ones the profession no longer has.
+-- of at least OUTPUT_CHUNK recipes per frame (C_Timer.After(0)), and as many more as fit in CHUNK_MS, so opening a profession
+-- never stalls the game. The output item of a recipe is fixed by its ID: the outputs of every profession are kept for the
+-- session, a request reads only the recipes it does not know yet, and one that knows them all is answered at once.
 local OUTPUT_CHUNK = 8
+local CHUNK_MS = 4
 
 local outputOf = {} -- recipeID -> outputItemID (0 = no output); nil = not read yet, or its schematic failed
 ---@class ProfIndexBuild
@@ -510,18 +511,11 @@ local function ReadOutputItem(recipeID)
 	return tonumber(raw.outputItemID) or 0
 end
 
---- Ends the running build: drops the recipes the profession no longer has, rebuilds the output lookup and runs the waiters.
-local function FinishBuild()
-	local ids = index.pending ---@cast ids -nil -- set by RequestOutputIndex for the build that runs now
-	local wanted = {}
-	for i = 1, #ids do
-		wanted[ids[i]] = true
-	end
-	for rid in pairs(outputOf) do
-		if not wanted[rid] then
-			outputOf[rid] = nil
-		end
-	end
+--- The first recipe, in the list's order, that makes each output item.
+---@param ids number[]
+---@return table<number, number> byOutput
+---@return integer failed recipes whose schematic could not be read
+local function MapOutputs(ids)
 	local byOutput, failed = {}, 0
 	for i = 1, #ids do
 		local out = outputOf[ids[i]]
@@ -531,6 +525,37 @@ local function FinishBuild()
 			byOutput[out] = ids[i]
 		end
 	end
+	return byOutput, failed
+end
+
+--- Reads the unknown outputs of `ids` after position `pos`: at least OUTPUT_CHUNK recipes, then until the budget is spent.
+---@param ids number[]
+---@param pos integer how many are walked already
+---@param budgetMs number
+---@return integer pos
+---@return integer scanned
+function CraftProfit.ReadOutputs(ids, pos, budgetMs)
+	local clock = _G.debugprofilestop
+	local started = type(clock) == "function" and clock() or nil
+	local least, scanned = pos + OUTPUT_CHUNK, 0
+	while pos < #ids and (pos < least or (started and clock() - started < budgetMs)) do
+		pos = pos + 1
+		local rid = ids[pos]
+		if outputOf[rid] == nil then
+			local out = ReadOutputItem(rid)
+			if out ~= nil then
+				outputOf[rid] = out
+				scanned = scanned + 1
+			end
+		end
+	end
+	return pos, scanned
+end
+
+--- Ends the running build: rebuilds the output lookup and runs the waiters.
+local function FinishBuild()
+	local ids = index.pending ---@cast ids -nil -- set by RequestOutputIndex for the build that runs now
+	local byOutput, failed = MapOutputs(ids)
 	local b = index.build ---@cast b -nil -- set with pending: the build that FinishBuild ends
 	index.ids, index.byOutput, index.ready = ids, byOutput, true
 	index.building, index.pending, index.cursor, index.build = false, nil, 0, nil
@@ -564,21 +589,12 @@ end
 ---@return boolean
 local function BuildChunk()
 	local ids = index.pending ---@cast ids -nil -- BuildChunk runs only while a build is running (index.building)
-	local stop = math.min(index.cursor + OUTPUT_CHUNK, #ids)
 	local b = index.build ---@cast b -nil -- set with pending
-	for i = index.cursor + 1, stop do
-		local rid = ids[i]
-		if outputOf[rid] == nil then
-			local out = ReadOutputItem(rid)
-			if out ~= nil then
-				outputOf[rid] = out
-				b.scanned = b.scanned + 1
-			end
-		end
-	end
-	index.cursor = stop
+	local pos, scanned = CraftProfit.ReadOutputs(ids, index.cursor, CHUNK_MS)
+	b.scanned = b.scanned + scanned
+	index.cursor = pos
 	b.chunks = b.chunks + 1
-	if stop < #ids then
+	if pos < #ids then
 		return true
 	end
 	FinishBuild()
@@ -628,7 +644,7 @@ function CraftProfit.RequestOutputIndex(owner, onReady)
 			b.restarts = b.restarts + 1
 		end
 	elseif index.ready and SameIDs(ids, index.ids) and CountKnown(ids) == #ids then
-		Agio.Log("info", "prof.index", "reuse", "Output index kept: same recipes", { recipes = #ids, owner = owner })
+		Agio.Log("debug", "prof.index", "reuse", "Output index kept: same recipes", { recipes = #ids, owner = owner })
 		return true
 	else
 		index.building, index.pending, index.cursor = true, ids, 0
@@ -638,6 +654,12 @@ function CraftProfit.RequestOutputIndex(owner, onReady)
 			kept = index.build.kept,
 			owner = owner,
 		})
+	end
+	if #ids > 0 and CountKnown(ids) == #ids then
+		-- Nothing to read (a profession already seen this session): no frame is spent.
+		index.cursor = #ids
+		FinishBuild()
+		return true
 	end
 	Advance()
 	if not index.building then
@@ -669,6 +691,18 @@ local function FindRecipeByOutput(itemID)
 		return rid
 	end
 	return ProfDbFindRecipeByOutput(itemID)
+end
+
+--- The sub-recipe lookup of one profession's recipes, whatever profession is open (opts.findRecipeByOutput of BuildCraftTree).
+--- Their outputs are read with ReadOutputs first.
+---@param ids number[]
+---@return fun(itemID: number): number|nil
+function CraftProfit.OutputFinder(ids)
+	local byOutput = MapOutputs(ids)
+	return function(itemID)
+		local id = tonumber(itemID)
+		return id and (byOutput[id] or ProfDbFindRecipeByOutput(id)) or nil
+	end
 end
 
 -- Recursive sub-recipe craft tree with cycle guard and optimal craft vs AH/NPC cost selection.

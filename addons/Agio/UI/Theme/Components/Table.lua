@@ -112,9 +112,9 @@ end
 function Table.HeaderCell(cell, label, sort)
   if not cell then return end
   if label ~= nil and cell.label and cell.label.SetText then
-    cell.label:SetText(label .. (sort == "desc" and " ▼" or sort == "asc" and " ▲" or ""))
+    cell.label:SetText(label)
   end
-  Theme.Paint(cell, "table.header", { sort = sort })
+  Theme.Paint(cell, "table.header", { sort = sort, label = cell.label })
 end
 
 --- Creates a table row painted with the row role.

@@ -35,8 +35,35 @@ function ItemMatch.Normalize(s)
   return folded:lower()
 end
 
+-- Word synonyms of the search. Players say "lingote" (ingot) and the client names the item "Barra" (bar), so a part that
+-- holds the whole word "lingote" also searches "barra", and the reverse. "ingot" also searches "bar", but not the reverse:
+-- "bar" is too common a word to map back. Whole words only ("barrana" stays as it is). Each pair is one alternative part
+-- for the names that hold the first word, and the parts are OR-ed, so an alternative widens the search.
+local SYNONYMS = {
+  { "lingote", "barra" }, { "barra", "lingote" },
+  { "lingotes", "barras" }, { "barras", "lingotes" },
+  { "ingot", "bar" }, { "ingots", "bars" },
+}
+
+---@param part string a normalised part
+---@return string[] alternatives the part with one whole word replaced, one per synonym that applies (none when none does)
+local function Alternatives(part)
+  local out = {}
+  for i = 1, #SYNONYMS do
+    local word, other = SYNONYMS[i][1], SYNONYMS[i][2]
+    local pattern = "%f[%w]" .. word .. "%f[^%w]"
+    if part:find(pattern) then
+      local alt = (part:gsub(pattern, other))
+      if alt ~= part then
+        out[#out + 1] = alt
+      end
+    end
+  end
+  return out
+end
+
 ---@param query string|nil
----@return string[]
+---@return string[] parts the normalised parts of the query, each followed by its synonym alternatives
 function ItemMatch.Parse(query)
   local parts = {}
   if type(query) ~= "string" or query == "" then
@@ -45,7 +72,12 @@ function ItemMatch.Parse(query)
   for raw in query:gmatch("[^;]+") do
     local trimmed = raw:match("^%s*(.-)%s*$")
     if trimmed and trimmed ~= "" then
-      parts[#parts + 1] = ItemMatch.Normalize(trimmed)
+      local part = ItemMatch.Normalize(trimmed)
+      parts[#parts + 1] = part
+      local alts = Alternatives(part)
+      for i = 1, #alts do
+        parts[#parts + 1] = alts[i]
+      end
     end
   end
   return parts

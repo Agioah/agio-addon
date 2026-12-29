@@ -201,7 +201,7 @@ return function(Test, AssertEq, AssertTrue)
 		FSM.ResetAPI()
 	end)
 
-	Test("Open All F4: a refresh of an inbox over 50 that brings no eligible mail stops the pass, with one notice", function()
+	Test("Open All: mails left on the server end the pass with one more_left notice and no automatic refresh", function()
 		Fresh()
 		local c = NewClient({
 			Mail("Bank", "Empty", 0, {}),
@@ -212,17 +212,19 @@ return function(Test, AssertEq, AssertTrue)
 		FSM.SetOpenAllNoticeCallback(function(info) notes[#notes + 1] = info end)
 		FSM.StartOpenAll("all")
 		Drive(c)
-		AssertEq(c.checks, 1, "the inbox is refreshed once, not again and again")
-		AssertEq(FSM.GetState().state, "IDLE", "the pass stops")
-		AssertEq(FSM.GetState().reason, "no_progress", "the stop says the refresh made no progress")
+		AssertEq(c.checks, 0, "the pass never refreshes the inbox: the player presses Refrescar")
+		AssertEq(FSM.GetState().state, "IDLE", "the pass ends")
+		AssertEq(FSM.GetState().reason, "done", "the pass ends normally")
 		AssertEq(#notes, 1, "one notice")
-		AssertEq(notes[1].reason, "no_progress", "the notice names the reason")
+		AssertEq(notes[1].reason, "more_left", "the notice says mails are left")
+		FSM.SetOpenAllNoticeCallback(nil)
 		FSM.ResetAPI()
 	end)
 
 	Test("inbox search: the new texts exist in Spanish and English, and the Spanish is neutral (no voseo)", function()
 		local keys = { "mail_search_count", "mail_search_count_one", "mail_search_empty",
-			"mail_toast_no_progress", "mail_toast_search_limit",
+			"mail_toast_more_left_one", "mail_toast_more_left_many",
+			"mail_refresh_tip", "mail_refresh_more_one", "mail_refresh_more_many", "mail_refresh_cooldown", "mail_refresh_wait",
 			"mail_history_tab", "mail_history_note", "mail_history_empty", "mail_history_search_empty" }
 		local shared = { "search_placeholder", "search_tip" }
 		local savedGetLocale = _G.GetLocale

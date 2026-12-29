@@ -424,4 +424,68 @@ Test("Capture 13: a zero-slots bank read keeps the old snapshot and a later read
 		AssertEq(later.complete, true, "the later read is complete")
 	end)
 end)
+
+Test("Capture 14: closing the mailbox mid-chunked mail scan aborts and never overwrites the stored mail snapshot", function()
+	Scenario(function()
+		local mails = {}
+		for i = 1, 25 do
+			mails[i] = { hasItem = 1, items = { { itemID = F.ITEM_A, count = 2 } } }
+		end
+		local mailClosed = false
+		_G.GetInboxNumItems = function()
+			if mailClosed then
+				return 0, 0
+			end
+			return #mails, #mails
+		end
+		_G.GetInboxHeaderInfo = function(i)
+			if mailClosed then
+				return nil
+			end
+			local m = mails[i]
+			return nil, nil, nil, nil, nil, nil, nil, m and m.hasItem or 0
+		end
+		_G.GetInboxItem = function(i, slot)
+			if mailClosed then
+				return nil
+			end
+			local m = mails[i]
+			local it = m and m.items and m.items[slot]
+			if not it then
+				return nil
+			end
+			return "Item", it.itemID, "icon", it.count
+		end
+
+		BagEvent()
+		-- First complete mail capture establishes the prior mail snapshot (50 units).
+		Fire("MAIL_SHOW")
+		Fire("MAIL_INBOX_UPDATE")
+		Pump()
+		local initial = Stored().sources.mail
+		AssertTrue(initial ~= nil and initial.complete == true and initial.items[F.ITEM_A] == 50, "initial mail capture is complete")
+
+		-- Start a new chunked read (add a mail so content would change), then close the mailbox after batch 1.
+		mails[26] = { hasItem = 1, items = { { itemID = F.ITEM_B, count = 3 } } }
+		Cap.ResetForTests() -- clear 2s rate-limit clock only? No, keep snapshot, just advance by triggering after re-open:
+		-- Re-open and trigger scan cleanly via a fresh batch:
+		Fire("MAIL_SHOW")
+		Fire("MAIL_INBOX_UPDATE")
+		-- Drain debounce timer -> starts MailSteps and runs batch 1 (mails 1..10).
+		AssertTrue(#queue >= 1, "debounce timer queued")
+		table.remove(queue, 1)()
+		AssertEq(#queue, 1, "batch 2 timer queued")
+
+		-- Player closes the mailbox before batch 2 runs.
+		mailClosed = true
+		Fire("MAIL_CLOSED")
+		Pump()
+
+		local afterClose = Stored().sources.mail
+		AssertEq(afterClose.items[F.ITEM_A], 50, "prior complete mail stock is preserved")
+		AssertEq(afterClose.items[F.ITEM_B], nil, "partial batch data was not written")
+		AssertEq(afterClose.complete, true, "prior complete flag is preserved")
+		AssertTrue(CountLog("source_skipped", "warn", "mail_closed") >= 1, "mail_closed abort logged")
+	end)
+end)
 end

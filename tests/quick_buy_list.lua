@@ -163,7 +163,7 @@ return function(Test, AssertEq, AssertTrue)
 		}) do
 			AssertTrue(src:find(needle, 1, true) ~= nil, "icon control with tooltip: " .. needle)
 		end
-		AssertTrue(src:find('Agio.Strings.T("theme", "search_tip")', 1, true) ~= nil, "the search uses the shared tooltip")
+		AssertTrue(src:find('tip = T("search_tip")', 1, true) ~= nil, "the search has its own tooltip")
 		AssertTrue(src:find("Agio.Kit.ShowItemTooltip(row, InfoOf(e.id))", 1, true) ~= nil,
 			"an item row shows the game item tooltip")
 		AssertTrue(src:find("Agio.Kit.HideItemTooltip", 1, true) ~= nil, "and hides it when the pointer leaves")

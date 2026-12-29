@@ -1,8 +1,7 @@
 -- Demand format: the core formatter (Agio/Core/PriceEngine.lua) is the only place that writes the demand units
 -- "/d" (per day) and "/h" (per hour), and the only place that rounds a demand figure. Every consumer calls it.
 -- The guard fails when another Lua file of the addon writes one of those units or its own rate formatter, so a demand
--- figure can never show a second suffix or a second rounding. The Professions advisor column header
--- (adv_col_perday, "POR DÍA" / "PER DAY") names a column and writes no unit, so it is not an exception.
+-- figure can never show a second suffix or a second rounding.
 -- Loaded by tests/run.lua before the sandbox seals os and io:
 --   assert(loadfile("../tests/demand_format.lua"))()(Test, AssertEq, AssertTrue)
 return function(Test, AssertEq, AssertTrue)
@@ -13,7 +12,6 @@ return function(Test, AssertEq, AssertTrue)
 	local ioPopen, ioOpen = io.popen, io.open
 
 	local CORE_FILE = "Agio/Core/PriceEngine.lua"
-	local COLUMN_HEADER_KEY = "adv_col_perday"
 	-- A demand unit closes a string literal, or is followed by the day/hour separator.
 	local UNIT_NEEDLES = { '/d"', "/d'", "/d ·", '/h"', "/h'", "/h ·" }
 	local FORMATTER_DEFINITIONS = { "local function Format%w*Rate", "function%s+Format%w*Rate" }
@@ -65,7 +63,7 @@ return function(Test, AssertEq, AssertTrue)
 				sawCore = true
 			else
 				for lineNo, line in ipairs(CodeLines(path)) do
-					if WritesDemandUnit(line) and not line:find(COLUMN_HEADER_KEY, 1, true) then
+					if WritesDemandUnit(line) then
 						offenders[#offenders + 1] = path .. ":" .. lineNo
 					end
 				end

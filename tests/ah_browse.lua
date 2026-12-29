@@ -291,9 +291,16 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Browse window: the categories are the classes of the known items", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
+		local realRef = Agio.PriceEngine.GetReference
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
 		Agio.PriceEngine.GetKnownItemKeys = function() return KEYS end
+		Agio.PriceEngine.GetReference = function(key)
+			if type(key) == "string" and key:match("^i:91000[1234]$") then
+				return 1000, 0, "lowest"
+			end
+			return nil
+		end
 		BI.ReadKnown = ReadFake
 		_G.C_Item = {
 			GetItemClassInfo = function(c) return ({ [0] = "Varios", [7] = "Armas" })[c] end,
@@ -313,6 +320,7 @@ return function(Test, AssertEq, AssertTrue)
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
 		Agio.PriceEngine.GetKnownItemKeys = realKeys
+		Agio.PriceEngine.GetReference = realRef
 		BI.ReadKnown = realRead
 		_G.C_Item = realItemApi
 		BI.Invalidate("test")
@@ -377,6 +385,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Browse window: a picked category loads its rows lazily by chunks while keeping the full list count", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
+		local realRef = Agio.PriceEngine.GetReference
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
 		local many = {}
@@ -384,6 +393,12 @@ return function(Test, AssertEq, AssertTrue)
 			many[i] = "i:" .. tostring(920000 + i)
 		end
 		Agio.PriceEngine.GetKnownItemKeys = function() return many end
+		Agio.PriceEngine.GetReference = function(key)
+			if type(key) == "string" and key:match("^i:9200%d%d$") then
+				return 1500, 0, "lowest"
+			end
+			return nil
+		end
 		BI.ReadKnown = function(id) return "Objeto " .. tostring(id), 7, 7 end
 		_G.C_Item = {
 			GetItemClassInfo = function() return "Varios" end,
@@ -408,6 +423,12 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(state.total, 60, "the scroll list knows all 60 items of the category")
 		AssertEq(state.loaded, 24, "only the first chunk of rows is built at open")
 		AssertEq(state.empty, nil, "a list with rows shows no empty state")
+		-- A price that arrives reads the list again; the player stays where they were (#166).
+		state.wheel(nil, -5)
+		AssertEq(buy:BrowseLoadStateForTests().scroll, 5, "the wheel moves the list")
+		Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+		AssertEq(buy:BrowseLoadStateForTests().scroll, 5, "a new price keeps the scroll of the list")
+		AssertEq(buy:BrowseLoadStateForTests().total, 60, "and the list is still whole")
 		local rows = buy:GetBrowseItems()
 		AssertEq(#rows, 60, "asking for the whole displayed list builds the rest")
 		AssertEq(buy:BrowseLoadStateForTests().loaded, 60, "and every row is now loaded")
@@ -415,6 +436,7 @@ return function(Test, AssertEq, AssertTrue)
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
 		Agio.PriceEngine.GetKnownItemKeys = realKeys
+		Agio.PriceEngine.GetReference = realRef
 		BI.ReadKnown = realRead
 		_G.C_Item = realItemApi
 		BI.Invalidate("test")
@@ -1220,8 +1242,16 @@ return function(Test, AssertEq, AssertTrue)
 			keys[i] = "i:" .. tostring(900000 + i)
 		end
 		local env = { keys = keys, reads = 0, queue = {}, hidden = {} }
+		local realRef = Agio.PriceEngine.GetReference
 		local ok, err = pcall(function()
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			Agio.PriceEngine.GetReference = function(key)
+				local id = Agio.ItemKey.ToID(key)
+				if id and id > 900000 and id <= 900000 + #keys then
+					return 1000, 0, "lowest"
+				end
+				return nil
+			end
 			BI.ReadKnown = function(id)
 				env.reads = env.reads + 1
 				local i = id - 900000
@@ -1239,6 +1269,7 @@ return function(Test, AssertEq, AssertTrue)
 			body(env)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		Agio.PriceEngine.GetReference = realRef
 		Agio.PriceEngine.HasSalesData = realHasSales
 		_G.C_Item, _G.C_Timer = realItemApi, realTimer
 		BI.Invalidate("test")
@@ -1388,6 +1419,8 @@ return function(Test, AssertEq, AssertTrue)
 			AH.SetBrowse(true)
 			AHFrame.ApplyMode()
 			local buy = f._viewOf("buy")
+			-- The header counts too, so the pass ran at the open: a price that changed starts it again.
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
 			local readsBefore = env.reads
 			buy:CategoryRowsForTests()
 			local runs, most = Drain(env)
@@ -1429,6 +1462,7 @@ return function(Test, AssertEq, AssertTrue)
 			AHFrame.ApplyMode()
 			local buy = f._viewOf("buy")
 			local drawn = CountEvents("BROWSE_COUNTS_CHANGED")
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED) -- the first pass ran at the open, for the header
 			buy:CategoryRowsForTests()
 			Drain(env)
 			AssertEq(drawn.n, 1, "the rows are drawn again once when the counts are ready")
@@ -1516,6 +1550,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Runs body with a price feed that starts empty and a queue of timers; the real readers come back afterwards.
 	local function WithPriceFeed(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
+		local realRef = Agio.PriceEngine.GetReference
 		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
 		local realCategories, realCopy = _G.AuctionCategories, Agio.Config.GetCategoryCopy()
 		local keys = {}
@@ -1528,6 +1563,13 @@ return function(Test, AssertEq, AssertTrue)
 		local ok, err = pcall(function()
 			_G.AuctionCategories = classes
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			Agio.PriceEngine.GetReference = function(key)
+				local id = Agio.ItemKey.ToID(key)
+				if id and id > FEED_BASE and id <= FEED_BASE + 5000 then
+					return 2000, 0, "lowest"
+				end
+				return nil
+			end
 			BI.ReadKnown = function(id)
 				local i = id - FEED_BASE
 				if i < 1 or i > 5000 then
@@ -1547,6 +1589,7 @@ return function(Test, AssertEq, AssertTrue)
 			body(env)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
+		Agio.PriceEngine.GetReference = realRef
 		_G.C_Item, _G.C_Timer = realItemApi, realTimer
 		_G.AuctionCategories = realCategories
 		Agio.Config.SetCategoryCopy(realCopy)
@@ -1874,6 +1917,258 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			EndSession()
 		end)
+	end)
+
+	Test("Browse no quotes #166: category, search, best sellers, counts and late prices hide items with no quote", function()
+		local realKeys = Agio.PriceEngine.GetKnownItemKeys
+		local realRead = BI.ReadKnown
+		local realRef = Agio.PriceEngine.GetReference
+		local realTop = Agio.PriceEngine.GetTopSellers
+		local realSales = Agio.PriceEngine.HasSalesData
+		local realNotice = Agio.MODULES.SniperEngine and Agio.MODULES.SniperEngine.GetDataNotice
+		local realItemApi = _G.C_Item
+		local realName = Agio.ItemInfo.Name
+		local realCategories = _G.AuctionCategories
+		local realTimer = _G.C_Timer
+		local realHouse = AH.GetOpenHouseKey
+		local realPlayerHouse = AH.PlayerHouseKey
+		local live = Agio.PriceFeed.Live()
+		local savedLive = {}
+		local qItems = {
+			[930001] = { name = "Cuota viva", classID = 7, subClassID = 5 },
+			[930002] = { name = "Cuota cero", classID = 7, subClassID = 5 },
+			[930003] = { name = "Cuota tipica", classID = 7, subClassID = 5 },
+			[930004] = { name = "Cuota vacia", classID = 7, subClassID = 5 },
+			[930005] = { name = "Cuota otra", classID = 0, subClassID = 0 },
+		}
+		for id in pairs(qItems) do
+			savedLive["i:" .. id] = live["i:" .. id]
+		end
+		local refs = {
+			["i:930001"] = { copper = 5000, tag = "lowest" },
+			["i:930002"] = { copper = 4000, tag = "lowest" },
+			["i:930003"] = { copper = 3000, tag = "typical" },
+			["i:930004"] = nil,
+			["i:930005"] = { copper = 2000, tag = "lowest" },
+		}
+		local refCalls = {}
+		local currentHouse = "H1"
+		local qKeys = { "i:930001", "i:930002", "i:930003", "i:930004", "i:930005" }
+		local ok, err = pcall(function()
+			live["i:930002"] = 0
+			_G.C_Timer = nil
+			_G.AuctionCategories = nil
+			AH.GetOpenHouseKey = function() return currentHouse end
+			AH.PlayerHouseKey = function() return currentHouse end
+			Agio.PriceEngine.GetKnownItemKeys = function() return qKeys end
+			Agio.PriceEngine.GetReference = function(key, opts)
+				refCalls[key] = (refCalls[key] or 0) + 1
+				if opts and opts.house == "H2" and key == "i:930004" then
+					return 9900, 0, "lowest"
+				end
+				local r = refs[key]
+				if r then
+					return r.copper, 0, r.tag
+				end
+				return nil
+			end
+			Agio.PriceEngine.HasSalesData = function() return true end
+			Agio.PriceEngine.GetTopSellers = function()
+				return {
+					{ key = "i:930001", lowest = 5000 },
+					{ key = "i:930002", lowest = 4000 },
+					{ key = "i:930003", lowest = 3000 },
+					{ key = "i:930004", lowest = 0 },
+				}
+			end
+			BI.ReadKnown = function(id)
+				local it = qItems[id]
+				return it and it.name, it and it.classID, it and it.subClassID
+			end
+			Agio.ItemInfo.Name = function(id) return qItems[id] and qItems[id].name or realName(id) end
+			_G.C_Item = {
+				GetItemClassInfo = function(c) return ({ [0] = "Varios", [7] = "Armas" })[c] end,
+				GetItemSubClassInfo = function(c, s) return "Sub " .. c .. "." .. s end,
+			}
+			BI.Invalidate("test")
+			BI.Get()
+			local buy = OwnBuyView()
+			buy:ApplyBrowseMode(true)
+			buy:SelectModeForTests("categories")
+			-- Class filter runs before the quote check: filtering class 7 must not read quote for class 0 item 930005.
+			refCalls = {}
+			local hits7, total7 = BI.Filter(BI.Peek(), { { classID = 7 } }, BI.MAX_RESULTS, function(entry)
+				local seen = live[entry.key]
+				if seen ~= nil then return seen > 0 end
+				local copper, _, tag = Agio.PriceEngine.GetReference(entry.key, { house = currentHouse })
+				return tag == "lowest" and (tonumber(copper) or 0) > 0
+			end)
+			AssertEq(total7, 1, "only the item with lowest > 0 and non-zero liveMin passes")
+			AssertEq(hits7[1].id, 930001, "the quoted item in class 7")
+			AssertEq(refCalls["i:930005"], nil, "class filter runs before quote check")
+
+			-- Category list & counts
+			buy:PickCategoryForTests("b:7")
+			AssertEq(#buy:GetBrowseItems(), 1, "browse category lists only the quoted item")
+			AssertEq(buy:GetBrowseItems()[1].id, 930001, "item with lowest > 0")
+			buy:CategoryRowsForTests()
+			local rows = buy:CategoryRowsForTests()
+			local count7 = nil
+			for _, r in ipairs(rows) do
+				if r.id == "b:7" then count7 = r.count end
+			end
+			AssertEq(count7, 1, "category count equals the rows it leads to")
+
+			-- Text search
+			UserType(buy, "Cuota")
+			AssertEq(#buy:GetBrowseItems(), 2, "browse text search lists only the 2 quoted items")
+
+			-- Best sellers
+			buy:SelectModeForTests("topsellers")
+			AssertEq(#buy:GetBrowseItems(), 1, "browse best sellers lists only the quoted item")
+			AssertEq(buy:GetBrowseItems()[1].id, 930001, "only item 930001 has a live quote")
+
+			-- Count cache does not mix two houses
+			local idx = BI.Peek()
+			local nodes = { { key = "b:7", filters = { { classID = 7 } } } }
+			local function acceptFor(house)
+				return function(entry)
+					local seen = live[entry.key]
+					if seen ~= nil then return seen > 0 end
+					local c, _, t = Agio.PriceEngine.GetReference(entry.key, { house = house })
+					return t == "lowest" and (tonumber(c) or 0) > 0
+				end
+			end
+			BI.CountNodes(idx, nodes, nil, acceptFor("H1"), "browse:H1:0")
+			local c1 = BI.CountNodes(idx, nodes, nil, acceptFor("H1"), "browse:H1:0")
+			AssertEq(c1["b:7"], 1, "H1 count is 1")
+			BI.CountNodes(idx, nodes, nil, acceptFor("H2"), "browse:H2:0")
+			local c2 = BI.CountNodes(idx, nodes, nil, acceptFor("H2"), "browse:H2:0")
+			AssertEq(c2["b:7"], 2, "H2 count is 2 (separate cache entry)")
+			BI.CountNodes(idx, nodes, nil, nil, "live")
+			local cLive = BI.CountNodes(idx, nodes, nil, nil, "live")
+			AssertEq(cLive["b:7"], 4, "live mode count is all 4 named items (not mixed with browse)")
+
+			-- Price arrives later: item 930004 becomes visible
+			refs["i:930004"] = { copper = 7700, tag = "lowest" }
+			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
+			buy:SelectModeForTests("categories")
+			buy:PickCategoryForTests("b:7")
+			UserType(buy, "")
+			AssertEq(#buy:GetBrowseItems(), 2, "late price makes item appear in category")
+
+			-- Player with no data at all keeps empty_no_scan_browse
+			Agio.PriceEngine.GetKnownItemKeys = function() return {} end
+			if Agio.MODULES.SniperEngine then
+				Agio.MODULES.SniperEngine.GetDataNotice = function() return "first" end
+			end
+			BI.Invalidate("test")
+			BI.Get()
+			local emptyBuy = OwnBuyView()
+			emptyBuy:ApplyBrowseMode(true)
+			emptyBuy:SelectModeForTests("categories")
+			AssertEq(emptyBuy:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_no_scan_browse"),
+				"no data at all keeps empty_no_scan_browse")
+		end)
+		for id in pairs(qItems) do
+			live["i:" .. id] = savedLive["i:" .. id]
+		end
+		Agio.PriceEngine.GetKnownItemKeys = realKeys
+		BI.ReadKnown = realRead
+		Agio.PriceEngine.GetReference = realRef
+		Agio.PriceEngine.GetTopSellers = realTop
+		Agio.PriceEngine.HasSalesData = realSales
+		if Agio.MODULES.SniperEngine and realNotice then
+			Agio.MODULES.SniperEngine.GetDataNotice = realNotice
+		end
+		_G.C_Item = realItemApi
+		Agio.ItemInfo.Name = realName
+		_G.AuctionCategories = realCategories
+		_G.C_Timer = realTimer
+		AH.GetOpenHouseKey = realHouse
+		AH.PlayerHouseKey = realPlayerHouse
+		BI.Invalidate("test")
+		EndSession()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- The landing mark of "Mis Subastas" (#199): a posting that lands makes the entry blink until its tab opens or the window closes
+	-- ---------------------------------------------------------------------------
+	Test("Sale landing mark: a landed posting blinks Mis Subastas until its tab opens, the window closes, or the layout moves it", function()
+		local Flight = Agio.UI.SaleMotion
+		local savedNav = Agio.db.uiNavigation
+		local savedAnim = Agio.db.uiAnimationsEnabled
+		local ok, err = pcall(function()
+			AH.SetBrowse(false)
+			Agio.Config.Set("uiAnimationsEnabled", true)
+			Agio.Config.Set("uiNavigation", "side")
+			AHFrame.ApplyMode()
+			if not f:IsShown() then
+				f:Show()
+			end
+			local navBar = f.nav
+			assert(navBar, "landing mark: the side bar is built in the side navigation")
+			local auc = navBar:ButtonFor("auctions")
+			local buy = navBar:ButtonFor("buy")
+			assert(auc and buy, "landing mark: the side bar has the Mis Subastas and Buy entries")
+			-- The entry is on screen at a known place, so a flight lands on it.
+			-- The flight lands on the counter when the entry shows one, else on the entry: both have a centre here.
+			auc.GetCenter = function() return 500, 300 end
+			if auc._count then
+				auc._count.GetCenter = function() return 500, 300 end
+			end
+			local function Click(btn)
+				btn._scripts.OnClick(btn)
+			end
+			local function Land()
+				AssertEq(Flight.FlyFrom({ x = 100, y = 100, icon = "icon-path" }), true, "the posting flight starts")
+				Agio.Motion.TickForTests(1)
+			end
+
+			Click(buy)
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "a landing with another tab open starts the mark on Mis Subastas")
+
+			Click(auc)
+			AssertEq(Agio.Motion.HasAttention(auc), false, "opening the tab ends the mark")
+
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a landing with its tab already open does not start the mark")
+
+			Click(buy)
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "the next landing starts it again")
+			Agio.Motion.TickForTests(5)
+			AssertEq(Agio.Motion.HasAttention(auc), true, "the mark keeps blinking, however long, until the tab opens")
+
+			-- The layout moves the entry to the tab row: the mark moves with it and leaves the side bar.
+			Agio.Config.Set("uiNavigation", "tabs")
+			AHFrame.ApplyMode()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a layout that drops the side bar stops the mark there")
+
+			Agio.Config.Set("uiNavigation", "side")
+			AHFrame.ApplyMode()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "back in the side bar the mark is laid on its entry again")
+
+			f:Hide()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "closing the window ends the mark")
+			f:Show()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a reopened window does not blink for the old posting")
+			Click(auc)
+		end)
+		Agio.Config.Set("uiNavigation", savedNav or "side")
+		Agio.Config.Set("uiAnimationsEnabled", savedAnim ~= false)
+		Agio.Motion.TickForTests(1)
+		if f:IsShown() then
+			f:Hide()
+		end
+		AH.SetBrowse(false)
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	-- Put the client back as the file found it.

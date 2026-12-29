@@ -2,7 +2,7 @@
 -- everything" (AutoLootMailItem takes its gold and its items), the next call sent as soon as the previous take is confirmed
 -- (by MAIL_SUCCESS, CLOSE_INBOX_ITEM or the inbox update that shows the mail left or emptied), a call waits while the client
 -- has a command pending, MAIL_FAILED skips the mail, a silent take is judged again by its stable key and then skipped, the
--- pass runs from the highest index down and rescans only at its end, a refresh over 50 mails waits for CanCheckInbox, Open
+-- pass runs from the highest index down and rescans only at its end, the pass never refreshes the inbox (only the player's click does), Open
 -- All sets the client's opening-all flag, and every mail is recorded once by the accounting.
 -- A fake client holds the mails and a clock. A call is applied only when the test delivers the client's answer (Deliver), so
 -- the tests see exactly when the FSM may call again. Timers are run with Advance(c, seconds), in due order.
@@ -405,29 +405,19 @@ return function(Test, AssertEq, AssertTrue)
 		Restore()
 	end)
 
-	Test("Open All takes: a refresh over 50 mails calls CheckInbox exactly when CanCheckInbox allows it", function()
+	Test("Open All takes: more mails on the server never make the pass refresh the inbox, even when the client allows it", function()
 		Fresh()
 		local c = NewClient({ ItemMail("Bank", "Only one", 20) })
 		c.removeWhenEmpty = true
 		c.total = 60
-		c.canCheck = false
-		c.secondsUntilAllowed = 2.5
-		FSM.StartOpenAll("all")
-		Deliver(c)
-		AssertEq(FSM.GetState().state, "COOLDOWN_50", "the pass waits for the refresh")
-		Advance(c, 2.0)
-		AssertEq(c.checkInboxCalls, 0, "not allowed yet: no CheckInbox")
 		c.canCheck = true
 		c.secondsUntilAllowed = 0
-		Advance(c, 0.5)
-		AssertEq(c.checkInboxCalls, 1, "CheckInbox is called when the client allows it")
-		c.mails[#c.mails + 1] = Gold("Bank", "Refreshed", 70, 20)
-		c.total = 61
-		FSM.OnWoWEvent("MAIL_INBOX_UPDATE")
-		AssertEq(#c.calls, 2, "the refreshed mail is taken after the update")
-		c.total = nil -- the client's count now matches the visible mails
+		FSM.StartOpenAll("all")
 		Deliver(c)
-		AssertEq(FSM.GetState().state, "IDLE", "the pass ends once the refreshed mail is taken")
+		AssertEq(FSM.GetState().state, "IDLE", "the pass ends once the loaded mails are done")
+		Advance(c, 5.0)
+		AssertEq(c.checkInboxCalls, 0, "the pass never calls CheckInbox: the refresh is the player's click")
+		AssertEq(FSM.GetState().state, "IDLE", "nothing restarts the pass on a timer")
 		Restore()
 	end)
 
@@ -1140,6 +1130,42 @@ return function(Test, AssertEq, AssertTrue)
 		Deliver(c)
 		AssertEq(FSM.GetState().queued, 0, "the queue is empty once the next take is confirmed")
 		AssertEq(#c.mails, 1, "the refused mail stays in the inbox")
+		Restore()
+	end)
+
+	Test("Reader take item: announces MAIL_TAKE_CAPTURE before TakeInboxItem and brackets the call without hooks", function()
+		Fresh()
+		local c = NewClient({ ItemMail("Casa de Subastas", "Subasta expirada", 20, 1) })
+		local trace = {}
+		local EV = Agio.Contracts.EVENTS
+		local acct = Agio.Accounting
+		local savedCapture = acct and acct.CaptureInboxTake
+		local beginCount, endCount = 0, 0
+		if acct then
+			acct.CaptureInboxTake = function(index)
+				trace[#trace + 1] = "capture:" .. tostring(index) .. ":calls=" .. tostring(#c.calls)
+				return nil
+			end
+		end
+		Agio.Events.On(EV.MAIL_CLIENT_CALL_BEGIN, function() beginCount = beginCount + 1 end)
+		Agio.Events.On(EV.MAIL_CLIENT_CALL_END, function() endCount = endCount + 1 end)
+		local ok, err = pcall(function()
+			local key = FSM.ReadMail(1).stableKey
+			local took, why = FSM.ReadTakeItem(1, 1, key)
+			AssertEq(took, true, "ReadTakeItem succeeds: " .. tostring(why))
+		end)
+		if acct then
+			acct.CaptureInboxTake = savedCapture
+		end
+		if not ok then
+			error(err, 0)
+		end
+		AssertEq(#trace, 1, "CaptureTake announced once")
+		AssertEq(trace[1], "capture:1:calls=0", "captured before TakeInboxItem ran")
+		AssertEq(beginCount, 1, "MAIL_CLIENT_CALL_BEGIN emitted once")
+		AssertEq(endCount, 1, "MAIL_CLIENT_CALL_END emitted once")
+		AssertEq(#c.calls, 1, "TakeInboxItem called once")
+		AssertEq(c.calls[1].kind, "slot", "slot take call")
 		Restore()
 	end)
 

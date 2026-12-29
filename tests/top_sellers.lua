@@ -487,4 +487,167 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 	end)
+
+	-- ---------------------------------------------------------------- neutral / other houses
+	local function FakeHouseProvider(ownRows, houses)
+		local provider = FakeProvider(ownRows)
+		provider.houseSalesReads = 0
+		provider.housePriceReads = 0
+		function provider.GetHouseItemIds(houseKey)
+			local data = houses[houseKey]
+			if not data then
+				return {}
+			end
+			local ids = {}
+			for id in pairs(data) do
+				ids[#ids + 1] = id
+			end
+			table.sort(ids)
+			return ids
+		end
+		function provider.GetHouseSalesPerDay(houseKey, id)
+			provider.houseSalesReads = provider.houseSalesReads + 1
+			local data = houses[houseKey]
+			local row = data and data[id] or nil
+			return row and row.sold or nil
+		end
+		function provider.GetHouseItemPrices(houseKey, key)
+			provider.housePriceReads = provider.housePriceReads + 1
+			local id = Agio.ItemKey.ToID(key)
+			local data = houses[houseKey]
+			local row = id and data and data[id] or nil
+			if not row then
+				return nil
+			end
+			return { lowest = row.lowest, typical = row.typical, salesPerDay = row.sold }
+		end
+		return provider
+	end
+
+	Test("Neutral top sellers: ranked by neutral house sales via GetHouseSalesPerDay, never regional sales", function()
+		local ownRows = {
+			["i:910001"] = { sold = 500, typical = 100 },
+			["i:910002"] = { sold = 400, typical = 100 },
+		}
+		local neutral = {
+			[910001] = { sold = 2, typical = 200 },
+			[910002] = { sold = 15, typical = 300 },
+			[910003] = { typical = 400 }, -- no neutral sales, must be left out
+		}
+		local provider = FakeHouseProvider(ownRows, { neutral = neutral })
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			local ownList = PE.GetTopSellers()
+			local neutralList = PE.GetTopSellers("neutral")
+			AssertEq(Keys(ownList), "i:910001,i:910002", "own house keeps its regional ranking")
+			AssertEq(Keys(neutralList), "i:910002,i:910001", "neutral house ranks by its own sales")
+			AssertEq(neutralList[1].salesPerDay, 15, "neutral sold figure is kept")
+			AssertTrue(provider.houseSalesReads >= 3, "GetHouseSalesPerDay was used")
+			AssertEq(provider.housePriceReads, 0, "GetHouseItemPrices was not used to build the ranking")
+		end)
+	end)
+
+	Test("Neutral top sellers: own and neutral caches and warm-ups are separate and do not cancel each other", function()
+		local ownRows = BigRows(0)
+		local neutral = {}
+		for i = 1, 350 do
+			neutral[920000 + i] = { sold = 1000 - i }
+		end
+		local provider = FakeHouseProvider(ownRows, { neutral = neutral })
+		WithTimer(function(queue)
+			WithProvider(provider, function()
+				PE.ResetForTests()
+				local ownGot, neutralGot = nil, nil
+				PE.WarmTopSellers(function(list) ownGot = list end)
+				PE.WarmTopSellers(function(list) neutralGot = list end, "neutral")
+				AssertEq(#queue, 2, "both warm-ups schedule their own chunks")
+				Drain(queue)
+				AssertTrue(ownGot ~= nil and neutralGot ~= nil, "both warm-ups finish without cancelling each other")
+				AssertEq(#ownGot, 650, "own ranking complete")
+				AssertEq(#neutralGot, 350, "neutral ranking complete")
+				AssertTrue(PE.GetTopSellers() == ownGot, "own cache holds")
+				AssertTrue(PE.GetTopSellers("neutral") == neutralGot, "neutral cache holds")
+				local ownHouse = Agio.AH and Agio.AH.PlayerHouseKey and Agio.AH.PlayerHouseKey() or nil
+				if ownHouse then
+					AssertTrue(PE.GetTopSellers(ownHouse) == ownGot, "explicit own house key shares the own cache")
+				end
+			end)
+		end)
+	end)
+
+	Test("Neutral top sellers: no data answers false and follows the provider data version", function()
+		local houses = {}
+		local provider = FakeHouseProvider({}, houses)
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			AssertEq(PE.HasSalesData(nil, "neutral"), false, "no neutral data -> false")
+			houses.neutral = { [930001] = { sold = 3 } }
+			provider.Bump()
+			AssertEq(PE.HasSalesData(nil, "neutral"), true, "new data version with neutral sales -> true")
+			local first = PE.GetTopSellers("neutral")
+			AssertEq(Keys(first), "i:930001", "neutral item ranked")
+			houses.neutral[930002] = { sold = 9 }
+			provider.Bump()
+			local second = PE.GetTopSellers("neutral")
+			AssertTrue(second ~= first, "data version change rebuilds neutral ranking")
+			AssertEq(Keys(second), "i:930002,i:930001", "updated neutral sales take effect")
+		end)
+	end)
+
+	Test("Neutral top sellers: ranking keeps at most the best 1,000 entries", function()
+		local neutral = {}
+		for i = 1, 1050 do
+			neutral[940000 + i] = { sold = i }
+		end
+		local provider = FakeHouseProvider({}, { neutral = neutral })
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			local list = PE.GetTopSellers("neutral")
+			AssertEq(#list, 1000, "capped at 1,000 entries")
+			AssertEq(list[1].salesPerDay, 1050, "best item is first")
+			AssertEq(list[1000].salesPerDay, 51, "1,000th best item is last")
+		end)
+	end)
+
+	Test("Neutral top sellers: incremental trim above 4,000 items equals a full sort cut to 1,000 (ties included)", function()
+		local neutral = {}
+		local expected = {}
+		for i = 1, 4505 do
+			local id = 950000 + i
+			-- Deliberate ties across the 4,000 trim boundary and the 1,000 cut boundary.
+			local sold = ((i * 37) % 120) + 1
+			neutral[id] = { sold = sold }
+			expected[#expected + 1] = { key = "i:" .. tostring(id), salesPerDay = sold }
+		end
+		table.sort(expected, function(a, b)
+			if a.salesPerDay ~= b.salesPerDay then
+				return a.salesPerDay > b.salesPerDay
+			end
+			return a.key < b.key
+		end)
+		for i = #expected, 1001, -1 do
+			expected[i] = nil
+		end
+		local provider = FakeHouseProvider({}, { neutral = neutral })
+		WithProvider(provider, function()
+			PE.ResetForTests()
+			local list = PE.GetTopSellers("neutral")
+			AssertEq(#list, 1000, "trimmed to 1,000 entries")
+			AssertEq(Keys(list), Keys(expected), "matches full sort cut to 1,000 with ties")
+			AssertEq(list[1].salesPerDay, expected[1].salesPerDay, "top sold value matches")
+			AssertEq(list[1000].salesPerDay, expected[1000].salesPerDay, "1,000th sold value matches")
+		end)
+	end)
+
+	Test("Buy tab list: the name takes the room its row's figures leave", function()
+		local Nav = Agio.UI.BuyNavPanel
+		local cols = { iconX = -5, pctX = -30, priceX = -80 }
+		local C = Nav.COLUMN
+		AssertEq(Nav.NameEdge(cols, true, 40, 30), 80 + 40 + C.COL_GAP, "with a price: up to the price text, not its whole column")
+		AssertEq(Nav.NameEdge(cols, true, 0, 30), 30 + 30 + C.COL_GAP, "without a price: up to the %")
+		AssertEq(Nav.NameEdge(cols, true, 0, 0), 5 + C.ICON + C.COL_GAP, "with neither: up to the hide icon")
+		AssertEq(Nav.NameEdge(cols, false, 0, 0), 30, "a plain list with neither: up to the row's edge")
+		AssertEq(Nav.HasPct({ { marketPrice = 0 }, {} }), false, "no market value in the list: no % column")
+		AssertEq(Nav.HasPct({ {}, { marketPrice = 5 } }), true, "one is enough to keep the column")
+	end)
 end

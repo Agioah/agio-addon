@@ -90,12 +90,12 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.Config.Init()
 		AssertEq(Schema.BY_KEY.tooltipShowAvgCost, nil, "the schema no longer declares the toggle")
 		local order = Agio.Config.GetTooltipLineOrder()
-		AssertEq(#order, 6, "the saved order keeps the six canonical lines (the disenchant line is appended)")
+		AssertEq(#order, 7, "the saved order keeps the seven canonical lines (the disenchant line is appended)")
 		AssertEq(order[1], "typical", "the first valid saved key keeps its place")
 		for i = 1, #order do
 			AssertTrue(order[i] ~= "avgCost", "avgCost is never part of the order")
 		end
-		AssertTrue(#Agio.MODULES.ItemTooltip.BuildLines(2589) <= 6, "the item tooltip builds from the sanitized order without error")
+		AssertTrue(#Agio.MODULES.ItemTooltip.BuildLines(2589) <= 7, "the item tooltip builds from the sanitized order without error")
 		_G.AgioDB = nil
 		Agio.db = nil
 		Agio.Config.Init()

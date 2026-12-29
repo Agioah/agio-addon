@@ -747,6 +747,7 @@ local CORE = {
 -- The profit advisor and its pure model, in the load order of Agio_Professions.toc.
 local PROF = {
 	"Agio_Professions/Data/RecipeItems.lua",
+	"Agio_Professions/Data/EnchantTargets.lua",
 	"Agio_Professions/Core/CraftMath.lua",
 	"Agio_Professions/Core/HubNames.lua",
 	"Agio_Professions/Core/HubPrices.lua",
@@ -754,13 +755,16 @@ local PROF = {
 	"Agio_Professions/Core/HubSettings.lua",
 	"Agio_Professions/Core/AdvisorModel.lua",
 	"Agio_Professions/Core/ProfessionCooldowns.lua",
+	"Agio_Professions/Core/ProfessionCache.lua",
 	"Agio_Professions/Core/CraftQueue.lua",
 	"Agio_Professions/Modules/CraftProfit.lua",
 	"Agio_Professions/UI/ProfessionsOverlay.lua",
 	"Agio_Professions/UI/MaterialList.lua",
-	"Agio_Professions/UI/QueueTab.lua",
+	"Agio_Professions/UI/QueueAside.lua",
 	"Agio_Professions/UI/MaterialsTab.lua",
 	"Agio_Professions/UI/AltsTab.lua",
+	"Agio_Professions/UI/RecipesTable.lua",
+	"Agio_Professions/UI/ProfessionMenu.lua",
 	"Agio_Professions/UI/Advisor.lua",
 }
 

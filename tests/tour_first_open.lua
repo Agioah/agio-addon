@@ -461,7 +461,7 @@ Test("Tour first open: Theme.Window.Create leaves every guided window hidden and
 			{ key = "matlist", section = "_" },
 			{ key = "ah", section = "buy" },
 			{ key = "mail", section = "open" },
-			{ key = "advisor", section = "profit" },
+			{ key = "advisor", section = "recipes" },
 			{ key = "dashboard", section = "summary" },
 			{ key = "config", section = "ui" },
 			{ key = "finder", section = "_" },

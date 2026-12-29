@@ -91,6 +91,7 @@ if Agio.Strings and Agio.Strings.Register then
 		tip_min_today = { es = "Mínimo hoy en subasta", en = "Today's AH low" },
 		tip_demand = { es = "Demanda", en = "Demand" },
 		tip_stock = { es = "Stock en cuenta", en = "Stock on account" },
+		tip_market_stock = { es = "Stock en subasta", en = "AH stock" },
 		tip_vendor_sell = { es = "Venta a NPC", en = "Sell to vendor" },
 		tip_units = { es = "u.", en = "pcs." },
 		tip_disenchant = { es = "Desencantar", en = "Disenchant" },
@@ -127,6 +128,7 @@ local DEFAULT_LINE_ORDER = {
 	"lowest",
 	"demand",
 	"stock",
+	"marketStock",
 	"vendorSell",
 	"disenchant",
 }
@@ -139,6 +141,19 @@ local function ReadStock(itemKey)
 	local count = Agio.Inventory.GetCount(itemKey, { scope = "account" })
 	if count and count > 0 then
 		return tostring(count) .. " " .. TipText("tip_units")
+	end
+	return DASH
+end
+
+-- The market stock of an item (total units listed in the last recent full scan, through Agio.PriceEngine.GetMarketStock):
+-- the units with their unit suffix, or DASH when there is no recent scan.
+---@param pe table|nil
+---@param itemKey string
+---@return string
+local function ReadMarketStock(pe, itemKey)
+	local units = pe and pe.GetMarketStock and pe.GetMarketStock(itemKey) or nil
+	if units and units > 0 then
+		return tostring(units) .. " " .. TipText("tip_units")
 	end
 	return DASH
 end
@@ -245,6 +260,11 @@ function ItemTooltip.BuildLines(itemId, onlyDisenchant)
 		stock = function()
 			if IsShown("tooltipShowStock") then
 				AddLineEntry(lines, TipText("tip_stock"), ReadStock(itemKey), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+			end
+		end,
+		marketStock = function()
+			if IsShown("tooltipShowMarketStock") then
+				AddLineEntry(lines, TipText("tip_market_stock"), ReadMarketStock(PE, itemKey), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
 			end
 		end,
 		-- The disenchant line (Agio.Disenchant): no line for an item that cannot be disenchanted or on another client

@@ -14,8 +14,8 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		limits_title = { es = "Límites de precio", en = "Price limits" },
 		limits_text = {
-			es = "Fija hasta qué precio frente al mercado compras y cuántas ofertas cercanas toleras.",
-			en = "Set the most you pay against the market price and how many nearby offers you tolerate.",
+			es = "Fija lo máximo que pagas frente al mercado; Oferta máx. oculta lo que tiene más ofertas baratas que ese tope.",
+			en = "Set the most you pay against the market; Max offers hides items with more cheap offers than that number.",
 		},
 		categories_title = { es = "Qué escanear", en = "What to scan" },
 		categories_text = {
@@ -24,8 +24,8 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		results_title = { es = "Resultados", en = "Results" },
 		results_text = {
-			es = "Despliega un objeto para ver sus subastas y compra solo la que elijas, si aún deja ganancia.",
-			en = "Open an item to see its auctions and buy only the one you pick, if it still leaves a profit.",
+			es = "Despliega un objeto para ver sus subastas y quién las vende; compra solo la que elijas, si aún deja ganancia.",
+			en = "Open an item to see its auctions and who sells them; buy only the one you pick, if it still leaves a profit.",
 		},
 		summary_title = { es = "Mejor deal", en = "Best deal" },
 		summary_text = {
@@ -34,8 +34,8 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		reference_title = { es = "Precio de referencia", en = "Reference price" },
 		reference_text = {
-			es = "Sabes cuánto vale un lote frente al mercado; con pocos Full Scan, la cifra es imprecisa.",
-			en = "You see how a lot compares with the market; with few Full Scans the figure is imprecise.",
+			es = "La ganancia usa el precio de mercado o el de las ofertas rivales si es menor; con pocos Full Scan, imprecisa.",
+			en = "Profit uses the market price or the lower offer price you compete with; few Full Scans make it imprecise.",
 		},
 	})
 end

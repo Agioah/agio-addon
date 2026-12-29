@@ -533,7 +533,7 @@ Test("QA2 tooltips: the preview and the item tooltip lines survive a font change
 		Agio.Config.Set("uiFontOffset", 4); Agio.Theme.SetFontOffset(4) -- the text scale slider path: it refreshes the texts and their subscribers
 		local renders = LogEvents("tooltip.preview.render")
 		AssertTrue(#renders > renderedBefore, "the preview renders again after the font change")
-		AssertEq(renders[#renders].data.lines, 6, "the preview renders every enabled line (six with the disenchant line)")
+		AssertEq(renders[#renders].data.lines, 7, "the preview renders every enabled line (seven with market stock and disenchant)")
 		AssertTrue(#LogEvents("tooltip.font.applied") > appliedBefore, "tooltip.font.applied is logged")
 
 		local header
@@ -544,9 +544,9 @@ Test("QA2 tooltips: the preview and the item tooltip lines survive a font change
 		AssertTrue((header.__parent:GetHeight() or 0) > 0, "the preview box keeps its height at the largest text scale")
 		AssertTrue(header.__parent:IsShown(), "the preview stays shown at the largest text scale")
 
-		TestPricebook.Set(TestAddonNs, { [910002] = { salesPerDay = 12 } }) -- a demand, so the demand line is one of the five
+		TestPricebook.Set(TestAddonNs, { [910002] = { salesPerDay = 12 } }) -- a demand, so the demand line is one of the six
 		local lines = Agio.MODULES.ItemTooltip.BuildLinesForTests(910002)
-		AssertEq(#lines, 5, "the item tooltip still builds every enabled line after the font change")
+		AssertEq(#lines, 6, "the item tooltip still builds every enabled line after the font change")
 		Agio.Config.Set("uiFontOffset", 1); Agio.Theme.SetFontOffset(1)
 	end)
 end)

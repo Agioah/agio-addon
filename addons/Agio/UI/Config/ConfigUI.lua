@@ -89,8 +89,10 @@ function Page.Create(ctx)
 				end
 			end
 			holder:SetScript("OnSizeChanged", function()
-				Fit()
-				ctx.LayoutPage(api.LayoutKey)
+				Agio.Theme.Window.Resized(holder, "config.ui.picker", function()
+					Fit()
+					ctx.LayoutPage(api.LayoutKey)
+				end)
 			end)
 			Fit()
 			api.AddSync(function()

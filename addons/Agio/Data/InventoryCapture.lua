@@ -25,6 +25,7 @@ local states = {}          -- source -> { waiting, waitToken, running, dirty, la
 local deferred = {}        -- source -> true, requested in combat
 local bankOpen = false
 local mailOpen = false
+local mailSession = 0
 local jobCounter = 0
 
 local function NowClock()
@@ -241,6 +242,10 @@ end
 
 -- Reads one batch of inbox mails (up to MAIL_BATCH_SIZE per tick) so a full 50-mail scan does not stall one frame.
 local function ReadMailBatch(j, firstIndex, lastIndex, maxAttachments)
+	if not mailOpen or j.mailSession ~= mailSession then
+		Abort(j, "mail_closed")
+		return
+	end
 	local curNum = tonumber((_G.GetInboxNumItems())) or 0
 	local limit = math.min(lastIndex, curNum)
 	for i = firstIndex, limit do
@@ -384,6 +389,9 @@ local function Finish(job)
 	local duration = NowClock() - job.started
 	st.running = false
 	st.lastAt = NowClock()
+	if job.source == "mail" and not job.aborted and (not mailOpen or job.mailSession ~= mailSession) then
+		Abort(job, "mail_closed")
+	end
 	local bankNotReady = job.source == "bank" and job.characterBankTabs and not job.bankHasSlots and not job.aborted
 	if bankNotReady then
 		RetryBankNotReady(job)
@@ -471,6 +479,12 @@ local function Start(source)
 		})
 		return
 	end
+	if source == "mail" and not mailOpen then
+		Agio.Log("debug", LOG, "start_skipped", "Mail read skipped, the mailbox is closed", {
+			source = source, reason = "mail_closed",
+		})
+		return
+	end
 	local builder = STEP_BUILDERS[source]
 	if not builder then
 		Agio.Log("warn", LOG, "start_skipped", "Unknown inventory source", { source = source, reason = "unknown_source" })
@@ -492,6 +506,7 @@ local function Start(source)
 		distinct = 0,
 		complete = true,
 		aborted = false,
+		mailSession = (source == "mail") and mailSession or nil,
 		started = NowClock(),
 		op = "inventory." .. source .. "." .. tostring(jobCounter),
 	}
@@ -617,10 +632,15 @@ On("MAIL_INBOX_UPDATE", function()
 end)
 On("MAIL_CLOSED", function()
 	mailOpen = false
+	mailSession = mailSession + 1
+	deferred["mail"] = nil
 	local st = states["mail"]
-	if st and st.waiting then
-		st.waiting = false
-		st.waitToken = (st.waitToken or 0) + 1
+	if st then
+		st.dirty = false
+		if st.waiting then
+			st.waiting = false
+			st.waitToken = (st.waitToken or 0) + 1
+		end
 	end
 end)
 On("OWNED_AUCTIONS_UPDATED", function()
@@ -661,6 +681,69 @@ if Agio.Events and Agio.Events.On and Agio.Characters and Agio.Characters.RESOLV
 	end)
 end
 
+local function ScanContainerIDs(out, bag)
+	local api = Agio.AH and Agio.AH.Api
+	if not api then
+		return
+	end
+	local slots = tonumber(api.GetContainerNumSlots(bag)) or 0
+	for slot = 1, slots do
+		local info = api.GetContainerItemInfo(bag, slot)
+		if info and not Secret(info.itemID) then
+			local id = tonumber(info.itemID)
+			if id and id > 0 then
+				out[math.floor(id)] = true
+			end
+		end
+	end
+end
+
+--- Adds item IDs currently held in live bags (and open bank) into `out[itemID] = true` so Inventory.GetTotals sees
+--- newly looted items before the next debounced snapshot runs.
+---@param out table<number, boolean>
+---@param includeBags boolean
+---@param includeBank boolean
+function Capture.AddLiveItemIDs(out, includeBags, includeBank)
+	local api = Agio.AH and Agio.AH.Api
+	if type(out) ~= "table" or not api or not api.CanReadBags() then
+		return
+	end
+	if includeBags then
+		local last = api.LastBagIndex()
+		for bag = 0, last do
+			ScanContainerIDs(out, bag)
+		end
+		local reagentBag = BagIndexOf("ReagentBag")
+		if reagentBag ~= nil and reagentBag > last then
+			ScanContainerIDs(out, reagentBag)
+		end
+	end
+	if includeBank and bankOpen then
+		if BagIndexOf("CharacterBankTab_1") ~= nil then
+			for i = 1, 9 do
+				local bag = BagIndexOf("CharacterBankTab_" .. i)
+				if bag ~= nil then
+					ScanContainerIDs(out, bag)
+				end
+			end
+			return
+		end
+		ScanContainerIDs(out, _G.BANK_CONTAINER or -1)
+		local reagentBank = BagIndexOf("Reagentbank")
+		if reagentBank ~= nil then
+			ScanContainerIDs(out, reagentBank)
+		end
+		local enumIndex = type(_G.Enum) == "table" and _G.Enum.BagIndex or nil
+		local first = enumIndex and enumIndex.BankBag_1
+		local count = _G.NUM_BANKBAGSLOTS
+		if type(first) == "number" and type(count) == "number" then
+			for i = 0, count - 1 do
+				ScanContainerIDs(out, first + i)
+			end
+		end
+	end
+end
+
 --- Forgets the scheduling state (tests).
 function Capture.ResetForTests()
 	states = {}
@@ -669,6 +752,7 @@ function Capture.ResetForTests()
 	bankOpen = false
 	bankCapturedThisOpen = false
 	mailOpen = false
+	mailSession = 0
 end
 
 return Capture

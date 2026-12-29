@@ -239,6 +239,23 @@ local function FinishSingle(p, ok, reason)
 	end
 end
 
+local function PushLateItem(p)
+	local now = NowSeconds()
+	lateItemBuys[#lateItemBuys + 1] = {
+		auctionID = p.auctionID, accountKey = p.accountKey, name = p.name, qty = p.qty, amount = p.amount, itemID = p.itemID,
+		timedOutAt = now, expiresAt = now + LATE_PURCHASE_SEC,
+	}
+end
+
+local function PushLateCommodity(p)
+	local now = NowSeconds()
+	lateCommodityBuys[#lateCommodityBuys + 1] = {
+		itemID = p.itemID, itemKey = p.itemKey or ("i:" .. tostring(p.itemID)), name = p.name, qty = p.qty,
+		totalCopper = p.totalPrice or ((tonumber(p.unitPrice) or 0) * (tonumber(p.qty) or 1)),
+		timedOutAt = now, expiresAt = now + LATE_PURCHASE_SEC,
+	}
+end
+
 -- Drops the late purchase records whose time ran out (logged): a late answer after that is not recorded.
 local function PruneLate()
 	local now = NowSeconds()
@@ -882,15 +899,21 @@ function Buy.OnAddonActionBlocked(kind, addonName, funcName)
 end
 
 --- A game error arrived while a purchase was waiting (UI_ERROR_MESSAGE). The busy state is already released.
+--- An already-sent bid or commodity confirm is kept as a late record (unless the error is an index desync), so an
+--- unrelated UI_ERROR_MESSAGE during RTT never drops its accounting record if the server still completes it.
 ---@param msg any
 function Buy.OnGameError(msg)
 	local text = (not Api.IsSecret(msg) and type(msg) == "string") and msg or nil
+	local isDesync = Buy.IsIndexDesyncMessage(msg)
 	local item = pendingItemBuy
 	if item or pendingCommodityBuy then
 		Buy.MarkListStale(Refusal.GAME_ERROR)
 	end
 	if item then
 		pendingItemBuy = nil
+		if not isDesync then
+			PushLateItem(item)
+		end
 		Agio.Log("warn", LOG, "buy.failed", "Auction purchase refused by the game", {
 			auctionID = item.auctionID, stage = "bid", reason = Refusal.GAME_ERROR, msg = text, duration = SinceSent(item.sentAt),
 		})
@@ -899,6 +922,9 @@ function Buy.OnGameError(msg)
 	local comm = pendingCommodityBuy
 	if comm then
 		pendingCommodityBuy = nil
+		if comm.stage == "confirm" and not isDesync then
+			PushLateCommodity(comm)
+		end
 		Agio.Log("warn", LOG, "buy.failed", "Commodity purchase refused by the game", {
 			itemID = comm.itemID, qty = comm.qty, stage = comm.stage or "unknown", reason = Refusal.GAME_ERROR, msg = text,
 		})
@@ -925,10 +951,7 @@ function Buy.OnBusyTimeout(kind)
 			timeout = Gate.AH_BUSY_TIMEOUT, duration = SinceSent(p.sentAt),
 		})
 		-- The server may still answer this bid (the gold is spent then): kept as a late record, its callback is not called again.
-		lateItemBuys[#lateItemBuys + 1] = {
-			auctionID = p.auctionID, accountKey = p.accountKey, name = p.name, qty = p.qty, amount = p.amount, itemID = p.itemID,
-			timedOutAt = NowSeconds(), expiresAt = NowSeconds() + LATE_PURCHASE_SEC,
-		}
+		PushLateItem(p)
 		FinishSingle(p, false, Refusal.UNCONFIRMED)
 	elseif kind == "commodity" and pendingCommodityBuy then
 		local p = pendingCommodityBuy
@@ -946,11 +969,7 @@ function Buy.OnBusyTimeout(kind)
 		})
 		-- A confirm sent with no answer may still be answered by the server (the gold is spent then): kept as a late record.
 		if p.stage == "confirm" then
-			lateCommodityBuys[#lateCommodityBuys + 1] = {
-				itemID = p.itemID, itemKey = p.itemKey or ("i:" .. tostring(p.itemID)), name = p.name, qty = p.qty,
-				totalCopper = p.totalPrice or (p.unitPrice * p.qty), timedOutAt = NowSeconds(),
-				expiresAt = NowSeconds() + LATE_PURCHASE_SEC,
-			}
+			PushLateCommodity(p)
 		end
 		-- The caller shows the refusal in a modal and resets its button; nothing is sent again.
 		if p.onComplete then
@@ -988,16 +1007,22 @@ end
 --- COMMODITY_PURCHASE_SUCCEEDED: the confirmed commodity purchase went through.
 function Buy.OnCommodityPurchaseSucceeded()
 	PruneLate()
-	if #lateCommodityBuys > 0 then
-		RecordLate(table.remove(lateCommodityBuys, 1))
-		return
-	end
 	local p = pendingCommodityBuy
-	if not p or p.stage ~= "confirm" then
+	if not (p and p.stage == "confirm") then
+		if #lateCommodityBuys > 0 then
+			RecordLate(table.remove(lateCommodityBuys, 1))
+			return
+		end
 		Agio.Log("warn", LOG, "buy.commodity.unmatched", "Commodity success with no confirm waiting: not recorded", {
 			stage = p and p.stage or "none",
 		})
 		return
+	end
+	if #lateCommodityBuys > 0 then
+		Agio.Log("warn", LOG, "buy.commodity.late_deferred",
+			"Commodity success settled the active confirm instead of an older late record", {
+				itemID = p.itemID, qty = p.qty, lateCount = #lateCommodityBuys,
+			})
 	end
 	Gate.SetBusy(false)
 	pendingCommodityBuy = nil
@@ -1018,14 +1043,20 @@ end
 --- COMMODITY_PURCHASE_FAILED: the confirmed commodity purchase was refused.
 function Buy.OnCommodityPurchaseFailed()
 	PruneLate()
-	if #lateCommodityBuys > 0 then
+	local p = pendingCommodityBuy
+	if not (p and p.stage == "confirm") and #lateCommodityBuys > 0 then
 		local late = table.remove(lateCommodityBuys, 1)
 		Agio.Log("warn", LOG, "buy.late_failed", "Commodity confirm refused after its safety timeout: nothing recorded", {
 			itemID = late.itemID, qty = late.qty, reason = Refusal.FAILED, sinceTimeoutSec = SinceSent(late.timedOutAt),
 		})
 		return
 	end
-	local p = pendingCommodityBuy
+	if p and p.stage == "confirm" and #lateCommodityBuys > 0 then
+		Agio.Log("warn", LOG, "buy.commodity.late_deferred",
+			"Commodity failure settled the active confirm instead of an older late record", {
+				itemID = p.itemID, qty = p.qty, lateCount = #lateCommodityBuys,
+			})
+	end
 	Gate.SetBusy(false)
 	if not p then
 		return

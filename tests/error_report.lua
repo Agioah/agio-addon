@@ -19,7 +19,7 @@ local function SourceOf(path)
 	return (text:gsub("\r\n", "\n"))
 end
 local MAIL_READER_SRC = SourceOf("Agio_Mail/UI/Mail/MailReaderPanel.lua")
-local QUEUE_TAB_SRC = SourceOf("Agio_Professions/UI/QueueTab.lua")
+local QUEUE_TAB_SRC = SourceOf("Agio_Professions/UI/QueueAside.lua")
 
 -- The report's labels, as the configuration window passes them (the es texts are the player's language in the tests).
 local LABELS = {
@@ -116,8 +116,8 @@ end)
 Test("ErrorReport: the buttons that take from the mailbox and craft are built with the guard off", function()
 	local line = MAIL_READER_SRC:match("N%.takeAllBtn = Theme%.Button%.Create%([^\n]*")
 	AssertTrue(line and line:find("guard = false", 1, true), "the take-all button is guarded")
-	AssertTrue(QUEUE_TAB_SRC:find("end, false) -- guard = false: CraftNext", 1, true), "the craft button is guarded")
-	AssertTrue(QUEUE_TAB_SRC:find("onClick = onClick, guard = guard })", 1, true), "the queue button helper does not pass its guard flag")
+	AssertTrue(QUEUE_TAB_SRC:find("guard = false }) -- guard = false: CraftNext", 1, true), "the craft button is guarded")
+	AssertTrue(QUEUE_TAB_SRC:find("guard = o.guard,", 1, true), "the queue button helper does not pass its guard flag")
 end)
 
 Test("ErrorReport: the Help rows of the About page are found by the words error, reportar, ayuda, web and bug", function()

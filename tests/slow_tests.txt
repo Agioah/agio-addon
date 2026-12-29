@@ -1,22 +1,142 @@
-2.7 theme neutral: outside the theme engine no code compares a variation by name
-1.5 QA memory: the report runs to the end under the stub without a client timer and names its roots
-0.8 Size budget: 1,500 relevant items with 168 hourly and 90 daily points stay under 6 MB and far below 65536 constants
+5.1 transparency look: the Welcome's every step, under the three skins and the navigations, round-trips: off gives back the first state, on changes only the fills
+4.7 Sell resize #140: changing the text size (uiFontOffset) and resizing matches a view opened at that size
+4.2 theme neutral: outside the theme engine no code compares a variation by name
+3.2 Column rows: a row takes the height of its name over its meaning at every text size, in Spanish (the longer texts), with no overlap
+2.9 Tooltip rows: a row takes the height of its name over its meaning at every text size, in Spanish (the longer texts), with no overlap
+2.9 Welcome prices: both notes fit under the presets with no overlap or cut at default and largest text size, in es and en
+2.7 i18n fonts: Korean and Chinese take the script's font and keep the size of the other languages
+2.6 QA memory: the report runs to the end under the stub without a client timer and names its roots
+2.3 Professions texts: follow uiLanguage (auto reads the client locale, an override wins), with no own language setting
+2.1 Item labels: a hidden item stores no label, and reads its label in the client language
+2.1 Language change with the settings open: every text of every page follows (names, help lines, sidebar, header)
+2.0 Column highlight ends: a drop, a drop in place, a release outside, a hidden page, Reset, a look change, a text size change and a language change each clear it
+1.9 Sell resize #140: a room smaller than the usable minimum never gives the competition box a negative height
+1.9 Sell resize #140: a width change redraws the bag and competition texts at once
+1.8 UI language: Text.Fit keeps a T text bound (the cut follows the language); a literal text is unbound
+1.7 Reset every setting keeps the imported skins and puts the default look back
+1.7 UI language: a real change emits LANGUAGE_CHANGED once, after CONFIG_CHANGED; the same value again emits nothing
+1.7 QA items: a language change while the Buy test shows drops the browse index and reads the names again
+1.6 UI language: two keys that share a Spanish text are told apart by the call that set each text on screen
+1.5 UI language: the Interface page's segmented control writes auto, es and en, and the page re-renders
+1.5 bold text #112: the welcome prices note without Agio Sync draws on a cold start at the largest text size without another SetFont
+1.4 Welcome: Omitir or the close button keeps the colour and leaves the accent and the navigation alone (welcome.js onClose)
+1.4 Sell resize #140: the largest text size resizes the same way and matches a fresh view at that size
+1.4 UI language: a composed text (colour, T label, value) renders again on a change, and a plain write unbinds it
+1.4 Theme tokens: the class accent changes acc, btp, btpl and btpt (on) for each reference, and the default accent restores them
+1.3 UI language: a saved value that is not a supported locale or auto reads as auto
+1.3 Sniper #143: empty notice texts match exactly in es and en and contain no web address
+1.3 Tooltip highlight ends: a drop in place, a release outside, a hidden page, a skin change, a text size change and a language change each clear it
+1.3 Professions texts: every key has neutral Spanish and English, and the formats apply in both
+1.2 Reset every setting also resets the offer grid; Cancel brings it back
+1.2 UI language: a text on screen re-resolves on a change (with its arguments); a literal text stays
+1.2 Window language (#135): the Auction House and the Accounting windows re-read their texts es -> en -> es
+1.1 Sell resize #140: narrow minimum window with the strip and wrapped Post fits and matches a fresh view
+1.1 Datos: a font offset change re-lays every row, and no row overlaps the next
+1.1 Item labels: every label has its es and en texts, and an unknown item reads as its label in each language
+1.1 Size budget: 1,500 relevant items with 168 hourly and 90 daily points stay under 6 MB and far below 65536 constants
+1.1 Sniper #143: empty state reflects scan notice, hides with enough data or Agio Sync, and wraps at min width & max text size
+1.1 UI language: an override wins over the client, both ways (es on enUS, en on esMX)
+1.1 Sell resize #140: a height-only resize down to the minimum and back matches a fresh layout at each size
+1.1 Sell post row: narrow columns (269, 271, 277 px) wrap only as last resort
+1.0 QA2 tooltips: the preview and the item tooltip lines survive a font change
+1.0 WebPrices: real loadstring benchmark with 5,000 items and 30 days history
+1.0 Browse opened before its index is built: when the index fills, the Categorías tab comes back without reopening, and its box shows once picked
+1.0 UI language: the Professions texts (namespace prof) follow a change: a plain text, one with arguments, a composed one
+1.0 Farming page: each control writes its preference, and the page has no enable checkbox
+1.0 bold text #112: a new size of a known font file is queued and re-texted in the next frame
+1.0 bold text #148: SetAlign re-lays out a drawn text only when the alignment changes
+1.0 item finder: CTRL-R, ENTER and TAB are reserved by WoW and refused with the prototype's message
+1.0 bold text #112: GetFont returning a normalised path does not make every repaint call SetFont again
+1.0 skins: an imported skin's dot takes the colours of the skin that has its id now
+1.0 i18n: a change of the language takes effect at once, with no reload
+1.0 transparency: on, a window's fill is its token alpha times 1 - p/100 and a panel's times 0.4, in every colour
+0.9 transparency: the search finds the row by its Spanish and English keywords
+0.9 QA2 cancel: Cancelar reverts every change made since the window opened, Aceptar keeps them
+0.9 configuracion: cambiar el color de acento se aplica en vivo y Guardar no pide Recargar UI
+0.9 Farming tab: the four KPI cards carry the prototype's labels and hints, in Spanish and English
+0.9 Sell refresh: i18n keys exist in es and en
+0.8 Item labels: an own auction offer is seller Tú in es and You in en
+0.8 Full Scan bar: the label is re-cut when the text scale changes (Theme.OnFontsChanged)
+0.8 Auctions view #140: a text size change cuts the row names again and matches a fresh view, with no request
+0.8 minimap icon: the class accent re-tints the mark at once, and the default accent gives it back
+0.8 transparency: repeated toggles and theme changes do not accumulate the factor
+0.8 minimap icon: a mark built with the class accent at login takes the class colour from the start
 0.7 Core API refs: every Agio.* reference in  resolves to a value of the loaded core
-0.6 Item labels: a hidden item stores no label, and reads its label in the client language
-0.6 Reset every setting keeps the imported skins and puts the default look back
-0.6 Column highlight ends: a drop, a drop in place, a release outside, a hidden page, Reset, a look change, a text size change and a language change each clear it
-0.5 QA items: every catalog test runs offline and reads no item outside the samples (the list of exceptions is explicit)
-0.4 UI language: a composed text (colour, T label, value) renders again on a change, and a plain write unbinds it
-0.4 Reset every setting also resets the offer grid; Cancel brings it back
-0.4 Source guard: the provider is named only by the market provider adapter
+0.7 search: a language change builds the index again, and the placeholder is the question example
+0.7 UI language: Strings.Live resolves a T text in the current language and keeps a literal as it is
+0.7 Column: the market column header is '% MERC.' in Spanish and '% MKT' in English (it compares with the server market value)
+0.7 transparency look: a translucent window with a gradient paints one flat fill over the whole window, no gradient
+0.7 Quick list suggestions #140: a text size change cuts the open names again and matches a fresh search, with no new search
+0.7 i18n fonts: a select's closed box, its measuring text and its menu rows draw a script item in its font, and the rest normal
+0.6 minimap icon: at login the button shows the mark tinted with the saved skin's accent
+0.6 bold text #112: a 5 s hitch in the first frame still draws the welcome texts that open inside it
+0.6 Theme.Dialog: flexible dialog, input prompt with Enter and Escape, extra actions, confirm texts
+0.6 bold text #112: SetComposed, Fit and the language keep their source, render and exact final text through re-texting
+0.6 Full Scan bar: the 420 px slot holds the 160 px track and the 252 px label, cut at the maximum font offset
+0.6 Buy view #140: a text size change re-places the heading and matches a fresh view
+0.6 Sniper view #140: a text size change re-places the heading and matches a fresh view
+0.6 QA items: every catalog test runs offline and reads no item outside the samples (the list of exceptions is explicit)
+0.6 Full Scan bar: the 420 px progress slot keeps its geometry whatever the strip's width
+0.6 bold text #112: Theme.Window.Create hooks OnShow with HookScript so a later SetScript does not remove the text re-text
+0.6 search placeholder: Agio hides the example of an edit box once it has text and shows it when cleared
+0.6 bold text #112: re-texting never calls SetFont and nothing is scheduled when all is ready
+0.6 i18n fonts: a text with a script draws in that script's font, and the next text goes back to the normal font
+0.6 minimap icon: a skin change re-tints the mark at once, with no reload
+0.6 Quick list text: an unresolved text is italic and stays italic through a font size change; an item is not
+0.5 i18n fonts: English keeps the spaced subsets for the caps role
+0.5 Look picker: a skin sends the last colour of that skin, and the skin on screen sends nothing
+0.5 i18n fonts: Russian takes the full Bold file where the spaced subsets lack Cyrillic
+0.5 search placeholder: Agio hides it once the box has text and shows it again when cleared
+0.5 Tooltip lines: every line shows its meaning under its name, in both languages, and the meanings are the prototype's
+0.5 bold text #112: re-texting a button label keeps a layout width and refits a label measured before its face was ready
+0.5 bold text #112: a visible text too early after a same-frame C_Timer.After(0) gets another pass next frame, hidden and empty do not
+0.5 Full Scan bar: a short label is not cut and keeps the 252 px label room
+0.5 bold text #112: an EditBox registered with Text.Register is never re-texted and never waits in the pending list
+0.5 Full Scan bar: a long label is cut to the 252 px label area with an ellipsis
+0.5 Theme tokens: the store goes through the three references, reads each shell, accent and title bar, and an unknown colour reads as noche
+0.5 bold text #112: GetFont returning nil for the first second does not repeat SetFont
+0.5 i18n fonts: a client that runs in the script uses its own standard font
+0.5 Buy list opening: after a text size change each price text is measured again once, and the column fits the widest one
+0.5 Footer fixed slots: changing the status text or the gold value keeps every slot in place
+0.5 bold text #112: a page built while hidden stays pending and draws when it is shown later
+0.5 bold text #112: a text changed by the window between two passes keeps the newest value and is never overwritten
+0.5 transparency: the title bar of a translucent window has the flat fill (no gradient); an opaque window keeps its gradient, and so does its bar
+0.5 bold text #112: changing the skin family with the window open re-texts every text without extra SetFont calls
+0.5 bold text #148: SetAlign keeps the i18n source and the render of a text
+0.5 transparency: a translucent window paints no gradient (one flat fill); an opaque one keeps it (medianoche has one)
+0.4 Quick list suggestions #140: a height-only change leaves the open names as they were, with no new search
+0.4 bold text #112: a failed SetFont retries and re-texts in a later frame
+0.4 bold text #112: Welcome Manrope + transparency + prices step issues zero SetFont from slider
+0.4 Font offset: setting the value it already has writes nothing and re-applies nothing
+0.4 QA2 buttons: the AH layout button sizes to its label at the largest font
+0.4 bold text #112: cold start welcome opened 2 s after login draws every visible text within 0.3 s and never blanks it again
+0.4 bold text #112: ConfigWindow Manrope + transparency slider triggers zero Text.ApplyAll
+0.4 bold text #112: the first show of a container schedules passes at the next frame, 0.25 s and 1 s
+0.4 Theme skins: the skin follows from the colour, the last colour of a skin and the gradients come from the tokens
+0.4 bold text #112: transparency changes do zero SetFont calls and skip duplicate CONFIG_CHANGED
 0.4 QA: every test, then Close, leaves Agio.db, the accounting store, the lists and the farm store as they were
-0.4 Column: the market column header is '% MERC.' in Spanish and '% MKT' in English (it compares with the server market value)
-0.4 skins: an imported skin's dot takes the colours of the skin that has its id now
-0.3 Professions texts: every key has neutral Spanish and English, and the formats apply in both
-0.3 transparency: on, a window's fill is its token alpha times 1 - p/100 and a panel's times 0.4, in every colour
-0.3 UI language: an override wins over the client, both ways (es on enUS, en on esMX)
-0.3 skins: a colour that is no longer registered reads as the first installed colour of its shape in the theme
-0.3 Tooltip highlight ends: a drop in place, a release outside, a hidden page, a skin change, a text size change and a language change each clear it
-0.3 Source guard: no widget reads prices outside Agio.PriceEngine
-0.3 Window language (#135): the Auction House and the Accounting windows re-read their texts es -> en -> es
+0.4 Quick list roll: a window hidden in the middle of a roll draws its view again when it opens
+0.4 Quick list #141 steps: minimise, open, drag to the other side, house at each screen edge (1232 wide), state kept
+0.4 look picker column: the large text puts the column under the preview, even at 700 px
+0.4 Column meanings: every offer line shows its column's meaning under its name, in the client's language
+0.4 Welcome prices: the note shows only without Agio Sync and the existing note stays visible with it
+0.4 skins: a colour that is no longer registered reads as the first installed colour of its shape in the theme
+0.4 search box: the plain field of the send panel shows its example until it has text
+0.4 market status: the block re-lays out its lines on every font change
+0.4 Money rule: no deployable module shows plain g/s/c money (plain = true)
+0.4 Config validates against the schema: bounds, rounding and the Ask/Goblin exclusion
+0.3 bold text #148: SetAlign on a hidden text lays it out again when its container is shown
+0.3 search box: a placeholder is shown in the empty box and fits its width
+0.3 Quick list #141: dragging the house places the lists on the other side or moves the house just enough, keeping the preference
+0.3 Datos: rows reflow after a text grows, and the rows under the market block move down by the same amount
+0.3 Source guard: the provider is named only by the market provider adapter
 0.3 Farm widget toasts: a valuable loot shows its item and value while the widget is open, else asks to open it for 5 s
+0.3 Look picker: a click on a dot goes to onSelect with the colour, and only the colours of the skin on screen are shown
+0.3 Money rule: no deployable module types a coin amount by hand (12g, 40s)
+0.3 Source guard: no widget reads prices outside Agio.PriceEngine
+0.3 Quick list #141: a placement during a live strip press does not cancel the press or log a repair
+0.3 Quick list #141: the minimise chevron points to the Auction House and the strip's points away
+0.3 Quick list suggestions #140: a width-only change cuts the open names again and matches a fresh search, with no new search
+0.3 Sniper crowd filter: lots crowded near the best price hide a non-stackable item; commodities and 0 are never hidden
+0.3 Theme.Paint: a primary button that leaves a gradient ends on its flat colour, after a white gradient reset
+0.3 i18n: a saved language that is not complete reads as auto

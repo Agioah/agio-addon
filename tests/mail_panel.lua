@@ -2543,6 +2543,92 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(FSM.GetState().state, "IDLE", "the send ends")
 	end)
 
+	-- The refresh button beside the inbox search box: an icon in Entrada, hidden in Historial. Its click is the only door to the
+	-- client's CheckInbox of the addon. It blinks while mail waits on the server and the client allows a refresh, and it dims
+	-- while a refresh cannot run (busy or cooling down).
+	local function GoldMail(i)
+		return { sender = "Banco", subject = "Oro " .. i, money = 100, cod = 0, daysLeft = 20, hasItem = 0 }
+	end
+
+	Run("Mail panel: the refresh button sits in Entrada, hides in Historial, and one click sends one CheckInbox", function()
+		local c = Setup()
+		TrackTakes(c)
+		local w = Ctl().Widgets
+		AssertEq(w.refreshBtn._shown, true, "shown in Entrada")
+		Click(w.viewHistBtn)
+		AssertEq(w.refreshBtn._shown, false, "hidden in Historial")
+		Click(w.viewInBtn)
+		AssertEq(w.refreshBtn._shown, true, "shown again in Entrada")
+		AssertEq(CountCalls(c, "CheckInbox"), 0, "switching views never refreshes the inbox")
+		FSM.OnWoWEvent("MAIL_SHOW")
+		Click(w.refreshBtn)
+		AssertEq(CountCalls(c, "CheckInbox"), 1, "one click, one CheckInbox")
+		FSM.OnWoWEvent("MAIL_CLOSED")
+	end)
+
+	Run("Mail panel: Open All ends with the notice of the mails left on the server, singular and plural, and never refreshes", function()
+		local c = Setup({ mails = { GoldMail(1) } })
+		TrackTakes(c)
+		FSM._api.GetInboxNumItems = function()
+			return #c.mails, #c.mails + 1
+		end
+		local texts = CaptureNotices(function()
+			Click(Ctl().Widgets.openAllBtn)
+			Drive(c, 200)
+		end)
+		AssertEq(texts[#texts], Str("mail_toast_more_left_one", 1), "the singular notice names the one mail left")
+		AssertEq(CountCalls(c, "CheckInbox"), 0, "the end of the pass never refreshes the inbox")
+
+		local many = Setup({ mails = { GoldMail(1), GoldMail(2) } })
+		TrackTakes(many)
+		FSM._api.GetInboxNumItems = function()
+			return #many.mails, #many.mails + 26
+		end
+		local manyTexts = CaptureNotices(function()
+			Click(Ctl().Widgets.openAllBtn)
+			Drive(many, 200)
+		end)
+		AssertEq(manyTexts[#manyTexts], Str("mail_toast_more_left_many", 26), "the plural notice names the 26 mails left")
+	end)
+
+	Run("Mail panel: the refresh button blinks when mail waits on the server, dims while busy or cooling down, and stops when nothing is missing", function()
+		local c = Setup({ mails = { GoldMail(1), GoldMail(2) } })
+		TrackTakes(c)
+		local w = Ctl().Widgets
+		FSM._api.GetInboxNumItems = function()
+			return #c.mails, #c.mails + 4
+		end
+		Ctl().Refresh()
+		AssertEq(Agio.Motion.HasAttention(w.refreshBtn), true, "mail waits on the server and the client allows a refresh: it blinks")
+		AssertEq(w.refreshBtn._restAlpha, 1, "calling: the glyph is at full strength at rest (it shows with the animations off too)")
+		AssertEq(w.refreshBtn._tooltip, Str("mail_refresh_tip") .. "\n" .. Str("mail_refresh_more_many", 4), "the tooltip says what is missing")
+
+		Click(w.openAllBtn)
+		Ctl().Refresh()
+		AssertEq(Agio.Motion.HasAttention(w.refreshBtn), false, "busy: no blink")
+		AssertEq(w.refreshBtn:GetAlpha(), 0.35, "busy: dimmed")
+		AssertEq(w.refreshBtn._restAlpha, 0.75, "busy: the glyph is back to its rest look")
+		AssertEq(w.refreshBtn._tooltip, Str("mail_refresh_tip") .. "\n" .. Str("mail_refresh_more_many", 4) .. "\n" .. Str("mail_refresh_wait"), "busy: the tooltip says to wait")
+		Drive(c, 200)
+		Ctl().Refresh()
+
+		FSM._api.CanCheckInbox = function()
+			return false, 30
+		end
+		Ctl().Refresh()
+		AssertEq(Agio.Motion.HasAttention(w.refreshBtn), false, "cooling down: no blink")
+		AssertEq(w.refreshBtn:GetAlpha(), 0.35, "cooling down: dimmed")
+		AssertEq(w.refreshBtn._tooltip, Str("mail_refresh_tip") .. "\n" .. Str("mail_refresh_more_many", 4) .. "\n" .. Str("mail_refresh_cooldown", 30), "cooling down: the tooltip says the seconds left")
+
+		FSM._api.CanCheckInbox = nil
+		FSM._api.GetInboxNumItems = function()
+			return #c.mails, #c.mails
+		end
+		Ctl().Refresh()
+		AssertEq(Agio.Motion.HasAttention(w.refreshBtn), false, "nothing missing: no blink")
+		AssertEq(w.refreshBtn:GetAlpha(), 1, "nothing missing: full alpha")
+	end)
+
 	Run("Mail FSM pace: a confirmed take starts the next mail on the next frame (no throttle delay)", function()
 		local c = Setup()
 		TrackTakes(c)
@@ -2576,7 +2662,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(CountCalls(c, "AutoLootMailItem"), 3, "no mail was taken twice")
 	end)
 
-	Run("Mail FSM pace: an Open All refresh over 50 mails does not wait for the 60 s cooldown", function()
+	Run("Mail FSM pace: an Open All over a full page of 50 with more on the server ends with no automatic refresh", function()
 		local mails = {}
 		for i = 1, 50 do
 			mails[i] = { sender = "Banco", subject = "Oro " .. i, money = 100, cod = 0, daysLeft = 20, hasItem = 0 }
@@ -2588,15 +2674,11 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		FSM.StartOpenAll("all")
 		Drive(c, 200)
-		AssertEq(FSM.GetState().state, "COOLDOWN_50", "the first 50 mails are done and the inbox is over 50")
+		AssertEq(FSM.GetState().state, "IDLE", "the loaded mails are done and the pass ends")
+		AssertEq(FSM.GetState().reason, "done", "the pass ends normally")
 		c.now = 1
-		RunTimers(c, 0.5)
-		AssertEq(CountCalls(c, "CheckInbox"), 1, "the inbox is refreshed one second after the pass")
-		FSM.OnWoWEvent("MAIL_INBOX_UPDATE")
-		RunTimers(c, 0.25)
-		AssertEq(FSM.GetState().state, "IDLE", "the refresh brought no eligible mail, so the pass stops (F4)")
-		AssertEq(FSM.GetState().reason, "no_progress", "the stop says the refresh made no progress")
-		AssertEq(CountCalls(c, "CheckInbox"), 1, "no second refresh is sent")
+		RunTimers(c, 5)
+		AssertEq(CountCalls(c, "CheckInbox"), 0, "no inbox refresh: the player presses Refrescar for the other 26 mails")
 	end)
 
 	Run("Mail FSM pace: an item with stack room in a partial stack is taken with the bags full", function()

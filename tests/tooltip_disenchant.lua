@@ -18,7 +18,7 @@ return function(Test, AssertEq, AssertTrue)
 	local SHIRT_BOP = 93402    -- a bind-on-pickup shirt: not disenchantable
 	local UNKNOWN = 93403      -- not stored and unreadable: IsAuctionable unknown
 	local DIS_LINE_KEYS = { "tooltipShowTypical", "tooltipShowLowest", "tooltipShowDemand",
-		"tooltipShowStock", "tooltipShowVendorSell" }
+		"tooltipShowStock", "tooltipShowMarketStock", "tooltipShowVendorSell" }
 
 	local PRICES = { [10940] = 1000, [10939] = 5000, [10978] = 2000, [10938] = 800 }
 	local shift = false

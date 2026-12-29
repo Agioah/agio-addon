@@ -143,6 +143,34 @@ function BuyLot.PickBatchRow(offers, last, bought)
 	return nil, 0
 end
 
+--- The offers without the auctions in `gone` (auctionID -> true): auctions whose last piece the player bought.
+---@param offers table[]|nil
+---@param gone table<number, boolean>
+---@return table[] left a new list, in the same order
+function BuyLot.WithoutBought(offers, gone)
+	local left = {}
+	for _, row in ipairs(type(offers) == "table" and offers or {}) do
+		if not (row.auctionID and gone[row.auctionID]) then
+			left[#left + 1] = row
+		end
+	end
+	return left
+end
+
+--- True when the auction is listed as exactly one piece, so buying it takes the whole row. A row of several pieces is a group of
+--- equal auctions under one auctionID: only the server knows the id of its next piece.
+---@param offers table[]|nil
+---@param auctionID number|nil
+---@return boolean
+function BuyLot.IsWholeAuction(offers, auctionID)
+	for _, row in ipairs(type(offers) == "table" and offers or {}) do
+		if auctionID ~= nil and row.auctionID == auctionID then
+			return tonumber(row.qty) == 1
+		end
+	end
+	return false
+end
+
 --- A count with its unit, in the singular or the plural. Both texts carry the %d of the count.
 ---@param one string the singular text
 ---@param many string the plural text

@@ -44,10 +44,16 @@ local RETRY_PAUSE_SEC = 2.0
 local MAX_RESULTS = 200
 local MAX_CANDIDATES = 40
 local MAX_MORE_BROWSE_REQUESTS = 3
--- Non-stackable groups: an item whose auctions crowd the best price is not a snipe, so it is hidden. The band is the
--- percentage points of market above the cheapest lot that still count as "the same price"; the number of lots in that band
--- that hides the whole group is the sniperMaxCrowdLots preference (0 = show every group).
+-- The offer limit: an item whose offers crowd the market is normal supply, not a snipe, so it is hidden. An offer counts when
+-- it is under the max % of market or within this many percentage points of the best offer. The weighted count of those
+-- offers that hides the whole item is the sniperMaxCrowdLots preference (0 = show every group).
 local CROWD_BAND_PCT = 5
+-- The resale rule of a non-stackable item (docs/spec/03, "Resale price of a non-stackable item"): the levels of the offers
+-- join within RESALE_BAND_PCT, a normal-supply level needs RESALE_MIN_UNITS units, and allowed(M) is linear between the
+-- points { market in copper, percent }: 1s 10 %, 5s 30 %, 10s 50 %, 50s 60 %, 1g 70 %, 2500g 80 %.
+local RESALE_BAND_PCT = 5
+local RESALE_MIN_UNITS = 3
+local ALLOWED_POINTS = { { 100, 10 }, { 500, 30 }, { 1000, 50 }, { 5000, 60 }, { 10000, 70 }, { 25000000, 80 } }
 
 local state = STATE_IDLE
 -- nil until a state sets its text: the idle text (ah.sniper_status_idle) is registered by the Sniper view, which loads after
@@ -126,6 +132,114 @@ end
 ---@return boolean
 local function LeavesProfit(netSale, paid)
 	return (netSale - paid) > 0
+end
+
+--- Whether an item is non-stackable for the offer limit and the resale rule: one piece per unit and not a commodity. A missing
+--- maxStack is not.
+---@param isComm boolean|nil
+---@param maxStack number|nil
+---@return boolean
+local function IsNonStackable(isComm, maxStack)
+	return isComm ~= true and tonumber(maxStack) == 1
+end
+
+--- How many lots one offer adds to the offer limit's count. A commodity offer adds its number of sellers, because the client
+--- gives no names. A non-stackable item (maxStack 1) adds its quantity, because one client row can hold several equal auctions.
+--- Any other offer adds its number of sellers. Every offer adds at least 1.
+---@param isComm boolean
+---@param maxStack number|nil
+---@param qty number|nil
+---@param ownerCount number|nil
+---@return integer
+local function CrowdWeight(isComm, maxStack, qty, ownerCount)
+	local sellers = math.max(1, math.floor(tonumber(ownerCount) or 1))
+	if IsNonStackable(isComm, maxStack) then
+		return math.max(sellers, math.floor(tonumber(qty) or 1))
+	end
+	return sellers
+end
+
+--- allowed(M): the percent a lot may be compared with its resale price, by the market value M (copper). Linear between the
+--- points of ALLOWED_POINTS, flat outside them.
+---@param market number
+---@return number
+local function AllowedPct(market)
+	local first, last = ALLOWED_POINTS[1], ALLOWED_POINTS[#ALLOWED_POINTS]
+	if market <= first[1] then
+		return first[2]
+	end
+	for i = 2, #ALLOWED_POINTS do
+		local hi = ALLOWED_POINTS[i]
+		if market <= hi[1] then
+			local lo = ALLOWED_POINTS[i - 1]
+			return lo[2] + (hi[2] - lo[2]) * (market - lo[1]) / (hi[1] - lo[1])
+		end
+	end
+	return last[2]
+end
+
+--- The margin of a non-stackable lot: its price is at most resale * min(max %, allowed(M)) / 100. The list and the purchase
+--- check both use it, so they agree.
+---@param unit number the unit price of the lot (copper)
+---@param market number the market value M (copper)
+---@param resale number the resale price R (copper)
+---@param maxPct number the Sniper's max % of market
+---@return boolean
+local function WithinResaleMargin(unit, market, resale, maxPct)
+	return unit <= resale * math.min(maxPct, AllowedPct(market)) / 100
+end
+
+--- The resale rule of one non-stackable item's answer (docs/spec/03, "Resale price of a non-stackable item"). Pure: it reads the
+--- offers and the market only and sorts its own copy. Own offers, offers without a price and offers over the market never count.
+---@param offers table[] the normalised offers of the answer (unitPrice or price, isMine, qty, ownerCount)
+---@param market number the market value M (copper)
+---@return { resale: number, normalSupply: boolean, reason: string, cheapUnits: integer, wallUnits: integer|nil }
+local function ResaleRule(offers, market)
+	local ladder = {}
+	for i = 1, #offers do
+		local o = offers[i]
+		local unit = tonumber(o.unitPrice) or tonumber(o.price) or 0
+		if unit > 0 and not o.isMine and unit <= market then
+			ladder[#ladder + 1] = { price = unit, units = CrowdWeight(false, 1, o.qty, o.ownerCount) }
+		end
+	end
+	table.sort(ladder, function(a, b)
+		return a.price < b.price
+	end)
+
+	-- A level's price is its lowest price, the first offer that opened it.
+	local levels = {}
+	for i = 1, #ladder do
+		local e = ladder[i]
+		local open = levels[#levels]
+		if open and e.price * 100 <= open.price * (100 + RESALE_BAND_PCT) then
+			open.units = open.units + e.units
+		else
+			levels[#levels + 1] = { price = e.price, units = e.units }
+		end
+	end
+
+	local cheapest = levels[1]
+	if not cheapest then
+		return { resale = market, normalSupply = false, reason = "no_offers", cheapUnits = 0, wallUnits = nil }
+	end
+	-- The wall: the level with the most units above the cheapest; on a tie the cheaper one (the first found).
+	local wall = nil
+	for i = 2, #levels do
+		if wall == nil or levels[i].units > wall.units then
+			wall = levels[i]
+		end
+	end
+	local normalSupply = cheapest.units >= RESALE_MIN_UNITS and (wall == nil or cheapest.units >= wall.units)
+	local resale = wall and math.min(wall.price, market) or market
+	local reason = normalSupply and "normal_supply" or (wall and "wall" or "no_wall")
+	return {
+		resale = resale,
+		normalSupply = normalSupply,
+		reason = reason,
+		cheapUnits = cheapest.units,
+		wallUnits = wall and wall.units or nil,
+	}
 end
 
 local function CurrentStatus()
@@ -398,7 +512,7 @@ end
 local RESULT_FIELDS = {
 	"itemKeyStr", "itemKey", "itemID", "id", "isCommodity", "auctionID", "offerId", "searchIndex", "name", "quality",
 	"icon", "count", "unitPrice", "buyout", "typical", "pctMarket", "estProfit", "owner", "isMarket", "category",
-	"maxStack", "crowdLots",
+	"maxStack", "crowdLots", "ownerCount", "resale",
 }
 
 local function CopyResultFields(dst, src)
@@ -503,9 +617,10 @@ local function ProcessSearchResults()
 	local it = cand.item
 	local offers, isComm = Agio.AH.Query.GetSearchOffers(it.itemKey, it.isCommodity)
 	local complete = IsSearchAnswerComplete(it, isComm)
-	-- Every open window shows the price just read. An empty answer counts only when the client holds all of it.
-	if #offers > 0 or complete then
-		Agio.AH.Query.RecordSearchAnswer(it.itemKey, offers)
+	-- The price is stored by the query's central recorder, from the event. An empty answer is an absence only when the client
+	-- holds all of it.
+	if #offers == 0 and complete then
+		Agio.AH.Query.RecordSearchAbsent(it.itemKey)
 	end
 	local th = Thresholds()
 	local maxFactor = th.maxPct / 100
@@ -513,11 +628,13 @@ local function ProcessSearchResults()
 	local keyStr = it.key
 	local catName = currentCat and currentCat.name or "Global"
 
-	-- Competition is counted on every real offer of a non-stackable item, before the max % filter:
-	-- an item whose cheapest lot is surrounded by lots just above it is normal supply, even when those lots are over the
-	-- display threshold and never become rows. Own auctions and offers without a price never count.
-	local crowdLots = nil
-	if isComm ~= true then
+	-- The offer limit counts, for every kind of item, the offers of other players that are under the max % of market or
+	-- within CROWD_BAND_PCT points of the best offer, the lots over the max % included: an item whose cheapest lot is
+	-- surrounded by lots just above it is normal supply, even when those lots never become rows. Own offers and offers
+	-- without a price never count. Each counted offer adds its weight (CrowdWeight). Every row of the item takes this count.
+	local itemMaxStack = it.maxStack or (Agio.ItemInfo and Agio.ItemInfo.Resolve(it.id)) or nil
+	local crowdLots = 0
+	if market > 0 then
 		local bestPct = nil
 		for i = 1, #offers do
 			local o = offers[i]
@@ -531,15 +648,36 @@ local function ProcessSearchResults()
 		end
 		if bestPct ~= nil then
 			local band = bestPct + CROWD_BAND_PCT
-			crowdLots = 0
 			for i = 1, #offers do
 				local o = offers[i]
 				local unit = tonumber(o.unitPrice) or tonumber(o.price) or 0
-				if unit > 0 and not o.isMine and (unit / market) * 100 <= band then
-					crowdLots = crowdLots + 1
+				local counted = unit <= market * maxFactor or (unit / market) * 100 <= band
+				if unit > 0 and not o.isMine and counted then
+					crowdLots = crowdLots + CrowdWeight(isComm == true, itemMaxStack, o.qty, o.ownerCount)
 				end
 			end
 		end
+	end
+
+	-- The resale rule of a non-stackable item (docs/spec/03, "Resale price of a non-stackable item"): the resale price R
+	-- replaces the market in the margin and in the profit, and a normal-supply item keeps no rows. Any other item keeps
+	-- R = market and the max % only.
+	local nonStackable = IsNonStackable(isComm, itemMaxStack)
+	local resale = market
+	local normalSupply = false
+	if nonStackable and market > 0 then
+		local rule = ResaleRule(offers, market)
+		resale = rule.resale
+		normalSupply = rule.normalSupply
+		Agio.Log("debug", "ah.sniper", "resale.decision", "Sniper resale rule decided", {
+			itemID = it.id,
+			market = market,
+			resale = resale,
+			wallUnits = rule.wallUnits or 0,
+			cheapUnits = rule.cheapUnits,
+			normalSupply = normalSupply,
+			reason = rule.reason,
+		})
 	end
 
 	-- One entry per lot the answer offers. A lot keeps the same key across answers (its auction id), so the next answer
@@ -551,10 +689,14 @@ local function ProcessSearchResults()
 		-- `price` and the per-unit price in `unitPrice`.
 		local unit = tonumber(o.unitPrice) or tonumber(o.price) or 0
 		local qty = math.max(1, math.floor(tonumber(o.qty) or 1))
-		if unit > 0 and not o.isMine and unit <= market * maxFactor then
+		local listable = unit <= market * maxFactor
+			and (not nonStackable or WithinResaleMargin(unit, market, resale, th.maxPct))
+		if unit > 0 and not o.isMine and listable and not normalSupply then
 			local buyout = (isComm == true) and (unit * qty) or (tonumber(o.price) or unit * qty)
-			local netSale = Agio.Money.NetAfterCut(market * qty)
+			local netSale = Agio.Money.NetAfterCut(resale * qty)
 			local estProfit = netSale - buyout
+			-- The sellers the client names for this lot (0 when it gives none): a count, never a name.
+			local sellers = math.floor(tonumber(o.ownerCount) or 0)
 			if LeavesProfit(netSale, buyout) then
 				-- Stable lot identity: the auction id when the client gives it, the search index when it hides the id
 				-- (commodities), and the answer position only as a last resort.
@@ -589,11 +731,15 @@ local function ProcessSearchResults()
 					typical = market,
 					pctMarket = (unit / market) * 100,
 					estProfit = estProfit,
+					-- The resale price the profit and the margin use (the market for every item but a non-stackable one).
+					resale = resale,
 					-- A market lot (a commodity) has no seller name: owner stays empty and isMarket carries the fact.
+					-- An unknown name is nil in the offer, so owner is empty too: the row then shows the seller count only.
 					owner = (o.isMarket ~= true and o.seller) or "",
+					ownerCount = sellers > 0 and sellers or nil,
 					isMarket = o.isMarket == true,
 					category = catName,
-					maxStack = it.maxStack or (Agio.ItemInfo and Agio.ItemInfo.Resolve(it.id)) or nil,
+					maxStack = itemMaxStack,
 					crowdLots = crowdLots,
 					stale = false,
 				}
@@ -602,10 +748,16 @@ local function ProcessSearchResults()
 	end
 
 	-- The rows the item already had are updated in place. Only a complete answer may remove the lots the client no
-	-- longer offers; a partial or empty one keeps the shown rows and marks them stale.
+	-- longer offers; a partial or empty one keeps the shown rows and marks them stale. Every row of the item takes the
+	-- offer count of this answer, also a lower one, so a stale row never keeps an old count alive. An empty incomplete
+	-- answer is no answer: the counts stay.
+	local answered = #offers > 0 or complete
 	for i = #results, 1, -1 do
 		local entry = results[i]
 		if entry.itemKeyStr == keyStr then
+			if answered then
+				entry.crowdLots = crowdLots
+			end
 			local updated = fresh[entry.key]
 			if updated then
 				CopyResultFields(entry, updated)
@@ -1294,10 +1446,41 @@ function SniperEngine.WaitAnswerForTests(item, typical)
 	SetState(STATE_SEARCHING, "test")
 end
 
+--- Test hooks for the pure resale rule and allowed(M). The scan does not use them.
+---@param offers table[]
+---@param market number
+---@return table
+function SniperEngine.ResaleRuleForTests(offers, market)
+	return ResaleRule(offers, market)
+end
+
+---@param market number
+---@return number
+function SniperEngine.AllowedPctForTests(market)
+	return AllowedPct(market)
+end
+
 function SniperEngine.ClearResults()
 	results = {}
 	seenKeys = {}
 	EmitUpdate()
+end
+
+--- The offer count of a group whose rows carry no count (rows made without one): the same rules, over the rows shown.
+---@param group table
+---@param maxPct number the Sniper's max % of market
+---@return integer
+local function CountShownCrowd(group, maxPct)
+	local band = (group.bestPctMarket or 100) + CROWD_BAND_PCT
+	local lots = 0
+	for j = 1, #group.auctions do
+		local r = group.auctions[j]
+		local pct = r.pctMarket or 100
+		if pct <= maxPct or pct <= band then
+			lots = lots + CrowdWeight(r.isCommodity, r.maxStack, r.count, r.ownerCount)
+		end
+	end
+	return lots
 end
 
 ---@return table[]
@@ -1331,9 +1514,6 @@ function SniperEngine.GetGroups()
 		end
 		g.auctions[#g.auctions + 1] = a
 		g.totalUnits = g.totalUnits + (a.count or 1)
-		if (a.crowdLots or 0) > (g.crowdLots or 0) then
-			g.crowdLots = a.crowdLots
-		end
 		if a.unitPrice < g.bestUnitPrice then
 			g.bestUnitPrice = a.unitPrice
 		end
@@ -1345,29 +1525,17 @@ function SniperEngine.GetGroups()
 		end
 	end
 
-	-- A non-stackable item with many lots crowded around its best price is normal supply, not a snipe: the whole group
-	-- is left out. `crowdLots` was counted in ProcessSearchResults on every real offer, including the ones over the max %
-	-- that never become rows. 0 turns the filter off.
-	local maxCrowd = Thresholds().maxCrowdLots
-	if maxCrowd > 0 then
+	-- The offer limit: an item of any kind whose weighted count of competing offers is more than sniperMaxCrowdLots is normal
+	-- supply, not a snipe: the whole group is left out. `crowdLots` was counted in ProcessSearchResults on every real offer,
+	-- including the ones over the max % that never become rows; every row carries the count of the newest answer. 0 turns
+	-- the filter off.
+	local th = Thresholds()
+	if th.maxCrowdLots > 0 then
 		local kept = {}
 		for i = 1, #groups do
 			local g = groups[i]
-			local hide = false
-			if g.isCommodity ~= true then
-				local crowded = g.crowdLots
-				if crowded == nil then
-					-- Legacy rows without the pre-filter count: count the rows shown, as before.
-					local band = (g.bestPctMarket or 100) + CROWD_BAND_PCT
-					crowded = 0
-					for j = 1, #g.auctions do
-						if (g.auctions[j].pctMarket or 100) <= band then
-							crowded = crowded + 1
-						end
-					end
-				end
-				hide = crowded >= maxCrowd
-			end
+			local crowded = g.crowdLots or CountShownCrowd(g, th.maxPct)
+			local hide = crowded > th.maxCrowdLots
 			if not hide then
 				kept[#kept + 1] = g
 			end
@@ -1488,8 +1656,14 @@ function SniperEngine.CheckBuy(auction, cfg)
 	if pct > (tonumber(conf.maxPct) or 80) then
 		return false, "over_threshold"
 	end
+	-- The same rule as the list (ProcessSearchResults): a non-stackable lot is judged against its resale price R, which
+	-- the row carries; a row without R, or any other item, uses the market.
+	local resale = tonumber(auction.resale) or market
+	if IsNonStackable(auction.isCommodity, auction.maxStack) and not WithinResaleMargin(unit, market, resale, conf.maxPct or 80) then
+		return false, "over_threshold"
+	end
 	local lot = tonumber(auction.buyout) or (unit * count)
-	if not LeavesProfit(Agio.Money.NetAfterCut(market * count), lot) then
+	if not LeavesProfit(Agio.Money.NetAfterCut(resale * count), lot) then
 		return false, "below_profit"
 	end
 	return true, "ok"

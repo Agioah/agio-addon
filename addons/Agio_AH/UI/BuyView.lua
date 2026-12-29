@@ -143,15 +143,25 @@ local function NodeKey(node)
 end
 
 -- The last tree flattened for the counts, by identity: the tree of the browse mode is the same table while it holds.
+local CATALOG_COUNT_KEY = "\0catalog_total"
 local flatFor, flatNodes = nil, {}
+local flatBrowseFor, flatBrowseNodes = nil, {}
 
 ---@param tree table[]
----@return table[] nodes { key, filters } of every category and subcategory of the tree
-local function FlatNodes(tree)
-	if tree == flatFor then
+---@param includeAll? boolean
+---@return table[] nodes { key, filters, all } of every category and subcategory of the tree
+local function FlatNodes(tree, includeAll)
+	if includeAll then
+		if tree == flatBrowseFor then
+			return flatBrowseNodes
+		end
+	elseif tree == flatFor then
 		return flatNodes
 	end
 	local out = {}
+	if includeAll then
+		out[1] = { key = CATALOG_COUNT_KEY, all = true }
+	end
 	local function walk(list)
 		for i = 1, #list do
 			local node = list[i]
@@ -162,24 +172,30 @@ local function FlatNodes(tree)
 		end
 	end
 	walk(tree)
-	flatFor, flatNodes = tree, out
+	if includeAll then
+		flatBrowseFor, flatBrowseNodes = tree, out
+	else
+		flatFor, flatNodes = tree, out
+	end
 	return out
 end
 
 --- The item counts of every row of the tree, by row key (NodeKey), counted in one sliced pass (BrowseIndex.CountNodes). nil while
 --- the pass runs: the rows then show no count, and BROWSE_COUNTS_CHANGED redraws them when it is done.
 ---@param tree table[]
+---@param accept? fun(entry: table): boolean
+---@param cacheTag? string
 ---@return table<string, integer>|nil counts
-local function CountsOf(tree)
+local function CountsOf(tree, accept, cacheTag)
 	local index = CatalogIndex()
 	if not index then
 		return nil
 	end
-	return Agio.MODULES.BrowseIndex.CountNodes(index, FlatNodes(tree), function()
+	return Agio.MODULES.BrowseIndex.CountNodes(index, FlatNodes(tree, accept ~= nil), function()
 		if Agio.Events and Agio.Events.Emit then
 			Agio.Events.Emit("BROWSE_COUNTS_CHANGED")
 		end
-	end)
+	end, accept, cacheTag)
 end
 
 --- The Trade Goods class is open in the tree at first, as the prototype's state has it ("Objetos de comercio" open).
@@ -536,8 +552,29 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	page.sub = Theme.CreateText(page.frame, "body", "dim")
 	page.sub:SetJustifyH("LEFT")
 	page.sub:SetWordWrap(false)
+	-- True when a browse row would show a price greater than zero (same rule as LocalItemRow and ListPrices.Shown):
+	-- liveMins first (0 means no offers), else PriceEngine.GetReference with the open house and tag "lowest".
+	BuyView.quoteVersion = BuyView.quoteVersion or 0 -- one for every view: they share the counts
+	N.lastBrowseCount = nil
+	function N.HasBrowseQuote(entry)
+		local key = type(entry) == "table" and entry.key or entry
+		if not key then
+			return false
+		end
+		local seen = liveMins[key]
+		if seen ~= nil then
+			return seen > 0
+		end
+		local copper, _, tag = Agio.PriceEngine.GetReference(key, { house = Agio.AH.GetOpenHouseKey() })
+		return tag == "lowest" and (tonumber(copper) or 0) > 0
+	end
+
+	function N.BrowseCacheTag()
+		return "browse:" .. tostring(Agio.AH.GetOpenHouseKey() or "") .. ":" .. tostring(BuyView.quoteVersion)
+	end
+
 	-- The title is "Comprar" (or "Precios" while browsing, where no auction house is open); the count is the whole catalogue
-	-- (every named item the browse index knows), not the rows the list shows.
+	-- (in live mode every named item the browse index knows; in browse mode every named item with a quote).
 	function page.Layout()
 		if browseMode then
 			Theme.Heading.SetTitle(page.title, function() return Agio.Strings.T("ah", "ah_tab_prices") end)
@@ -546,7 +583,20 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		Theme.Heading.Place(page.frame, page.title, page.sub, 0)
 		local catalog = CatalogIndex()
-		page.sub:SetText(Text("buy_catalog_count", catalog and catalog.named or 0))
+		if browseMode then
+			if catalog then
+				local counts = N.CategoryTree and CountsOf(N.CategoryTree(), N.HasBrowseQuote, N.BrowseCacheTag()) or nil
+				if counts and counts[CATALOG_COUNT_KEY] ~= nil then
+					N.lastBrowseCount = counts[CATALOG_COUNT_KEY]
+				end
+				page.sub:SetText(Text("buy_catalog_count", N.lastBrowseCount or 0))
+			else
+				N.lastBrowseCount = nil
+				page.sub:SetText(Text("buy_catalog_count", 0))
+			end
+		else
+			page.sub:SetText(Text("buy_catalog_count", catalog and catalog.named or 0))
+		end
 	end
 
 	-- Center column (prototype ah.js .ah-mid): three blocks stacked 8 px apart. The item header is its own card (48 px); the hint
@@ -1004,7 +1054,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- Single-auction batch (owner rule, docs/spec/03): the copy of the auction a row's Comprar quoted (by the row's key), and the
 	-- pieces bought per auctionID since the last answer of the search.
 	-- (Kept in `blocks`: this function is at the limit of 200 locals.)
-	blocks.singleBatch = { picks = {}, bought = {} }
+	-- `gone`: the auctions of the selected item bought whole from the batch; they never come back in a later answer.
+	-- `kept`: the item id of the purchase that left the list current by itself, so its AH_PURCHASE_SUCCEEDED asks no reload.
+	blocks.singleBatch = { picks = {}, bought = {}, gone = {}, kept = nil }
 
 	-- Forward declarations. These are used by handlers created above their definitions;
 	-- without them Lua resolves the name as a global (nil) and the click errors out.
@@ -1214,6 +1266,21 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		local size = StacksMode() and BV.StackSize(selectedItem) or nil
 		quickQtyBox:SetMax((size and size > 0) and math.ceil(units / size) or units)
+	end
+
+	-- An item of a materials search carries the units its search asked for (`wantedQty`): selecting it leaves the field ready
+	-- in units with that number, clamped to the units on sale once the offers arrive (SyncQtyMax).
+	function blocks.ApplyWantedQty(item)
+		local wanted = item and math.floor(tonumber(item.wantedQty) or 0) or 0
+		if wanted <= 0 then
+			return
+		end
+		SetQtyUnit("units")
+		blocks.SyncQtyMax()
+		flipQtyInput:SetValue(wanted)
+		Agio.Log("info", "ah.buy", "reagent_search.quantity", "The quantity field holds the units the materials search asked for", {
+			itemID = item.id, qty = wanted,
+		})
 	end
 
 	local function ResetAmountToDefault()
@@ -1453,13 +1520,15 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end)
 		end
 	rowsBox:SetScript("OnSizeChanged", function()
-		local nextVis = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
-		local changed = (nextVis ~= visibleOfferRows)
-		visibleOfferRows = nextVis
-		LayoutOfferColumns()
-		if changed and RenderOffers then
-			RenderOffers()
-		end
+		Theme.Window.Resized(rowsBox, "buy.offers", function()
+			local nextVis = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
+			local changed = (nextVis ~= visibleOfferRows)
+			visibleOfferRows = nextVis
+			LayoutOfferColumns()
+			if changed and RenderOffers then
+				RenderOffers()
+			end
+		end)
 	end)
 	rowsBox:SetScript("OnMouseWheel", function(_, delta)
 		-- Shift + wheel scrolls the offer columns horizontally, the wheel alone the offers.
@@ -1789,6 +1858,64 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		return true
 	end)
 
+	-- Shows `offers` as the list of the selected item, in the grid and in every price of the item on screen.
+	function blocks.ShowItemOffers(offers, isComm)
+		if not selectedItem then
+			return
+		end
+		selectedItem.offers = offers
+		selectedItem.isCommodity = isComm
+		-- The list is kept for the rest of this visit: the next select of the item paints it at once (KnownOffers).
+		Agio.AH.Query.RememberOffers(selectedItem.itemKey, offers, isComm)
+		-- The row of the opened item shows its cheapest live offer, in every list and after every refresh (ListPrices).
+		-- Every other open window that uses the item is told by the feed.
+		Agio.PriceFeed.Publish({ [selectedItem.key] = ListPrices.CheapestUnit(offers) }, "search")
+		selectedItem.minPrice = liveMins[selectedItem.key]
+		RenderItems()
+		-- Render immediately, then capture min price passively via C_Timer.After(0).
+		RenderOffers()
+	end
+
+	-- A piece bought from a single-auction batch (owner rule, docs/spec/03 "Single-auction batch"): the row leaves the list on
+	-- screen and nothing is asked of the server. The reload stays when the list cannot be right without it: a row of several
+	-- pieces, no green auction left, or a list that is not the batch's any more.
+	function blocks.singleBatch.TakeBought(itemKey, auctionID)
+		local state = blocks.singleBatch
+		if not (root:IsShown() and selectedItem and selectedItem.key == itemKey and lotBatch and lotBatch.single
+			and lotBatch.itemKey == itemKey) then
+			return
+		end
+		local Lot = Agio.MODULES.BuyLot
+		if not Lot.IsWholeAuction(selectedItem.offers, auctionID) then
+			return
+		end
+		state.gone[auctionID] = true
+		blocks.ShowItemOffers(Lot.WithoutBought(selectedItem.offers, state.gone), selectedItem.isCommodity)
+		-- RenderOffers found the target again (or cleared the batch when it is gone).
+		local nextPick = lotBatch and Lot.PickBatchRow(selectedItem.offers, lotBatch.last, state.bought) or nil
+		if nextPick then
+			state.kept = Agio.ItemKey.ToID(selectedItem.itemKey)
+		end
+		Agio.Log("info", "ah.buy", "batch.piece_taken", "Bought auction taken off the list without a search", {
+			itemID = Agio.ItemKey.ToID(selectedItem.itemKey), auctionID = auctionID, offers = #selectedItem.offers,
+			reload = nextPick == nil,
+		})
+	end
+
+	-- A purchase of the batch failed. When the auction is not what the list says (its price changed, it is gone, the server
+	-- refused it or never answered), the list is read again once; any other end (cancelled, busy, no gold) changes nothing.
+	function blocks.singleBatch.Failed(itemKey, reason)
+		local Refusal = Agio.Enums.PurchaseRefusal
+		if not (selectedItem and selectedItem.key == itemKey) then
+			return
+		end
+		if reason == Refusal.ABORTED or reason == Refusal.GAME_ERROR or reason == Refusal.UNCONFIRMED or reason == Refusal.OFFER_GONE
+			or reason == Refusal.INDEX_DESYNC then
+			Agio.Log("info", "ah.buy", "batch.reload", "The auction changed: the list of the batch is read again", { reason = reason })
+			purchaseReload.Request(Agio.ItemKey.ToID(selectedItem.itemKey))
+		end
+	end
+
 	local payloadSole = nil
 	local soleKey = nil
 
@@ -1861,11 +1988,29 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return nil
 		end
 		local copper, _, tag = Agio.PriceEngine.GetReference("i:" .. tostring(id), { house = Agio.AH.GetOpenHouseKey() })
-		return BuildItemById(id, entry.name, (tag == "lowest" and copper) or 0)
+		local item = BuildItemById(id, entry.name, (tag == "lowest" and copper) or 0)
+		if item then
+			item.wantedQty = tonumber(entry.qty)
+		end
+		return item
 	end
 
 	-- "Más vendidos": the rows are the first entries of the core ranking that the player has not hidden (TopSellers),
 	-- and the hidden items are listed on their own. The ranking is read through Agio.PriceEngine only.
+	-- The open house decides the ranking (neutral uses its own sales data); browse mode (house closed) stays on the own house.
+	N.TopSellersHouse = function()
+		local AH = Agio.AH
+		local open = AH and type(AH.GetOpenHouseKey) == "function" and AH.GetOpenHouseKey() or nil
+		if not open then
+			return nil
+		end
+		local own = type(AH.PlayerHouseKey) == "function" and AH.PlayerHouseKey() or nil
+		if own and open == own then
+			return nil
+		end
+		return open
+	end
+
 	local function IsTopSellerHidden(entry)
 		local id = Agio.ItemKey.ToID(entry.key)
 		return id ~= nil and Agio.Config.IsTopSellerHidden(id)
@@ -1873,9 +2018,34 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 	local function RebuildTopSellerRows()
 		local PE = Agio.PriceEngine
-		local ranking = (PE and PE.GetTopSellers and PE.GetTopSellers()) or {}
+		local house = N.TopSellersHouse()
+		local ranking
+		local waiting = false
+		if house ~= nil and PE and type(PE.HasSalesData) == "function" then
+			local has = PE.HasSalesData(nil, house)
+			if has == nil then
+				-- The non-own house ranking is still warming up: never call GetTopSellers here (it would drop the
+				-- warm-up and build synchronously). RefreshTopSellersOffered registered the callback and rebuilds once ready.
+				ranking = {}
+				waiting = true
+			else
+				ranking = (has and PE.GetTopSellers and PE.GetTopSellers(house)) or {}
+			end
+		else
+			ranking = (PE and PE.GetTopSellers and PE.GetTopSellers(house)) or {}
+		end
+		local wasWaiting = N.topRankingWaiting == true
+		N.topRankingWaiting = waiting
 		topRankingSize = #ranking
-		local q = GetSearchText()
+		if navMode == "topsellers" then
+			if waiting then
+				SetLoadingLabel(Text("browse_waiting"))
+			elseif wasWaiting then
+				EmitLoading(false)
+			end
+		end
+		-- Browse mode hides the box on this tab, so a text left in it filters nothing.
+		local q = browseMode and "" or GetSearchText()
 		local matcher = (q ~= "" and Agio.ItemMatch) and Agio.ItemMatch or nil
 		local terms = matcher and matcher.Parse and matcher.Parse(q) or nil
 		if not matcher or not terms or #terms == 0 then
@@ -1890,9 +2060,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				-- The row price is the latest cheapest reading; the market value is kept for the % Mkt figure of the row.
 				local item = BuildItemById(id, nil, e.lowest or 0)
 				if browseMode then
-					item = NamedRow(item)
+					item = N.HasBrowseQuote(item) and NamedRow(item) or nil
 				end
-				if item and (not matcher or matcher.Match(item.name or "", terms)) then
+				if item and (not matcher or matcher.Matches(item.name or "", terms)) then
 					topRows[#topRows + 1] = item
 				end
 			end
@@ -1904,7 +2074,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			if browseMode then
 				row = NamedRow(row)
 			end
-			if row and (not matcher or matcher.Match(row.name or "", terms)) then
+			if row and (not matcher or matcher.Matches(row.name or "", terms)) then
 				hiddenTopRows[#hiddenTopRows + 1] = row
 			end
 		end
@@ -1948,6 +2118,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					for i = 1, #browseItems do
 						if browseItems[i].key == soleKey then
 							SelectItem(browseItems[i], false)
+							-- The same item again is no new selection: its quantity is set here.
+							blocks.ApplyWantedQty(browseItems[i])
 							break
 						end
 					end
@@ -2018,7 +2190,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if type(offers) ~= "table" then
 			offers = {}
 		end
-		Agio.AH.Query.RecordSearchAnswer(itemKey, offers)
+		-- The price of the answer is stored by the query's central recorder (from the event): no write here.
 		for i = 1, #listAccum do
 			local it = listAccum[i]
 			if it.key == entry.itemKey then
@@ -2152,8 +2324,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		N.knownAllHidden = false
 		N.browseLazy = { hits = hits, rows = {} }
 		browseItems = N.browseLazy.rows
-		N.MaterializeLazyRows(math.min(#hits, BROWSE_CHUNK))
-		itemScrollOffset = 0
+		-- A list read again because a price arrived stays where the player had it (N.RefreshBrowseQuotes).
+		local keep = N.keepBrowseScroll or 0
+		N.keepBrowseScroll = nil
+		N.MaterializeLazyRows(math.min(#hits, math.max(BROWSE_CHUNK, keep + N.visibleItemRows)))
+		itemScrollOffset = keep
 	end
 
 	-- The named items of a category filter the index holds, in name order, and their total. Never builds the index.
@@ -2163,7 +2338,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if not index then
 			return nil, 0
 		end
-		return BI.Filter(index, filters, BI.MAX_RESULTS)
+		return BI.Filter(index, filters, BI.MAX_RESULTS, browseMode and N.HasBrowseQuote or nil)
 	end
 
 	-- The text search of browse mode (Ver subasta, #158): the names of the index that match the text, no query to the client.
@@ -2184,6 +2359,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	function N.BrowseSearchList(q)
 		N.browseSearchOn = true
 		N.browseSearchDone = false
+		local keep = N.keepBrowseScroll -- for this answer only: a newer text starts at the top
+		N.keepBrowseScroll = nil
 		local index = Agio.MODULES.BrowseIndex.Peek()
 		if not index then
 			SetLoadingLabel(Text("browse_waiting"))
@@ -2195,9 +2372,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				return
 			end
 			N.browseSearchDone = true
+			N.keepBrowseScroll = keep
 			N.ShowLazyRows(hits)
 			RenderItems()
-		end)
+		end, browseMode and N.HasBrowseQuote or nil)
 	end
 
 	local function TriggerBrowseList()
@@ -2232,6 +2410,21 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			mode = navMode, results = #hits, loaded = #browseItems, total = total,
 		}, math.floor(clock() - t0 + 0.5))
 		RenderItems()
+	end
+
+	-- The quotes changed (browse mode): the counts and the list on screen are read again, and the list keeps its scroll.
+	function N.RefreshBrowseQuotes()
+		BuyView.quoteVersion = BuyView.quoteVersion + 1
+		if not browseMode or not root:IsShown() then
+			return
+		end
+		Agio.SafeCall("ah", "browse.quotes", function()
+			page.Layout()
+			RenderNav(true)
+			N.keepBrowseScroll = itemScrollOffset
+			TriggerBrowseList()
+			N.keepBrowseScroll = nil
+		end)
 	end
 
 	-- Lists the known rows of a category at once and returns their lazy list; nil when the category has none (the query
@@ -2574,10 +2767,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			ClearHighlights()
 			blocks.singleBatch.picks = {}
 			blocks.singleBatch.bought = {}
+			blocks.singleBatch.gone = {}
 			-- Quantity starts empty on every item (or 1 in stacks mode). A refresh of the same item never clears it (below), and
 			-- a typed value is never restored for another item.
 			blocks.SyncQtyMax()
 			quickQtyBox:SetValue(StacksMode() and 1 or 0)
+			blocks.ApplyWantedQty(item)
 		end
 		local known = false
 		-- Browse mode: no offer is read or painted (no auction house is open); the offers area says so.
@@ -2900,7 +3095,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 						copy.stateKey = key
 						blocks.singleBatch.picks[key] = copy
 					end
-					local auctionID = copy.auctionID
+					local auctionID, itemKey = copy.auctionID, selectedItem.key
 					N.CancelKnownBrowse("purchase")
 					executePurchase({ source = "buy", item = selectedItem, offer = copy, qty = 1, onDone = function()
 						-- A commodity row of a non-stackable item may carry no auctionID: there is no auction to count.
@@ -2908,6 +3103,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 							blocks.singleBatch.bought[auctionID] = (blocks.singleBatch.bought[auctionID] or 0) + 1
 						end
 						AfterPurchaseDone()
+						blocks.singleBatch.TakeBought(itemKey, auctionID)
+					end, onEnd = function(purchased, reason)
+						if not purchased then
+							blocks.singleBatch.Failed(itemKey, reason)
+						end
 					end })
 					return
 				end
@@ -3135,6 +3335,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if total > 0 then
 			return nil
 		end
+		-- While another house's Top sellers ranking warms up, show the loading label instead of an empty state.
+		if topMode and not hiddenView and N.topRankingWaiting then
+			return nil
+		end
 		-- No Full Scan yet and no market data: the list has nothing to show until the first one.
 		-- Wait for the browse index to finish building before showing it (no flash).
 		local buildingBrowse = browseMode and navMode == "categories" and type(selectedCatFilters) == "table" and CatalogIndex() == nil
@@ -3207,7 +3411,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 		local hasScroll = N.itemsScrollInd:Update(total, N.visibleItemRows, itemScrollOffset)
 		N.SetItemsScrolled(hasScroll)
-		local cols = N.Columns(topMode)
+		local cols = N.Columns(topMode, Agio.UI.BuyNavPanel.HasPct(shown))
 		local emptyText, emptyIcon = ItemsEmptyText(total, topMode, hiddenView)
 		N.shownItemsEmpty = emptyText -- the text the empty state shows last (read by the tests)
 		N.SetItemsEmpty(emptyText, emptyIcon)
@@ -3260,7 +3464,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			btn._price:SetText(price > 0 and Agio.Money.FormatCompact(price) or "")
 			btn._price:SetShown(not hiddenView)
 			btn._pct:SetShown(not hiddenView)
-			btn._pct:SetText(OfferColumns.FormatPctColor(price, it.marketPrice) or "")
+			local pctText = OfferColumns.FormatPctColor(price, it.marketPrice) or ""
+			btn._pct:SetText(pctText)
 			btn._hideBtn:SetShown(topMode and not hiddenView)
 			btn._restoreBtn:SetShown(hiddenView)
 
@@ -3295,7 +3500,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end
 				btn._price:ClearAllPoints()
 				btn._price:SetPoint("RIGHT", btn, "RIGHT", cols.priceX, 0)
-				edge = edge + math.max(COLUMN.PRICE_W, Theme.MeasureText(btn._price, 52) or 52) + COLUMN.COL_GAP
+				edge = Agio.UI.BuyNavPanel.NameEdge(cols, topMode,
+					price > 0 and (Theme.MeasureText(btn._price, 52) or 52) or 0,
+					pctText ~= "" and (Theme.MeasureText(btn._pct, COLUMN.PCT_W) or COLUMN.PCT_W) or 0)
 			end
 			btn._name:ClearAllPoints()
 			btn._name:SetPoint("LEFT", btn._icoBox, "RIGHT", ITEM_NAME_GAP, 0)
@@ -3352,16 +3559,17 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		-- The index is read only when it is built: until then the kept copy or the live tree stands in (never a build here).
 		local index = BI.Peek()
-		local key = tostring(Agio.Config.GetCategoryCopy()) .. "|" .. tostring(index) .. "|" .. tostring(index and index.named)
+		local key = tostring(Agio.Config.GetCategoryCopy()) .. "|" .. tostring(index) .. "|" .. tostring(index and index.named) .. "|" .. N.BrowseCacheTag()
 		if key ~= browseTreeKey then
 			browseTreeKey = key
 			local locale, build = BI.ClientTag()
 			browseTree = BI.PickCategoryTree(live, locale, build, function()
-				return index and BI.BuildCategories(index) or {}
+				return index and BI.BuildCategories(index, nil, nil, N.HasBrowseQuote) or {}
 			end)
 		end
 		return browseTree
 	end
+	N.CategoryTree = CategoryTree
 
 	local function FlattenCategories()
 		local cats = CategoryTree()
@@ -3425,7 +3633,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local entries = {}
 		do
 			-- One count pass for the whole tree (nil while it runs: the rows show no count yet).
-			local counts = CountsOf(CategoryTree())
+			local counts = CountsOf(CategoryTree(), browseMode and N.HasBrowseQuote or nil, browseMode and N.BrowseCacheTag() or "live")
 			local flat = FlattenCategories()
 			for i = 1, #flat do
 				local node = flat[i]
@@ -3526,22 +3734,38 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	N.left:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
 		N.LayoutLeftPanels()
-		if RenderNav then RenderNav(true) end
-		if RenderItems then RenderItems() end
+		if RenderNav then
+			Theme.Window.Resized(N.navBox, "buy.nav", function()
+				if not (N.isLayouting or N.isDraggingSplit) and RenderNav then
+					RenderNav(true)
+				end
+			end)
+		end
+		if RenderItems then
+			Theme.Window.Resized(N.itemsBox, "buy.items", function()
+				if not (N.isLayouting or N.isDraggingSplit) and RenderItems then
+					RenderItems()
+				end
+			end)
+		end
 	end)
 
 	N.navBox:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
-		if RenderNav then
-			RenderNav(true)
-		end
+		Theme.Window.Resized(N.navBox, "buy.nav", function()
+			if not (N.isLayouting or N.isDraggingSplit) and RenderNav then
+				RenderNav(true)
+			end
+		end)
 	end)
 
 	N.itemsBox:SetScript("OnSizeChanged", function()
 		if N.isLayouting or N.isDraggingSplit then return end
-		if RenderItems then
-			RenderItems()
-		end
+		Theme.Window.Resized(N.itemsBox, "buy.items", function()
+			if not (N.isLayouting or N.isDraggingSplit) and RenderItems then
+				RenderItems()
+			end
+		end)
 	end)
 
 	N.navBox:SetScript("OnMouseWheel", function(_, delta)
@@ -3639,7 +3863,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			-- The answer without the item is recorded as an empty search answer: the item has no offers in the open house.
 			item.offers = {}
 			Agio.AH.Query.RememberOffers(itemKey, {}, item.isCommodity)
-			Agio.AH.Query.RecordSearchAnswer(itemKey, {}, item.name, item.quality, item.icon)
+			Agio.AH.Query.RecordSearchAbsent(itemKey)
 			HideLoading()
 			RenderItems()
 			RenderOffers()
@@ -3752,10 +3976,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end)
 			end
 		end)
-		-- The category counts are ready (one pass over the index, sliced): only the category rows are drawn again.
+		-- The category counts are ready (one pass over the index, sliced): the header and category rows are drawn again.
 		Agio.Events.On("BROWSE_COUNTS_CHANGED", function()
 			if root:IsShown() then
 				Agio.SafeCall("ah", "browse.counts", function()
+					if browseMode then
+						page.Layout()
+					end
 					RenderNav(true)
 				end)
 			end
@@ -3985,7 +4212,18 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 		end
 
-		local function HandleSearchResults()
+		-- True when a search answer names the selected item (a commodity answer its item id, an item answer its key), or when the
+		-- event carries no item (taken as the selected item's answer, as before).
+		local function AnswerIsSelected(payload)
+			if payload == nil then return true end
+			if not selectedItem or not selectedItem.itemKey then return false end
+			if type(payload) == "table" then
+				return Agio.AH.Query.SameItemKey(selectedItem.itemKey, payload)
+			end
+			return Agio.ItemKey.ToID(selectedItem.itemKey) == tonumber(payload)
+		end
+
+		local function HandleSearchResults(payload)
 			if not root:IsShown() then
 				return
 			end
@@ -4008,17 +4246,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			-- A new answer is the list as the server holds it now: the pieces bought since the last one are no longer pending.
 			blocks.singleBatch.bought = {}
 			local offers, isComm = Agio.AH.Query.GetSearchOffers(selectedItem.itemKey, selectedItem.isCommodity)
-			selectedItem.offers = offers
-			selectedItem.isCommodity = isComm
-			-- The answer is kept for the rest of this visit: the next select of the item paints it at once (KnownOffers).
-			Agio.AH.Query.RememberOffers(selectedItem.itemKey, offers, isComm)
-			-- The row of the opened item shows its cheapest live offer, in every list and after every refresh (ListPrices).
-			-- Every other open window that uses the item is told by the feed.
-			Agio.PriceFeed.Publish({ [selectedItem.key] = ListPrices.CheapestUnit(offers) }, "search")
-			selectedItem.minPrice = liveMins[selectedItem.key]
-			RenderItems()
-			-- Render immediately, then capture min price passively via C_Timer.After(0).
-			RenderOffers()
+			-- The client may still hold an auction this batch bought whole: it is never listed again.
+			if next(blocks.singleBatch.gone) then
+				offers = Agio.MODULES.BuyLot.WithoutBought(offers, blocks.singleBatch.gone)
+			end
+			blocks.ShowItemOffers(offers, isComm)
 			if N.tourProbe and N.tourProbe.active and #offers > 0 then
 				N.tourProbe.state = "ready"
 				N.tourProbe.active = false
@@ -4034,7 +4266,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			-- An answer with no offer says so in the grid at once; an answer with offers clears the note.
 			N.setOfferNote(#offers == 0 and Text("offer_nobody") or nil)
 			SearchTiming.Drawn(timing, { offers = #offers, commodity = isComm == true })
-			Agio.AH.Query.RecordSearchAnswer(selectedItem.itemKey, offers, selectedItem.name, selectedItem.quality, selectedItem.icon)
+			-- The price is stored by the query's central recorder, from the event. An empty answer is an absence only when the
+			-- event names the selected item.
+			if #offers == 0 and AnswerIsSelected(payload) then
+				Agio.AH.Query.RecordSearchAbsent(selectedItem.itemKey)
+			end
 			if sideChart and sideChart.Refresh then
 				sideChart:Refresh()
 			end
@@ -4055,7 +4291,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				if id and selectedItem and not (reagentSearch and reagentSearch.active) and tonumber(selectedItem.id) ~= id then
 					return
 				end
-				handler()
+				handler(payload)
 			end
 		end
 		Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", HandleBrowseResults)
@@ -4088,8 +4324,23 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			N.CancelBrowseSearch()
 			N.searchBox:SetText("")
 		end)
+		-- What was bought comes off what the materials search asked for, so selecting the item again offers only the rest.
+		Agio.Events.On(Agio.Contracts.EVENTS.AH_BUY_COMPLETED, function(buy)
+			local id = type(buy) == "table" and Agio.ItemKey.ToID(buy.itemKey or buy.itemID) or nil
+			for i = 1, id and #browseItems or 0 do
+				local item = browseItems[i]
+				if item.wantedQty and tonumber(item.id) == id then
+					item.wantedQty = math.max(0, item.wantedQty - (tonumber(buy.qty) or 0))
+				end
+			end
+		end)
 		Agio.Events.On("AH_PURCHASE_SUCCEEDED", function(purchase)
 			if type(purchase) ~= "table" or not selectedItem then
+				return
+			end
+			local kept = blocks.singleBatch.kept
+			blocks.singleBatch.kept = nil
+			if kept ~= nil and kept == purchase.itemID then
 				return
 			end
 			if Agio.ItemKey.ToID(selectedItem.itemKey) == purchase.itemID then
@@ -4298,8 +4549,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 	end
 
-	-- The open house changed (AH_HOUSE_CHANGED): the lists take the prices of the house now open. No search is sent.
+	-- The open house changed (AH_HOUSE_CHANGED): re-evaluate Top sellers for the new house and take its prices. No search is sent.
 	function root:RefreshPricesAfterHouseChange()
+		if N.RefreshTopSellersOffered then
+			N.RefreshTopSellersOffered()
+		end
 		RestampPrices()
 		RenderItems()
 		RenderOffers()
@@ -4556,6 +4810,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- For the lazy-list tests: how many rows of the catalogue are built and how many it has.
 	function root:BrowseLoadStateForTests()
 		return {
+			scroll = itemScrollOffset, wheel = N.itemsBox:GetScript("OnMouseWheel"),
 			lazy = N.browseLazy ~= nil,
 			loaded = N.browseLazy and #N.browseLazy.rows or #browseItems,
 			total = N.browseLazy and #N.browseLazy.hits or #browseItems,
@@ -4571,7 +4826,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				expandedCats[cats[i].id] = true
 			end
 			local rows = FlattenCategories()
-			local counts = CountsOf(CategoryTree())
+			local counts = CountsOf(CategoryTree(), browseMode and N.HasBrowseQuote or nil, browseMode and N.BrowseCacheTag() or "live")
 			local out = {}
 			for i = 1, #rows do
 				out[i] = { id = rows[i].id, name = rows[i].name, count = counts and counts[NodeKey(rows[i])] or nil }
@@ -4618,33 +4873,31 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 	end
 
-	-- "Más vendidos" is offered when the provider has sales data (Agio.PriceEngine.HasSalesData) and not at the neutral house,
-	-- which has no own ranking (Agio.IsNeutralAH). Without it the tab is hidden and a list on it moves to Categorías: a
-	-- fallback without saving, so the saved tab keeps its choice (D16). The neutral house does not bring the saved tab back;
-	-- the sales data do. The answer is asked when the view is built and shown, when the provider data change
-	-- (PRICEBOOK_PUBLISHED), and when the ranking is built: until then the last answer stays.
+	-- "Más vendidos" is offered when the open house has sales data (Agio.PriceEngine.HasSalesData): the neutral house
+	-- uses its own sales data; browse mode (house closed) stays on the own house. Without data the tab is hidden and a
+	-- list on it moves to Categorías without saving, so the saved tab keeps its choice (D16) and comes back when the data
+	-- arrive. The answer is asked when the view is built and shown, when the open house changes (AH_HOUSE_CHANGED), when
+	-- the provider data change (PRICEBOOK_PUBLISHED), and when the ranking is built: until then the last answer stays.
 	local RefreshTopSellersOffered
 	RefreshTopSellersOffered = function()
-		local offered, noData = false, false
-		if not Agio.IsNeutralAH() then
-			local has = Agio.PriceEngine.HasSalesData(RefreshTopSellersOffered)
-			if has == nil then
-				return
-			end
-			offered, noData = has, not has
+		local house = N.TopSellersHouse()
+		local has = Agio.PriceEngine.HasSalesData(RefreshTopSellersOffered, house)
+		if has == nil then
+			return
 		end
+		local offered = has
 		local changed = offered ~= topSellersOffered
 		topSellersOffered = offered
 		if not offered then
-			N.topFallbackByData = noData
+			if N.topRankingWaiting then
+				N.topRankingWaiting = false
+				EmitLoading(false)
+			end
+			N.topFallbackByData = true
 			local switching = navMode == "topsellers"
-			if changed and not noData then
-				Agio.Log("debug", "ah.buy", "topsellers.hidden", "Top sellers hidden: the neutral auction house has no own ranking", {
-					house = "neutral",
-					switched = switching,
-				})
-			elseif changed then
-				Agio.Log("debug", "ah.buy", "topsellers.nodata", "Top sellers hidden: the provider has no sales data", {
+			if changed then
+				Agio.Log("debug", "ah.buy", "topsellers.nodata", "Top sellers hidden: no sales data for this house", {
+					house = house,
 					switched = switching,
 				})
 			end
@@ -4656,7 +4909,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end
 			return
 		end
-		-- The saved tab comes back only after a fallback for lack of sales data (N.topFallbackByData), never after the neutral house.
+		-- The saved tab comes back after a fallback for lack of sales data (N.topFallbackByData).
 		local back = N.topFallbackByData and navMode == "categories" and lastTab == "topsellers"
 		N.topFallbackByData = false
 		if back then
@@ -4671,6 +4924,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			RenderItems()
 		end
 	end
+	N.RefreshTopSellersOffered = RefreshTopSellersOffered
 	root:HookScript("OnShow", RefreshTopSellersOffered)
 	-- The index gained items while the window was shut: the list takes them when it opens (issue #154).
 	root:HookScript("OnShow", function()
@@ -4685,11 +4939,20 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if root:IsShown() then
 			RefreshTopSellersOffered()
 		end
+		N.RefreshBrowseQuotes()
+	end)
+	-- House price updates can add a quote for an item that had none when browse mode opened.
+	Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED) or "HOUSE_PRICES_UPDATED", function()
+		N.RefreshBrowseQuotes()
 	end)
 	-- A price read anywhere (a browse, another tab, the Sniper, the lists window): the rows that show the item follow.
 	Agio.PriceFeed.Subscribe("ah.buy", {
 		frame = root,
 		onChange = function(keys)
+			if browseMode then
+				N.RefreshBrowseQuotes()
+				return
+			end
 			if ListPrices.AnyShown(browseItems, keys) then
 				RenderItems()
 			end

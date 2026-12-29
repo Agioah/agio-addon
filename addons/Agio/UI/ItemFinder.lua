@@ -280,6 +280,8 @@ local state = {
 	lastKey = nil, -- the folded query of the last match, and its matches (a longer query narrows them)
 	lastMatches = nil,
 	lastCapped = false,
+	lastPlain = false, -- the last query was one plain part (no synonym, no ";"): only such a query narrows
+	lastScanned = 0, -- the pool entries the last match read (tests check the narrowing through it)
 	breakdownCache = {}, -- item id -> breakdown rows, for the open panel
 	charInfo = nil, -- charKey -> { name, class }, for the open panel
 	shortcutPending = false, -- a shortcut change waits for the end of combat
@@ -289,8 +291,13 @@ local state = {
 -- Data: owned counts and names.
 -- ---------------------------------------------------------------------------
 
+--- The client's frame profiler in milliseconds (debugprofilestop), the unit of the Agio.Log durations. The clock in
+--- milliseconds without it.
 local function Now()
-	return (_G.GetTime and _G.GetTime()) or 0
+	if type(_G.debugprofilestop) == "function" then
+		return _G.debugprofilestop()
+	end
+	return ((_G.GetTime and _G.GetTime()) or 0) * 1000
 end
 
 local function CountKeys(set)
@@ -390,8 +397,15 @@ local function PoolAddLoaded(id)
 	return false
 end
 
+--- A query that is one plain part: no ";" and no synonym alternative (Agio.ItemMatch.Parse gives one part). Only such a
+--- query narrows the matches of a shorter query it starts with. A synonym widens the match: "lingot" matches no name,
+--- but "lingote" also searches "barra", so the names of "Barra" are not among the matches of "lingot".
+local function IsPlainQuery(key, parts)
+	return type(key) == "string" and parts ~= nil and #parts == 1 and not key:find(";", 1, true)
+end
+
 --- The pool items whose name matches the query through Agio.ItemMatch (parts split on ";"). A plain query that extends
---- the previous one only narrows the previous matches. Owned items always stay; of the rest, names that start with a
+--- the previous plain query only narrows the previous matches. Owned items always stay; of the rest, names that start with a
 --- query part come first and at most MAX_CANDIDATES are kept, so a short query stays cheap on every keystroke.
 local function Matches(key)
 	if state.poolDirty or not state.pool then
@@ -401,14 +415,14 @@ local function Matches(key)
 	if parts and #parts == 0 then
 		return {}
 	end
+	local plain = IsPlainQuery(key, parts)
 	local source = state.pool or {}
 	local lastMatches = state.lastMatches
-	local semicolon = type(key) == "string" and key:find(";", 1, true) ~= nil
-	if state.lastKey and lastMatches and not state.lastCapped and not semicolon
-		and type(state.lastKey) == "string" and not state.lastKey:find(";", 1, true)
-		and key:sub(1, #state.lastKey) == state.lastKey then
+	if plain and state.lastPlain and state.lastKey and lastMatches and not state.lastCapped
+		and type(state.lastKey) == "string" and key:sub(1, #state.lastKey) == state.lastKey then
 		source = lastMatches
 	end
+	state.lastScanned = #source
 	local keep, prefix, inner = {}, {}, {}
 	for _, p in ipairs(source) do
 		local at = nil
@@ -442,7 +456,7 @@ local function Matches(key)
 			keep[#keep + 1] = list[i]
 		end
 	end
-	state.lastKey, state.lastMatches, state.lastCapped = key, keep, capped
+	state.lastKey, state.lastMatches, state.lastCapped, state.lastPlain = key, keep, capped, plain
 	return keep
 end
 
@@ -493,6 +507,22 @@ local function EntriesFor(query)
 		return AllOwnedEntries()
 	end
 	return QueryEntries(trimmed)
+end
+
+--- Test hook: the owned counts the finder reads (id -> units). The pool and the match cache are built again from them.
+---@param owned table<integer, integer>
+function Finder.SetOwnedForTests(owned)
+	state.owned = owned
+	state.pool, state.inPool, state.poolDirty = nil, {}, true
+	state.lastKey, state.lastMatches, state.lastCapped, state.lastPlain = nil, nil, false, false
+end
+
+--- Test hook: the owned entries the panel ranks for a query (as Refresh does), and how many pool entries the match read.
+---@return table[] ranked
+---@return integer scanned
+function Finder.SearchForTests(query)
+	local ranked = Finder.Rank(query, EntriesFor(query))
+	return ranked, state.lastScanned
 end
 
 -- ---------------------------------------------------------------------------
@@ -1103,7 +1133,7 @@ local function BuildFrame()
 	})
 	f:Hide()
 	f:HookScript("OnSizeChanged", Guard("size.changed", function()
-		Layout()
+		Agio.Theme.Window.Resized(f, "finder.layout", Layout)
 	end))
 
 	local box = Theme.Fields.CreateSearchBox(f, { width = bounds.def[1] - 2 * PAD, height = SEARCH_H, placeholder = T("placeholder") })

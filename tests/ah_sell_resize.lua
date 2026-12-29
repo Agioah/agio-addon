@@ -309,7 +309,7 @@ return function(Test, AssertEq, AssertTrue)
 			scan = Agio.AH.Post.ScanSellableBags,
 			search = Agio.AH.Query.SearchItem,
 			offers = Agio.AH.Query.GetSearchOffers,
-			record = Agio.AH.Query.RecordSearchAnswer,
+			record = Agio.AH.Query.RecordSearchAbsent,
 			vendor = Agio.PriceEngine.VendorVsAuction,
 			lang = Agio.Config.Get("uiLanguage"),
 			off = Agio.Config.Get("uiFontOffset"),
@@ -326,7 +326,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.AH.Post.ScanSellableBags = function() return opts.bags end
 		Agio.AH.Query.SearchItem = function() return true end
 		Agio.AH.Query.GetSearchOffers = function() return {}, false end
-		Agio.AH.Query.RecordSearchAnswer = function() end
+		Agio.AH.Query.RecordSearchAbsent = function() end
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Agio.Kit.ResetLabelMeasureForTests()
 
@@ -350,7 +350,7 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.AH.Post.ScanSellableBags = saved.scan
 			Agio.AH.Query.SearchItem = saved.search
 			Agio.AH.Query.GetSearchOffers = saved.offers
-			Agio.AH.Query.RecordSearchAnswer = saved.record
+			Agio.AH.Query.RecordSearchAbsent = saved.record
 			Agio.PriceEngine.VendorVsAuction = saved.vendor
 			Agio.Kit.ResetLabelMeasureForTests()
 			Agio.Config.Set("uiLanguage", saved.lang)

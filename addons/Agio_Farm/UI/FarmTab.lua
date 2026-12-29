@@ -730,12 +730,12 @@ function FarmTab.Create(parent, opts)
 
 	root:SetScript("OnSizeChanged", function()
 		if root:IsShown() then
-			Layout()
+			Agio.Theme.Window.Resized(root, "farm.tab", Layout)
 		end
 	end)
 	body:SetScript("OnSizeChanged", function()
 		if root:IsShown() then
-			Layout()
+			Agio.Theme.Window.Resized(root, "farm.tab", Layout)
 		end
 	end)
 	body:SetScript("OnMouseWheel", function(_, delta)

@@ -27,6 +27,8 @@ local PLACEHOLDER_PATTERNS = {
 	"^Objeto$",
 	"^Object$",
 	"^%?$",
+	"^%.%.%.$",
+	"^\226\128\166$",
 }
 
 ---@param text any

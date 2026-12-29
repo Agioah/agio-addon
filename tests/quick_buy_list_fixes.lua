@@ -256,7 +256,7 @@ return function(Test, AssertEq, AssertTrue)
 		local saved = {
 			create = _G.CreateFrame, parent = _G.UIParent, time = _G.GetTime,
 			cursor = _G.GetCursorPosition, timer = _G.C_Timer, ah = _G.AgioAHFrame,
-			itemGet = Agio.ItemCatalog.Get, itemSearch = Agio.ItemCatalog.SearchNames,
+			itemGet = Agio.ItemCatalog.Get, itemSearch = Agio.ItemCatalog.SearchSellable,
 			itemReady = Agio.ItemCatalog.IsIndexReady, infoName = Agio.ItemInfo.Name,
 			infoRequest = Agio.ItemInfo.Request, ref = Agio.PriceEngine.GetReference,
 			house = Agio.AH.GetOpenHouseKey, browse = Agio.AH.IsBrowse,
@@ -285,7 +285,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.ItemInfo.Request = Noop
 		Agio.ItemCatalog.IsIndexReady = function() return true end
-		Agio.ItemCatalog.SearchNames = function() return {} end
+		Agio.ItemCatalog.SearchSellable = function() return {}, 0 end
 		Agio.PriceEngine.GetReference = function(key, opts)
 			local id = tonumber(tostring(key):match("(%d+)"))
 			local rec = id and ITEMS[id]
@@ -418,7 +418,7 @@ return function(Test, AssertEq, AssertTrue)
 		Theme.Menu.Hide()
 		_G.CreateFrame, _G.UIParent, _G.GetTime = saved.create, saved.parent, saved.time
 		_G.GetCursorPosition, _G.C_Timer, _G.AgioAHFrame = saved.cursor, saved.timer, saved.ah
-		Agio.ItemCatalog.Get, Agio.ItemCatalog.SearchNames = saved.itemGet, saved.itemSearch
+		Agio.ItemCatalog.Get, Agio.ItemCatalog.SearchSellable = saved.itemGet, saved.itemSearch
 		Agio.ItemCatalog.IsIndexReady = saved.itemReady
 		Agio.ItemInfo.Name, Agio.ItemInfo.Request = saved.infoName, saved.infoRequest
 		Agio.PriceEngine.GetReference = saved.ref

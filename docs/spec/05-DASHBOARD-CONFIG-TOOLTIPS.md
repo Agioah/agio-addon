@@ -64,9 +64,17 @@ skin, accent or class colour at once, and it is right at login.
 
 ### Visión general (summary)
 
-- **Four KPI cards**: `Ganancia neta` (net result, with `▲ n%` or `▼ n%` against the previous period of the same length,
-  or `sin periodo anterior con datos` when that period has no movement), `Ventas` (count of sales), `Compras` (count of
-  purchases) and `Gastos` (hint `depósitos, reparación y otros`).
+- **Five KPI cards**: `Oro actual` (en `Current gold`, first in the row; current gold of the selected character, or the
+  sum of every character Agio has seen on the current realm when `Todos los personajes` is chosen. It is the gold of now,
+  so the period does not change it and an empty period still shows it. It uses live `GetMoney()` for the character being
+  played when available and shares the same realm helper as `GetGoldSeries`, so the card matches the chart's last point.
+  Under the figure: `%d personaje` / `%d personajes` for all characters, nothing for a selected character with data, or
+  `—` with `sin datos: entra con este personaje` / `no data: log in with this character` when a selected character has
+  no stored gold. Its tooltip shows the exact money and, for all characters, up to 10 characters sorted largest first as
+  `Name: gold`, `y %d más` / `and %d more` when there are more, and a note that only characters Agio has seen on this
+  realm count. It updates on `ACCOUNTING_UPDATED`), `Ganancia neta` (net result, with an arrow icon (up or down) and `n%` against the
+  previous period of the same length, or `sin periodo anterior con datos` when that period has no movement), `Ventas`
+  (count of sales), `Compras` (count of purchases) and `Gastos` (hint `depósitos, comisiones, reparación`).
 - **Net result** = sales − purchases − expenses of the period (`Agio.AccountingWindow.Totals`).
   - Sales: the recorded sale totals shown gross, that is the money paid out by the Auction House (`total`) plus the
     auction cut stored on the movement (`consignment`). The ledger stores the net amount and the cut; the window adds
@@ -138,7 +146,9 @@ skin, accent or class colour at once, and it is right at login.
 
 - **Expired auctions:** the expired-auction mail (`AUCTION_EXPIRED_MAIL_SUBJECT`) is recorded with `Accounting.RecordExpire` (item, quantity and
   the deposit lost), once per expired auction: two expirations of the same item are two records, and the same mail
-  taken twice is one. The lost deposit is the deposit of the earliest posting of that item (same character) not yet
+  taken twice is one. Sold and expired mail deduplication keys do not depend on the inbox slot index (`mailIndex`), and
+  recording is deferred until the gold arrives (`PLAYER_MONEY`) or the inbox update confirms the attachment left
+  (`MAIL_INBOX_UPDATE`), so a failed take never marks a mail as recorded prematurely. The lost deposit is the deposit of the earliest posting of that item (same character) not yet
   matched to a sale, an expiration or a cancellation, proportional to the quantity; without a matching posting it is 0. The gold that an expired mail may carry follows the existing `ah_refund` flow, whatever order the attachment
   and the gold are taken in. Expirations are counted from the day the first expired mail was recorded. An expired
   mail that is never collected is not counted, nor its deposit.
@@ -365,10 +375,11 @@ The rules for which toasts appear are in "Messages" below.
 
 ### Mailbox page (`mail`, `Agio/UI/Config/ConfigMail.lua`)
 
-Sidebar item **Mailbox** (`cfg_mod_mail`), a module page: its header switch is the addon switch of `Agio_Mail`. Its sections, in order:
+Sidebar item **Mailbox** (`cfg_mod_mail`), a module page: its header switch is the addon switch of `Agio_Mail`. The page has
+no settings switch of its own: the automatic fetch beyond 50 mails is gone, and the inbox is refreshed by hand with the
+refresh button beside the search box (`docs/spec/04-FASTMAIL-SQL-AND-FSM.md`, Refresh). Its sections, in order (with
+`Agio_Mail` not loaded only the last one is built, and no section is left empty):
 
-- **MAILBOX - SETTINGS** (es: BUZÓN - CONFIGURACIÓN): the switch **Fetch the rest of the mail by itself** (`mailAutoRefreshOver50`),
-  unchanged.
 - **ALTS** (es: ALTS):
   - **Market alt** (es: Alt de mercado): one choice, **None** (es: Ninguno) or an account character that can receive mail
     (`Alts.AltReachable`: not the connected character, and the same realm and faction). It is stored with the Mailbox alt
@@ -752,8 +763,8 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
      - A line under the cards points to agioah.com for the other lists (the switch `SHOW_MORE_LISTS_LINK` in
        `Agio/UI/Welcome.lua` turns it off). A list a player loaded from a key the addon no longer ships stays as an ordinary
        list: it keeps its name, its items and its place, and it can be renamed and deleted.
-  8. **Tooltip prices** (`tooltips`): six selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
-     `tooltipShowStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
+  8. **Tooltip prices** (`tooltips`): seven selectable lines (`tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`,
+     `tooltipShowStock`, `tooltipShowMarketStock`, `tooltipShowVendorSell`, `tooltipShowDisenchant`), each with its check and a description, and beside them the
      tooltip of a sample item with the checked lines, or "No lines: just the name." when none is checked.
   9. **All set** (`done`): two cards: **Change it any time** (the settings, their search and `/agio welcome`), and **Fuller prices with
      Agio Sync**. A notice says that the interface reloads when the player starts.
@@ -802,18 +813,19 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
 - **Stock line (`Stock on account`, es: `Stock en cuenta`):** the account total of the item from `Agio.Inventory.GetCount` (account scope,
   the sources of `inventorySources`), shown as the count with the i18n unit suffix (`u.` / `pcs.`). With no units, or before any
   capture, the value is `—`. While `tooltipShowStock` is on the line is always shown. The tooltip reads no client count of its own.
-- **Lines (six):** market, today's AH low, demand, stock, sell to vendor and disenchant. The demand line is always shown: without demand data its value is `—`. The purchase cost (average cost of the item) is not a tooltip line: accounting keeps it in the per-item store (`avgCost`) and its Dashboard views show it, but no item tooltip does.
+- **Market stock line (`AH stock`, es: `Stock en subasta`):** the total units listed on the Auction House from the player's latest recent full scan through `Agio.PriceEngine.GetMarketStock` (same age limit as the scanned prices, `LOCAL_MAX_AGE_DAYS`), shown as the count with the i18n unit suffix (`u.` / `pcs.`). With no recent full scan, the value is `—`. While `tooltipShowMarketStock` is on the line is always shown.
+- **Lines (seven):** market, today's AH low, demand, stock, AH stock, sell to vendor and disenchant. The demand line is always shown: without demand data its value is `—`. The purchase cost (average cost of the item) is not a tooltip line: accounting keeps it in the per-item store (`avgCost`) and its Dashboard views show it, but no item tooltip does.
 - **Shift bag totals:** holding Shift, with units in the bags of the logged-in character, turns the market, today's AH low and sell-to-vendor values into the total of those units (unit price x bag units). The units come from `Agio.Inventory.GetCount` with character scope and the `bags` source only: not the bank, the mail, the auction house, other characters or the account. The labels, their order (`tooltipLineOrder`) and the value format are unchanged. With no bag units, or without Shift, the values are the unit prices. A missing price stays `—`. Prices are read only through `Agio.PriceEngine`.
 - **Disenchant block (`Desencantar` / `Disenchant`):** shown when `tooltipShowDisenchant` is on and the item can be disenchanted. Its title line, in gold, reads `Desencantar (Encantamiento N)` / `Disenchant (Enchanting N)` (`tip_disenchant`, `tip_disenchant_skill`); the requirement part is red when the player knows Enchanting and is below it, and the title is the bare label when the item has no public skill row. Its right side is the expected disenchant value (`Agio.Money.Format` of `Agio.Disenchant.Describe(...).value`), `—` when unknown. Every disenchantable item level has a reference row: the 61-99 bands use the public 61-65 (uncommon), 56-65 (rare) and 61-88 (epic) rows, and the Forever item id range is not excluded.
 - **No Shift detail:** the disenchant line is the title and its expected value only. Shift does not change it and lists no materials.
 - **Refresh:** the values and rows are built when the client renders the tooltip: on a new hover and on the client's own re-render after a Shift change. Agio adds no modifier listener and never redraws the tooltip itself. The built lines of an item (and its Shift variant) are kept for 10 seconds and reused by every re-render; the cache is dropped on bag, bank, loot, profession and settings changes.
-- **Tooltips page (`tooltips`, `Agio/UI/Config/ConfigTooltips.lua`):** one section, **LINES** (es: LÍNEAS). It lists the six lines
+- **Tooltips page (`tooltips`, `Agio/UI/Config/ConfigTooltips.lua`):** one section, **LINES** (es: LÍNEAS). It lists the seven lines
   with their check, in the order they are drawn: drag a row, or use its up and down icons, to change the order. Each row shows a
   grip icon, its check, its name, its position (`#N`) and the two arrow icons (icons alone, no frame). The live preview sits
   under the list, at the same width: the sample item `Paño de lino` with the type line `Material de oficio` (`Trade Goods`),
   the Agio header and the checked lines in their order. With no line checked it shows `Sin líneas: el tooltip solo muestra el
 nombre.` (`No lines: the tooltip only shows the name.`). **Order and visibility** with its **Reset** button restores the
   default order and visibility.
-- **Preferences (configuration window, Tooltips page):** `tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`, `tooltipShowStock`, `tooltipShowVendorSell` and `tooltipShowDisenchant`; the order comes from `tooltipLineOrder` (`typical`, `lowest`, `demand`, `stock`, `vendorSell`, `disenchant`). Disabling a line removes only that line. The module is switched by its addon `Agio_Tooltips` (the page has no switch of its own). Each toggle is defined once in `Agio/Core/ConfigSchema.lua` and edited only in the configuration window.
+- **Preferences (configuration window, Tooltips page):** `tooltipShowTypical`, `tooltipShowLowest`, `tooltipShowDemand`, `tooltipShowStock`, `tooltipShowMarketStock`, `tooltipShowVendorSell` and `tooltipShowDisenchant`; the order comes from `tooltipLineOrder` (`typical`, `lowest`, `demand`, `stock`, `marketStock`, `vendorSell`, `disenchant`). Disabling a line removes only that line. The module is switched by its addon `Agio_Tooltips` (the page has no switch of its own). Each toggle is defined once in `Agio/Core/ConfigSchema.lua` and edited only in the configuration window.
 - **Tests:** `tests/ah_tooltips.lua` covers the shared helper (link, bag item, uncached fallback), each preference changing the built lines, the configured order and the source rule that the AH delegates instead of duplicating price lines.
 - **Tests (auctionable):** `tests/tooltip_auctionable.lua` covers the auctionable rule and the skipped tooltip.

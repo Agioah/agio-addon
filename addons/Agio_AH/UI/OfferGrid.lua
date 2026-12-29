@@ -184,25 +184,13 @@ function OfferGrid.PaintListRow(row, even, selected)
 end
 
 local FAV_MARK = 16 -- the prototype's .ah-fv svg
-local FAV_EDGE = 3 -- how much larger the dark ribbon is, so it shows as an edge
 
 --- Paints the favorite ribbon of a list row (the prototype's .ah-fv) on its two textures: `_favTex`, the ribbon, over
---- `_favBase`, a dark one. A favorite is filled in the accent with a dark edge; any other item is a white outline over a
---- dark fill.
+--- `_favBase`, a dark one. Delegates to Agio.Theme.Icons.PaintFavoriteMark.
 ---@param row table a row with `_favTex` and `_favBase`
 ---@param isFav boolean
 function OfferGrid.PaintFavoriteMark(row, isFav)
-	local Icons = Agio.Theme.Icons
-	local base = isFav and (FAV_MARK + FAV_EDGE) or FAV_MARK
-	Icons.Bind(row._favBase, "ribbon_fill")
-	row._favBase:SetVertexColor(0, 0, 0, isFav and 0.9 or 0.72)
-	row._favBase:SetSize(base, base)
-	if isFav then
-		Icons.Bind(row._favTex, "ribbon_fill", "acc")
-	else
-		Icons.Bind(row._favTex, "ribbon")
-		row._favTex:SetVertexColor(1, 1, 1, 1)
-	end
+	Agio.Theme.Icons.PaintFavoriteMark(row, isFav, FAV_MARK)
 end
 
 -- The empty state of a list (the prototype's .empty): an icon over its caption, both in the middle of the list's box.

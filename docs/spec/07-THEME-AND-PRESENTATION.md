@@ -209,16 +209,22 @@ colours; the default accent follows the active variation's `acc` token.
   and refuses the open with the `theme.combat_blocked` toast; the message modal passes `combat = true`. A live look change
   never closes a window: registered windows run `relayout` at once when shown, or on their next show.
 - **Escape** closes named windows through `UISpecialFrames` (`Theme.Window.RegisterEscClose`, deferred out of combat).
-- **Stacking (#155).** Every Agio window is built at strata `MEDIUM`, as the game's panels, so its order is the order of
-  the clicks: a press on a window (on the window itself or on any child that takes the mouse, such as a button, a list,
-  a scroll area or a text field) puts it over every other window, Agio's and the game's or another addon's MEDIUM frames
-  alike. A press on a frame that is not Agio's changes no Agio order, and a release changes nothing (a drag of a docked
-  list is the one exception, see the buy lists). The press is read by a mouse watcher at the event, from the frame under
-  the mouse walked up to its window. Exceptions, which stay over every window: the minimap menu (`FULLSCREEN_DIALOG`, its
-  strata is not changed and a press on a window does not move it), and the dropdowns, dialogs and tooltips that belong to
-  a window (they are not windows and stay over their window as today). The guided tour's overlay is `DIALOG`.
+- **Stacking (#155).** Agio windows share two layer states in `Theme.Window`: `FRONT` (strata `HIGH`, frame level floor
+  500, order between Agio windows kept) and `BEHIND` (strata `MEDIUM`, frame level floor 1). A window opens in `FRONT`,
+  and a press on, a show of or a drag of an Agio window sets `FRONT`, so Agio covers non-toplevel unit frames and other
+  addons' `HIGH` cast or power bars. A press on a shown foreign toplevel frame in `MEDIUM` or `HIGH` (not Agio's, not
+  `UIParent`, not `WorldFrame`, and not a unit frame with a `"unit"` attribute) sets `BEHIND`, so the clicked bag, game
+  panel or addon window goes over Agio; a press on the world, a unit frame or any non-toplevel frame changes nothing.
+  Foreign panels opened by key (`ShowUIPanel`, `OpenAllBags`, `ToggleAllBags`, `ToggleBackpack`, `ToggleBag`, `OpenBag`
+  via `hooksecurefunc`, and foreign bag frames such as `EUI_Bags` via `OnShow`) also set `BEHIND` when a non-Agio
+  toplevel frame really becomes shown, except during the automatic bag open of `AUCTION_HOUSE_SHOW`, `MAIL_SHOW` or
+  `MERCHANT_SHOW`. A release changes nothing (a drag of a docked list is the one exception, see the buy lists), and a
+  switch runs only on a real change of state (no per-frame work and no work while no Agio window is open), with one debug
+  log line per switch. Because `SetFrameStrata` resets children in the client, descendants with their own strata are
+  restored after every switch. Frames parented to `UIParent` stay above `FRONT`: the minimap menu (`FULLSCREEN_DIALOG`),
+  dropdowns, dialogs, tooltips, toasts, the guided tour (`DIALOG`) and the dock highlight (`DIALOG`).
   `tests/motion_windows.lua` checks every window of `Theme.Window.SIZES` in both directions, a child press, a foreign
-  MEDIUM frame and the minimap menu.
+  MEDIUM frame, unit frames and cast bars, bag openers, docked pairs, child strata restoration and the minimap menu.
 - **Resizing** clamps between the window's min and max (`Theme.Window.MakeResizable`, `Theme.Window.SIZES`). Every frame
   built by `Theme.Window.Create` is kept in the weak `Theme.Windows.Frames()` registry with its key and live bounds (a
   window may change its bounds, as the Farm widget does for its content-driven height); the QA dev size overlay reads it.
@@ -351,4 +357,9 @@ window (strata `DIALOG`, see the stacking rule of section 6).
   to the game.
 
 The "?" button of the title bar (section 6.1) has the native button's size and family; its glyph is the `help` icon.
+
+**Attention blink.** `Agio.Motion.SetAttention` gives a control a blink that stays until the player acts (the rules are in
+`docs/spec/01-CORE-API.md`, "Attention blink"): the "?" button while its window's tour is pending, the Auction House's
+"Mis subastas" entry after a sale (its text only), and the Mail refresh button while mail waits on the server. With the
+animations off it is steady at full alpha.
 

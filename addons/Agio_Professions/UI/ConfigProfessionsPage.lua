@@ -28,6 +28,7 @@ function Page.Create(ctx)
 	local PROF_HELP = {
 		settings_cut = "settings_cut_help",
 		settings_min_age = "settings_min_age_help",
+		settings_auto_open = "settings_auto_open_help",
 	}
 
 	-- The General sections, first on the page: the profit advisor settings.

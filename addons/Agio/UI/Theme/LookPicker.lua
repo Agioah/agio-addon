@@ -1178,8 +1178,13 @@ function LookPicker.Create(parent, opts)
 
 	f:SetScript("OnSizeChanged", function(_, w)
 		if type(w) == "number" and w > 1 and math.abs(w - laidOutWidth) > 0.5 then
-			Layout(w)
-			ShowPreview()
+			Theme.Window.Resized(f, "lookpicker.layout", function()
+				local curW = f:GetWidth()
+				if type(curW) == "number" and curW > 1 and math.abs(curW - laidOutWidth) > 0.5 then
+					Layout(curW)
+					ShowPreview()
+				end
+			end)
 		end
 	end)
 	Theme.OnChange(function()

@@ -792,14 +792,39 @@ end
 -- 4. Item tooltips (one delegate for every window) & pending-button dots
 -- ============================================================================
 
+if Agio.Strings and Agio.Strings.Register then
+	Agio.Strings.Register("kit", {
+		tooltip_craftable = { es = "Fabricables con tus bolsas", en = "Craftable with your bags" },
+		tooltip_craftable_units = { es = "%d u.", en = "%d u." },
+	})
+end
+
 local function IsSecretValue(val)
 	return type(_G.issecretvalue) == "function" and _G.issecretvalue(val)
+end
+
+---@param tip table
+---@param item table
+local function AppendCraftableLine(tip, item)
+	local raw = not IsSecretValue(item.craftable) and item.craftable or nil
+	local n = tonumber(raw)
+	if not n or n < 0 then
+		return
+	end
+	local count = math.floor(n)
+	local label = Agio.Strings and Agio.Strings.T("kit", "tooltip_craftable") or "Craftable with your bags"
+	local value = Agio.Strings and Agio.Strings.T("kit", "tooltip_craftable_units", count) or (tostring(count) .. " u.")
+	if type(tip.AddDoubleLine) == "function" then
+		tip:AddDoubleLine(label, value, 0.85, 0.85, 0.85, 1, 1, 1)
+	elseif type(tip.AddLine) == "function" then
+		tip:AddLine(label .. " " .. value, 0.85, 0.85, 0.85, true)
+	end
 end
 
 --- Shows the normal Blizzard item tooltip for an item descriptor. Every Agio window uses
 --- this helper, so TooltipDataProcessor (Agio_Tooltips) decorates the tooltip with exactly
 --- the lines enabled in Configuración -> Tooltips; no window builds its own price lines.
---- Accepts { link, itemLink, itemID, id, bag, slot }. Bag items prefer SetBagItem (full item
+--- Accepts { link, itemLink, itemID, id, bag, slot, craftable }. Bag items prefer SetBagItem (full item
 --- context) and fall back to the link, then to SetItemByID / "item:<id>" while uncached.
 ---@param owner Frame
 ---@param item table|nil
@@ -816,6 +841,7 @@ function Kit.ShowItemTooltip(owner, item)
 	if bag and slot and type(tip.SetBagItem) == "function" then
 		local okBag = Agio.SafeCall("kit", "tooltip.bagItem", tip.SetBagItem, tip, bag, slot)
 		if okBag then
+			AppendCraftableLine(tip, item)
 			tip:Show()
 			return true
 		end
@@ -829,6 +855,7 @@ function Kit.ShowItemTooltip(owner, item)
 	if link and type(tip.SetHyperlink) == "function" then
 		local okLink = Agio.SafeCall("kit", "tooltip.hyperlink", tip.SetHyperlink, tip, link)
 		if okLink then
+			AppendCraftableLine(tip, item)
 			tip:Show()
 			return true
 		end
@@ -850,11 +877,32 @@ function Kit.ShowItemTooltip(owner, item)
 			okId = Agio.SafeCall("kit", "tooltip.itemLink", tip.SetHyperlink, tip, "item:" .. tostring(id))
 		end
 		if okId then
+			AppendCraftableLine(tip, item)
 			tip:Show()
 			return true
 		end
 	end
 	return false
+end
+
+--- Shows the shared item tooltip with the craftable-from-bags count attached without mutating `item`.
+---@param owner Frame
+---@param item table|nil
+---@param craftable number|nil
+---@return boolean shown
+function Kit.ShowCraftableItemTooltip(owner, item, craftable)
+	if type(item) ~= "table" then
+		return false
+	end
+	if craftable == nil then
+		return Kit.ShowItemTooltip(owner, item)
+	end
+	local copy = {}
+	for k, v in pairs(item) do
+		copy[k] = v
+	end
+	copy.craftable = craftable
+	return Kit.ShowItemTooltip(owner, copy)
 end
 
 function Kit.HideItemTooltip()

@@ -2,39 +2,40 @@ local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
 
--- Unknown recipes tab ("Sin conocer") of the Professions window (the prototype's table): the recipes the character does not
--- know, a search, a Filtros button for the source (all, the Auction House, or a vendor or a representative), one row per
--- recipe with its recipe icon, skill, source, the recipe's price and the search of the recipe, and the side panel. The icon
--- shows the crafted item's tooltip, or the recipe's own spell tooltip when nothing is crafted (enchants).
+-- Missing recipes tab ("Recetas que faltan" / "Missing recipes") of the Professions window (the prototype's table): the recipes the
+-- character does not know, a search, one row per recipe with its recipe icon, its name, the recipe's price and the search of the
+-- recipe, and the side panel. The icon shows the crafted item's tooltip, or the recipe's own spell tooltip when nothing is
+-- crafted (enchants). Only the recipes the Auction House sells are listed; the level and the origin are not shown.
 -- Every column fits the list's width: no horizontal scroll. The recipe name takes the rest and is cut with an ellipsis; the
--- source is cut before the price; the skill and the price keep their measured width; the row action goes first when the
--- name would be too narrow (the side panel keeps its search button).
+-- price keeps its measured width; the row action goes first when the name would be too narrow (the side panel keeps its
+-- search button).
 -- The list is built in slices (AdvisorModel.StartUnknownBuild): while it loads, the list shows the loading text, and
 -- selecting another section or closing the window cancels it.
 local UnknownTab = {}
 Agio.UI.ProfUnknownTab = UnknownTab
+Agio.UI.ProfMissingTab = UnknownTab
 
-local ROW_H = 24
+local ROW_H = 28
 local SEARCH_ROW_H = 26
 local CELL_GAP = 6
 -- Space kept on each side of a measured cell's text.
 local CELL_PAD = 4
-local SOURCE_MAX_W = 150
-local SOURCE_MIN_W = 48
 local NAME_MIN_W = 96
-local ACTION_MIN_W = 76
+local ACTION_MIN_W = 70
 local ACTION_INSET = 6
 -- The button's own padding around its label.
 local ACTION_PAD = 16
 -- The recipe icon sits at the left of the list; the name starts after it.
-local ICON_W, ICON_GAP = 18, 6
+local ICON_W, ICON_GAP = 20, 6
 local LIST_PAD = 8
 local NAME_X = LIST_PAD + ICON_W + ICON_GAP
+-- The client's question mark (INV_Misc_QuestionMark): the icon of a recipe the client gives none for, as the prototype shows it.
+local UNKNOWN_ICON = 134400
 -- The list box keeps 1 px on the left and the vertical bar's gutter on the right.
 local VIEW_LEFT, VIEW_RIGHT = 1, 8
 local WHEEL_ROWS = 3
 -- 12345 gold, 67 silver, 89 copper: the widest price the price cell is measured for.
-local PRICE_SAMPLE = 123456789
+local PRICE_SAMPLE = 9999999
 local LOG = "prof.advisor"
 
 local function T(key, ...)
@@ -48,24 +49,13 @@ local function FormatMoney(copper, signed)
 	if type(copper) ~= "number" then
 		return "—"
 	end
-	if Agio.Money and type(Agio.Money.Format) == "function" then
-		if signed and copper > 0 then
-			return "+" .. Agio.Money.Format(copper)
-		end
-		return Agio.Money.Format(copper)
+	if Agio.Money and type(Agio.Money.FormatCompact) == "function" then
+		return Agio.Money.FormatCompact(copper, signed)
 	end
 	return tostring(copper)
 end
 
 local FitCell = Agio.Theme.FitCell
-
---- Paints a text in one of the theme's tokens (the accent of a tradeable recipe, the muted colour of the rest).
----@param fs FontString
----@param token string
-local function PaintText(fs, token)
-	local c = Agio.Theme.Token(token)
-	Agio.Theme.SetTextColor(fs, c[1], c[2], c[3], c[4])
-end
 
 --- Sets a cell's left edge (measured from the row's left edge) and width.
 ---@param obj Frame|FontString
@@ -78,52 +68,39 @@ local function PlaceAt(obj, frame, x, w)
 	obj:SetWidth(math.max(0, w))
 end
 
---- Plans the cells of a line for the width the list has. The icon and the name come first, then the skill, the source, the
---- price and the row action. The name takes the rest; the source gives up its width before the price does; the action is
---- dropped when the name would be narrower than NAME_MIN_W.
+--- Plans the cells of a line for the width the list has. The icon and the name come first, then the price and the row action.
+--- The name takes the rest; the action is dropped when the name would be narrower than NAME_MIN_W. The price keeps its width.
 ---@param availW number width of the header and of the rows
----@param m table { skillW, priceW, actionW, sourceW } the widths the cells keep (text plus CELL_PAD on each side)
----@return table plan { showAction, nameX, nameW, skillX, skillW, sourceX, sourceW, priceX, priceW, actionX, actionW }
+---@param m table { priceW, actionW } the widths the cells keep (text plus CELL_PAD on each side)
+---@return table plan { showAction, nameX, nameW, priceX, priceW, actionX, actionW }
 local function PlanColumns(availW, m)
-	local skillW, priceW, actionW = m.skillW, m.priceW, m.actionW
+	local priceW, actionW = m.priceW, m.actionW
 	local right = math.max(0, availW - CELL_GAP)
-	-- The name's width when the cells after it take srcW for the source, and the action is shown or not.
-	local function nameFor(srcW, showAction)
-		local used = skillW + srcW + priceW
-		local gaps = 3 -- name|skill, skill|source, source|price
+	-- The name's width when the action is shown or not.
+	local function nameFor(showAction)
+		local used = priceW
+		local gaps = 1 -- name|price
 		if showAction then
 			used = used + actionW
 			gaps = gaps + 1 -- price|action
 		end
 		return right - NAME_X - used - gaps * CELL_GAP
 	end
-	local showAction, srcW = true, m.sourceW
-	local nameW = nameFor(srcW, true)
+	local showAction = true
+	local nameW = nameFor(true)
 	if nameW < NAME_MIN_W then
 		showAction = false
-		nameW = nameFor(srcW, false)
-	end
-	if nameW < NAME_MIN_W and srcW > SOURCE_MIN_W then
-		srcW = math.max(SOURCE_MIN_W, srcW - (NAME_MIN_W - nameW))
-		nameW = nameFor(srcW, showAction)
-	end
-	if nameW < 0 then
-		srcW = math.max(0, srcW + nameW)
-		nameW = nameFor(srcW, showAction)
+		nameW = nameFor(false)
 	end
 	nameW = math.max(0, nameW)
 	local plan = {
 		showAction = showAction,
 		nameX = NAME_X,
 		nameW = nameW,
-		skillW = skillW,
-		sourceW = srcW,
 		priceW = priceW,
 		actionW = actionW,
 	}
-	plan.skillX = NAME_X + nameW + CELL_GAP
-	plan.sourceX = plan.skillX + skillW + CELL_GAP
-	plan.priceX = plan.sourceX + srcW + CELL_GAP
+	plan.priceX = NAME_X + nameW + CELL_GAP
 	plan.actionX = plan.priceX + priceW + CELL_GAP
 	return plan
 end
@@ -168,7 +145,10 @@ local function NewIcon(parent)
 	---@cast icon AgioUnknownRecipeIcon
 	icon:SetSize(ICON_W, ICON_W)
 	icon._tex = icon:CreateTexture(nil, "ARTWORK")
-	icon._tex:SetAllPoints()
+	icon._tex:SetPoint("TOPLEFT", 1, -1)
+	icon._tex:SetPoint("BOTTOMRIGHT", -1, 1)
+	icon._tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	Agio.Theme.PaintItemIcon(icon, nil, icon._tex)
 	icon:EnableMouse(true)
 	icon:EnableMouseWheel(true)
 	return icon
@@ -177,12 +157,16 @@ end
 ---@param button AgioUnknownRecipeIcon
 ---@param row table|nil
 local function SetRowIcon(button, row)
-	local icon = row and row.icon or nil
-	button:SetShown(icon ~= nil)
-	if icon ~= nil and button._iconID ~= icon then
+	-- A recipe the client gives no icon for shows the question mark, with the same quality border as any icon.
+	local icon = row and row.icon or UNKNOWN_ICON
+	button:Show()
+	if button._iconID ~= icon then
 		button._tex:SetTexture(icon)
 		button._iconID = icon
 	end
+	local qId = row and (row.recipeItemID or row.craftedItemID)
+	local quality = qId and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(qId) or nil
+	Agio.Theme.PaintItemIcon(button, quality)
 end
 
 ---@param host table
@@ -195,7 +179,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 
 	local state = {
 		query = "",
-		sourceFilter = "all",
+		noProfession = true, -- True until a build has read a profession (the list says so when none is open).
 		allRows = {},
 		filtered = {},
 		selectedID = nil,
@@ -205,7 +189,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 		widths = nil,
 	}
 	local offset = 0 -- the first row of the list shown (in rows)
-	local layout = PlanColumns(0, { skillW = 0, priceW = 0, actionW = 0, sourceW = 0 })
+	local layout = PlanColumns(0, { priceW = 0, actionW = 0 })
 	local pool = {} -- the list's row buttons, by slot
 	local scroll = nil
 	local Render -- draws the list; set below, once the side panel exists
@@ -234,23 +218,20 @@ function UnknownTab.Create(host, asideHost, ctx)
 		return Theme.MeasureText(fs, 0)
 	end
 
-	--- The widths the cells keep for a list: the skill and the action keep their own; the source and the price take the widest
-	--- text of the list (the source up to SOURCE_MAX_W). Called once per list (a new list, a filter change), never per draw.
+	--- The widths the cells keep for a list: the price takes the widest text of the list, the action its own. Called once per
+	--- list (a new list, a filter change), never per draw.
 	---@param list table[] the rows the list shows
 	local function MeasureList(list)
-		local longestSource = Measure(measureHead, T("unk_col_source"))
 		local longestPrice = Measure(measureHead, T("unk_col_price"))
 		for i = 1, #list do
-			longestSource = math.max(longestSource, Measure(measureCell, list[i].source or "—"))
 			longestPrice = math.max(longestPrice, Measure(measureCell, FormatMoney(list[i].recipePrice, false)))
 		end
 		state.widths = {
-			skillW = math.max(Measure(measureHead, T("unk_col_skill")), Measure(measureCell, "999")) + 2 * CELL_PAD,
 			priceW = math.max(longestPrice, Measure(measureCell, FormatMoney(PRICE_SAMPLE, false))) + 2 * CELL_PAD,
 			actionW = math.max(ACTION_MIN_W, Measure(measureCell, T("unk_btn_search")) + 2 * ACTION_INSET + ACTION_PAD),
-			sourceW = math.min(SOURCE_MAX_W, longestSource + 2 * CELL_PAD),
 		}
 	end
+	MeasureList({})
 	MeasureList({})
 
 	--- True when the Auction House is open (the only place a search can be sent).
@@ -282,7 +263,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 	--- Searches one recipe: its teaching item, by the item id, on the Auction House. The window says why it cannot.
 	---@param r table|nil a row of the model
 	local function SearchRecipe(r)
-		local itemID = r and r.tradeable == true and tonumber(r.recipeItemID) or nil
+		local itemID = r and tonumber(r.recipeItemID) or nil
 		if not itemID or itemID <= 0 then
 			return
 		end
@@ -295,18 +276,13 @@ function UnknownTab.Create(host, asideHost, ctx)
 		end
 	end
 
-	-- The top of the section: the prototype's "Buscar todas en subasta" sits on its own line at the right, above the search row.
-	local topRow = CreateFrame("Frame", nil, host)
-	topRow:SetHeight(22)
-	topRow:SetPoint("TOPLEFT", host, "TOPLEFT", 8, -8)
-	topRow:SetPoint("TOPRIGHT", host, "TOPRIGHT", -8, -8)
-
-	local searchAllBtn = Theme.CreateButton(topRow, { text = T("unk_search_all_ah"), variant = "primary", width = 150, height = 22 })
+	-- "Buscar todas en subasta" lives on the section header line (f.head, placed by Advisor.lua).
+	local searchAllBtn = Theme.CreateButton(host, { text = T("unk_search_all_ah"), variant = "primary", width = 156, height = 24 })
 	searchAllBtn:SetScript("OnClick", function()
 		local reagents, seen = {}, {}
 		for i = 1, #state.filtered do
 			local r = state.filtered[i]
-			local itemID = r.tradeable == true and tonumber(r.recipeItemID) or nil
+			local itemID = tonumber(r.recipeItemID)
 			if itemID and itemID > 0 and not seen[itemID] then
 				seen[itemID] = true
 				reagents[#reagents + 1] = {
@@ -333,26 +309,13 @@ function UnknownTab.Create(host, asideHost, ctx)
 			})
 		end
 	end)
-	searchAllBtn:SetPoint("RIGHT", topRow, "RIGHT", 0, 0)
+	searchAllBtn:Hide()
 
-	-- The search row: the search box takes the width the Filtros button leaves (the prototype's grow search).
+	-- The search row: the search box takes the whole width.
 	local bar = CreateFrame("Frame", nil, host)
 	bar:SetHeight(SEARCH_ROW_H)
-	bar:SetPoint("TOPLEFT", topRow, "BOTTOMLEFT", 0, -6)
-	bar:SetPoint("TOPRIGHT", topRow, "BOTTOMRIGHT", 0, -6)
-
-	-- The Filtros button: its one group is the source (Todas, En subasta, Vendedor / Rep), the same session state as before.
-	local filters = ctx.Filters.Track(Theme.Choice.CreateFilterButton(bar, {
-		text = function() return T("adv_filters") end,
-		groups = {
-			ctx.Filters.Single("source", ctx.Filters.UNKNOWN_SOURCE, function() return state.sourceFilter end, function(id)
-				state.sourceFilter = id or "all"
-				ApplyFilter()
-			end, "all"),
-		},
-		height = SEARCH_ROW_H,
-	}))
-	filters:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
+	bar:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
+	bar:SetPoint("TOPRIGHT", host, "TOPRIGHT", 0, 0)
 
 	local searchBox = Theme.Fields.CreateSearchBox(bar, {
 		height = SEARCH_ROW_H,
@@ -363,51 +326,58 @@ function UnknownTab.Create(host, asideHost, ctx)
 		end,
 	})
 	searchBox:SetPoint("LEFT", bar, "LEFT", 0, 0)
-	searchBox:SetPoint("RIGHT", filters, "LEFT", -8, 0)
+	searchBox:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
 
 	local emptyText = Theme.CreateText(host, "dim", 11)
 	emptyText:SetPoint("CENTER", host, "CENTER", 0, -10)
 	emptyText:SetText(T("unk_no_prof"))
 	emptyText:Hide()
 
-	-- Aside panel
-	local asideTitle, asideSub, asideSource, asidePrice, asideBtn, asideNote, asideIcon
+	-- Aside panel (card matching the prototype's .pn.pad)
+	local asideCard, asideTitle, asideSub, asidePriceL, asidePriceV, asideBtn, asideIcon
 	if asideHost then
-		asideIcon = NewIcon(asideHost)
-		asideIcon:SetSize(28, 28)
-		asideIcon:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 10, -10)
+		asideCard = CreateFrame("Frame", nil, asideHost)
+		asideCard:SetPoint("TOPLEFT", asideHost, "TOPLEFT", 0, 0)
+		asideCard:SetPoint("TOPRIGHT", asideHost, "TOPRIGHT", 0, 0)
+		asideCard:SetHeight(134)
+		Theme.Paint(asideCard, "panel")
+
+		asideIcon = NewIcon(asideCard)
+		asideIcon:SetSize(22, 22)
+		asideIcon:SetPoint("TOPLEFT", asideCard, "TOPLEFT", 12, -12)
 		asideIcon:SetScript("OnEnter", function(self) ShowIconTip(self, state.selected) end)
 		asideIcon:SetScript("OnLeave", HideIconTip)
 		asideIcon:SetScript("OnMouseWheel", function(_, delta) ScrollBy(delta) end)
 		asideIcon:Hide()
 
-		-- The title and the lines under it start at the same left edge, right of the recipe's icon.
-		asideTitle = Theme.CreateText(asideHost, "header", 13)
+		asideTitle = Theme.CreateText(asideCard, "button_on", 13)
 		asideTitle:SetJustifyH("LEFT")
 		asideTitle:SetWordWrap(false)
-		asideTitle:SetPoint("TOPLEFT", asideIcon, "TOPRIGHT", 8, 0)
-		asideTitle:SetPoint("TOPRIGHT", asideHost, "TOPRIGHT", -10, -10)
+		asideTitle:SetPoint("LEFT", asideIcon, "RIGHT", 6, 0)
+		asideTitle:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
 
-		asideSub = Theme.CreateText(asideHost, "dim", 10)
-		asideSub:SetPoint("TOPLEFT", asideTitle, "BOTTOMLEFT", 0, -4)
+		asideSub = Theme.CreateText(asideCard, "dim", 11)
+		asideSub:SetPoint("TOPLEFT", asideIcon, "BOTTOMLEFT", 0, -10)
+		asideSub:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
+		asideSub:SetJustifyH("LEFT")
 
-		asideSource = Theme.CreateText(asideHost, "text", 11)
-		asideSource:SetPoint("TOPLEFT", asideSub, "BOTTOMLEFT", 0, -14)
+		asidePriceL = Theme.CreateText(asideCard, "dim", 11)
+		asidePriceL:SetPoint("TOPLEFT", asideSub, "BOTTOMLEFT", 0, -10)
+		asidePriceL:SetJustifyH("LEFT")
 
-		asidePrice = Theme.CreateText(asideHost, "text", 11)
-		asidePrice:SetPoint("TOPLEFT", asideSource, "BOTTOMLEFT", 0, -6)
+		asidePriceV = Theme.CreateText(asideCard, "text", 11)
+		asidePriceV:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
+		asidePriceV:SetPoint("TOP", asidePriceL, "TOP", 0, 0)
+		asidePriceV:SetJustifyH("RIGHT")
 
-		asideBtn = Theme.CreateButton(asideHost, { text = T("unk_btn_search_one"), variant = "primary", width = 180, height = 24 })
+		asideBtn = Theme.CreateButton(asideCard, { text = T("unk_btn_search_one"), variant = "primary", width = 200, height = 28 })
 		asideBtn:SetScript("OnClick", function()
 			SearchRecipe(state.selected)
 		end)
-		asideBtn:SetPoint("TOPLEFT", asidePrice, "BOTTOMLEFT", 0, -14)
+		asideBtn:SetPoint("TOPLEFT", asidePriceL, "BOTTOMLEFT", 0, -12)
+		asideBtn:SetPoint("TOPRIGHT", asideCard, "TOPRIGHT", -12, -12)
 		asideBtn:Hide()
 
-		asideNote = Theme.CreateText(asideHost, "dim", 10)
-		asideNote:SetPoint("TOPLEFT", asidePrice, "BOTTOMLEFT", 0, -14)
-		asideNote:SetPoint("TOPRIGHT", asideHost, "TOPRIGHT", -10, -14)
-		asideNote:Hide()
 	end
 
 	local function UpdateAside()
@@ -416,37 +386,38 @@ function UnknownTab.Create(host, asideHost, ctx)
 		end
 		local r = state.selected
 		if not r then
-			asideTitle:SetText(T("tab_unknown"))
-			asideSub:SetText("")
-			asideSource:SetText("")
-			asidePrice:SetText("")
-			asideIcon:Hide()
-			asideBtn:Hide()
-			asideNote:Hide()
+			asideCard:Hide()
 			return
 		end
+		asideCard:Show()
 		FitCell(asideTitle, r.name or "")
-		SetRowIcon(asideIcon, r)
-		Theme.Text.SetComposed(asideSub, function()
-			return string.format("%s %d", T("unk_col_skill"), r.skill or 0)
-		end)
-		Theme.Text.SetComposed(asideSource, function()
-			return string.format("%s: %s", T("unk_col_source"), r.source or "—")
-		end)
-		Theme.Text.SetComposed(asidePrice, function()
-			return string.format("%s: %s", T("unk_col_price"),
-				r.tradeable and FormatMoney(r.recipePrice, false) or T("unk_not_tradeable"))
-		end)
-		if r.tradeable and r.recipeItemID and r.recipeItemID > 0 then
-			asideBtn:Show()
-			asideNote:Hide()
+		local qId = r.recipeItemID or r.craftedItemID
+		local quality = qId and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(qId) or nil
+		if quality and Theme.QualityColor then
+			asideTitle:SetTextColor(Theme.QualityColor(quality))
 		else
-			asideBtn:Hide()
-			Theme.Text.SetComposed(asideNote, function()
-				return string.format(T("unk_source_note"), r.source or "—")
-			end)
-			asideNote:Show()
+			local tc = Theme.Token("text")
+			Theme.SetTextColor(asideTitle, tc[1], tc[2], tc[3], tc[4])
 		end
+		SetRowIcon(asideIcon, r)
+		asideTitle:ClearAllPoints()
+		asideTitle:SetPoint("LEFT", asideIcon, "RIGHT", 6, 0)
+		asideTitle:SetPoint("RIGHT", asideCard, "RIGHT", -12, 0)
+		local profApi = _G.C_TradeSkillUI
+		local profName = ""
+		if profApi and type(profApi.GetBaseProfessionInfo) == "function" then
+			local ok, info = Agio.SafeCall("prof.advisor", "baseInfo", profApi.GetBaseProfessionInfo)
+			if ok and type(info) == "table" and type(info.professionName) == "string" then
+				profName = info.professionName
+			end
+		end
+		asideSub:SetText(profName)
+		Theme.Text.SetComposed(asidePriceL, function()
+			return T("unk_aside_price")
+		end)
+		asidePriceV:SetText(FormatMoney(r.recipePrice, false))
+		asideBtn:SetShown((tonumber(r.recipeItemID) or 0) > 0)
+		asideCard:SetHeight(134)
 	end
 
 	--- Selects a recipe: the side panel shows it and the list marks its row.
@@ -458,10 +429,39 @@ function UnknownTab.Create(host, asideHost, ctx)
 		Render()
 	end
 
-	-- The list: a header with the columns of the prototype and one row per recipe the filters let through.
+	-- The list: a player-click info note above the table (prototype's .pf-note with blue left edge), then the header and rows.
+	local note = CreateFrame("Frame", nil, host)
+	note:SetHeight(28)
+	note:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -8)
+	note:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -8)
+	Theme.Paint(note, "inset")
+	local noteBar = note:CreateTexture(nil, "OVERLAY")
+	noteBar:SetWidth(3)
+	noteBar:SetPoint("TOPLEFT", note, "TOPLEFT", 0, -1)
+	noteBar:SetPoint("BOTTOMLEFT", note, "BOTTOMLEFT", 0, 1)
+	-- A texture with no file takes its colour only through SetColorTexture (a vertex tint draws nothing on it).
+	local infoColour = Theme.Token("info")
+	Theme.Color(noteBar, "info", infoColour[1], infoColour[2], infoColour[3], infoColour[4] or 1)
+	local noteIcon = note:CreateTexture(nil, "ARTWORK")
+	noteIcon:SetSize(14, 14)
+	noteIcon:SetPoint("LEFT", note, "LEFT", 10, 0)
+	Theme.Icons.Bind(noteIcon, "info", "info")
+	local noteText = Theme.CreateText(note, "dim", 11)
+	noteText:SetPoint("LEFT", noteIcon, "RIGHT", 6, 0)
+	noteText:SetPoint("RIGHT", note, "RIGHT", -8, 0)
+	noteText:SetJustifyH("LEFT")
+	noteText:SetWordWrap(true)
+	Theme.Text.SetComposed(noteText, function() return T("unk_list_note") end)
+	Theme.Text.SetNoteLines(noteText)
+	
+	--- Grows the notice to the lines its text takes: one line at the default width, a second one rather than a cut text.
+	local function FitNote()
+		note:SetHeight(math.max(28, math.ceil(noteText:GetStringHeight() or 0) + 12))
+	end
+
 	local panel = CreateFrame("Frame", nil, host)
-	panel:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
-	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 8)
+	panel:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -8)
+	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 0, 0)
 	Theme.Paint(panel, "panel")
 
 	local head = CreateFrame("Frame", nil, panel)
@@ -486,10 +486,6 @@ function UnknownTab.Create(host, asideHost, ctx)
 	end
 	local hName = HeaderText("unk_col_recipe")
 	hName:SetJustifyH("LEFT")
-	local hSkill = HeaderText("unk_col_skill")
-	hSkill:SetJustifyH("RIGHT")
-	local hSource = HeaderText("unk_col_source")
-	hSource:SetJustifyH("LEFT")
 	local hPrice = HeaderText("unk_col_price")
 	hPrice:SetJustifyH("RIGHT")
 
@@ -526,25 +522,99 @@ function UnknownTab.Create(host, asideHost, ctx)
 		Render()
 	end
 	box:SetScript("OnMouseWheel", function(_, delta) ScrollBy(delta) end)
+	local lastLayoutW, lastLayoutVis = nil, nil
+	local sizingDirty = false
+	local Layout, EnsureRow
+
+	local function LightLayout()
+		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = ROW_H * 10
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
+		lastLayoutW, lastLayoutVis = curW, visible
+		Layout()
+		local list = state.filtered
+		if scroll then
+			scroll:SetRange(#list, visible)
+			scroll:SetOffset(offset, true)
+		end
+		local y = 0
+		for slot = 1, visible do
+			local row = list[offset + slot]
+			local b = pool[slot] or EnsureRow(slot)
+			if not row then
+				b:Hide()
+			else
+				b:SetHeight(ROW_H)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, -y)
+				b:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, -y)
+				y = y + ROW_H
+				b:Show()
+			end
+		end
+		for i = visible + 1, #pool do
+			pool[i]:Hide()
+		end
+	end
+
 	viewport:SetScript("OnSizeChanged", function()
+		if Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(viewport) then
+			if not sizingDirty then
+				sizingDirty = true
+				viewport:SetScript("OnUpdate", function(s)
+					s:SetScript("OnUpdate", nil)
+					sizingDirty = false
+					LightLayout()
+				end)
+			end
+			LightLayout()
+			return
+		end
+		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
+		local viewH = viewport:GetHeight() or 0
+		if viewH < ROW_H then
+			viewH = ROW_H * 10
+		end
+		local visible = math.max(1, math.floor(viewH / ROW_H))
+		local curW = math.floor(availW + 0.5)
+		if curW == lastLayoutW and visible == lastLayoutVis then
+			return
+		end
 		Render()
 	end)
+
+	local topWin = panel
+	while topWin and topWin.GetParent and topWin:GetParent() and topWin:GetParent() ~= _G.UIParent do
+		topWin = topWin:GetParent()
+	end
+	if topWin and Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(topWin, function()
+			viewport:SetScript("OnUpdate", nil)
+			sizingDirty = false
+			lastLayoutW, lastLayoutVis = nil, nil
+			Render()
+		end)
+	end
 
 	--- Places the cells of one row button by the plan: the icon stays at the left, the name and the other cells follow it.
 	---@param b table the row button
 	local function LayoutRow(b)
 		PlaceAt(b._name, b, layout.nameX, layout.nameW)
-		PlaceAt(b._skill, b, layout.skillX, layout.skillW)
-		PlaceAt(b._source, b, layout.sourceX, layout.sourceW)
 		PlaceAt(b._price, b, layout.priceX, layout.priceW)
 		PlaceAt(b._act, b, layout.actionX + ACTION_INSET, layout.actionW - 2 * ACTION_INSET)
-		PlaceAt(b._bound, b, layout.actionX + ACTION_INSET, layout.actionW - 2 * ACTION_INSET)
 	end
 
 	--- One row button of the list, created on first use: its icon, its cells and its search button.
 	---@param slot number
 	---@return table row button
-	local function EnsureRow(slot)
+	EnsureRow = function(slot)
 		local b = pool[slot]
 		if b then
 			return b
@@ -554,11 +624,8 @@ function UnknownTab.Create(host, asideHost, ctx)
 		---@field _bg Texture
 		---@field _icon AgioUnknownRecipeIcon the recipe icon: its tooltip, and the wheel and the click of the row through it
 		---@field _name FontString
-		---@field _skill FontString
-		---@field _source FontString
 		---@field _price FontString
 		---@field _act Button
-		---@field _bound FontString
 		local made = CreateFrame("Button", nil, viewport)
 		b = made
 		b._bg = b:CreateTexture(nil, "BACKGROUND")
@@ -576,36 +643,32 @@ function UnknownTab.Create(host, asideHost, ctx)
 		b._name = Theme.CreateText(b, "cell")
 		b._name:SetJustifyH("LEFT")
 		b._name:SetWordWrap(false)
-		b._skill = Theme.CreateText(b, "cell")
-		b._skill:SetJustifyH("RIGHT")
-		b._source = Theme.CreateText(b, "cell")
-		b._source:SetJustifyH("LEFT")
-		b._source:SetWordWrap(false)
 		b._price = Theme.CreateText(b, "cell")
 		b._price:SetJustifyH("RIGHT")
 		b._price:SetWordWrap(false)
 		b._act = Theme.Button.Create(b, { text = T("unk_btn_search"), width = ACTION_MIN_W - 2 * ACTION_INSET, height = 20, onClick = function()
 			SearchRecipe(b._row)
 		end })
-		b._bound = Theme.CreateText(b, "dim")
-		b._bound:SetJustifyH("RIGHT")
 		b:SetScript("OnClick", function()
 			if b._row then
 				Select(b._row)
 			end
 		end)
+		b:SetScript("OnEnter", function(self)
+			ShowIconTip(self, b._row)
+		end)
+		b:SetScript("OnLeave", HideIconTip)
 		pool[slot] = b
 		LayoutRow(b)
 		return b
 	end
 
 	--- Plans the cells for the width the list has now, places the header and every row.
-	local function Layout()
+	Layout = function()
+	FitNote()
 		local availW = (head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT
 		layout = PlanColumns(availW, state.widths)
 		PlaceAt(hName, hdr, layout.nameX, layout.nameW)
-		PlaceAt(hSkill, hdr, layout.skillX, layout.skillW)
-		PlaceAt(hSource, hdr, layout.sourceX, layout.sourceW)
 		PlaceAt(hPrice, hdr, layout.priceX, layout.priceW)
 		for slot = 1, #pool do
 			LayoutRow(pool[slot])
@@ -621,6 +684,8 @@ function UnknownTab.Create(host, asideHost, ctx)
 			viewH = ROW_H * 10
 		end
 		local visible = math.max(1, math.floor(viewH / ROW_H))
+		lastLayoutW = math.floor(((head:GetWidth() or 0) - VIEW_LEFT - VIEW_RIGHT) + 0.5)
+		lastLayoutVis = visible
 		local maxOff = math.max(0, #list - visible)
 		if offset > maxOff then
 			offset = maxOff
@@ -654,15 +719,17 @@ function UnknownTab.Create(host, asideHost, ctx)
 				end
 				SetRowIcon(b._icon, row)
 				FitCell(b._name, row.name or "")
-				b._skill:SetText((row.skill or 0) > 0 and tostring(row.skill) or "—")
-				FitCell(b._source, row.source or "—")
-				PaintText(b._source, row.tradeable == true and "acc" or "muted")
+				local qId = row.recipeItemID or row.craftedItemID
+				local quality = qId and Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(qId) or nil
+				if quality and Theme.QualityColor then
+					b._name:SetTextColor(Theme.QualityColor(quality))
+				else
+					local tc = Theme.Token("text")
+					Theme.SetTextColor(b._name, tc[1], tc[2], tc[3], tc[4])
+				end
 				FitCell(b._price, FormatMoney(row.recipePrice, false))
-				local searchable = row.tradeable == true and (tonumber(row.recipeItemID) or 0) > 0
 				b._act._label:SetText(T("unk_btn_search"))
-				b._act:SetShown(searchable and layout.showAction)
-				b._bound:SetText(T("unk_bound"))
-				b._bound:SetShown(not searchable and layout.showAction)
+				b._act:SetShown(layout.showAction)
 			end
 		end
 		for i = visible + 1, #pool do
@@ -670,23 +737,18 @@ function UnknownTab.Create(host, asideHost, ctx)
 		end
 	end
 
-	-- The subtitle after the profession picker: the recipes the filters let through and how many of them sell on the AH.
+	-- The subtitle after the profession picker: the recipes listed (all of them sell on the AH).
 	---@return string
 	local function Subtitle()
-		local tradeable = 0
-		for i = 1, #state.filtered do
-			if state.filtered[i].tradeable == true then
-				tradeable = tradeable + 1
-			end
-		end
-		return " · " .. T("unk_subtitle", #state.filtered, tradeable)
+		local count = #state.filtered
+		return " · " .. T(count == 1 and "adv_count_one" or "adv_count", count)
 	end
 
 	--- Filters the rows again and keeps the selection on the same recipe (or the first row). The cell widths are measured only
 	--- when `measure` is set: a new list (a filter, a finished build), not a price change.
 	---@param measure boolean
 	local function Rebuild(measure)
-		state.filtered = Model.FilterUnknownRows(state.allRows, state.query, state.sourceFilter)
+		state.filtered = Model.FilterUnknownRows(state.allRows, state.query)
 		if measure then
 			MeasureList(state.filtered)
 		end
@@ -705,13 +767,24 @@ function UnknownTab.Create(host, asideHost, ctx)
 			emptyText:SetText(T("loading"))
 			emptyText:Show()
 		elseif #state.allRows == 0 then
-			emptyText:SetText(T("unk_no_prof"))
+			emptyText:SetText(T(state.noProfession and "unk_no_prof" or "unk_no_tradeable"))
 			emptyText:Show()
 		elseif #state.filtered == 0 then
 			emptyText:SetText(T("unk_empty"))
 			emptyText:Show()
 		else
 			emptyText:Hide()
+		end
+		local hasTradeable = #state.filtered > 0
+		if searchAllBtn.SetEnabled then
+			searchAllBtn:SetEnabled(hasTradeable)
+		elseif hasTradeable and searchAllBtn.Enable then
+			searchAllBtn:Enable()
+		elseif not hasTradeable and searchAllBtn.Disable then
+			searchAllBtn:Disable()
+		end
+		if searchAllBtn.SetAlpha then
+			searchAllBtn:SetAlpha(hasTradeable and 1 or 0.45)
 		end
 		UpdateAside()
 		Render()
@@ -765,6 +838,7 @@ function UnknownTab.Create(host, asideHost, ctx)
 			job = nil
 			state.loading = false
 			state.allRows = current.rows
+			state.noProfession = current.head[2] == ""
 			Agio.Log("info", LOG, "unknown.built", "Unknown recipes list built", {
 				recipes = #current.rows, slices = current.slices, maxSliceMs = current.maxSliceMs,
 			}, current.now() - current.startedAt)
@@ -795,20 +869,28 @@ function UnknownTab.Create(host, asideHost, ctx)
 		end
 	end
 
+	local function Status()
+		return T("unk_status_count", #state.filtered)
+	end
+
 	return {
 		-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.
 		tourParts = {
 			search = searchBox,
-			filters = filters,
 			searchAll = searchAllBtn,
+			allBtn = searchAllBtn,
+			note = note,
 			head = head,
 			rows = box,
 			empty = emptyText,
+			detail = asideHost,
 		},
+		searchAllBtn = searchAllBtn,
 		Refresh = Refresh,
 		Reprice = Reprice,
 		Cancel = Cancel,
 		Subtitle = Subtitle,
+		Status = Status,
 		getState = function()
 			return state
 		end,

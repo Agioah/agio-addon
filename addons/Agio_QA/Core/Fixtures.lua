@@ -696,6 +696,66 @@ function Fixtures.ShoppingListsUnresolved()
 	return Fixtures.ShoppingLists()
 end
 
+--- The prototype lists with one more list, a group of it with no item (the empty state of a group: its text, not a symbol).
+---@return string|nil listId the stable id of that list (nil when the lists are not made)
+function Fixtures.ShoppingListsEmptyGroup()
+	if not Fixtures.ShoppingLists() then
+		return nil
+	end
+	local BL = Agio.MODULES.BuyLists
+	local reserve = BL.CreateList(Loc({ es = "Reserva de metales", en = "Metal reserve" }))
+	if not reserve then
+		return nil
+	end
+	local tela = BY_PROTO["tela"]
+	if tela then
+		BL.AddItem(reserve, tela.id)
+	end
+	BL.CreateGroup(reserve, Loc({ es = "Pendiente de comprar", en = "To buy" }))
+	return reserve.id
+end
+
+-- The copper items of the buy lists search (the lists_search scene). Invented ids of the QA range, named as the client names
+-- a copper bar, with the icon of an ingot the viewer has. They are no sample item (no prices): the scene lists them as known
+-- items for the browse index, and SearchItemRecord answers their catalogue reads.
+local SEARCH_ITEMS = {
+	{ id = 900501, icon = "inv_ingot_02", es = "Barra de cobre", en = "Copper Bar" },
+	{ id = 900502, icon = "inv_ingot_02", es = "Barra de cobre templada", en = "Tempered Copper Bar" },
+	{ id = 900503, icon = "inv_ingot_02", es = "Barra de cobre pulida", en = "Polished Copper Bar" },
+	{ id = 900504, icon = "inv_ingot_02", es = "Barra de cobre fundida", en = "Molten Copper Bar" },
+	{ id = 900505, icon = "inv_ingot_02", es = "Barra de cobre batida", en = "Hammered Copper Bar" },
+	{ id = 900506, icon = "inv_ingot_02", es = "Barra de cobre rúnica", en = "Runic Copper Bar" },
+	{ id = 900507, icon = "inv_ingot_02", es = "Lingote de cobre", en = "Copper Ingot" },
+}
+local SEARCH_BY_ID = {}
+for i = 1, #SEARCH_ITEMS do
+	SEARCH_BY_ID[SEARCH_ITEMS[i].id] = SEARCH_ITEMS[i]
+end
+
+--- The catalogue record of a copper search item (its name in the language shown, quality and icon); nil for another id.
+---@param id integer
+---@return table|nil
+function Fixtures.SearchItemRecord(id)
+	local s = SEARCH_BY_ID[id]
+	if not s then
+		return nil
+	end
+	return {
+		name = Loc(s), quality = 1, icon = "Interface\\Icons\\" .. s.icon, classID = 7, subclassID = 7,
+		maxStack = 200, sellPrice = 0, bindType = 0,
+	}
+end
+
+--- The item keys ("i:<id>") of the copper search items, the known items the browse index is built from in that scene.
+---@return string[]
+function Fixtures.SearchKeys()
+	local out = {}
+	for i = 1, #SEARCH_ITEMS do
+		out[i] = "i:" .. tostring(SEARCH_ITEMS[i].id)
+	end
+	return out
+end
+
 --- The Buy tab's "Todos los objetos" list in the prototype's order (ITEMS of app.js), as BrowseIndex.All is called
 --- by the view. The QA tests swap it in for BrowseIndex.All so the list matches the prototype window row for row.
 ---@param index table BrowseIndex.Get()
@@ -862,7 +922,7 @@ end
 
 --- The sample history of one item in one range, oldest first, in the shape History365.GetSeries returns: each point keeps its
 --- `at` (the hour key or the day key) and its label. 1D (24 points of one hour) and 7D (28 points of six hours) keep the
---- market price; 30D and 90D (one point a day) keep the lowest, market and long-term prices.
+--- market price; 30D and 90D (one point a day) keep the lowest and market prices, and the long-term price on their last two days only.
 ---@param sample table
 ---@param range string  "1D" | "7D" | "30D" | "90D"
 ---@param nowDay number|nil  UTC day key of the last point (the client clock when nil)
@@ -904,7 +964,7 @@ function Fixtures.Series(sample, range, nowDay, nowHour)
 			label = (ago == 0) and Agio.Strings.T("qa", "sample_today") or Agio.Strings.T("qa", "sample_days_ago", ago),
 			lowest = points.lowest[i],
 			typical = points.typical[i],
-			longTerm = points.longTerm[i],
+			longTerm = (n - i) < 2 and points.longTerm[i] or nil,
 		}
 	end
 	return out
@@ -1184,6 +1244,25 @@ function Fixtures.DealsQuote(itemKey, houseKey)
 	return nil
 end
 
+--- The sample items the neutral house sells and the units it sells per day (the sample's sales figure), for the "Más vendidos"
+--- ranking of that house (Agio.MarketProvider.GetHouseItemIds and GetHouseSalesPerDay). Only the items with sales.
+---@return { id: integer, sold: number }[]
+function Fixtures.NeutralSales()
+	local out = {}
+	for i = 1, #SAMPLES do
+		local sample = SAMPLES[i]
+		for j = 1, #(sample.houses or {}) do
+			if DEALS_HOUSE[sample.houses[j].name] == "neutral" then
+				if (sample.sales or 0) > 0 then
+					out[#out + 1] = { id = sample.id, sold = sample.sales }
+				end
+				break
+			end
+		end
+	end
+	return out
+end
+
 --- The item keys ("i:<id>") that have a price in a house (Agio.PriceEngine.GetHouseItemKeys).
 ---@param houseKey string
 ---@return string[]
@@ -1436,6 +1515,15 @@ end
 -- ---------------------------------------------------------------------------
 -- Mail (the prototype's mail.js inbox): the client's inbox functions answer these letters.
 -- ---------------------------------------------------------------------------
+
+--- The inbox counts of a mailbox that holds `missing` mails more than the inbox shows (GetInboxNumItems: visible, total). The
+--- sample inbox has few mails, so the server's rest is the number the refresh would bring in (the mail_refresh scene).
+---@param missing integer
+---@return integer visible
+---@return integer total
+function Fixtures.InboxCounts(missing)
+	return #INBOX, #INBOX + (missing or 0)
+end
 
 --- The inbox functions of the Mail test: the client's answers (GetInboxNumItems, GetInboxHeaderInfo, GetInboxItem) for
 --- INBOX. The header returns the client's order: packageIcon, stationeryIcon, sender, subject, money, CODAmount, daysLeft,
@@ -1818,6 +1906,7 @@ end
 
 local PROF_RECIPE_BASE = 900000 -- ids of the prototype's recipes, in the prototype's order
 local PROF_UNKNOWN_BASE = 900100 -- ids of the prototype's unknown recipes, in the prototype's order
+local PROF_ENCHANT_BASE = 900300 -- ids of the QA enchant recipes (the picture recipes use 900201 and up)
 -- The skill line of each profession (the client's ids of the classic professions).
 local PROF_LINE = { Alquimia = 171, ["Sastrería"] = 197, Cocina = 185, Encantamiento = 333, ["Herrería"] = 164 }
 local PROF_EN = {
@@ -1847,6 +1936,9 @@ local PictureRecipes = nil -- builds the picture recipes (set with their block b
 local pictureList = {} -- the picture recipes in RECIPES now
 local UNKNOWN = {} -- { id, prof, skill, name = {es,en}, source = {es,en}, tradeable, recipePrice }
 local UNKNOWN_BY_ID = {}
+local ENCHANT = {} -- { id, prof = "Encantamiento", known = true, enchant = true, key, name = {es,en}, mats }: the QA enchants
+local ENCHANT_BY_ID = {}
+local REPLACED = {} -- prototype key of an unknown recipe that a QA enchant of the same spell replaces (it is learned, not unknown)
 local PROF_BAGS = {} -- prototype id -> count in the bags (the Max action of the recipes)
 local PROF_NPC = {} -- prototype id -> the vendor's buy price (copper)
 do
@@ -1909,7 +2001,7 @@ do
 		local u = GEN.profUnknown[i]
 		local en = UNKNOWN_EN[u.id] or { name = u.name, source = u.source }
 		local rec = {
-			id = PROF_UNKNOWN_BASE + i, prof = u.prof, skill = u.skill,
+			id = PROF_UNKNOWN_BASE + i, key = u.id, prof = u.prof, skill = u.skill,
 			name = { es = u.name, en = en.name }, source = { es = u.source, en = en.source },
 			tradeable = u.tradeable, recipePrice = u.recipePrice,
 		}
@@ -1923,6 +2015,54 @@ do
 		end
 		UNKNOWN[#UNKNOWN + 1] = rec
 		UNKNOWN_BY_ID[rec.id] = rec
+	end
+	-- The QA enchanting recipes (not in the prototype, which lists its enchant formulas only as unknown recipes): the enchants a
+	-- level 60 enchanter knows, so the Recipes section of Enchanting is not empty. An enchant is cast on an item and crafts none:
+	-- it has no product, and the client answers no output item for it. Materials are the sample items (polvo, esencia, cristal).
+	-- replaces: the prototype's unknown formula of the same spell, which is then learned and not listed as unknown.
+	-- icon: a texture the viewer has in its cache (the client's icon names, Interface\Icons\<icon>), answered by GetRecipeInfo.
+	local QA_ENCHANTS = {
+		{
+			key = "crusader", replaces = "u_crusader", icon = "inv_enchant_essenceeternallarge",
+			name = { es = "Encantar arma: Cruzado", en = "Enchant Weapon - Crusader" },
+			mats = { { "polvo", 4 }, { "esencia", 2 } },
+		},
+		{
+			key = "striking", icon = "inv_enchant_dustillusion",
+			name = { es = "Encantar arma: Golpe", en = "Enchant Weapon - Striking" },
+			mats = { { "polvo", 2 }, { "esencia", 1 } },
+		},
+		{
+			key = "fiery", icon = "inv_enchant_essenceeternallarge",
+			name = { es = "Encantar arma: Arma ígnea", en = "Enchant Weapon - Fiery Weapon" },
+			mats = { { "polvo", 4 }, { "esencia", 2 }, { "cristal", 1 } },
+		},
+		{
+			key = "healing", icon = "inv_enchant_dustillusion",
+			name = { es = "Encantar arma: Poder curativo", en = "Enchant Weapon - Healing Power" },
+			mats = { { "polvo", 6 }, { "esencia", 1 } },
+		},
+		{
+			key = "cloak", icon = "inv_scroll_06",
+			name = { es = "Encantar capa: Agilidad mayor", en = "Enchant Cloak - Greater Agility" },
+			mats = { { "polvo", 6 }, { "esencia", 2 } },
+		},
+	}
+	for i = 1, #QA_ENCHANTS do
+		local e = QA_ENCHANTS[i]
+		local list = {}
+		for k = 1, #e.mats do
+			list[k] = { item = e.mats[k][1], n = e.mats[k][2], src = "AH" }
+		end
+		local rec = {
+			id = PROF_ENCHANT_BASE + i, prof = "Encantamiento", known = true, enchant = true,
+			key = e.key, name = e.name, mats = MatsOf(list), icon = e.icon,
+		}
+		ENCHANT[#ENCHANT + 1] = rec
+		ENCHANT_BY_ID[rec.id] = rec
+		if e.replaces then
+			REPLACED[e.replaces] = true
+		end
 	end
 	for i = 1, #GEN.profBags do
 		PROF_BAGS[GEN.profBags[i].item] = GEN.profBags[i].qty
@@ -1977,18 +2117,37 @@ function Fixtures.ProfessionRecipeIDs(prof)
 		end
 	end
 	for i = 1, #UNKNOWN do
-		if UNKNOWN[i].prof == prof then
+		if UNKNOWN[i].prof == prof and not REPLACED[UNKNOWN[i].key] then
 			ids[#ids + 1] = UNKNOWN[i].id
+		end
+	end
+	for i = 1, #ENCHANT do
+		if ENCHANT[i].prof == prof then
+			ids[#ids + 1] = ENCHANT[i].id
 		end
 	end
 	return ids
 end
 
---- The recipe record of a fake recipe id: a known or learnable recipe (product, mats) or an unknown one (name, source); nil otherwise.
+--- The recipe record of a fake recipe id: a known or learnable recipe (product, mats), an unknown one (name, source) or a QA
+--- enchant (name, mats, no product); nil otherwise.
 ---@param id number
 ---@return table|nil
 function Fixtures.ProfessionRecipe(id)
-	return RECIPE_BY_ID[id] or UNKNOWN_BY_ID[id] or nil
+	return RECIPE_BY_ID[id] or UNKNOWN_BY_ID[id] or ENCHANT_BY_ID[id] or nil
+end
+
+--- A QA enchant recipe by its key ("crusader", "striking", "fiery", "healing" or "cloak"): a learned enchant of Encantamiento,
+--- nil for another key.
+---@param key string
+---@return table|nil
+function Fixtures.EnchantRecipeOf(key)
+	for i = 1, #ENCHANT do
+		if ENCHANT[i].key == key then
+			return ENCHANT[i]
+		end
+	end
+	return nil
 end
 
 --- The known recipe whose product is the sample item of the prototype id (the Crafting queue names a recipe by its id); nil when none.
@@ -2037,12 +2196,24 @@ function Fixtures.RecipeSourceType(rec)
 	return (rec.source and rec.source.es == "Vendedor") and SOURCE_TYPE.vendor or SOURCE_TYPE.other
 end
 
+--- The icon GetRecipeInfo answers for a recipe without a product (a QA enchant: the client's icon of the spell), as the texture
+--- path the client returns. nil for a recipe with a product (its icon is the product's) or without an icon.
+---@param rec table
+---@return string|nil
+function Fixtures.RecipeIconOf(rec)
+	if rec.product or not rec.icon then
+		return nil
+	end
+	return "Interface\\Icons\\" .. rec.icon
+end
+
 --- The schematic of a recipe as the client answers it: the product, and one required slot per material (the sample
 --- item of the material). An unknown recipe has one only when it links to a recipe of the prototype (the pattern); nil otherwise.
+--- A QA enchant has no product (it crafts none): its schematic has no output item.
 ---@param rec table
 ---@return table|nil
 function Fixtures.RecipeSchematicOf(rec)
-	if not rec.product then
+	if not rec.product and not rec.enchant then
 		return nil
 	end
 	local slots = {}
@@ -2056,7 +2227,7 @@ function Fixtures.RecipeSchematicOf(rec)
 	end
 	return {
 		recipeID = rec.id,
-		outputItemID = rec.product.id,
+		outputItemID = rec.product and rec.product.id or nil,
 		quantityMin = 1,
 		quantityMax = 1,
 		reagentSlotSchematics = slots,

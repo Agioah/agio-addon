@@ -11,6 +11,9 @@ return function(Test, AssertEq, AssertTrue)
 	local Transfer = Agio.MODULES.BuyListsTransfer
 	local PriceRefresh = Agio.MODULES.PriceRefresh
 	local Quick = Agio.UI.QuickBuyList
+	local Catalog = Agio.ItemCatalog
+	-- The real search, kept before any Env replaces it: the real-catalogue tests run it over stored records.
+	local REAL_SEARCH = Catalog.SearchSellable
 
 	local CHAR_W = 7
 	local M = {}
@@ -147,12 +150,27 @@ return function(Test, AssertEq, AssertTrue)
 		[5202] = { name = "Adamantite Powder of the Shattered Halls and the Netherstorm", quality = 1, icon = 134401, lowest = 500, market = 800 },
 		[5203] = { name = "Adamantite Bar of the Burning Crusade craftsmen", quality = 1, icon = 134402, lowest = 2000, market = 2500 },
 		[5204] = { name = "Adamantite Frame of the Engineers of Outland", quality = 2, icon = 134403, lowest = 1500, market = 2000 },
+		-- Copper: the client's "Barra" (a bar) is what a player finds by "lingote"; a soulbound one; a shared name.
+		[5205] = { name = "Barra de cobre", quality = 1, icon = 134404, lowest = 40, market = 60 },
+		[5206] = { name = "Mena de cobre", quality = 1, icon = 134405, lowest = 20, market = 30 },
+		[5207] = { name = "Cobre puro", quality = 2, icon = 134406, lowest = 90, market = 120 },
+		[5208] = { name = "Hilo de cobre", quality = 1, icon = 134407, lowest = 5, market = 8, bind = 1 },
+		[5209] = { name = "Mena de cobre", quality = 1, icon = 134405, lowest = 22, market = 31 },
+		[5210] = { name = "Vena de cobre I", quality = 1, icon = 134408, lowest = 11, market = 12 },
+		[5211] = { name = "Vena de cobre II", quality = 1, icon = 134408, lowest = 12, market = 13 },
+		[5212] = { name = "Vena de cobre III", quality = 1, icon = 134408, lowest = 13, market = 14 },
+		[5213] = { name = "Vena de cobre IV", quality = 1, icon = 134408, lowest = 14, market = 15 },
+		[5214] = { name = "Vena de cobre V", quality = 1, icon = 134408, lowest = 15, market = 16 },
+		[5215] = { name = "Vena de cobre VI", quality = 1, icon = 134408, lowest = 16, market = 17 },
 	}
 
-	local function Env(fn)
+	-- opts.real: the real ItemCatalog.SearchSellable over the records of ITEMS (stored in a throwaway AgioItemDB), counted.
+	-- Otherwise a stub over ITEMS. opts.browse: the browse index is stub-able (Peek, StartPrewarm), restored afterwards.
+	local function Env(fn, opts)
 		local saved = {
 			create = _G.CreateFrame, parent = _G.UIParent, time = _G.GetTime,
-			itemGet = Agio.ItemCatalog.Get, itemSearch = Agio.ItemCatalog.SearchNames,
+			itemGet = Agio.ItemCatalog.Get, itemSearch = Agio.ItemCatalog.SearchSellable, itemDb = _G.AgioItemDB,
+			bPeek = Agio.MODULES.BrowseIndex.Peek, bPrewarm = Agio.MODULES.BrowseIndex.StartPrewarm,
 			itemReady = Agio.ItemCatalog.IsIndexReady, infoName = Agio.ItemInfo.Name,
 			infoRequest = Agio.ItemInfo.Request, ref = Agio.PriceEngine.GetReference,
 			house = Agio.AH.GetOpenHouseKey, browse = Agio.AH.IsBrowse,
@@ -177,20 +195,34 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.ItemInfo.Request = Noop
 		Agio.ItemCatalog.IsIndexReady = function() return true end
-		Agio.ItemCatalog.SearchNames = function(text, limit)
+		Agio.ItemCatalog.SearchSellable = function(text, o)
 			searchCalls = searchCalls + 1
 			local out = {}
 			local matcher = Agio.ItemMatch
 			for id, rec in pairs(ITEMS) do
-				if matcher.Matches(rec.name, text) then
+				if matcher.Matches(rec.name, text) and not (o and o.exclude and o.exclude(id)) then
 					out[#out + 1] = { id = id, name = rec.name, quality = rec.quality, icon = rec.icon }
 				end
 			end
 			table.sort(out, function(a, b) return a.id < b.id end)
+			local total = #out
+			local limit = o and o.limit
 			if limit and #out > limit then
 				while #out > limit do out[#out] = nil end
 			end
-			return out
+			return out, total
+		end
+		if opts and opts.real then
+			_G.AgioItemDB = { schema = 1, items = {} }
+			for id, rec in pairs(ITEMS) do
+				_G.AgioItemDB.items[id] = Catalog.Pack({ name = rec.name, quality = rec.quality, icon = rec.icon, bindType = rec.bind or 0 })
+			end
+			Catalog.ResetForTests()
+			Catalog.BuildIndex()
+			Catalog.SearchSellable = function(text, o)
+				searchCalls = searchCalls + 1
+				return REAL_SEARCH(text, o)
+			end
 		end
 		Agio.PriceEngine.GetReference = function(key, opts)
 			local id = tonumber(tostring(key):match("(%d+)"))
@@ -214,6 +246,15 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db.windowLayout.quickList = { activeList = telas.id }
 		Agio.Config.Set("uiLanguage", "es")
 		Agio.Config.Set("uiFontOffset", 1)
+
+		-- The browse index is stubbed for the whole run: no index until a test sets one; StartPrewarm only records its callback.
+		Quick.ResetSuggestionsForTests()
+		local browseIndex, prewarmCalls, prewarmCb = nil, 0, nil
+		Agio.MODULES.BrowseIndex.Peek = function() return browseIndex end
+		Agio.MODULES.BrowseIndex.StartPrewarm = function(cb)
+			prewarmCalls = prewarmCalls + 1
+			prewarmCb = cb
+		end
 
 		local function CloseWindow()
 			local w = Quick.WindowForTests()
@@ -248,9 +289,23 @@ return function(Test, AssertEq, AssertTrue)
 				Snapshot = Snapshot, OpenSearch = OpenSearch, CloseWindow = CloseWindow,
 				SearchCalls = SearchCalls, ResetSearchCalls = ResetSearchCalls,
 				Window = function() return Quick.WindowForTests() end,
-				Fire = Fire,
+				Fire = Fire, active = telas,
+				SetIndex = function(index) browseIndex = index end,
+				PrewarmCalls = function() return prewarmCalls end,
+				FirePrewarm = function()
+					local cb = prewarmCb
+					prewarmCb = nil
+					if cb then cb() end
+				end,
 			})
 		end)
+		-- A prewarm callback still waiting is run now: the browse index flag of the window is cleared for the next test.
+		if prewarmCb then
+			local cb = prewarmCb
+			prewarmCb = nil
+			browseIndex = browseIndex or { byId = {}, entries = {} }
+			cb()
+		end
 		local w = Quick.WindowForTests()
 		if w and w.search then
 			w.search:SetText("")
@@ -259,7 +314,12 @@ return function(Test, AssertEq, AssertTrue)
 		CloseWindow()
 		Theme.Menu.Hide()
 		_G.CreateFrame, _G.UIParent, _G.GetTime = saved.create, saved.parent, saved.time
-		Agio.ItemCatalog.Get, Agio.ItemCatalog.SearchNames = saved.itemGet, saved.itemSearch
+		Agio.ItemCatalog.Get, Agio.ItemCatalog.SearchSellable = saved.itemGet, saved.itemSearch
+		if opts and opts.real then
+			_G.AgioItemDB = saved.itemDb
+			Catalog.ResetForTests()
+		end
+		Agio.MODULES.BrowseIndex.Peek, Agio.MODULES.BrowseIndex.StartPrewarm = saved.bPeek, saved.bPrewarm
 		Agio.ItemCatalog.IsIndexReady = saved.itemReady
 		Agio.ItemInfo.Name, Agio.ItemInfo.Request = saved.infoName, saved.infoRequest
 		Agio.PriceEngine.GetReference = saved.ref
@@ -357,5 +417,92 @@ return function(Test, AssertEq, AssertTrue)
 			local fresh = env.OpenSearch(SEARCH)
 			AssertSnapEq(after, fresh, "the open suggestions match a fresh search layout at the new text size")
 		end)
+	end)
+
+	-- The real search over the stored copper records (opts.real): the synonym, the ranking, the window and the wheel.
+	local function SuggestionNames(w)
+		local out = {}
+		for i = 1, #w.suggestionRows do
+			local row = w.suggestionRows[i]
+			if row:IsShown() and row._hit then
+				out[#out + 1] = row._name:GetText()
+			end
+		end
+		return out
+	end
+
+	Test("Quick list suggestions #195: lingote de cobre finds Barra de cobre, the client's name, through the real search", function()
+		Env(function(env)
+			local w = env.Window()
+			local snap = env.OpenSearch("lingote de cobre")
+			AssertTrue(snap.shown and #snap.rows == 1, "one sellable bar matches the synonym")
+			AssertEq(snap.rows[1].name, "Barra de cobre", "the client's name of the bar")
+			AssertEq(w.suggestionCount:IsShown(), false, "no counter for a single row")
+		end, { real = true })
+	end)
+
+	Test("Quick list suggestions #195: the wheel moves the window one row a notch, clamped, the counter shows the true total, no search runs", function()
+		Env(function(env)
+			local w = env.Window()
+			w.frame:SetWidth(340)
+			env.Fire(w.frame, "OnSizeChanged")
+			local first = env.OpenSearch("cobre")
+			AssertEq(#first.rows, 5, "five rows shown")
+			AssertEq(w.suggestionCount:GetText(), "1–5 / 10", "the counter: first, last, total (the soulbound one is left out)")
+			AssertEq(w.suggestionCount:IsShown(), true, "the counter shows over five")
+			env.ResetSearchCalls()
+			env.Fire(w.suggestions, "OnMouseWheel", -1)
+			local second = env.Snapshot()
+			AssertEq(env.SearchCalls(), 0, "the wheel runs no search")
+			AssertEq(w.suggestionCount:GetText(), "2–6 / 10", "one row down")
+			AssertEq(second.rows[1].name, first.rows[2].name, "the window starts at the second row")
+			for _ = 1, 6 do
+				env.Fire(w.suggestionRows[1], "OnMouseWheel", -1)
+			end
+			AssertEq(w.suggestionCount:GetText(), "6–10 / 10", "clamped at the last page")
+			env.Fire(w.suggestions, "OnMouseWheel", 1)
+			AssertEq(w.suggestionCount:GetText(), "5–9 / 10", "one row up")
+			AssertEq(env.SearchCalls(), 0, "still no search")
+		end, { real = true })
+	end)
+
+	Test("Quick list suggestions #195: Enter adds the first row shown after the window moved; a click adds its own row", function()
+		Env(function(env)
+			local w = env.Window()
+			w.frame:SetWidth(340)
+			env.Fire(w.frame, "OnSizeChanged")
+			env.OpenSearch("cobre")
+			env.Fire(w.suggestions, "OnMouseWheel", -1)
+			env.Fire(w.search, "OnEnterPressed")
+			AssertEq(Model.ListHasItem(env.active, 5205), true, "Enter adds the first visible row (Barra de cobre)")
+			AssertEq(Model.ListHasItem(env.active, 5207), false, "the first hit of the search (Cobre puro) is not added")
+			env.OpenSearch("cobre")
+			env.Fire(w.suggestionRows[2], "OnClick")
+			AssertEq(Model.ListHasItem(env.active, 5206), true, "a click adds the row it is on (Mena de cobre, id 5206)")
+			AssertEq(Model.ListHasItem(env.active, 5209), false, "the other row with the same name is not added")
+		end, { real = true })
+	end)
+
+	Test("Quick list suggestions #195: a missing browse index is asked once, and BROWSE_INDEX_CHANGED draws the open search again, keeping the window", function()
+		Env(function(env)
+			local w = env.Window()
+			w.frame:SetWidth(340)
+			env.Fire(w.frame, "OnSizeChanged")
+			env.OpenSearch("cobre")
+			AssertEq(env.PrewarmCalls(), 1, "no index yet: one prewarm is asked")
+			env.OpenSearch("cobre")
+			AssertEq(env.PrewarmCalls(), 1, "not asked again while it waits")
+			env.Fire(w.suggestions, "OnMouseWheel", -1)
+			AssertEq(w.suggestionCount:GetText(), "2–6 / 10", "the window is at the second row")
+			env.SetIndex({ byId = { [5205] = { id = 5205 } }, entries = {} })
+			env.ResetSearchCalls()
+			Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
+			AssertEq(env.SearchCalls(), 1, "the open search runs again once")
+			AssertEq(w.suggestionCount:GetText(), "2–6 / 10", "the window keeps its offset")
+			local snap = env.Snapshot()
+			AssertEq(snap.rows[1].name, "Cobre puro", "the known Barra de cobre now ranks first, so the window starts at the second")
+			env.FirePrewarm()
+			AssertEq(env.SearchCalls(), 2, "the prewarm callback draws the open search again too")
+		end, { real = true })
 	end)
 end

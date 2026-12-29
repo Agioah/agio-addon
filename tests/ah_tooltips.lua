@@ -122,12 +122,12 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Tooltip never shows the purchase cost, while accounting still returns the average cost of the item", function()
 		local id = 990001
-		TestPricebook.Set(TestAddonNs, { [990001] = { salesPerDay = 12 } }) -- a demand, so the demand line is one of the five
+		TestPricebook.Set(TestAddonNs, { [990001] = { salesPerDay = 12 } }) -- a demand, so the demand line is one of the six
 		local stats = Agio.Accounting.GetItemStats("i:" .. tostring(id))
 		AssertEq(stats and stats.avgCost, 4000, "accounting still stores the average purchase cost: 8000 over 2 units")
 		Agio.Config.ResetTooltipLines()
 		local lines = Tooltip.BuildLines(id)
-		AssertEq(#lines, 5, "every line is on by default: the five lines of the tooltip, without a purchase cost line")
+		AssertEq(#lines, 6, "every line is on by default: the six lines of the tooltip, without a purchase cost line")
 		for i = 1, #lines do
 			AssertTrue(lines[i].left ~= "Costo de compra" and lines[i].left ~= "Purchase cost", "the purchase cost line is never shown: " .. tostring(lines[i].left))
 		end

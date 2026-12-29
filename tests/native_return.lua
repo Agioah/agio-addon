@@ -336,4 +336,77 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(opens, 1, "without opening it again")
 		end)
 	end)
+
+	-- The opening by itself (docs/spec/08 section 3, preference profHubOpenWithProfession). `body` gets the state of the fake client.
+	local function WithAutoOpen(on, body)
+		WithAdvisor(nil, function()
+			local env = { shown = false, opens = 0, name = "Alchemy", linked = false, timers = {} }
+			local savedFrame, savedTimer, savedPref = _G.ProfessionsFrame, _G.C_Timer, Agio.Config.Get("profHubOpenWithProfession")
+			_G.ProfessionsFrame = Frame("ProfessionsFrame")
+			_G.C_Timer = { After = function(_, fn) env.timers[#env.timers + 1] = fn end }
+			_G.C_TradeSkillUI = {
+				GetBaseProfessionInfo = function() return { professionName = env.name } end,
+				IsTradeSkillLinked = function() return env.linked end,
+			}
+			Advisor.IsShown = function() return env.shown end
+			Advisor.Open = function() env.opens = env.opens + 1; env.shown = true end
+			function env.Show()
+				Advisor.OnProfessionShown()
+				local due = env.timers
+				env.timers = {}
+				for i = 1, #due do due[i]() end
+			end
+			Agio.Config.Set("profHubOpenWithProfession", on)
+			local ok, err = pcall(body, env)
+			Advisor.OnProfessionClosed()
+			Agio.Config.Set("profHubOpenWithProfession", savedPref)
+			_G.ProfessionsFrame, _G.C_Timer = savedFrame, savedTimer
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end
+
+	Test("Open with the profession: off by default, and off opens nothing", function()
+		AssertEq(Agio.ConfigSchema.BY_KEY.profHubOpenWithProfession.default, false, "off by default")
+		WithAutoOpen(false, function(env)
+			env.Show()
+			Advisor.TryAutoOpen()
+			AssertEq(env.opens, 0, "the player opens it from the icon")
+		end)
+	end)
+
+	Test("Open with the profession: on opens once per profession, and one the player closed stays closed until the next opening", function()
+		WithAutoOpen(true, function(env)
+			env.Show()
+			AssertEq(env.opens, 1, "it opens with the profession")
+			env.shown = false
+			env.Show()
+			Advisor.TryAutoOpen()
+			AssertEq(env.opens, 1, "closed by the player: the same profession does not open it again")
+			env.name = "Mining"
+			env.Show()
+			AssertEq(env.opens, 2, "another profession does")
+			env.shown = false
+			Advisor.OnProfessionClosed()
+			env.Show()
+			AssertEq(env.opens, 3, "and so does a new opening of the game's window")
+		end)
+	end)
+
+	Test("Open with the profession: it waits for the profession's name and skips another player's link", function()
+		WithAutoOpen(true, function(env)
+			env.name = nil
+			env.Show()
+			AssertEq(env.opens, 0, "the client has not named the profession yet")
+			env.name = "Alchemy"
+			Advisor.TryAutoOpen()
+			AssertEq(env.opens, 1, "the next list update opens it")
+			env.shown = false
+			Advisor.OnProfessionClosed()
+			env.linked = true
+			env.Show()
+			AssertEq(env.opens, 1, "a linked profession opens nothing")
+		end)
+	end)
 end

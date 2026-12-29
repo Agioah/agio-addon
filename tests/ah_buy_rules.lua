@@ -449,6 +449,34 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Buy quantity: an item of a materials search opens in units with what is left to buy, and a purchase lowers it", function()
+		WithFrames(function()
+		local savedUnit = Agio.db.ahQtyUnit
+		Agio.db.ahQtyUnit = "max"
+		local root
+		local ok, err = pcall(function()
+			root = BuildView(function(parent, side, onBuy)
+				return Agio.UI.BuyView.Create(parent, side, onBuy)
+			end)
+			local function Item(id, wanted)
+				return { id = id, key = "i:" .. id, name = "Lino", maxStack = 20, isCommodity = true, itemKey = { itemID = id }, wantedQty = wanted,
+					offers = { { isCommodity = true, itemID = id, price = 100, unitPrice = 100, qty = 15 } } }
+			end
+			local box = root:QuantityBoxForTests()
+			root:SelectItemForTests(Item(2592, 12))
+			AssertEq(Agio.Config.Get("ahQtyUnit"), "units", "the field is on Cantidad, whatever unit was used before")
+			AssertEq(box:GetValue(), 12, "with the 12 units that are missing")
+			root:SelectItemForTests(Item(2593, 40))
+			AssertEq(box:GetValue(), 15, "never more than the units on sale")
+			root:SelectItemForTests(Item(2594, nil))
+			AssertEq(box:GetValue(), 0, "an item of any other list starts empty, as always")
+		end)
+		Agio.db.ahQtyUnit = savedUnit
+		if root then root:Hide() end
+		AssertTrue(ok, tostring(err))
+		end)
+	end)
+
 	Test("Buy tab: has no Max button", function()
 		local _, buttons = BuildView(function(parent, side, onBuy)
 			return Agio.UI.BuyView.Create(parent, side, onBuy)

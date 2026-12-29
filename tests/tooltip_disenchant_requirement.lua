@@ -10,7 +10,7 @@ return function(Test, AssertEq, AssertTrue)
 	local DASH = "—"
 	local ITEM = 9311
 	local GOLD = { 1, 0.82, 0 }
-	local VALUE_KEYS = { "tooltipShowTypical", "tooltipShowLowest", "tooltipShowVendorSell", "tooltipShowDemand", "tooltipShowStock" }
+	local VALUE_KEYS = { "tooltipShowTypical", "tooltipShowLowest", "tooltipShowVendorSell", "tooltipShowDemand", "tooltipShowStock", "tooltipShowMarketStock" }
 
 	local shift = false
 	local describe = nil -- the Agio.Disenchant.Describe answer of the current test

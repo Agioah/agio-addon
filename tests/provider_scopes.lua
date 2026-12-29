@@ -1,6 +1,6 @@
 -- Offline tests for the price scopes of the Agio Sync pricebook reader: the realm scope '<Ruleset>-<Faction>' comes from the
 -- game rules (C_GameRules), with the realm name only as a fallback when C_GameRules is missing; the region scope is
--- 'Forever-<PORTAL>' or, on Hardcore, 'Forever-HC-<PORTAL>'. The pricebook itself is one table for the character's house.
+-- 'Forever-<PORTAL>' or, on Hardcore, 'Forever-HC-<PORTAL>'. The pricebook is only read by the characters of its own region and ruleset.
 -- The client is stubbed (C_GameRules, Enum, GetRealmName, UnitFactionGroup, GetCVar) and restored after each run.
 return function(Test, AssertEq, AssertTrue)
 local Agio = _G.Agio
@@ -196,14 +196,14 @@ Test("Price scopes: the price series id is built from the resolved realm and reg
 	Bridge.ResetForTests()
 end)
 
-Test("Price scopes: the pricebook is one table, the same whatever the scope of the character", function()
+Test("Price scopes: a character reads the pricebook of its own ruleset, never the one of another", function()
 	Bridge.ResetForTests()
 	TestPricebook.Set(TestAddonNs, { [9001] = { lowest = 100, typical = 120 } })
 	WithClient({ realm = "Realm 1", faction = "Alliance", portal = "US", rules = { hardcore = true, rp = true, pvp = true } }, function()
-		AssertEq(Bridge.GetItemPrices("i:9001").lowest, 100, "Hardcore character reads the pricebook")
+		AssertEq(Bridge.GetItemPrices("i:9001"), nil, "a Hardcore character does not get the prices of Normal")
 	end)
 	WithClient({ realm = "Realm 1", faction = "Horde", portal = "US", rules = {} }, function()
-		AssertEq(Bridge.GetItemPrices("i:9001").typical, 120, "Normal character reads the same pricebook")
+		AssertEq(Bridge.GetItemPrices("i:9001").typical, 120, "a Normal character reads the pricebook of Normal")
 	end)
 	TestPricebook.Clear(TestAddonNs)
 	Bridge.ResetForTests()

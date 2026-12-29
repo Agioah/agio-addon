@@ -4,9 +4,9 @@ _G.Agio = Agio
 -- The latest price of every item of the player's realm series, kept in the core saved data (AgioDB.latestPrices), so
 -- tooltips, the Sell tab, accounting and the price engine read it at login with no history addon loaded:
 --   latestPrices = { series = "us.normal.horde", items = { ["i:123"] = "<record>" } }
--- A record is six fields separated by ';': day, lowest, market, longTerm, totalQty, listings. Whole numbers are base-36
--- text, an empty field is a value that is unknown.
--- The record holds the last stored day of the item (the daily price).
+-- A record is seven fields separated by ';': day, lowest, market, longTerm, totalQty, listings, qtyDay. Whole numbers are
+-- base-36 text, an empty field is a value that is unknown. Old six-field records decode with qtyDay = day when totalQty is set.
+-- The record holds the last stored day of the item (the daily price) and the day of its last counted market stock (qtyDay).
 -- The history addon writes it (Put, Reset); the core reads it (Get).
 
 local PriceLatest = {}
@@ -52,18 +52,19 @@ local function Field(v)
 end
 
 --- Encodes one latest record. Missing or non-positive fields are empty.
----@param rec table  { day, lowest, typical, longTerm, totalQty, listings }
+---@param rec table  { day, lowest, typical, longTerm, totalQty, listings, qtyDay }
 ---@return string
 function PriceLatest.Encode(rec)
 	return table.concat({
 		Field(rec.day), Field(rec.lowest), Field(rec.typical), Field(rec.longTerm),
-		Field(rec.totalQty), Field(rec.listings),
+		Field(rec.totalQty), Field(rec.listings), Field(rec.qtyDay),
 	}, ";")
 end
 
 --- Decodes one latest record; nil when the text is not a record.
+--- Accepts old six-field records: when totalQty is present they decode with qtyDay = day.
 ---@param text string|nil
----@return table|nil  { day, lowest, typical, longTerm, totalQty, listings }
+---@return table|nil  { day, lowest, typical, longTerm, totalQty, listings, qtyDay }
 function PriceLatest.Decode(text)
 	if type(text) ~= "string" then
 		return nil
@@ -72,7 +73,7 @@ function PriceLatest.Decode(text)
 	for piece in string.gmatch(text .. ";", "([^;]*);") do
 		f[#f + 1] = piece
 	end
-	if #f ~= 6 then
+	if #f ~= 6 and #f ~= 7 then
 		return nil
 	end
 	---Reads one base-36 field: nil for an empty field.
@@ -84,13 +85,17 @@ function PriceLatest.Decode(text)
 		end
 		return tonumber(s, 36)
 	end
+	local day = Num(f[1])
+	local totalQty = Num(f[5])
+	local qtyDay = (#f == 7) and Num(f[7]) or (totalQty and day or nil)
 	return {
-		day = Num(f[1]),
+		day = day,
 		lowest = Num(f[2]),
 		typical = Num(f[3]),
 		longTerm = Num(f[4]),
-		totalQty = Num(f[5]),
+		totalQty = totalQty,
 		listings = Num(f[6]),
+		qtyDay = qtyDay,
 	}
 end
 
@@ -187,7 +192,7 @@ end
 --- write for another series is ignored, and an empty map adopts the first series that writes to it.
 ---@param series string
 ---@param key string
----@param rec table|nil  { day, lowest, typical, longTerm, totalQty, listings }
+---@param rec table|nil  { day, lowest, typical, longTerm, totalQty, listings, qtyDay }
 ---@return boolean written
 function PriceLatest.Put(series, key, rec)
 	local map = Map()
@@ -211,8 +216,10 @@ function PriceLatest.Put(series, key, rec)
 	return true
 end
 
---- Publishes what was seen of one item: the newest day wins, the same day merges (a field given replaces the stored one, a
---- field left nil keeps it), and an older day never replaces the stored record. With day nil nothing is stored.
+--- Publishes what was seen of one item: prices and units are tracked by their own days (day and qtyDay).
+--- For prices: the newest day wins, the same day merges, and an older day never replaces them.
+--- For units (totalQty, listings, qtyDay): publishing prices only keeps them; publishing totalQty on a newer or equal day
+--- replaces all three; an older day never replaces newer units. With day nil nothing is stored.
 --- Works with no history addon loaded.
 ---@param series string
 ---@param key string
@@ -234,20 +241,24 @@ function PriceLatest.Publish(series, key, day, fields)
 	local cur = PriceLatest.Decode(map.items[key]) or {}
 	local rec = {
 		day = cur.day, lowest = cur.lowest, typical = cur.typical, longTerm = cur.longTerm,
-		totalQty = cur.totalQty, listings = cur.listings,
+		totalQty = cur.totalQty, listings = cur.listings, qtyDay = cur.qtyDay,
 	}
-	if type(day) == "number" and (rec.day == nil or day >= rec.day) then
-		if day > (rec.day or -1) then
-			rec.lowest, rec.typical, rec.longTerm = fields.lowest, fields.typical, fields.longTerm
-			rec.totalQty, rec.listings = fields.totalQty, fields.listings
-		else
-			rec.lowest = fields.lowest or rec.lowest
-			rec.typical = fields.typical or rec.typical
-			rec.longTerm = fields.longTerm or rec.longTerm
-			rec.totalQty = fields.totalQty or rec.totalQty
-			rec.listings = fields.listings or rec.listings
+	if type(day) == "number" then
+		if rec.day == nil or day >= rec.day then
+			if day > (rec.day or -1) then
+				rec.lowest, rec.typical, rec.longTerm = fields.lowest, fields.typical, fields.longTerm
+			else
+				rec.lowest = fields.lowest or rec.lowest
+				rec.typical = fields.typical or rec.typical
+				rec.longTerm = fields.longTerm or rec.longTerm
+			end
+			rec.day = day
 		end
-		rec.day = day
+		if type(fields.totalQty) == "number" and fields.totalQty > 0 and (rec.qtyDay == nil or day >= rec.qtyDay) then
+			rec.totalQty = fields.totalQty
+			rec.listings = fields.listings
+			rec.qtyDay = day
+		end
 	end
 	local packed = PriceLatest.Encode(rec)
 	local hadKey = map.items[key] ~= nil
@@ -283,6 +294,31 @@ function PriceLatest.SetPassiveDay(series, day)
 		map.passive = {}
 	end
 	map.passive[series] = day
+end
+
+--- The UTC day of the last completed Full Scan of one series, or nil when none ran.
+---@param series string
+---@return number|nil
+function PriceLatest.FullScanDay(series)
+	local map = Map()
+	if not map or type(map.fullScan) ~= "table" then
+		return nil
+	end
+	return map.fullScan[series]
+end
+
+--- Stores the UTC day of the last completed Full Scan of one series.
+---@param series string
+---@param day number
+function PriceLatest.SetFullScanDay(series, day)
+	local map = Map()
+	if not map or type(series) ~= "string" or type(day) ~= "number" then
+		return
+	end
+	if type(map.fullScan) ~= "table" then
+		map.fullScan = {}
+	end
+	map.fullScan[series] = day
 end
 
 --- The last external desktop-app downloadTime ingested for one series, or nil when none ran.

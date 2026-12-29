@@ -137,7 +137,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(cfg ~= nil, "the configuration window is built")
 			local texts = Stub.VisibleTexts(cfg)
 			for _, text in ipairs({
-				"BUZÓN - CONFIGURACIÓN", "ALTS", "Alt de mercado", "Qué recibe", "Ghost-Otherrealm",
+				"ALTS", "Alt de mercado", "Qué recibe", "Ghost-Otherrealm",
 				"SUGERENCIAS IGNORADAS (1)", "Metal", "Categoría para Arthas-Forever", "Restaurar",
 				"DATOS GUARDADOS", "Historial de 7 días (0)", "Destinatarios recientes (1)", "Borrar",
 			}) do
