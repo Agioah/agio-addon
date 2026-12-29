@@ -432,6 +432,39 @@ return function(Test, AssertEq, AssertTrue)
 		local rows = buy:GetBrowseItems()
 		AssertEq(#rows, 60, "asking for the whole displayed list builds the rest")
 		AssertEq(buy:BrowseLoadStateForTests().loaded, 60, "and every row is now loaded")
+		-- Every order of the menu loads in parts too: the whole list is ordered, and only the rows needed are built. The prices
+		-- go down as the id goes up, so the cheapest item is the last one of the category.
+		local listRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function(key, opts)
+			if opts and opts.market then
+				return 100000, 0, "typical"
+			end
+			return 2000000 - Agio.ItemKey.ToID(key), 0, "lowest"
+		end
+		local highest = 0
+		for i = 1, #rows do
+			highest = math.max(highest, rows[i].id)
+		end
+		for _, order in ipairs({ "price", "mkt", "name" }) do
+			buy:SetItemOrderForTests(order)
+			AssertEq(buy:BrowseLoadStateForTests().total, 60, order .. ": the ordered list knows all 60 items")
+			AssertEq(buy:BrowseLoadStateForTests().loaded, 24, order .. ": and builds only the first chunk")
+			-- Picking the category again with the order saved reads the same list.
+			buy:SelectModeForTests("topsellers")
+			buy:SelectModeForTests("categories")
+			AssertEq(buy:BrowseLoadStateForTests().total, 60, order .. ": a category opened with the order knows them all")
+			AssertEq(buy:BrowseLoadStateForTests().loaded, 24, order .. ": and loads in parts")
+			buy:BrowseLoadStateForTests().wheel(nil, -30)
+			AssertTrue(buy:BrowseLoadStateForTests().loaded > 24, order .. ": the scroll builds more rows")
+			AssertEq(buy:BrowseLoadStateForTests().scroll, 30, order .. ": and moves the list")
+			local ordered = buy:GetBrowseItems()
+			AssertEq(#ordered, 60, order .. ": every item is listed")
+			if order ~= "name" then
+				AssertEq(ordered[1].id, highest, order .. ": the cheapest item of the whole category is first")
+			end
+		end
+		buy:SetItemOrderForTests("")
+		Agio.PriceEngine.GetReference = listRef
 		Agio.Config.SaveLayout("ah", { buyCategoryId = "" })
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
@@ -1858,7 +1891,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Browse search #158: the text does not leak between Buy and browse; the list keeps its cap", function()
+	Test("Browse search #158: the text does not leak between Buy and browse; the browse list has no cap", function()
 		WithPriceFeed(function(env)
 			AH.SetBrowse(true)
 			AHFrame.ApplyMode()
@@ -1869,7 +1902,7 @@ return function(Test, AssertEq, AssertTrue)
 			local buy = f._viewOf("buy")
 			UserType(buy, "Precio")
 			RunQueue(env)
-			AssertEq(#buy:GetBrowseItems(), BI.MAX_RESULTS, "the results are capped at the browse list's maximum")
+			AssertEq(#buy:GetBrowseItems(), 320, "every result is listed, past the live list's maximum")
 			AH.SetBrowse(false)
 			AHFrame.ApplyMode()
 			AssertEq(f._viewOf("buy"):BrowseLayoutForTests().searchText, "", "the text typed in browse does not reach Buy")
@@ -1919,7 +1952,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Browse no quotes #166: category, search, best sellers, counts and late prices hide items with no quote", function()
+	Test("Browse shows everything: category, search, best sellers and counts list items with no quote", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRead = BI.ReadKnown
 		local realRef = Agio.PriceEngine.GetReference
@@ -2009,24 +2042,22 @@ return function(Test, AssertEq, AssertTrue)
 
 			-- Category list & counts
 			buy:PickCategoryForTests("b:7")
-			AssertEq(#buy:GetBrowseItems(), 1, "browse category lists only the quoted item")
-			AssertEq(buy:GetBrowseItems()[1].id, 930001, "item with lowest > 0")
+			AssertEq(#buy:GetBrowseItems(), 4, "browse category lists every named item, with or without a quote")
 			buy:CategoryRowsForTests()
 			local rows = buy:CategoryRowsForTests()
 			local count7 = nil
 			for _, r in ipairs(rows) do
 				if r.id == "b:7" then count7 = r.count end
 			end
-			AssertEq(count7, 1, "category count equals the rows it leads to")
+			AssertEq(count7, 4, "category count equals the rows it leads to")
 
 			-- Text search
 			UserType(buy, "Cuota")
-			AssertEq(#buy:GetBrowseItems(), 2, "browse text search lists only the 2 quoted items")
+			AssertEq(#buy:GetBrowseItems(), 5, "browse text search lists the 5 matching items")
 
 			-- Best sellers
 			buy:SelectModeForTests("topsellers")
-			AssertEq(#buy:GetBrowseItems(), 1, "browse best sellers lists only the quoted item")
-			AssertEq(buy:GetBrowseItems()[1].id, 930001, "only item 930001 has a live quote")
+			AssertEq(#buy:GetBrowseItems(), 4, "browse best sellers lists every item")
 
 			-- Count cache does not mix two houses
 			local idx = BI.Peek()
@@ -2049,13 +2080,13 @@ return function(Test, AssertEq, AssertTrue)
 			local cLive = BI.CountNodes(idx, nodes, nil, nil, "live")
 			AssertEq(cLive["b:7"], 4, "live mode count is all 4 named items (not mixed with browse)")
 
-			-- Price arrives later: item 930004 becomes visible
+			-- A price that arrives later neither adds nor removes a row
 			refs["i:930004"] = { copper = 7700, tag = "lowest" }
 			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
 			buy:SelectModeForTests("categories")
 			buy:PickCategoryForTests("b:7")
 			UserType(buy, "")
-			AssertEq(#buy:GetBrowseItems(), 2, "late price makes item appear in category")
+			AssertEq(#buy:GetBrowseItems(), 4, "a late price keeps the same rows")
 
 			-- Player with no data at all keeps empty_no_scan_browse
 			Agio.PriceEngine.GetKnownItemKeys = function() return {} end

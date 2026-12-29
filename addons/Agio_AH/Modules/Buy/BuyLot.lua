@@ -78,6 +78,26 @@ function BuyLot.IsBatchEligible(row, target)
 	return true
 end
 
+--- The target rows of a single-auction batch (owner rule, see docs/spec/03): every auction at the target's unit price and of
+--- its variant, not only the clicked one. Returns the index of the last one, 0 when none is left.
+---@param offers table[]|nil
+---@param targetPrice number the unit price of the target
+---@param variant any the variant of the clicked row, nil when it was not read
+---@return integer last
+---@return table<integer, boolean> group the indexes of the target rows
+function BuyLot.TargetGroup(offers, targetPrice, variant)
+	local last, group = 0, {}
+	for index, row in ipairs(type(offers) == "table" and offers or {}) do
+		local unit = math.floor(tonumber(row.unitPrice or row.price) or 0)
+		if unit > 0 and unit == targetPrice and row.hasBuyout ~= false
+			and (variant == nil or row.variant == nil or row.variant == variant) then
+			last = index
+			group[index] = true
+		end
+	end
+	return last, group
+end
+
 --- Profit-only Max batch for the middle click. The clicked row `N` sets the resale target `P`; its net return is the core
 --- AH cut helper. A row inside 1..N is profitable only when its unit price is strictly below that net return. Only those
 --- rows are painted and summed; rows with `unitPrice >= P_net` are ignored by the batch.

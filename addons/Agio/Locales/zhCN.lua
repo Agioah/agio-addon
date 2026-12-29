@@ -1792,6 +1792,7 @@ Agio.Strings.DefineLocale("zhCN", true, function()
 		["The welcome is not loaded."] = "欢迎引导未加载。",
 		["There are no items in the list to refresh."] = "列表中没有可刷新的物品。",
 		["There is no edit to undo."] = "没有可撤销的编辑。",
+		["There is no quote. Waiting for a new one..."] = "暂无报价。等待新报价...",
 		["There is no room for the lists on that side."] = "那一侧没有足够空间显示列表。",
 		["There is no route to start."] = "没有可开始的路线。",
 		["This action is not available in this client version."] = "此操作在当前客户端版本不可用。",

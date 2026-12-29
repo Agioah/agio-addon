@@ -1792,6 +1792,7 @@ Agio.Strings.DefineLocale("it", true, function()
 		["The welcome is not loaded."] = "Il benvenuto non è caricato.",
 		["There are no items in the list to refresh."] = "Non ci sono oggetti nella lista da aggiornare.",
 		["There is no edit to undo."] = "Non c'è alcuna modifica da annullare.",
+		["There is no quote. Waiting for a new one..."] = "Nessuna quotazione. In attesa di una nuova...",
 		["There is no room for the lists on that side."] = "Non c'è spazio per le liste su quel lato.",
 		["There is no route to start."] = "Non c'è alcuna rotta da avviare.",
 		["This action is not available in this client version."] = "Questa azione non è disponibile in questa versione del client.",

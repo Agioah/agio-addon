@@ -1834,6 +1834,7 @@
   "The welcome is not loaded.": "Окно приветствия не загружено.",
   "There are no items in the list to refresh.": "В списке нет предметов для обновления.",
   "There is no edit to undo.": "Нет правок для отмены.",
+  "There is no quote. Waiting for a new one...": "Цены нет. Ждём новую...",
   "There is no room for the lists on that side.": "С той стороны нет места для списков.",
   "There is no route to start.": "Нет маршрута для запуска.",
   "This action is not available in this client version.": "Это действие недоступно в данной версии клиента.",

@@ -1792,6 +1792,7 @@ Agio.Strings.DefineLocale("ko", true, function()
 		["The welcome is not loaded."] = "환영 안내가 로드되지 않았습니다.",
 		["There are no items in the list to refresh."] = "목록에 새로고침할 아이템이 없습니다.",
 		["There is no edit to undo."] = "실행 취소할 편집 내역이 없습니다.",
+		["There is no quote. Waiting for a new one..."] = "가격이 없습니다. 새 가격을 기다리는 중...",
 		["There is no room for the lists on that side."] = "그쪽에는 목록을 둘 공간이 없습니다.",
 		["There is no route to start."] = "시작할 경로가 없습니다.",
 		["This action is not available in this client version."] = "이 클라이언트 버전에서는 사용할 수 없는 동작입니다.",

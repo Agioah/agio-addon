@@ -52,9 +52,10 @@ if TEST_FILES_RAW and TEST_FILES_RAW ~= "" then
 end
 local debugGetInfo = debug and debug.getinfo
 
+-- AGIO_TEST_EXTRA (comma-separated full paths) also loads test files kept outside the repository.
 -- AGIO_TEST_PART=<i>/<n> runs one part of the suite (tests/shards.lua); AGIO_TEST_SLOW_LIST=<file> writes the list of slow
 -- tests that shares them out. Read here: the sandbox seals os and io later.
-local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), skipped = 0 }
+local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), extra = os.getenv("AGIO_TEST_EXTRA") or "", skipped = 0 }
 do
 	local part, count = (os.getenv("AGIO_TEST_PART") or ""):match("^(%d+)/(%d+)$")
 	if part then
@@ -557,6 +558,9 @@ assert(loadfile("../tests/ah_buy_end_to_end.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_commodity_confirm_quote.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_ask_qa2.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_throttle_qa2.lua"))()(Test, AssertEq, AssertTrue)
+for path in Parts.extra:gmatch("[^,]+") do
+	assert(loadfile(path))()(Test, AssertEq, AssertTrue)
+end
 assert(loadfile("../tests/buy_gold_check.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/purchase_reload.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/owned_auctions.lua"))()(Test, AssertEq, AssertTrue)

@@ -130,7 +130,9 @@ comment, another document or a refactor is never a reason to change it, and a te
 - **Non-stackable items and single-auction rows** (`BuyValidation.IsSingleAuctionRow`, owner decision): the middle click sets
   the same batch as for a stackable item: the target row `N`, the green rows `1..N` whose resale at the target's price leaves a
   profit after the house cut, and the profit column. It writes nothing in `Cantidad` (the field stays hidden) and buys nothing.
-  A second middle click on the target clears it. Inside that batch `Comprar` buys one piece of an auction, as described in
+  Each auction has its own row, so **every auction at the clicked unit price** (and of the clicked row's variant) is the target: all
+  of them are painted as the target (`BuyLot.TargetGroup`), `N` is the last of them, and a second middle click on any of them
+  clears the batch. Inside that batch `Comprar` buys one piece of an auction, as described in
   "Single-auction batch" below. An item auction of a known stack size above 1 (a stackable item's own listing) is out of this rule:
   it keeps the stackable batch of the first bullet.
 - **Single-auction batch (non-stackable items, owner decision).** While the batch of a single-auction row is active:
@@ -406,7 +408,9 @@ quantity rule, the unit selector and the price checks are the same in both.
      inside the modal's physical `OnClick`). Cancelling the modal drops the quote and buys nothing. There is no second
      click on the row. A quote above the hard ceiling, or for another quantity, closes the modal as a cancel, marks the
      list stale and shows the price-changed toast; the higher total is never offered.
-   - A **non-commodity** row (single item auction) opens the modal first: the purchase starts only after it is confirmed.
+   - A **non-commodity** row (single item auction) opens the modal first: the purchase starts only after it is confirmed. The
+    modal runs the confirmation **before** it hides, as Blizzard's own dialogs do: the client blocks a `PlaceBid` sent after the
+    clicked button is hidden (#233).
    - The quantity refusals `qty_required`, `qty_zero` and `no_offers` are modals; the others are toasts.
    - A sniper lot is always asked in the modal.
 3. **Changing the mode** (`CONFIG_CHANGED` of `ahAskMode` or `ahGoblinMode`): a waiting quote, or an open Ask Mode modal,
@@ -435,6 +439,9 @@ quantity rule, the unit selector and the price checks are the same in both.
 - The confirmation state waits for the server quote with the plain `Comprar` -> `Confirmar` label swap;
   a quote that is rejected (price above the ceiling, unavailable, index desync) restores the plain label
   and clears the pending state instead of confirming.
+- **A blocked call ends the purchase at once.** The client reports `ADDON_ACTION_BLOCKED` inside the blocked call, with the module
+  that made it (`Agio_AH` or `Agio`). The purchase is stored as pending before the call, so the report finds it: the row goes
+  idle, nothing is bought and one toast says so. No purchase waits for the safety timeout after a block.
 - The busy flag is cleared on every terminal event, on the safety timeout and on any rejection; a
   subsequent click is never swallowed by a stale busy state.
 - **Gold check before every send.** `Agio.AH.Buy` compares the player's gold (`Agio.Money.CanAfford`, which never refuses an
@@ -636,16 +643,22 @@ with the source and the number of offers.
   While known offers are on screen, the footer's loading label reads "Updating..." (es "Actualizando..."). It does not
   cover the offer grid. With no known offers, the view shows the "Loading offers..." label (es "Cargando ofertas...")
   as before. Either label hides after 4 s, or when the answer arrives, whichever comes first; the offers stay.
-- **Nobody sells it.** The client may send no answer at all to a search of an item that has no auctions. A search of the selected
-  item in the Buy tab with no answer 3 s after it was sent is checked once with a price query of that single item
-  (`Query.SearchItemKeys`, through the gate). It works the same in every auction house.
+- **Nobody sells it.** The client may send no answer at all to a search of an item that has no auctions, and its price query
+  may still name an item whose last auction is gone (#234). So the wait of the Buy tab always ends (`OfferCheck`):
+  - A search with no answer 0.5 s after it was sent (a normal answer takes about 0.3 s), with no known offers on screen: the
+    loading label ends and the grid says "No hay cotización. Esperando una nueva..." (en: "There is no quote. Waiting for a
+    new one..."). An answer that arrives later, at any moment, replaces the note.
+  - A search with no answer 1 s after it was sent is checked with a price query of that single item (`Query.SearchItemKeys`,
+    through the gate). Every search is checked, also a second one of the same item. It works the same in every auction house.
   - The check answers without the item: the item has no offers. The loading label ends, the offer grid says "Nadie vende este
     objeto ahora." (en: "Nobody sells this item right now."), and the absence is recorded for the open house as an empty search
     answer is (`Query.RecordSearchAbsent`, see "Search answers" in `02-HISTORY365-MARKET-PROVIDER.md`).
-  - The check answers with the item: the item is searched once more.
-  - The check has no answer in 6 s either: nothing is recorded, because no answer is not a proof. The loading label ends and the
+  - The check answers with the item: the item is searched once more, for the last time. That search sends no other price query.
+  - The check has no answer in 4 s, or the last search has none in 4 s: nothing is recorded, because no answer is not a proof. The loading label ends and the
     grid says "La subasta no respondió. Pulsa R para intentar de nuevo." (en: "The auction house did not answer. Press R to try
     again.").
+  - `Query.SearchItem` asks for the item's info (`GetItemKeyInfo`) before it searches: the client may ignore the search of an
+    item it has not cached.
   - A new selection or the Auction House closing cancels the check. An empty search answer shows the first message at once.
 - **Sell (Vender).** Every pick of a bag row (a click, `auto`, `bag`, `post` or `show`) paints the known offers before the
   competition search goes out. When some are known and the search is sent or parked, the footer's loading label reads
@@ -1017,7 +1030,7 @@ auction house.
   tab only (no refresh icon); on Más vendidos the box is hidden and the list takes its room. With one tab only, the switch is hidden
   and the box is at the top.
 - **Text search (#158).** The box searches the browse index, not the picked category: every known item whose name holds the text
-  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), at most 300 rows, in
+  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), in
   slices of 400 index entries per frame so the list does not stall, debounced while typing. It sends no query to the client. The
   results use the list's sort and price columns and take the same clicks as a category row. An empty box (or its clear button)
   brings back the category or Más vendidos that was shown; a text nothing matches shows "No item matches the search." (es:
@@ -1028,12 +1041,11 @@ auction house.
   needs the item's name: the stored name, the name shipped with Agio or the client's cache. A name the client has not cached is
   requested, and the row appears when the answer arrives. An item with no name is not listed, and no "Item #id" row is shown.
   Categories list named items only.
-  In browse mode only (`browseMode`), an item with no quote is not listed or counted. An item has a quote when its row would
-  show a price greater than zero (`liveMins` first, where `0` means no offers; else `PriceEngine.GetReference` for the open
-  house with tag `"lowest"` and copper greater than zero). The rule applies to the category list, the text search,
-  `Más vendidos`, the category counts and the header count, so every count matches the rows it leads to. The count cache is
-  keyed by mode, house and price updates (`PriceFeed` / `HOUSE_PRICES_UPDATED` / `PRICEBOOK_PUBLISHED`), and an item whose
-  price arrives later appears when the list and counts refresh. The live mode is unchanged.
+  Every named item is listed and counted, with or without a price, in every category, in the text search and in Más vendidos (owner
+  decision of 0.18.3, which replaces #166): a row with no price shows an empty price cell, and its price appears when one
+  arrives. Browse mode has no limit of rows per category or per search: the list
+  loads in parts as the player scrolls, in every order of the menu (the whole list is ordered first, then only the rows needed are built). With the Auction House open every known item is listed
+  too (#235): an item with no quote says so in the offers grid when it is opened.
   The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
   burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
   (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its
@@ -1451,7 +1463,8 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
 - **Last category.** The Buy tab opens on the category chosen last. The choice is saved as the category id in
   `windowLayout.ah.buyCategoryId` when it is picked, so it is the same in the next session. When the saved id is not in the
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
-- **Rows of a category.** A category lists at most 300 of its known items (`BrowseIndex.MAX_RESULTS`), in name order. The text
+- **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
+  (`BrowseIndex.MAX_RESULTS`) before the house answers, in name order; browse mode lists them all. The text
   search of the Buy tab is not capped at 300 by the addon (see "Open points").
 
 Above the offers table, on the click-legend line, sits the **`Actualizar ofertas`** (`Refresh offers`) button, right-aligned

@@ -2,6 +2,23 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.18.3
+
+### Auction House
+
+- Items that do not stack: the middle click now marks every auction at the price you click, not only that row. The cheaper ones
+  that leave a profit stay in green, and a second middle click on any of them clears the mark (#237).
+
+### Hotfixes
+
+- With "Ask" before buying, the items that do not stack can be bought again: the game blocked the purchase and the window stayed
+  waiting (#233). If the game ever blocks a purchase, Agio now says so at once.
+- An item the Auction House does not answer for no longer loads forever: the list says there is no quote and that it waits for a new
+  one. If one arrives it is shown, and if not, the wait ends with a message (#234).
+- Browse Auction House shows every item Agio knows, with or without a price, and no longer stops at 300 per category.
+- Browse Auction House loads its list as you scroll in every order. With an order other than Manual, a category could show only its
+  first 24 items.
+
 ## 0.18.2
 
 ### Auction House

@@ -263,6 +263,8 @@ function Query.SearchItem(itemKey, owner)
 	if not gateOk then
 		return false, refusal
 	end
+	-- The client may ignore the search of an item it has not cached: asking for its info first loads it (#234).
+	Api.GetItemKeyInfo(itemKey)
 	local ok, sendRefusal = Api.SendSearchQuery(itemKey, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
 	if ok then
 		searchOwnerByKey[Api.KeyString(itemKey)] = owner or "other"
