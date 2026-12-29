@@ -1,0 +1,477 @@
+{
+  "version": "0.18.2",
+  "previous": "0.18.1",
+  "changes": [
+    {
+      "id": "ah-buy-offers",
+      "title": "Long-term price across the whole chart",
+      "area": "Auction House",
+      "text": "The long-term price line covers the whole period instead of only the last days.",
+      "status": "changed",
+      "before": {
+        "src": "ah-buy-offers-before.webp",
+        "width": 1600,
+        "height": 883
+      },
+      "after": {
+        "src": "ah-buy-offers-after.webp",
+        "width": 1600,
+        "height": 883
+      },
+      "focus": {
+        "x": 0.7646,
+        "y": 0.2059,
+        "w": 0.2305,
+        "h": 0.0632
+      }
+    },
+    {
+      "id": "lists-search",
+      "title": "Searching \"ingot\" finds the bars",
+      "area": "Buy lists",
+      "text": "Nothing used to appear. Now it lists the items that can be auctioned, and only those, with a counter; the mouse wheel shows the rest.",
+      "status": "changed",
+      "before": {
+        "src": "lists-search-before.webp",
+        "width": 680,
+        "height": 1360
+      },
+      "after": {
+        "src": "lists-search-after.webp",
+        "width": 680,
+        "height": 1360
+      },
+      "focus": {
+        "x": 0.0,
+        "y": 0.0956,
+        "w": 1.0,
+        "h": 0.6368
+      }
+    },
+    {
+      "id": "lists-empty-group",
+      "title": "The empty group reads in full",
+      "area": "Buy lists",
+      "text": "The text ended in a symbol the game could not draw. Now it says how to add items.",
+      "status": "changed",
+      "before": {
+        "src": "lists-empty-group-before.webp",
+        "width": 680,
+        "height": 1360
+      },
+      "after": {
+        "src": "lists-empty-group-after.webp",
+        "width": 680,
+        "height": 1360
+      },
+      "focus": {
+        "x": 0.0235,
+        "y": 0.2206,
+        "w": 0.8647,
+        "h": 0.1103
+      }
+    },
+    {
+      "id": "mail-refresh",
+      "title": "A button to refresh the mailbox",
+      "area": "Mailbox",
+      "text": "The mailbox no longer reloads by itself. The button blinks when more mail is waiting, and you decide when.",
+      "status": "changed",
+      "before": {
+        "src": "mail-refresh-before.webp",
+        "width": 1600,
+        "height": 1012
+      },
+      "after": {
+        "src": "mail-refresh-after.webp",
+        "width": 1600,
+        "height": 1012
+      },
+      "focus": {
+        "x": 0.5357,
+        "y": 0.2129,
+        "w": 0.0776,
+        "h": 0.0871
+      }
+    },
+    {
+      "id": "accounting-data",
+      "title": "Your current gold at a glance",
+      "area": "Accounting",
+      "text": "New card with the gold you hold across your characters. The chart uses the same total.",
+      "status": "changed",
+      "before": {
+        "src": "accounting-data-before.webp",
+        "width": 1600,
+        "height": 992
+      },
+      "after": {
+        "src": "accounting-data-after.webp",
+        "width": 1600,
+        "height": 992
+      },
+      "focus": {
+        "x": 0.014,
+        "y": 0.1435,
+        "w": 0.945,
+        "h": 0.7065
+      }
+    },
+    {
+      "id": "accounting-empty",
+      "title": "Current gold with no movements",
+      "area": "Accounting",
+      "text": "The card shows even when there are no sales or purchases yet.",
+      "status": "changed",
+      "before": {
+        "src": "accounting-empty-before.webp",
+        "width": 1600,
+        "height": 992
+      },
+      "after": {
+        "src": "accounting-empty-after.webp",
+        "width": 1600,
+        "height": 992
+      },
+      "focus": {
+        "x": 0.014,
+        "y": 0.1435,
+        "w": 0.945,
+        "h": 0.1952
+      }
+    },
+    {
+      "id": "prof-recipes",
+      "title": "Profit and Crafting in one tab",
+      "area": "Professions",
+      "text": "\"Recipes\" brings together cost, sale price, profit and the queue, with a search box and quality colours.",
+      "status": "changed",
+      "before": {
+        "src": "prof-recipes-before.webp",
+        "width": 1600,
+        "height": 1079
+      },
+      "after": {
+        "src": "prof-recipes-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-missing",
+      "title": "Recipes you are missing",
+      "area": "Professions",
+      "text": "Shows the recipes you do not know yet that are for sale, with their price and a button to search for them.",
+      "status": "new",
+      "after": {
+        "src": "prof-missing-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-materials",
+      "title": "Materials: only what is left to buy",
+      "area": "Professions",
+      "text": "It takes off what is already in your bags and marks what is complete. The Search button no longer covers the cost.",
+      "status": "changed",
+      "before": {
+        "src": "prof-materials-before.webp",
+        "width": 1600,
+        "height": 1079
+      },
+      "after": {
+        "src": "prof-materials-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-matlist",
+      "title": "A much smaller Material list",
+      "area": "Professions",
+      "text": "It shows only what is missing and its height follows the rows. What you buy comes off at once and waits with an envelope until you collect the mail. The magnifier in the title searches everything missing at once, and Escape does not close it.",
+      "status": "changed",
+      "before": {
+        "src": "prof-matlist-before.webp",
+        "width": 720,
+        "height": 920
+      },
+      "after": {
+        "src": "prof-matlist-after.webp",
+        "width": 720,
+        "height": 920
+      }
+    },
+    {
+      "id": "prof-overview",
+      "title": "With no profession open, Agio asks you to choose one",
+      "area": "Professions",
+      "text": "The game's general page no longer keeps the last profession: this page shows. The selector opens the one you pick, and changing profession is almost immediate.",
+      "status": "new",
+      "after": {
+        "src": "prof-overview-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-alts",
+      "title": "Cooldowns: choose who to follow",
+      "area": "Professions",
+      "text": "Each character has a box to follow it, and the summary counts the ones that are ready.",
+      "status": "changed",
+      "before": {
+        "src": "prof-alts-before.webp",
+        "width": 1600,
+        "height": 1079
+      },
+      "after": {
+        "src": "prof-alts-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-enchant",
+      "title": "Enchants show their own icon",
+      "area": "Professions",
+      "text": "They used to show a question mark. You also see the item you will enchant and the enchant it replaces.",
+      "status": "changed",
+      "before": {
+        "src": "prof-enchant-before.webp",
+        "width": 1600,
+        "height": 1079
+      },
+      "after": {
+        "src": "prof-enchant-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "prof-craft-all",
+      "title": "Craft all with one click",
+      "area": "Professions",
+      "text": "New \"Craft all (N)\" button: one click makes as many as your materials allow of the first craftable recipe in the queue.",
+      "status": "changed",
+      "before": {
+        "src": "prof-craft-all-before.webp",
+        "width": 1600,
+        "height": 1079
+      },
+      "after": {
+        "src": "prof-craft-all-after.webp",
+        "width": 1600,
+        "height": 1079
+      }
+    },
+    {
+      "id": "farm-widget-compact",
+      "title": "Compact Farm before you start",
+      "area": "Farm",
+      "text": "The same simple footer when there is no loot yet.",
+      "status": "changed",
+      "before": {
+        "src": "farm-widget-compact-before.webp",
+        "width": 520,
+        "height": 480
+      },
+      "after": {
+        "src": "farm-widget-compact-after.webp",
+        "width": 520,
+        "height": 480
+      },
+      "focus": {
+        "x": 0.1769,
+        "y": 0.875,
+        "w": 0.3846,
+        "h": 0.0833
+      }
+    },
+    {
+      "id": "farm-compact-loot",
+      "title": "Compact Farm: gold per hour and item count",
+      "area": "Farm",
+      "text": "The footer shows only the estimated gold per hour and the number of items. The coins and the time stay in the full view.",
+      "status": "changed",
+      "before": {
+        "src": "farm-compact-loot-before.webp",
+        "width": 520,
+        "height": 480
+      },
+      "after": {
+        "src": "farm-compact-loot-after.webp",
+        "width": 520,
+        "height": 480
+      },
+      "focus": {
+        "x": 0.3385,
+        "y": 0.875,
+        "w": 0.4115,
+        "h": 0.0958
+      }
+    },
+    {
+      "id": "deals-rows",
+      "title": "The button is always there",
+      "area": "Deals",
+      "text": "With the Auction House closed the button is dimmed and says why it cannot be used.",
+      "status": "changed",
+      "before": {
+        "src": "deals-rows-before.webp",
+        "width": 1600,
+        "height": 953
+      },
+      "after": {
+        "src": "deals-rows-after.webp",
+        "width": 1600,
+        "height": 953
+      },
+      "focus": {
+        "x": 0.0128,
+        "y": 0.1732,
+        "w": 0.6766,
+        "h": 0.5732
+      }
+    },
+    {
+      "id": "deals-refresh",
+      "title": "Refresh prices, beside the search box",
+      "area": "Deals",
+      "text": "The button moves from the title bar to the search box. It asks the open Auction House for the prices of the list you see.",
+      "status": "changed",
+      "before": {
+        "src": "deals-refresh-before.webp",
+        "width": 1600,
+        "height": 953
+      },
+      "after": {
+        "src": "deals-refresh-after.webp",
+        "width": 1600,
+        "height": 953
+      },
+      "focus": {
+        "x": 0.0128,
+        "y": 0.0,
+        "w": 0.8681,
+        "h": 0.7464
+      }
+    },
+    {
+      "id": "ah-top-sellers",
+      "title": "Top sellers at the neutral Auction House",
+      "area": "Auction House",
+      "text": "The tab now shows at the neutral house too, ranked by the sales of that house. It needs Agio Sync.",
+      "status": "changed",
+      "before": {
+        "src": "ah-top-sellers-before.webp",
+        "width": 1600,
+        "height": 883
+      },
+      "after": {
+        "src": "ah-top-sellers-after.webp",
+        "width": 1600,
+        "height": 883
+      },
+      "focus": {
+        "x": 0.0032,
+        "y": 0.1985,
+        "w": 0.2354,
+        "h": 0.7221
+      }
+    },
+    {
+      "id": "welcome-8",
+      "title": "Auction stock, from the welcome",
+      "area": "Welcome",
+      "text": "You can choose to see in the tooltip how many units are listed.",
+      "status": "changed",
+      "before": {
+        "src": "welcome-8-before.webp",
+        "width": 1520,
+        "height": 1240
+      },
+      "after": {
+        "src": "welcome-8-after.webp",
+        "width": 1520,
+        "height": 1240
+      },
+      "focus": {
+        "x": 0.0105,
+        "y": 0.4694,
+        "w": 0.9789,
+        "h": 0.4452
+      }
+    },
+    {
+      "id": "config-page-tooltips",
+      "title": "New tooltip line: auction stock",
+      "area": "Settings",
+      "text": "Shows the units listed in the last full scan. You can change its place.",
+      "status": "changed",
+      "before": {
+        "src": "config-page-tooltips-before.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "after": {
+        "src": "config-page-tooltips-after.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "focus": {
+        "x": 0.2059,
+        "y": 0.5859,
+        "w": 0.7941,
+        "h": 0.3547
+      }
+    },
+    {
+      "id": "config-page-mail",
+      "title": "Simpler mailbox settings",
+      "area": "Settings",
+      "text": "The automatic reload option is gone: the mailbox now has its own refresh button.",
+      "status": "changed",
+      "before": {
+        "src": "config-page-mail-before.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "after": {
+        "src": "config-page-mail-after.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "focus": {
+        "x": 0.1912,
+        "y": 0.1344,
+        "w": 0.8088,
+        "h": 0.8656
+      }
+    },
+    {
+      "id": "config-page-prof",
+      "title": "Open Agio with the profession",
+      "area": "Settings",
+      "text": "New option, off by default: Agio opens beside the game's profession window and closes with it.",
+      "status": "changed",
+      "before": {
+        "src": "config-page-prof-before.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "after": {
+        "src": "config-page-prof-after.webp",
+        "width": 1600,
+        "height": 1004
+      },
+      "focus": {
+        "x": 0.1912,
+        "y": 0.4906,
+        "w": 0.8088,
+        "h": 0.45
+      }
+    }
+  ]
+}
