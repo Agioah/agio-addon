@@ -1704,6 +1704,7 @@ Agio.Strings.DefineLocale("ru", true, function()
 		["That text is not an Agio skin."] = "Этот текст не является скином Agio.",
 		["The %s module is disabled."] = "Модуль %s отключен.",
 		["The Agio website."] = "Сайт Agio.",
+		["The Auction House did not answer. Pick the category again."] = "Аукционный дом не ответил. Выберите категорию ещё раз.",
 		["The Auction House is already open."] = "Аукцион уже открыт.",
 		["The Auction House is busy, press Confirm again."] = "Аукцион занят, нажми «Подтвердить» еще раз.",
 		["The Auction House is busy. Try again in a moment."] = "Аукцион занят. Попробуй через мгновение.",

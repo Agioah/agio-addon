@@ -72,6 +72,52 @@ return function(Test, AssertEq, AssertTrue)
 		clock = clock + sec
 	end
 
+	-- Runs every zero-second C_Timer.After queued by the Buy list while stepping a browse answer.
+	local function RunZeroTimers()
+		local runs = 0
+		local ran = true
+		while ran and runs < 400 do
+			ran = false
+			for i = 1, #client.afters do
+				local t = client.afters[i]
+				if t.sec == 0 and not t.ran then
+					t.ran = true
+					t.fn()
+					runs = runs + 1
+					ran = true
+					break
+				end
+			end
+		end
+	end
+
+	-- Fakes one full browse answer (GetBrowseItems and the stepped Begin/Step/End session). BuyView captures StepBrowseAnswer
+	-- and EndBrowseAnswer when the query is sent, so callers that send a query should call this before OnEnterPressed.
+	local function StubBrowseAnswer(entries)
+		local Q = Agio.AH.Query
+		local current = entries
+		local prevGet, prevBegin, prevStep, prevEnd = Q.GetBrowseItems, Q.BeginBrowseAnswer, Q.StepBrowseAnswer, Q.EndBrowseAnswer
+		Q.GetBrowseItems = function() return current end
+		Q.BeginBrowseAnswer = function() return { raw = {}, items = current, full = true } end
+		Q.StepBrowseAnswer = function() return true end
+		Q.EndBrowseAnswer = function(s) return s.items end
+		return function()
+			Q.GetBrowseItems, Q.BeginBrowseAnswer, Q.StepBrowseAnswer, Q.EndBrowseAnswer = prevGet, prevBegin, prevStep, prevEnd
+		end, function(nextEntries)
+			current = nextEntries
+		end
+	end
+
+	local function FireBrowseAnswer(handler, entries)
+		local restore = StubBrowseAnswer(entries)
+		local ok, err = pcall(function()
+			handler()
+			RunZeroTimers()
+		end)
+		restore()
+		if not ok then error(err, 0) end
+	end
+
 	_G.C_Timer = {
 		After = function(sec, fn)
 			-- The gate's safety poll is the one timer a parked request arms; every other timer counts as a timer.
@@ -296,11 +342,13 @@ return function(Test, AssertEq, AssertTrue)
 		local root, _, edits = BuildBuy()
 		local before = client.timers
 		PressEnter(edits)
+		AssertEq(client.timers, before, "parking arms no C_Timer")
 		Agio.Events.Emit("AH_THROTTLE_READY")
+		AssertEq(client.timers, before, "a refused retry arms no C_Timer")
 		client.ready = true
 		Agio.Events.Emit("AH_THROTTLE_READY")
 		AssertEq(#client.sent, 1, "the accepted retry sent the query")
-		AssertEq(client.timers, before, "the whole path arms no C_Timer")
+		AssertEq(client.timers, before + 1, "the accepted retry arms one C_Timer: the wait for the answer")
 		root:CancelParkedQuery("ah_closed")
 		End()
 	end)
@@ -1012,12 +1060,20 @@ return function(Test, AssertEq, AssertTrue)
 				totalQuantity = 1, offers = {}, units = 1, isCommodity = true,
 			}
 		end
-		Agio.AH.Query.GetBrowseItems = function() return browseRows end
 		local search = edits and edits[1]
 		if search then
-			search:SetText("linen")
-			search:GetScript("OnEnterPressed")(search)
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+			local restoreBrowse = StubBrowseAnswer(browseRows)
+			local okSearch, errSearch = pcall(function()
+				search:SetText("linen")
+				search:GetScript("OnEnterPressed")(search)
+				handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+				RunZeroTimers()
+			end)
+			restoreBrowse()
+			if not okSearch then
+				Restore()
+				error(errSearch, 0)
+			end
 		end
 		client.sent = {}
 		captured.events, captured.toasts, captured.modals = {}, {}, 0
@@ -1369,8 +1425,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- The client answers: the browse results it holds are `entries`, and its browse-results event fires.
 	local function Answer(handlers, entries)
-		Agio.AH.Query.GetBrowseItems = function() return entries end
-		handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+		FireBrowseAnswer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, entries)
 	end
 
 	local function OpenCategoryRows(root, handlers, buttons, edits, entries, captureInto)
@@ -1381,13 +1436,14 @@ return function(Test, AssertEq, AssertTrue)
 				break
 			end
 		end
+		local restoreBrowse = StubBrowseAnswer(entries)
 		local search = edits and edits[1]
 		if search then
 			search:SetText("abc")
 			search:GetScript("OnEnterPressed")(search)
 		end
 		client.sent = {}
-		Agio.AH.Query.GetBrowseItems = function() return entries end
+		local ok, err
 		if captureInto then
 			local prevCreateFrame = _G.CreateFrame
 			_G.CreateFrame = function(kind)
@@ -1395,11 +1451,19 @@ return function(Test, AssertEq, AssertTrue)
 				captureInto[#captureInto + 1] = w
 				return w
 			end
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+			ok, err = pcall(function()
+				handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+				RunZeroTimers()
+			end)
 			_G.CreateFrame = prevCreateFrame
 		else
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+			ok, err = pcall(function()
+				handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+				RunZeroTimers()
+			end)
 		end
+		restoreBrowse()
+		if not ok then error(err, 0) end
 	end
 
 	Test("Categories: a Favorites list change sends nothing and keeps the rows", function()

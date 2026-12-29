@@ -216,9 +216,10 @@ end
 ---@param itemClassFilters table[]|nil
 ---@param implicitFilter number|nil
 ---@param owner string|nil "sniper" for the Sniper's category browses (they yield to a waiting player request); else a player browse
+---@param byName boolean|nil true to sort the answer by item name; else by price
 ---@return boolean ok
 ---@return TWPurchaseRefusal|nil refusal
-function Query.Browse(queryText, itemClassFilters, implicitFilter, owner)
+function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName)
 	if not Api.Has("SendBrowseQuery") then
 		return false
 	end
@@ -233,7 +234,7 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner)
 	local classFilters = (type(itemClassFilters) == "table" and #itemClassFilters > 0) and itemClassFilters or nil
 	local query = {
 		searchString = tostring(queryText or ""),
-		sorts = { { sortOrder = Api.SortOrderPrice(), reverseSort = false } },
+		sorts = { { sortOrder = byName == true and Api.SortOrderName() or Api.SortOrderPrice(), reverseSort = false } },
 		filters = filtersArr,
 		itemClassFilters = classFilters,
 	}
@@ -635,13 +636,16 @@ end
 --- A browse answer read in steps (the Buy tab's known category, see Agio_AH KnownBrowse): the same rows and the same readings
 --- as GetBrowseItems, converted a few entries at a time so that one answer never costs one frame. nil when the client holds
 --- no results. `full` is what the client says about the results (Api.HasFullBrowseResults), read with them.
+--- `from` is the number of entries already read in earlier pages: the session starts there (clamped to 0..#raw).
+---@param from integer|nil
 ---@return table|nil session
-function Query.BeginBrowseAnswer()
+function Query.BeginBrowseAnswer(from)
 	local raw = Api.GetBrowseResults()
 	if not raw then
 		return nil
 	end
-	return { raw = raw, pos = 0, items = {}, prices = {}, recorded = {}, full = Api.HasFullBrowseResults() == true }
+	local pos = math.max(0, math.min(#raw, math.floor(tonumber(from) or 0)))
+	return { raw = raw, pos = pos, items = {}, prices = {}, recorded = {}, full = Api.HasFullBrowseResults() == true }
 end
 
 --- Converts the next entries of a session: at most `maxEntries` of them and about `maxMs` milliseconds per call.

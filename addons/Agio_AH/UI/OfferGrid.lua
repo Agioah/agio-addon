@@ -273,7 +273,7 @@ function OfferGrid.NewOrderFade()
 			if row._orderFade then
 				-- A draw in the middle of a fade ends it: a row never stays half seen.
 				row._orderFade = nil
-				Agio.Motion.Stop(row)
+				Agio.Motion.CancelProgress(row)
 				if not drawn[i].still then
 					row:SetAlpha(1)
 				end
@@ -281,7 +281,8 @@ function OfferGrid.NewOrderFade()
 			if same and before[i] ~= key and not drawn[i].still then
 				row._orderFade = true
 				fade.faded = fade.faded + 1
-				Agio.Motion.FadeIn(row, OfferGrid.ORDER_FADE_SEC)
+				-- The alpha of the row alone: an animation group ends by resetting the alpha of its textures (the stripes were lost).
+				Agio.Motion.Reveal(row, OfferGrid.ORDER_FADE_SEC)
 			end
 		end
 		fade.view, fade.keys = view, keys

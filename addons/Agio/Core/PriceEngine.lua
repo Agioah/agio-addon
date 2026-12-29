@@ -702,6 +702,7 @@ end
 --- Without it: the latest lowest, else the market. Every widget reads the minimum and the market through this function.
 --- opts.house: the house whose prices are read ("horde" | "alliance" | "neutral"). Another house than the player's own is read
 --- from its quote and its houses-file row (the same rules and tags); the own house, or no house, is the faction's GetPrice.
+--- opts.noHistory: the price history is not read (the rows of a list of the open house, read by the hundred).
 ---@param itemKey string|number|table
 ---@param opts table|nil
 ---@return number|nil copper
@@ -713,7 +714,7 @@ function PriceEngine.GetReference(itemKey, opts)
 	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
 		pe = HousePriceEntry(itemKey, o.house)
 	else
-		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay, o.noHistory == true)
 	end
 	local copper, age, tag = PickReference(pe, o.market == true)
 	if copper and o.maxAgeDays ~= nil and age ~= nil and age > o.maxAgeDays then

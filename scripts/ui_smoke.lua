@@ -2196,6 +2196,11 @@ do
 	}
 	local fetched = items
 	Agio.AH.Query.GetBrowseItems = function() return fetched end
+	-- The list of the open house takes its answer in steps (KnownBrowse).
+	local savedBegin, savedStep, savedEnd = Agio.AH.Query.BeginBrowseAnswer, Agio.AH.Query.StepBrowseAnswer, Agio.AH.Query.EndBrowseAnswer
+	Agio.AH.Query.BeginBrowseAnswer = function() return { raw = {}, items = fetched, full = true } end
+	Agio.AH.Query.StepBrowseAnswer = function() return true end
+	Agio.AH.Query.EndBrowseAnswer = function(session) return session.items end
 	Agio.PriceEngine.GetReference = function(key, opts)
 		local o = type(opts) == "table" and opts or {}
 		if o.market == true then
@@ -2239,11 +2244,16 @@ do
 	-- Fills the Categorías list through a browse query and its answer (D16: Categorías is the default tab).
 	local function SeedBuy(rows)
 		fetched = rows or items
+		local held = {}
+		for i = 1, #timerQueue do held[i], timerQueue[i] = timerQueue[i], nil end
 		local search = FindBuySearch(buyRoot)
 		assert(search, "no Buy search box")
 		search:SetText("linen")
 		search:GetScript("OnEnterPressed")(search)
 		FireEvent("AgioEventHub", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		-- Only the frames of the answer: the timers other checks left stay queued.
+		RunTimers()
+		for i = 1, #held do timerQueue[#timerQueue + 1] = held[i] end
 	end
 
 	local function Names(list)
@@ -2533,6 +2543,7 @@ do
 	-- Restore the client data the checks replaced.
 	Agio.AH.Api.IsAvailable = savedAvailable
 	Agio.AH.Query.Browse, Agio.AH.Query.GetBrowseItems = savedBrowse, savedGetBrowse
+	Agio.AH.Query.BeginBrowseAnswer, Agio.AH.Query.StepBrowseAnswer, Agio.AH.Query.EndBrowseAnswer = savedBegin, savedStep, savedEnd
 	_G.C_Item = savedItem
 	Agio.PriceEngine.GetReference = savedRef
 	Agio.PriceEngine.GetPrice = savedBuyGetPrice

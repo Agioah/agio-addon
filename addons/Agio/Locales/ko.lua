@@ -1704,6 +1704,7 @@ Agio.Strings.DefineLocale("ko", true, function()
 		["That text is not an Agio skin."] = "Agio 스킨 텍스트가 아닙니다.",
 		["The %s module is disabled."] = "%s 모듈이 비활성화되어 있습니다.",
 		["The Agio website."] = "Agio 웹사이트입니다.",
+		["The Auction House did not answer. Pick the category again."] = "경매장이 응답하지 않았습니다. 분류를 다시 선택하세요.",
 		["The Auction House is already open."] = "경매장이 이미 열려 있습니다.",
 		["The Auction House is busy, press Confirm again."] = "경매장이 혼잡합니다. 확인을 다시 누르세요.",
 		["The Auction House is busy. Try again in a moment."] = "경매장이 혼잡합니다. 잠시 후 다시 시도하세요.",

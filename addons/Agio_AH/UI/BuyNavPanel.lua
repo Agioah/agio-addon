@@ -99,6 +99,7 @@ Agio.Strings.Register("ahnav", {
 	empty_hidden = { es = "No hay objetos ignorados.", en = "No ignored items." },
 	empty_pick_category = { es = "Elige una categoría para ver sus objetos.", en = "Pick a category to see its items." },
 	empty_category_none = { es = "No hay objetos de esta categoría en subasta", en = "Nothing in this category is for sale" },
+	empty_no_answer = { es = "La casa de subastas no respondió. Vuelve a elegir la categoría.", en = "The Auction House did not answer. Pick the category again." },
 	empty_search_none = { es = "Ningún objeto coincide con la búsqueda.", en = "No item matches the search." },
 })
 

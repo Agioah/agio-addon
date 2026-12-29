@@ -599,7 +599,7 @@ local COUNT_MS = 4
 local COUNT_ITEMS = 150 -- the most entries a count slice reads, whatever the clock says
 local JOIN_DELAY_SEC = 5
 
--- The budget check of the browse slices. One helper for every browse job: KnownBrowse's (CONVERT_MS and MERGE_MS are its budgets).
+-- The budget check of the browse slices. One helper for every browse job: KnownBrowse's (CONVERT_MS is its budget).
 ---@return boolean overBudget true once budgetMs have passed since t0 (NowMs)
 local function OverBudget(t0, budgetMs)
 	local KB = Agio.MODULES and Agio.MODULES.KnownBrowse

@@ -1704,6 +1704,7 @@ Agio.Strings.DefineLocale("zhTW", true, function()
 		["That text is not an Agio skin."] = "該文字不是有效的Agio外觀。",
 		["The %s module is disabled."] = "%s模組已停用。",
 		["The Agio website."] = "Agio官方網站。",
+		["The Auction House did not answer. Pick the category again."] = "拍賣場沒有回應。請重新選擇分類。",
 		["The Auction House is already open."] = "拍賣場已經開啟。",
 		["The Auction House is busy, press Confirm again."] = "拍賣場忙碌中，請再按一次「確認」。",
 		["The Auction House is busy. Try again in a moment."] = "拍賣場忙碌中。請稍後重試。",

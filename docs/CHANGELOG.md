@@ -16,8 +16,11 @@ What changed for players in each version. The section of a version is also its t
 - An item the Auction House does not answer for no longer loads forever: the list says there is no quote and that it waits for a new
   one. If one arrives it is shown, and if not, the wait ends with a message (#234).
 - Browse Auction House shows every item Agio knows, with or without a price, and no longer stops at 300 per category.
-- The items of a category load as you scroll, in Buy and in Browse Auction House. By name the whole category is in order; by price or %
-  of market they are ordered in parts, the first 300 and then 100 more at a time. Before, Browse could show only the first 24.
+- Buy categories wait for the game's answer and show only what is for sale, loading more pages as you scroll. The category tree
+  hides its counts while the Auction House is open.
+- Buy search also lists items nobody sells right now, after the game's results, with their last known price.
+- In Browse Auction House, the items of a category load as you scroll. By name the whole category is in order; by price or % of
+  market they are ordered in parts, the first 300 and then 100 more at a time. Before, Browse could show only the first 24.
 - Agio uses less memory: it no longer keeps the price history of every item it reads.
 - When the prices of a list are refreshed, the rows no longer jump: the list is ordered once at the end, with a quick fade.
 - With Agio Sync, the bottom bar shows "SYNC" with the age of its prices instead of your last scan.

@@ -6,16 +6,16 @@ return function(Test, AssertEq)
 
 	-- Runs fn(fade, Draw, faded): Draw(view, keys, still) draws the rows, `faded` lists the rows that faded in that draw.
 	local function WithFade(fn)
-		local realIn, realStop = Agio.Motion.FadeIn, Agio.Motion.Stop
+		local realIn, realStop = Agio.Motion.Reveal, Agio.Motion.CancelProgress
 		local rows, faded = {}, {}
 		for i = 1, 4 do
 			rows[i] = { index = i, alpha = 1, SetAlpha = function(self, a) self.alpha = a end }
 		end
-		Agio.Motion.FadeIn = function(row)
+		Agio.Motion.Reveal = function(row)
 			row.alpha = 0
 			faded[#faded + 1] = row.index
 		end
-		Agio.Motion.Stop = function() end
+		Agio.Motion.CancelProgress = function() end
 		local fade = Agio.UI.OfferGrid.NewOrderFade()
 		local function Draw(view, keys, still)
 			for i = #faded, 1, -1 do
@@ -29,7 +29,7 @@ return function(Test, AssertEq)
 			return table.concat(faded, ",")
 		end
 		local ok, err = pcall(fn, Draw, rows)
-		Agio.Motion.FadeIn, Agio.Motion.Stop = realIn, realStop
+		Agio.Motion.Reveal, Agio.Motion.CancelProgress = realIn, realStop
 		if not ok then
 			error(err, 0)
 		end

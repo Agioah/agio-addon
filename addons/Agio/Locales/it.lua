@@ -1704,6 +1704,7 @@ Agio.Strings.DefineLocale("it", true, function()
 		["That text is not an Agio skin."] = "Quel testo non è una skin di Agio.",
 		["The %s module is disabled."] = "Il modulo %s è disattivato.",
 		["The Agio website."] = "Il sito web di Agio.",
+		["The Auction House did not answer. Pick the category again."] = "La casa d'aste non ha risposto. Scegli di nuovo la categoria.",
 		["The Auction House is already open."] = "La Casa d'Aste è già aperta.",
 		["The Auction House is busy, press Confirm again."] = "La Casa d'Aste è occupata, premi di nuovo Conferma.",
 		["The Auction House is busy. Try again in a moment."] = "La Casa d'Aste è occupata. Riprova tra un attimo.",

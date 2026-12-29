@@ -1048,12 +1048,12 @@ auction house.
   Every named item is listed and counted, with or without a price, in every category, in the text search and in Más vendidos (owner
   decision of 0.18.3, which replaces #166): a row with no price shows an empty price cell, and its price appears when one
   arrives. Browse mode has no limit of rows per category or per search: the list
-  loads in parts as the player scrolls, in every order of the menu (the whole list is ordered first, then only the rows needed are built). With the Auction House open every known item is listed
-  too (#235): an item with no quote says so in the offers grid when it is opened.
+  loads in parts as the player scrolls, in every order of the menu (the whole list is ordered first, then only the rows needed are built),
+  and every known item is listed too: an item with no quote says so in the offers grid when it is opened.
   The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
-  burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
-  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list, each
-  in its place in the current order (no query; the rows, the selection and the scroll stay). A category with no row once its answer is in shows
+  burst of events, at most 5 s after the first); the Buy tab's header count and, in browse mode, its category counts are drawn again when they change
+  (#154). In browse mode, the list of a category is read when it is picked; the items the index gains while it is shown join the list, each
+  in its place in the current order (no query; the rows, the selection and the scroll stay). With the Auction House open, the category tree shows no count beside each category (the count only covers known items, not items for sale), and a category waits for the game's answer instead of listing known items first (see "Buy tab: item list header line"). A category with no row once its answer is in shows
   "Nothing in this category is for sale" (es: "No hay objetos de esta categoría en subasta"), and the loading state while it waits.
   A price update with no new item starts no join.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
@@ -1468,22 +1468,32 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   see its items." (es: "Elige una categoría para ver sus objetos."). The category picked last is kept for the session, so closing and
   opening the Auction House, or going between Buy and browse mode, lists it again. It is not saved. When the id is not in the
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
-- **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
-  (`BrowseIndex.MAX_RESULTS`) before the house answers, in the
-  order of the menu, and its rows are built in parts as the player scrolls. The order by name takes the whole category. An order by
-  price or % reads prices, so it works in parts: the first 300 items in name order are read and ordered, a few milliseconds per frame,
-  and each next 100 when the player reaches them, ordered among themselves (a row already seen never moves). The prices are read once per item and kept until one
+- **Rows of a category.** With the Auction House open, picking a category shows the loading rows until the game answers.
+  Items Agio knows are not listed first, and the price history is not read. Only items with stock in the game's answer are
+  listed (an entry with quantity 0 is not). The answer comes in pages: the first page is shown, and the next one is asked when
+  the player scrolls to about 20 rows from the end (`KnownBrowse`, deps from `BuyView`). A page is drawn once, when it is ready.
+  A page that does not come in 6 s, or a refused request, can be asked again after 5 s. A page with nothing new asks the next
+  one by itself, at most 5 in a row. For the order, by name the game sorts the whole category by name; by price or % the game
+  sorts by price. Each page is ordered in itself and goes after the rows already seen, so a seen row never moves. Choosing an
+  order that needs the other sort asks the category again. While the Auction House is open the category tree shows no number
+  beside the categories (the number counted known items, not items for sale); browse mode keeps the numbers.
+  Browse mode (Ver subasta) and the buy lists do not change: they list every known item. In browse mode the rows are built in
+  parts as the player scrolls. The order by name takes the whole category. An order by price or % reads prices, so it works in
+  parts: the first 300 items in name order are read and ordered, a few milliseconds per frame, and each next 100 when the player
+  reaches them, ordered among themselves (a row already seen never moves). The prices are read once per item and kept until one
   changes (`ListPrices.Stored`), only for a category the player opens: nothing is read ahead, and the price history of the items is
-  not kept in memory (`PriceEngine.GetListPrices`). The house's answer updates them over frames and the list
-  is ordered again with its prices once it ends. Browse mode lists them all, with the same order in parts. The text
-  search of the Buy tab is not capped at 300 by the addon (see "Open points").
+  not kept in memory (`PriceEngine.GetListPrices`).
+- **Text search.** With the Auction House open, the text search shows the game's results, then, after them, the items Agio
+  knows by that name that the answer does not hold, with their last known price; opening one says it has no quote. They join
+  once the game's answer holds every result. Browse mode keeps its index search (see "Browse mode: Ver subasta").
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.
-- **Loading rows.** While a list is prepared (an order that takes more than three frames, the item index being built, a text
-  search in browse mode, or a category with no known rows whose house answer is awaited) the list box shows rows with no text, an
-  icon square and two bars each, that breathe (`OfferGrid.CreateListSkeleton`; steady with the animations off). They end with the
-  list, or with the footer's loading label. A list read again because a price arrived keeps its rows.
+- **Loading rows.** While a list is prepared (a category waiting for the game's answer with the Auction House open, Más
+  vendidos while its ranking is being prepared, an order that takes more than three frames, the item index being built, or a
+  text search in browse mode) the list box shows rows with no text, an icon square and two bars each, that breathe
+  (`OfferGrid.CreateListSkeleton`; steady with the animations off). They end with the list, or with the footer's loading label.
+  A list read again because a price arrived keeps its rows.
 
 Above the offers table, on the click-legend line, sits the **`Actualizar ofertas`** (`Refresh offers`) button, right-aligned
 with the offers table. It shows the refresh icon, the label and an `R` key badge; its tooltip is "Vuelve a pedir a la
@@ -1691,9 +1701,6 @@ The owned counts of this window are read through `Agio.Inventory` only (`docs/sp
   whether it should also offer the cheapest lot.
 - **Stack-count control (Sell).** Not built. The Sell tab has one quantity field per posting; the requested
   "maximum number of stacks" is undecided.
-- **Text search rows (Buy).** The category list is capped at 300 known rows, but the text search of the Buy tab is not capped by
-  the addon: its rows are the client's answer (`AuctionQueryService.GetBrowseItems`). Whether the 300-row cap must also apply to
-  the text search is the owner's decision.
 - **Empty `Cant` box.** Posts one unit (see "Selection sets the default" above). It is not part of the change
   requirements; the owner should confirm it is intended.
 - **Offline test gaps (Sniper).** The captured entry built by `ProcessSearchResults` (`searchIndex`, stack unit price
