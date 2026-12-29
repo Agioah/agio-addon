@@ -1460,8 +1460,9 @@ saved in `windowLayout.ah.buyListTab` (`"cats"` or `"top"`; any other value read
 it, so a fallback without sales data or in browse mode never overwrites it (D16). With one tab left
 (no sales data, so only `Categorías`), the mode switch is hidden and the list starts right under the search row.
 
-- **Last category.** The Buy tab opens on the category chosen last. The choice is saved as the category id in
-  `windowLayout.ah.buyCategoryId` when it is picked, so it is the same in the next session. When the saved id is not in the
+- **Last category.** The first opening after a login or a reload has no category picked: the item list says "Pick a category to
+  see its items." (es: "Elige una categoría para ver sus objetos."). The category picked last is kept for the session, so closing and
+  opening the Auction House, or going between Buy and browse mode, lists it again. It is not saved. When the id is not in the
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
 - **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
   (`BrowseIndex.MAX_RESULTS`) before the house answers, in the

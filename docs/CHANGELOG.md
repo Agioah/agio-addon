@@ -20,6 +20,8 @@ What changed for players in each version. The section of a version is also its t
   Buy and in Browse Auction House. Before, with an order other than Manual, Browse could show only the first 24.
 - Big categories open faster, and while a list is being prepared it shows loading rows.
 - A click on the category you are already seeing no longer loads it again.
+- The first time you open the Auction House no category is picked and the list asks for one. After that, the last one stays while
+  you play.
 - Categories no longer have the "Manual" order, which was the name order: they use "Name". In Top sellers it is now called "Sales".
 
 ## 0.18.2

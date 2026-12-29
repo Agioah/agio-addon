@@ -343,7 +343,7 @@ return function(Test, AssertEq, AssertTrue)
 		BI.Invalidate("test")
 		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
 		-- No category is saved: the Buy tab opens on the categories with nothing listed (there is no "all items" list).
-		Agio.Config.SaveLayout("ah", { buyCategoryId = "" })
+		Agio.UI.BuyView.KeepCategoryForTests(nil)
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
 		local buy = f._viewOf("buy")
@@ -407,7 +407,7 @@ return function(Test, AssertEq, AssertTrue)
 		BI.Invalidate("test")
 		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
 		-- The category saved for the session ("b:7" is the class 7 of the fake items) is the one the list reads.
-		Agio.Config.SaveLayout("ah", { buyCategoryId = "b:7" })
+		Agio.UI.BuyView.KeepCategoryForTests("b:7")
 		BI.Get()
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
@@ -472,7 +472,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.PriceEngine.GetReference = listRef
 		Agio.PriceEngine.GetListPrices = listPrices
 		Agio.MODULES.ListPrices.Forget()
-		Agio.Config.SaveLayout("ah", { buyCategoryId = "" })
+		Agio.UI.BuyView.KeepCategoryForTests(nil)
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
 		Agio.PriceEngine.GetKnownItemKeys = realKeys

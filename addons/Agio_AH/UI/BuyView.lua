@@ -310,16 +310,22 @@ end
 ---@field _count FontString the item count, right-aligned
 ---@field _navActive boolean|nil the row is the selected one (set at each draw)
 
+-- The category picked last, for this session only: closing and opening the Auction House keeps it, and the first opening after a
+-- login or a reload has none (the list then asks for one).
+local sessionCategoryId = nil ---@type string|nil
+
 local function SavedBuyCategoryId()
-	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah")
-	local catId = type(layout) == "table" and layout.buyCategoryId or nil
-	return type(catId) == "string" and catId ~= "" and catId or nil
+	return sessionCategoryId
 end
 
 local function SaveBuyCategoryId(id)
-	if Agio.Config and Agio.Config.SaveLayout then
-		Agio.Config.SaveLayout("ah", { buyCategoryId = type(id) == "string" and id ~= "" and id or "" })
-	end
+	sessionCategoryId = type(id) == "string" and id ~= "" and id or nil
+end
+
+--- Offline tests: the category kept for the session (nil: none, as after a login).
+---@param id string|nil
+function BuyView.KeepCategoryForTests(id)
+	SaveBuyCategoryId(id)
 end
 
 local function FindCategoryNode(cats, id)
