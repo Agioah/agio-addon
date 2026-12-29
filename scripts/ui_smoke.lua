@@ -675,6 +675,7 @@ local CORE = {
 	"Agio/Core/PriceLatest.lua",
 	"Agio/Core/HouseLatest.lua",
 	"Agio/Core/PriceFeed.lua",
+	"Agio/Core/Imports.lua",
 	"Agio/Core/PriceEngine.lua",
 	"Agio/Core/DisenchantLearning.lua",
 	"Agio/Core/Disenchant.lua",

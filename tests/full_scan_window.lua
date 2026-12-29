@@ -871,12 +871,12 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Full Scan tooltip: when it can scan it says what the scan does, with the last scan line", function()
 		Locale("esES")
 		AssertEq(FullScanStatus.TooltipText(Status("idle"), nil, "Último escaneo: nunca"),
-			"Lee todas las subastas de la casa abierta. Se puede repetir cada 15 minutos.\nÚltimo escaneo: nunca", "the scan and the last scan")
+			"Lee todas las subastas de la casa abierta. Se puede repetir cada 15 minutos.\nDeja la subasta abierta hasta que termine.\nÚltimo escaneo: nunca", "the scan and the last scan")
 		AssertEq(FullScanStatus.TooltipText(Status("idle"), nil, nil),
-			"Lee todas las subastas de la casa abierta. Se puede repetir cada 15 minutos.", "no last scan line when there is none")
+			"Lee todas las subastas de la casa abierta. Se puede repetir cada 15 minutos.\nDeja la subasta abierta hasta que termine.", "no last scan line when there is none")
 		Locale("enUS")
 		AssertEq(FullScanStatus.TooltipText(Status("idle"), nil, "Last scan: never"),
-			"Reads every auction of the open house. It can be repeated every 15 minutes.\nLast scan: never", "English: the scan and the last scan")
+			"Reads every auction of the open house. It can be repeated every 15 minutes.\nKeep the Auction House open until it ends.\nLast scan: never", "English: the scan and the last scan")
 		Locale("esES")
 	end)
 
@@ -962,10 +962,10 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Full Scan texts: every key resolves in Spanish and English and is used by the window or the status module", function()
 		local keys = {
 			"phase_waiting", "phase_processing", "phase_writing", "phase_paused", "phase_no_answer",
-			"button_idle", "tip_scan", "tip_cooldown", "tip_again_in", "time_minutes", "time_under_minute",
+			"button_idle", "tip_scan", "tip_keep_open", "tip_other_addon", "tip_cooldown", "tip_again_in", "time_minutes", "time_under_minute",
 			"start_started", "start_no_scanner", "start_sniper", "start_ah_closed", "start_busy", "start_throttled",
-			"start_running", "start_unsupported", "start_cooldown", "notice_done", "notice_empty",
-			"notice_timeout", "notice_failed",
+			"start_running", "start_limited_account", "start_unsupported", "start_cooldown", "notice_done", "notice_empty",
+			"notice_timeout", "notice_failed", "notice_cancelled",
 		}
 		local src = ReadSource("Agio_AH/UI/FullScanStatus.lua") .. ReadSource("Agio_AH/UI/AHFrame.lua")
 		for _, lang in ipairs({ "enUS", "esES" }) do
@@ -1930,12 +1930,17 @@ return function(Test, AssertEq, AssertTrue)
 	-- The Auction House closes while our request waits: the scan is cancelled at once, the later timers do nothing
 	-- ---------------------------------------------------------------------
 
-	Test("Full Scan cancel: closing the Auction House while our request waits cancels the scan at once, with one warning and no cooldown", function()
+	Test("Full Scan cancel: closing the Auction House while our request waits cancels the scan at once, with one warning and cooldown from request time", function()
+		local savedTime = _G.time
+		local fakeTime = 1700009000
+		_G.time = function() return fakeTime end
+		local ok, err = pcall(function()
 		RunScan({ rows = {} }, function(timers)
 			local t0 = now
 			Agio.ClearLog()
 			AssertEq(Scanner.StartFullScan(), true, "our own scan starts")
 			now = t0 + 12
+			fakeTime = fakeTime + 12
 			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle at once")
 			AssertEq(Scanner.GetFullScanStatus().slow, false, "no slow notice is left")
@@ -1944,8 +1949,8 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(finished[1].source, "own", "the cancelled scan is ours")
 			AssertEq(#toasts, 1, "one notice")
 			AssertEq(toasts[1].kind, "warn", "the cancel is a warning, not a failure")
-			AssertEq(toasts[1].message, "Full Scan cancelled: you closed the Auction House.", "the cancelled notice")
-			AssertEq(Scanner.GetFullScanStatus().remainingCooldown, 0, "no cooldown: nothing was read")
+			AssertEq(toasts[1].message, "Full Scan cancelled. You may have to wait 15 min for another.", "the cancelled notice")
+			AssertEq(Scanner.GetFullScanStatus().remainingCooldown, 900 - 12, "cooldown counts from the request time")
 			AssertEq(BarShowsScan(), false, "the bar returns to the idle label")
 			AssertEq(fits.last.text, IdleBarText(), "with the last scan text")
 			local logs = LogsNamed("fullscan.cancelled")
@@ -1962,6 +1967,11 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "still idle")
 			now = t0
 		end)
+		end)
+		_G.time = savedTime
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	Test("Full Scan cancel: a list that already arrived keeps settling and is read after the Auction House closes", function()
@@ -2023,11 +2033,11 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Full Scan cancel: the cancelled notice resolves in Spanish and English and is a warning", function()
 		Locale("enUS")
 		local msg, kind = FullScanStatus.FinishNotice({ outcome = "cancelled", items = 0, durationSec = 12, source = "own" })
-		AssertEq(msg, "Full Scan cancelled: you closed the Auction House.", "cancelled notice in English")
+		AssertEq(msg, "Full Scan cancelled. You may have to wait 15 min for another.", "cancelled notice in English")
 		AssertEq(kind, "warn", "a warning")
 		Locale("esES")
 		msg, kind = FullScanStatus.FinishNotice({ outcome = "cancelled", items = 0, durationSec = 12, source = "own" })
-		AssertEq(msg, "Full Scan cancelado: cerraste la subasta.", "cancelled notice in Spanish")
+		AssertEq(msg, "Full Scan cancelado. Quizá debas esperar 15 min para otro.", "cancelled notice in Spanish")
 		AssertEq(kind, "warn", "a warning in Spanish")
 		Locale("enUS")
 	end)

@@ -88,8 +88,10 @@ local SENDER_EN = {
 }
 local SUBJECT_EN = {
 	["Venta: Hierro negro"] = "Auction successful: Dark Iron Ore",
+	["Venta: Tela de lino"] = "Auction successful: Linen Cloth",
 	["Compra: Mena de torio"] = "Auction won: Thorium Ore",
 	["Hierbas para Lyssia"] = "Herbs for Lyssia",
+	["Hierbas para Thrandor"] = "Herbs for Thrandor",
 	["Reactivos"] = "Reagents",
 	["Venta: Festín de pescado"] = "Auction successful: Fish Feast",
 	["Compra: Cuero rugoso"] = "Auction won: Rugged Leather",
@@ -1735,7 +1737,7 @@ function Fixtures.AltBoxes(now)
 			cls = classes[b.alt],
 			letters = b.letters,
 			next = {
-				subject = b.subj, tag = b.tag, gold = b.gold, cod = b.cod, hasItem = b.attachments, expiresAt = t + b.days * DAY_SEC,
+				subject = Loc({ es = b.subj, en = SUBJECT_EN[b.subj] or b.subj }), tag = b.tag, gold = b.gold, cod = b.cod, hasItem = b.attachments, expiresAt = t + b.days * DAY_SEC,
 			},
 			updatedAt = t,
 		}

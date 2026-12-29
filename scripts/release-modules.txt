@@ -9,6 +9,7 @@ Agio_Accounting
 Agio_History
 Agio_Houses
 Agio_Realms
+Agio_Import
 Agio_Mail
 Agio_Tooltips
 Agio_Deals

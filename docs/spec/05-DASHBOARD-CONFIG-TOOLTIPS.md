@@ -338,6 +338,8 @@ One section, **NOTICES** (`cfg_sec_toasts`, es: AVISOS), with these rows:
 - **Show alerts on screen** (`uiToastsEnabled`, default on): the master switch of the toasts (`Agio.Kit.Notify`).
 - **Which alerts to show** (`uiToastShowInfo`, `uiToastShowSuccess`, `uiToastShowWarn`, `uiToastShowError`): one chip per severity
   (**Info**, **Success**, **Warning**, **Error**), all on by default. Greyed while the master switch is off.
+- **Full Scan ready** (`fullScanReadyNotice`, default off, es "Avisar cuando se pueda repetir el Full Scan", en "Tell me when a Full Scan can be
+  repeated"): a toggle after the kinds, greyed while the toasts are off. See `02-HISTORY365-MARKET-PROVIDER.md`, Full scan.
 - **Where they appear** (`uiToastAnchor`, default: top centre, 90 px below the top edge): **Test** shows a sample success toast
   (greyed while toasts are off); **Move** unlocks the toast anchor on screen so it can be dragged, and pressing **Move** again locks
   it and saves the place. While the toasts can be moved, **Move** is the accent button and a notice says how to finish; **Reset**

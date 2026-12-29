@@ -15,6 +15,60 @@ Agio.AH.Api = Api
 
 local LOG = "ah.api"
 
+local replicateHooked = false
+local replicateOwn = false
+local replicateListeners = {}
+
+--- True when the player is on a trial, veteran trial or restricted account (Full Scan is refused by the server).
+---@return boolean
+function Api.IsLimitedAccount()
+	local names = { "IsTrialAccount", "IsVeteranTrialAccount", "IsRestrictedAccount" }
+	for i = 1, #names do
+		local fn = _G[names[i]]
+		if type(fn) == "function" then
+			local ok, res = Agio.SafeCall(LOG, "limitedAccount." .. names[i], fn)
+			if ok and res == true then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+--- Installs one secure hook on C_AuctionHouse.ReplicateItems and calls fn(own) after every request.
+--- `own` is true only while Api.ReplicateItems is sending our own request. Never hooks twice.
+---@param fn fun(own: boolean)
+---@return boolean hooked
+function Api.OnReplicateRequested(fn)
+	if type(fn) ~= "function" then
+		return false
+	end
+	local exists = false
+	for i = 1, #replicateListeners do
+		if replicateListeners[i] == fn then
+			exists = true
+			break
+		end
+	end
+	if not exists then
+		replicateListeners[#replicateListeners + 1] = fn
+	end
+	if replicateHooked then
+		return true
+	end
+	if type(_G.hooksecurefunc) ~= "function" or not Api.Has("ReplicateItems") then
+		return false
+	end
+	replicateHooked = true
+	_G.hooksecurefunc(_G.C_AuctionHouse, "ReplicateItems", function()
+		local own = replicateOwn
+		for i = 1, #replicateListeners do
+			Agio.SafeCall(LOG, "fullscan.replicate.listener", replicateListeners[i], own)
+		end
+	end)
+	return true
+end
+
 ---@param val any
 ---@return boolean
 function Api.IsSecret(val)
@@ -466,7 +520,10 @@ end
 
 ---@return boolean ok
 function Api.ReplicateItems()
-	return (Call("ReplicateItems", "fullscan.replicate"))
+	replicateOwn = true
+	local ok = Call("ReplicateItems", "fullscan.replicate")
+	replicateOwn = false
+	return ok == true
 end
 
 ---@return number|nil

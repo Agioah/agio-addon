@@ -99,6 +99,9 @@ local function Test(name, fn)
 	if _G.Agio.WebPrices then
 		_G.Agio.WebPrices.ResetForTests()
 	end
+	if _G.Agio.Imports then
+		_G.Agio.Imports.ResetForTests()
+	end
 	-- Each test starts with the auction house closed (the open house is set by the tests that open it).
 	if _G.Agio.AH and _G.Agio.AH.ResetForTests then
 		_G.Agio.AH.ResetForTests()
@@ -250,6 +253,7 @@ assert(loadfile("Agio/Core/HistoryStore.lua"))()
 assert(loadfile("Agio/Core/HistoryWanted.lua"))()
 assert(loadfile("Agio/Core/PriceLatest.lua"))()
 assert(loadfile("Agio/Core/HouseLatest.lua"))()
+assert(loadfile("Agio/Core/PriceNotice.lua"))()
 assert(loadfile("Agio/Core/PriceFeed.lua"))()
 assert(loadfile("Agio/Core/Characters.lua"))()
 assert(loadfile("Agio/Core/PlayerSkills.lua"))()
@@ -326,11 +330,13 @@ do
 		_G.__scannerWoWListeners[name] = fn
 		return realRegister(name, fn)
 	end
+	assert(loadfile("Agio/Data/FullScanReady.lua"))()
 	assert(loadfile("Agio/Data/AuctionScanner.lua"))()
 	_G.Agio.Events.RegisterWoWEvent = realRegister
 end
 assert(loadfile("Agio/Data/VendorItems.lua"))()
 assert(loadfile("Agio/Data/BisShort.lua"))()
+assert(loadfile("Agio/Core/Imports.lua"))()
 assert(loadfile("Agio/Core/PriceEngine.lua"))()
 assert(loadfile("Agio/Core/AuctionApi.lua"))()
 assert(loadfile("Agio/Core/AuctionatorBridge.lua"))()
@@ -790,6 +796,8 @@ assert(loadfile("../tests/dev_tools.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/sniper_bis_leveling.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/auctionator_bridge.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/external_provider_fallback.lua"))()({ Test = Test, AssertEq = AssertEq, AssertTrue = AssertTrue })
+assert(loadfile("../tests/import_prices.lua"))()({ Test = Test, AssertEq = AssertEq, AssertTrue = AssertTrue })
+assert(loadfile("../tests/fullscan_giveway.lua"))()({ Test = Test, AssertEq = AssertEq, AssertTrue = AssertTrue })
 -- The Auction House browse mode (Ver subasta): the flag, the gate, the offline index and the window. Loaded last: it builds
 -- the window with a fake client, so no test loaded after it may find that window built.
 assert(loadfile("../tests/ah_buy_all_items.lua"))()(Test, AssertEq, AssertTrue)
@@ -816,6 +824,7 @@ Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", f
 		"Agio_Prices/Agio_Prices.toc",
 		"Agio_Houses/Agio_Houses.toc",
 		"Agio_Realms/Agio_Realms.toc",
+		"Agio_Import/Agio_Import.toc",
 	}
 	local scanned = 0
 	for t = 1, #tcos do

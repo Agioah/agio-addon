@@ -65,6 +65,7 @@ local Pricebook = assert(loadFile("../tests/fixtures/pricebook.lua"))()
 local History = assert(loadFile("../tests/fixtures/pricebook_history.lua"))()
 local DAY_KEY = math.floor(realTime() / 86400)
 -- The scanner is in the core's TOC and the client loads it: ui_smoke does not list it, so the profile loads it here.
+assert(loadFile("./Agio/Data/FullScanReady.lua"))()
 assert(loadFile("./Agio/Data/AuctionScanner.lua"))()
 
 Agio.Motion.SetSuppressed(true)

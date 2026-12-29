@@ -809,7 +809,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - Bar states: `waiting` is indeterminate with the label `Descargando subastas del servidor...`. `processing` and `writing`
   fill to progress / total with the label of their phase only, `Procesando subastas` or `Guardando precios`. `paused` keeps
   its fill and its label names the state only, `En pausa (combate u operación)`. The bar never shows a number or a percentage.
-- The texts are the same whoever asked for the list: the client does not tell it, so no text names another addon.
+- The bar's texts are the same whoever asked for the list. Only the button's tooltip says that another addon is scanning.
 - While our own wait has no answer for 30 s (`slow`) the label of the waiting state reads `Sin respuesta del servidor, esperando`;
   the scan keeps waiting, and the wait still ends at 120 s.
 - The bar shows no elapsed time.
@@ -818,8 +818,11 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   after a scan. While a scan runs it stays fully readable and breathes (the pulse is the activity signal); only the cooldown
   greys it (45 % alpha). Its tooltip (`FullScanStatus.TooltipText`) says why it cannot scan and how long is left: `Ya hay un
   Full Scan en curso.` while a scan runs, `Solo se puede repetir un Full Scan cada N minutos.` with `Podrás escanear de nuevo
-  en <time>.` during the cooldown, and otherwise `Lee todas las subastas de la casa abierta. Se puede repetir cada N minutos.`
-  followed by the last scan line. No percentage is shown anywhere in the Full Scan UI. While the window is shown and a cooldown
+  en <time>.` during the cooldown, and otherwise `Lee todas las subastas de la casa abierta. Se puede repetir cada N minutos.`,
+  `Deja la subasta abierta hasta que termine.` (en: `Keep the Auction House open until it ends.`) and the last scan line. While another
+  addon's list is on its way (`otherAddon`) the button is greyed and the tooltip says `Otro addon está escaneando. Agio usará el
+  resultado.` (en: `Another addon is scanning. Agio will use the result.`) with the time left. On an account with limits it says `El Full Scan no funciona con una cuenta de prueba.`
+  (en: `Full Scan does not work on a trial account.`), also as the toast of a press. No percentage is shown anywhere in the Full Scan UI. While the window is shown and a cooldown
   runs, the button re-reads the status every second, so it re-enables at the end of the cooldown.
 - A press refused by the scanner shows one toast: `start_busy` when a purchase or posting is in flight (`Espera a que termine
   la compra o publicación.`), `start_throttled` when the Auction House's client message system is throttled (`La subasta está
@@ -829,7 +832,8 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   of the configuration module apply (master switch and per-kind switches): `done` is `success`
   (`Full Scan terminado: N objetos actualizados en Xs`), `empty` is `info` (`... el servidor no devolvió subastas`),
   `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
-  (`No se pudo iniciar el Full Scan`). All these texts are in the `fullscan` namespace, es and en.
+  (`No se pudo iniciar el Full Scan`). `cancelled` is `warn` (`Full Scan cancelado. Quizá debas esperar %d min para otro.`, en: `Full
+  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. All these texts are in the `fullscan` namespace, es and en.
 - After a `done` scan, the Buy lists refresh without any list query: the session's live minimums are dropped, `Más vendidos`
   and Categorías re-render with the latest stored price and % Mkt, and the selected item's offers are searched once (the
   player's request). The hourly samples of the scan were already stored at that point.

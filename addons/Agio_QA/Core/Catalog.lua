@@ -1280,7 +1280,7 @@ Add("prof_enchant", "t_prof_enchant", function(ctx)
 	ctx.swap(CQ, "IsEnchantTargetValid", function() return true end)
 	ctx.swap(CQ, "GetEnchantTarget", function()
 		return { guid = "sample", itemID = blade.id, name = Fixtures.NameOf(blade), quality = blade.quality,
-			icon = Agio.Client.GetItemIconByID(blade.id), hasEnchant = true, currentEnchant = "Golpe" }
+			icon = Agio.Client.GetItemIconByID(blade.id), hasEnchant = true, currentEnchant = Agio.Strings.Lang() == "es" and "Golpe" or "Striking" }
 	end)
 	AdvisorOnSection(ctx, "recipes")
 end)

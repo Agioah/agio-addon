@@ -417,6 +417,8 @@ Agio.Strings.Register("cfg", {
 	cfg_motion_help = { es = "Ventanas, secciones y gráficos entran con un movimiento corto. Apágalas si prefieres que todo aparezca al instante.", en = "Windows, sections and charts enter with a short motion. Turn them off if you prefer everything to appear at once." },
 	cfg_toasts_help = { es = "Por ejemplo, cuando una compra sale bien o algo falla.", en = "For example, when a purchase goes through or something fails." },
 	cfg_toast_show_help = { es = "Desmarca los que no quieras ver.", en = "Untick the ones you do not want to see." },
+	cfg_toast_fullscan = { es = "Avisar cuando se pueda repetir el Full Scan", en = "Tell me when a Full Scan can be repeated" },
+	cfg_toast_fullscan_help = { es = "Solo con la subasta cerrada y fuera de combate.", en = "Only with the Auction House closed and out of combat." },
 	cfg_toast_position_help = { es = "Muévelos a cualquier parte de la pantalla.", en = "Move them to any part of the screen." },
 	cfg_about_welcome_help = { es = "Vuelve a ver los pasos de la configuración inicial.", en = "See the first-time setup steps again." },
 	cfg_about_reset_help = { es = "Todas las opciones de Agio vuelven a su valor predeterminado.", en = "Every Agio option goes back to its default value." },

@@ -88,6 +88,46 @@ local function NowSec()
 	return 0
 end
 
+local function ImportsActive()
+	local imp = Agio.Imports
+	return imp ~= nil and type(imp.IsActive) == "function" and imp.IsActive() == true
+end
+
+-- The imported price of an item in a house (Agio.Imports.Get) without the fields older than LOCAL_MAX_AGE_DAYS, or nil.
+---@param houseKey string|nil
+---@param itemKey string
+---@return table|nil
+local function ReadImport(houseKey, itemKey)
+	if not houseKey or not ImportsActive() then
+		return nil
+	end
+	local row = Agio.Imports.Get(houseKey, itemKey)
+	if not row then
+		return nil
+	end
+	local oldest = NowSec() - (LOCAL_MAX_AGE_DAYS + 1) * 86400
+	if row.lowestAt and row.lowestAt <= oldest then
+		row.lowest, row.lowestAt, row.lowestFrom, row.quantity, row.houseUncertain = nil, nil, nil, nil, nil
+	end
+	if row.medianAt and row.medianAt <= oldest then
+		row.median, row.medianAt, row.medianFrom = nil, nil, nil
+	end
+	return (row.lowest or row.median) and row or nil
+end
+
+-- The age of an imported lowest: exact, or only its days when the addon keeps no time (houseUncertain: Auctionator).
+---@param row table  ReadImport
+---@param today number
+---@return number|nil ageSec
+---@return number|nil ageDays
+local function ImportedLowestAge(row, today)
+	if row.houseUncertain then
+		return nil, math.max(0, today - math.floor(row.lowestAt / 86400))
+	end
+	local ageSec = math.max(0, NowSec() - row.lowestAt)
+	return ageSec, math.floor(ageSec / 86400)
+end
+
 -- Whole days between now and a Unix time (nil when the time is unknown).
 local function AgeDaysSince(unixSec)
 	local t = tonumber(unixSec)
@@ -457,9 +497,12 @@ end
 ---   the active pricebook row: exact at its asOfHour, else at its day (see ProviderLowest);
 ---   the local record of the last 14 days, only when the own house is unknown;
 ---   the pricebook history (<= 14 days).
----   market:     provider, local today, local record (<= 14 days), pricebook history (<= 14 days)
+---   When none of those exist, the own house quote may supply an imported lowest (source "import", <= 14 days).
+---   market:     provider, local today, local record (<= 14 days), pricebook history (<= 14 days), imported median (<= 14 days)
 ---   longTerm: provider, local today, local record (<= 14 days)
 --- "stored" marks a market or longTerm value the history store kept from a provider snapshot (RecordSnapshot).
+--- source is "import" only where it would otherwise be "vendor" or "none".
+--- lowestFrom and typicalFrom are the name of the auction addon a field was imported from (source "import", Agio.Imports).
 --- ageDays is the age of the reference value: lowest, else market. Fields are nil when no real source has them.
 ---@param itemKey string|number|table
 ---@param nowDay number|nil
@@ -500,7 +543,7 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 	local ownHouse = Agio.AH.PlayerHouseKey()
 	local quote = ownHouse and PriceEngine.GetHouseQuote(key, ownHouse) or nil
 	local cands = {}
-	if quote and quote.lowest ~= nil
+	if quote and quote.lowest ~= nil and quote.lowestSource ~= "import"
 		and (quote.lowestSource == "provider" or (quote.lowestAgeDays or 0) <= LOCAL_MAX_AGE_DAYS) then
 		cands[#cands + 1] = {
 			copper = quote.lowest,
@@ -528,6 +571,17 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		}
 	end
 	local best = NewestOf(cands)
+	local lowestFrom = nil
+	if not best then
+		-- Read here and not from the quote: the quote may hold a reading of the player too old to feed this price.
+		local imported = ReadImport(ownHouse, key)
+		local absentAt = quote and quote.absentAt or nil
+		if imported and imported.lowest and (absentAt == nil or imported.lowestAt >= absentAt) then
+			local ageSec, importedDays = ImportedLowestAge(imported, today)
+			best = { copper = imported.lowest, at = imported.lowestAt, ageSec = ageSec, ageDays = importedDays, source = "import" }
+			lowestFrom = imported.lowestFrom
+		end
+	end
 	local lowest, lowestAt, lowestAgeSec, lowestAgeDays, lowestSource = nil, nil, nil, nil, nil
 	if best then
 		lowest, lowestAt, lowestAgeSec = best.copper, best.at, best.ageSec
@@ -546,6 +600,9 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		market, typicalAgeDays, typicalSource = provider.typical, providerAge, "provider"
 	elseif histTypical then
 		market, typicalAgeDays, typicalSource = histTypical, histTypicalAge, "pricebook_history"
+	elseif quote and quote.typicalSource == "import" and quote.typical ~= nil
+		and (quote.typicalAgeDays or 0) <= LOCAL_MAX_AGE_DAYS then
+		market, typicalAgeDays, typicalSource = quote.typical, quote.typicalAgeDays, "import"
 	end
 
 	local longTerm, longTermSource = nil, nil
@@ -575,6 +632,8 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		source = "history_14d"
 	elseif histLowest or histTypical then
 		source = "pricebook_history"
+	elseif lowestSource == "import" or typicalSource == "import" then
+		source = "import"
 	elseif vendorSell then
 		source = "vendor"
 	end
@@ -608,12 +667,15 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		demandSource = demand and demand.source or nil,
 		quantity = scanned and scanned.totalQty or nil,
 		listings = scanned and scanned.listings or nil,
+		lowestFrom = lowestFrom,
+		typicalFrom = typicalSource == "import" and quote and quote.typicalFrom or nil,
 	}
 end
 
 --- Lightweight reader of the latest scanned market stock (total units listed) for tooltips.
 --- Reads PriceLatest directly using qtyDay against LOCAL_MAX_AGE_DAYS, avoiding the full price table.
 --- Returns nil when a newer full scan of the active series did not see the item.
+--- When the player has no quantity and FullScanDay(series) is nil, falls back to an imported quantity (<= 14 days).
 ---@param itemKey string|number|table
 ---@param nowDay number|nil
 ---@return number|nil units, number|nil ageDays
@@ -622,27 +684,35 @@ function PriceEngine.GetMarketStock(itemKey, nowDay)
 	if not key then
 		return nil, nil
 	end
-	local pl = Agio.PriceLatest
-	local latest = pl and pl.Get(key) or nil
-	if not latest or not latest.qtyDay then
-		return nil, nil
-	end
-	local qty = tonumber(latest.totalQty)
-	if not qty or qty <= 0 then
-		return nil, nil
-	end
 	local today = nowDay or TodayKey()
-	local age = today - latest.qtyDay
-	if age > LOCAL_MAX_AGE_DAYS then
-		return nil, nil
-	end
 	local adapter = ProviderAdapter()
 	local series = adapter and type(adapter.GetActiveSeriesId) == "function" and adapter.GetActiveSeriesId() or nil
-	local lastFullScanDay = series and pl.FullScanDay and pl.FullScanDay(series) or nil
-	if lastFullScanDay and lastFullScanDay > latest.qtyDay then
-		return nil, nil
+	local pl = Agio.PriceLatest
+	local lastFullScanDay = (series and pl and pl.FullScanDay) and pl.FullScanDay(series) or nil
+	local latest = pl and pl.Get(key) or nil
+	if latest and latest.qtyDay then
+		local qty = tonumber(latest.totalQty)
+		if qty and qty > 0 then
+			local age = today - latest.qtyDay
+			if age <= LOCAL_MAX_AGE_DAYS then
+				if lastFullScanDay and lastFullScanDay > latest.qtyDay then
+					return nil, nil
+				end
+				return qty, math.max(0, age)
+			end
+		end
 	end
-	return qty, math.max(0, age)
+	if not lastFullScanDay and ImportsActive() then
+		local own = Agio.AH and type(Agio.AH.PlayerHouseKey) == "function" and Agio.AH.PlayerHouseKey() or nil
+		local imp = own and ReadImport(own, key) or nil
+		if imp and imp.quantity then
+			local age = math.max(0, today - math.floor(imp.lowestAt / 86400))
+			if age <= LOCAL_MAX_AGE_DAYS then
+				return imp.quantity, age
+			end
+		end
+	end
+	return nil, nil
 end
 
 -- The reference of a GetPrice result (copper, age, tag). Without market: the latest lowest, else the market. With market:
@@ -675,18 +745,24 @@ local function HousePriceEntry(itemKey, houseKey)
 	local quote = PriceEngine.GetHouseQuote(itemKey, houseKey)
 	local stats = PriceEngine.GetHouseStats(itemKey, houseKey)
 	local typical = stats and stats.typical or nil
-	if quote == nil and typical == nil then
-		return nil
-	end
+	local typicalSource = typical ~= nil and "provider" or nil
 	local typicalAgeDays = nil
 	if typical ~= nil and stats and stats.asOfDay ~= nil then
 		typicalAgeDays = math.max(0, TodayKey() - stats.asOfDay)
+	elseif typical == nil and quote and quote.typicalSource == "import" and quote.typical ~= nil then
+		typical = quote.typical
+		typicalSource = "import"
+		typicalAgeDays = quote.typicalAgeDays
+	end
+	if quote == nil and typical == nil then
+		return nil
 	end
 	return {
 		lowest = quote and quote.lowest or nil,
 		lowestAgeDays = quote and quote.lowestAgeDays or nil,
 		typical = typical,
 		typicalAgeDays = typicalAgeDays,
+		typicalSource = typicalSource,
 	}
 end
 
@@ -718,6 +794,7 @@ end
 
 --- The market value of an item in a house: the typical (market) price only, never the lowest. opts.house is read as GetReference
 --- does (another house from its houses file, else the faction's GetPrice). nil when there is no market value.
+--- An imported median is returned only when GetUsualPrice has no value of the player's own scans for that house.
 ---@param itemKey string|number|table
 ---@param opts table|nil  house, nowDay
 ---@return number|nil copper
@@ -731,6 +808,12 @@ function PriceEngine.GetMarketValue(itemKey, opts)
 		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
 	end
 	if type(pe) == "table" and Positive(pe.typical) then
+		if pe.typicalSource == "import" then
+			local targetHouse = o.house or (Agio.AH and type(Agio.AH.PlayerHouseKey) == "function" and Agio.AH.PlayerHouseKey() or nil)
+			if targetHouse and PriceEngine.GetUsualPrice(itemKey, { house = targetHouse }) ~= nil then
+				return nil, nil
+			end
+		end
 		return pe.typical, pe.typicalAgeDays
 	end
 	return nil, nil
@@ -796,12 +879,12 @@ local function OwnHousePrice(key)
 	end
 	if tag == "lowest" then
 		local source = "history"
-		if pe.lowestSource == "scan" or pe.lowestSource == "provider" then
+		if pe.lowestSource == "scan" or pe.lowestSource == "provider" or pe.lowestSource == "import" then
 			source = pe.lowestSource
 		end
 		return { copper = copper, ageDays = age, ageSec = pe.lowestAgeSec or SecOfDays(age), source = source }
 	end
-	local source = pe.typicalSource == "provider" and "provider" or "history"
+	local source = pe.typicalSource == "provider" and "provider" or (pe.typicalSource == "import" and "import" or "history")
 	return { copper = copper, ageDays = age, ageSec = SecOfDays(age), source = source }
 end
 
@@ -840,6 +923,17 @@ local function OtherHousePrice(key, houseKey)
 		end
 		local ageDays = provDay and math.max(0, TodayKey() - provDay) or nil
 		return { copper = provCopper, ageDays = ageDays, ageSec = SecOfDays(ageDays), source = "provider" }
+	end
+	if ImportsActive() then
+		local quote = PriceEngine.GetHouseQuote(key, houseKey)
+		if quote then
+			if quote.lowestSource == "import" and quote.lowest then
+				return { copper = quote.lowest, ageDays = quote.lowestAgeDays, ageSec = quote.lowestAgeSec or SecOfDays(quote.lowestAgeDays), source = "import" }
+			end
+			if quote.typicalSource == "import" and quote.typical then
+				return { copper = quote.typical, ageDays = quote.typicalAgeDays, ageSec = quote.typicalAgeSec or SecOfDays(quote.typicalAgeDays), source = "import" }
+			end
+		end
 	end
 	return nil
 end
@@ -1181,6 +1275,17 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 		end
 	end
 
+	local imported = nil
+	local lowestFrom, typicalFrom = nil, nil
+	if lowest == nil or not (stats and stats.typical) then
+		imported = ReadImport(houseKey, key)
+	end
+	if lowest == nil and imported and imported.lowest and (absentAt == nil or imported.lowestAt >= absentAt) then
+		lowest, lowestSource, lowestAt = imported.lowest, "import", imported.lowestAt
+		lowestAgeSec, lowestAgeDays = ImportedLowestAge(imported, today)
+		lowestFrom = imported.lowestFrom
+	end
+
 	local lowestStale = false
 	if lowest ~= nil then
 		if lowestAgeSec ~= nil then
@@ -1214,10 +1319,7 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 	end
 
 	local typical = stats and stats.typical or nil
-	if lowest == nil and typical == nil then
-		return nil
-	end
-	-- The typical is a file value: it shares the row's asOfHour (exact) or, without the column, its day.
+	local typicalSource = typical ~= nil and "provider" or nil
 	local typicalAt, typicalAgeSec, typicalAgeDays = nil, nil, nil
 	if typical ~= nil then
 		if asOfHour ~= nil then
@@ -1228,6 +1330,14 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 			typicalAt = asOfDay * 86400
 			typicalAgeDays = math.max(0, today - asOfDay)
 		end
+	elseif imported and imported.median then
+		typical, typicalSource, typicalAt = imported.median, "import", imported.medianAt
+		typicalAgeSec = math.max(0, NowSec() - imported.medianAt)
+		typicalAgeDays = math.floor(typicalAgeSec / 86400)
+		typicalFrom = imported.medianFrom
+	end
+	if lowest == nil and typical == nil then
+		return nil
 	end
 	return {
 		house = houseKey,
@@ -1238,6 +1348,7 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 		lowestAgeDays = lowestAgeDays,
 		lowestStale = lowestStale,
 		typical = typical,
+		typicalSource = typicalSource,
 		typicalAt = typicalAt,
 		typicalAgeSec = typicalAgeSec,
 		typicalAgeDays = typicalAgeDays,
@@ -1249,6 +1360,8 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 		fullScanAt = fullScanAt,
 		absentAt = absentAt,
 		noListings = noListings,
+		lowestFrom = lowestFrom,
+		typicalFrom = typicalFrom,
 	}
 end
 
@@ -1878,6 +1991,43 @@ local function HistoryFill(key, range)
 	return out
 end
 
+-- Imported chart points of one range, kept separate from the pricebook fill so an imported value is never averaged with
+-- another source and carries lowestFrom / typicalFrom.
+---@param key string
+---@param range string
+---@return table[] points, string|nil importedFrom
+local function ImportFill(key, range)
+	if not ImportsActive() then
+		return {}, nil
+	end
+	local own = Agio.AH and type(Agio.AH.PlayerHouseKey) == "function" and Agio.AH.PlayerHouseKey() or nil
+	if not own then
+		return {}, nil
+	end
+	local res = Agio.Imports.GetPoints(own, key)
+	if not res then
+		return {}, nil
+	end
+	local out = {}
+	if range == "1D" or range == "7D" then
+		for _, p in ipairs(res.hourly or {}) do
+			if p.lowest or p.typical then
+				out[#out + 1] = { at = p.key, lowest = p.lowest, typical = p.typical }
+			end
+		end
+	elseif range == "14D" or range == "30D" or range == "60D" or range == "90D" then
+		for _, p in ipairs(res.daily or {}) do
+			if p.lowest or p.typical then
+				out[#out + 1] = { at = p.key, lowest = p.lowest, typical = p.typical }
+			end
+		end
+	end
+	if #out == 0 then
+		return {}, nil
+	end
+	return out, res.importedFrom
+end
+
 --- Whether the pricebook history holds a point of the item in the active series, in this session. The item chart's request
 --- button reads it to tell whether a requested history is still to come after the next /reload.
 ---@param itemKey string|number|table
@@ -1971,8 +2121,10 @@ end
 ---@param fill table[]|nil     { at, lowest, typical } by hour key
 ---@param range string         "1D" | "7D"
 ---@param nowHour number|nil   UTC hour key of now (defaults to the client clock)
+---@param importFill table[]|nil  optional imported hourly points (never averaged with another source)
+---@param importFrom string|nil   name of the import addon filling empty fields
 ---@return table[]
-local function BuildHourlySeries(own, fill, range, nowHour)
+local function BuildHourlySeries(own, fill, range, nowHour, importFill, importFrom)
 	local slots = (range == "1D") and HOURLY_SLOTS_1D or ((range == "7D") and BUCKETS_7D or nil)
 	if not slots then
 		return {}
@@ -1992,6 +2144,24 @@ local function BuildHourlySeries(own, fill, range, nowHour)
 		cell.lowest = cell.lowest or pt.lowest
 		cell.typical = cell.typical or pt.typical
 	end
+	-- Imported points only fill fields that have no reading from own or pricebook.
+	if importFill and #importFill > 0 then
+		for _, pt in ipairs(importFill) do
+			local cell = readings[pt.at]
+			if not cell then
+				cell = {}
+				readings[pt.at] = cell
+			end
+			if cell.lowest == nil and pt.lowest ~= nil then
+				cell.lowest = pt.lowest
+				cell.lowestFrom = importFrom
+			end
+			if cell.typical == nil and pt.typical ~= nil then
+				cell.typical = pt.typical
+				cell.typicalFrom = importFrom
+			end
+		end
+	end
 
 	local nowLh = LocalHour(now)
 	local out = {}
@@ -2005,6 +2175,8 @@ local function BuildHourlySeries(own, fill, range, nowHour)
 				label = SlotLabel(LocalHour(hour), nowLh),
 				lowest = cell.lowest,
 				typical = cell.typical,
+				lowestFrom = cell.lowestFrom,
+				typicalFrom = cell.typicalFrom,
 			}
 			valued = valued or cell.lowest ~= nil or cell.typical ~= nil
 		end
@@ -2012,34 +2184,58 @@ local function BuildHourlySeries(own, fill, range, nowHour)
 		local nowBucket = math.floor(nowLh / BUCKET_HOURS)
 		local firstBucket = nowBucket - slots + 1
 		local lowestOf, sumOf, countOf = {}, {}, {}
+		local impLowestOf, impSumOf, impCountOf = {}, {}, {}
 		for hour, cell in pairs(readings) do
 			if hour <= now then
 				local bucket = math.floor(LocalHour(hour) / BUCKET_HOURS)
 				if bucket >= firstBucket and bucket <= nowBucket then
-					if cell.lowest ~= nil and (lowestOf[bucket] == nil or cell.lowest < lowestOf[bucket]) then
-						lowestOf[bucket] = cell.lowest
+					if cell.lowest ~= nil then
+						if cell.lowestFrom then
+							if impLowestOf[bucket] == nil or cell.lowest < impLowestOf[bucket] then
+								impLowestOf[bucket] = cell.lowest
+							end
+						elseif lowestOf[bucket] == nil or cell.lowest < lowestOf[bucket] then
+							lowestOf[bucket] = cell.lowest
+						end
 					end
 					if cell.typical ~= nil then
-						sumOf[bucket] = (sumOf[bucket] or 0) + cell.typical
-						countOf[bucket] = (countOf[bucket] or 0) + 1
+						if cell.typicalFrom then
+							impSumOf[bucket] = (impSumOf[bucket] or 0) + cell.typical
+							impCountOf[bucket] = (impCountOf[bucket] or 0) + 1
+						else
+							sumOf[bucket] = (sumOf[bucket] or 0) + cell.typical
+							countOf[bucket] = (countOf[bucket] or 0) + 1
+						end
 					end
 				end
 			end
 		end
 		for bucket = firstBucket, nowBucket do
 			local lh = bucket * BUCKET_HOURS
+			local lowest = lowestOf[bucket]
+			local lowestFrom = nil
+			if lowest == nil and impLowestOf[bucket] ~= nil then
+				lowest = impLowestOf[bucket]
+				lowestFrom = importFrom
+			end
 			local typical = nil
+			local typicalFrom = nil
 			if countOf[bucket] then
 				typical = math.floor(sumOf[bucket] / countOf[bucket] + 0.5)
+			elseif impCountOf[bucket] then
+				typical = math.floor(impSumOf[bucket] / impCountOf[bucket] + 0.5)
+				typicalFrom = importFrom
 			end
 			out[#out + 1] = {
 				at = lh - math.floor(LocalOffset(lh * 3600) / 3600),
 				label = SlotLabel(lh, nowLh),
 				axisLabel = DayAxisLabel(lh, nowLh),
-				lowest = lowestOf[bucket],
+				lowest = lowest,
 				typical = typical,
+				lowestFrom = lowestFrom,
+				typicalFrom = typicalFrom,
 			}
-			valued = valued or lowestOf[bucket] ~= nil or typical ~= nil
+			valued = valued or lowest ~= nil or typical ~= nil
 		end
 	end
 	if not valued then
@@ -2054,10 +2250,12 @@ PriceEngine.BuildHourlySeries = BuildHourlySeries
 ---@param range string
 ---@param nowDay number|nil
 ---@param nowHour number|nil
+---@param importFill table[]|nil
+---@param importFrom string|nil
 ---@return table[]
-local function BuildFallbackSeries(fill, range, nowDay, nowHour)
+local function BuildFallbackSeries(fill, range, nowDay, nowHour, importFill, importFrom)
 	if range == "1D" or range == "7D" then
-		return BuildHourlySeries({}, fill, range, nowHour)
+		return BuildHourlySeries({}, fill, range, nowHour, importFill, importFrom)
 	end
 
 	local window = DAILY_WINDOWS[range]
@@ -2070,6 +2268,25 @@ local function BuildFallbackSeries(fill, range, nowDay, nowHour)
 	for _, pt in ipairs(fill) do
 		if pt.at >= cutoff and pt.at <= today and byDay[pt.at] == nil then
 			byDay[pt.at] = { lowest = pt.lowest, typical = pt.typical }
+		end
+	end
+	if importFill and #importFill > 0 then
+		for _, pt in ipairs(importFill) do
+			if pt.at >= cutoff and pt.at <= today then
+				local cell = byDay[pt.at]
+				if cell == nil then
+					cell = {}
+					byDay[pt.at] = cell
+				end
+				if cell.lowest == nil and pt.lowest ~= nil then
+					cell.lowest = pt.lowest
+					cell.lowestFrom = importFrom
+				end
+				if cell.typical == nil and pt.typical ~= nil then
+					cell.typical = pt.typical
+					cell.typicalFrom = importFrom
+				end
+			end
 		end
 	end
 	local days = {}
@@ -2088,6 +2305,8 @@ local function BuildFallbackSeries(fill, range, nowDay, nowHour)
 			label = label,
 			lowest = value.lowest,
 			typical = value.typical,
+			lowestFrom = value.lowestFrom,
+			typicalFrom = value.typicalFrom,
 			longTerm = nil,
 		}
 	end
@@ -2095,6 +2314,7 @@ local function BuildFallbackSeries(fill, range, nowDay, nowHour)
 end
 
 --- Series for charts (History365 owns the local storage; pricebook history fills gaps and also serves when History365 is not loaded).
+--- Optional imported points from Agio.Imports fill only empty fields (lowestFrom / typicalFrom) and are never averaged with other sources.
 --- Only real readings: no interpolated or invented value.
 --- "1D" gives 24 points, one per hour of the 24 hours ending with the current hour (the right edge is the current hour).
 --- "7D" gives 28 points, one per 6-hour bucket of the local clock (00, 06, 12, 18) over the last 7 days: the bucket's lowest is the
@@ -2110,14 +2330,22 @@ end
 function PriceEngine.GetSeries(itemKey, range, nowDay, nowHour)
 	local key = NormalizeKey(itemKey)
 	local fill = key and HistoryFill(key, range) or {}
+	local importFill, importFrom = nil, nil
+	if key then
+		importFill, importFrom = ImportFill(key, range)
+	end
+	local hasImport = importFill ~= nil and #importFill > 0
 	local H = Agio.History365
 	if H and H.GetSeries then
+		if hasImport then
+			return H.GetSeries(itemKey, range, nowDay, nowHour, fill, importFill, importFrom)
+		end
 		return H.GetSeries(itemKey, range, nowDay, nowHour, fill)
 	end
-	if not key or #fill == 0 then
+	if not key or (#fill == 0 and not hasImport) then
 		return {}
 	end
-	return BuildFallbackSeries(fill, range, nowDay, nowHour)
+	return BuildFallbackSeries(fill, range, nowDay, nowHour, hasImport and importFill or nil, importFrom)
 end
 
 ---Units sold per day as text ("142/d"), or the em dash when there is no demand. Accepts the demand table or a number.

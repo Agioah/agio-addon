@@ -324,6 +324,7 @@ local CORE_SNAPSHOT_KEYS = {
 	"uiToastShowSuccess",
 	"uiToastShowWarn",
 	"uiToastShowError",
+	"fullScanReadyNotice",
 	"uiVariation",
 	"uiAccent",
 	"uiTransparency",

@@ -1771,7 +1771,7 @@ Test("Avisos: la pagina tiene el interruptor, los cuatro tipos y la posicion; Ap
 		AssertTrue(CW.SelectPage("toasts"), "the toasts key is refused")
 		AssertEq(CW.GetPageKey(), "toasts", "the toasts page is not on screen")
 		AssertTrue(CW.SelectPage("ui"), "the ui key is refused")
-		local toastKeys = { "uiToastsEnabled", "uiToastShowInfo", "uiToastShowSuccess", "uiToastShowWarn", "uiToastShowError" }
+		local toastKeys = { "uiToastsEnabled", "uiToastShowInfo", "uiToastShowSuccess", "uiToastShowWarn", "uiToastShowError", "fullScanReadyNotice" }
 		local reg = CW.GetRegistry()
 		for _, key in ipairs(toastKeys) do
 			AssertTrue(reg.toasts and reg.toasts.keys[key] == 1, "the notifications page does not edit " .. key)

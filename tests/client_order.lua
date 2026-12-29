@@ -51,6 +51,7 @@ local CORE_FILES = {
 	"Agio/Core/HistoryWanted.lua",
 	"Agio/Core/PriceLatest.lua",
 	"Agio/Core/HouseLatest.lua",
+	"Agio/Core/Imports.lua",
 	"Agio/Core/PriceEngine.lua",
 }
 

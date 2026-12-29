@@ -46,7 +46,8 @@ $DeployableModules = @(
     'Agio_History',
     'Agio_Prices',
     'Agio_Houses',
-    'Agio_Realms'
+    'Agio_Realms',
+    'Agio_Import'
 )
 $DevOnlyModules = @('Agio_QA')
 # Retired modules (not installed any more). Any installed copy is removed. Agio_HistorySeed was retired in 0.10.0; the

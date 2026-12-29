@@ -1172,7 +1172,7 @@ local function BuildFrame()
 		RenderBar()
 		cooldownTick = cooldownTick + 1
 		local timer = _G.C_Timer
-		if status and (status.remainingCooldown or 0) > 0 and f:IsShown() and timer and timer.After then
+		if status and ((status.remainingCooldown or 0) > 0 or status.otherAddon == true) and f:IsShown() and timer and timer.After then
 			local mine = cooldownTick
 			timer.After(1, function()
 				if mine == cooldownTick and f:IsShown() then
@@ -1221,6 +1221,8 @@ local function BuildFrame()
 				Agio.Kit.Notify(FullScanText("start_throttled"), "warn")
 			elseif reason == "running" then
 				Agio.Kit.Notify(FullScanText("start_running"), "info")
+			elseif reason == "limited_account" then
+				Agio.Kit.Notify(FullScanText("start_limited_account"), "warn")
 			elseif reason == "unsupported" then
 				Agio.Kit.Notify(FullScanText("start_unsupported"), "error")
 			elseif type(reason) == "number" and reason > 0 then

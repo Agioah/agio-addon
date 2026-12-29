@@ -19,6 +19,8 @@
 ---@field AuctionatorBridge unknown
 ---@field AuctionMail AgioAuctionMail
 ---@field AuctionScanner AgioAuctionScanner
+---@field FullScanReady AgioFullScanReady
+---@field PriceNotice AgioPriceNotice
 ---@field CalcAHFee function
 ---@field CalcAHNet function
 ---@field Characters AgioCharacters
@@ -55,6 +57,7 @@
 ---@field HistoryStore AgioHistoryStore
 ---@field HistoryWanted AgioHistoryWanted
 ---@field HouseLatest AgioHouseLatest
+---@field Imports table|nil
 ---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
@@ -290,6 +293,13 @@ Agio = nil
 ---@field StartPassiveScan unknown
 ---@field TIMEOUT_SEC unknown
 
+---@class AgioFullScanReady
+---@field Arm fun(readyAt: number)
+---@field ResetForTests function
+
+---@class AgioPriceNotice
+---@field ResetForTests function
+
 ---@class AgioCharacters
 ---@field AccountingKey function
 ---@field CanMailTo function
@@ -452,6 +462,7 @@ Agio = nil
 ---@field goldDaily table
 ---@field goldMoves table
 ---@field houseFullScan table
+---@field fullScanReadyAt number|nil
 ---@field houseLatest table
 ---@field inventory AgioDbInventory
 ---@field items table

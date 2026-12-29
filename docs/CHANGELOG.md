@@ -2,6 +2,26 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.19.0
+
+### Prices
+
+- Agio reads the prices that AHDB and Auctionator have already saved, by itself, when one of them is installed. They only fill
+  what Agio does not know yet: a price read by Agio or by Agio Sync always wins when it is newer. They also fill the empty
+  days of the price chart (#100).
+- The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
+- Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
+
+### Full Scan
+
+- When another addon asks the game for the full list, the button says so, and Agio uses that result (#212).
+- The tooltip says to keep the Auction House open until the scan ends. If you close it before the list arrives, the notice says that
+  the next one may have to wait, and the button shows how long (#213).
+- New setting in Alerts, **Tell me when a Full Scan can be repeated**, off by default: one notice when the 15 minutes are
+  over, with the Auction House closed and out of combat (#214).
+- The scan gives way for a few seconds when you search, buy, post or cancel, and goes on by itself (#220).
+- On a trial account it says at once that a Full Scan does not work, instead of waiting two minutes (#227).
+
 ## 0.18.2
 
 ### Auction House

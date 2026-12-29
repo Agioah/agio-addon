@@ -178,6 +178,48 @@ Agio Sync price (see "Which row answers an item" below).
 - Loads and misses are logged with `Agio.Log` (`pricebook.realms.load`, `pricebook.realms.no_match`,
   `pricebook.realms.load.failed`), including reason, duration, slot, region and ruleset, with no character name.
 
+## Prices of other auction addons (`Agio_Import`)
+
+Players who already use another auction addon have prices and a history saved. Agio reads them where it has none of its own.
+Only addons with more than 100,000 downloads and a version for Forever are read.
+
+- **Apart from the core.** The readers live in `Agio_Import`, a load-on-demand addon. The core has only `Agio.Imports`
+  (`Core/Imports.lua`): the list of supported addons, the detection and the registry of readers.
+- **Detection.** Once the character is known, the core checks whether a supported addon is installed and enabled. With at
+  least one, it loads `Agio_Import` by itself, once per session. With none, `Agio_Import` is not loaded. The player has nothing to
+  turn on. Only the readers of the addons found are registered.
+- **Read only, one item at a time.** A reader looks up the item it is asked for. It copies no table, keeps no saved data and
+  never writes to the other addon's data. Agio's own compatibility surface of another addon is never read as that addon.
+- **A reader that fails** (an error, or a saved format it does not know) is turned off for the session with one `warn` log
+  record. The rest of Agio goes on without it.
+
+| Addon (folder)            | What is read                                                                              | House                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------- |
+| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days   | each house by its name, neutral included    |
+| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                           | the player's faction only (see below)       |
+
+- **AHDB** saves `AuctionDBForeverSaved.houses["<region>-forever-<ruleset> <House>"]`. Only the house of the character's region
+  and ruleset is read. A price of 0 is no price. An item with a random suffix has no imported price, because AHDB's plain item
+  mixes every suffix.
+- **Auctionator** saves by the player's faction even while the neutral house is open, so its price may come from the neutral
+  house. It answers for the own house only, and the row is marked `houseUncertain`. Its day starts at local midnight; the
+  point is dated with the UTC day of its middle.
+
+### When an imported value is used
+
+- Agio's own readings, Agio Sync, the website files and the desktop-app data always go first. An imported value only fills a
+  field that none of them has: it never replaces a value and is never averaged with one.
+- `lowest` takes the imported lowest and `typical` the imported median. The median is never shown as a lowest. The field's source is
+  `"import"`, and `lowestFrom` or `typicalFrom` is the name of the addon.
+- An imported value older than 14 days is not used. An imported lowest is not used either when a Full Scan or a search of that
+  house, made after it, did not find the item.
+- With two addons, the lowest and the median are each taken from the addon with the newest day; on the same day, AHDB. An addon
+  with no median never hides the median of the other.
+- `GetMarketValue` returns an imported median only when `GetUsualPrice` has no value of the player's own scans, so the
+  Sniper keeps its reference. `HasMarketData` does not count imported prices.
+- `GetMarketStock` returns the imported quantity only when the player has no quantity of their own and no complete Full Scan.
+- **Charts.** The points of one addon (AHDB, else Auctionator) fill only the fields of a day, an hour or a 6-hour
+  bucket that have no reading. A filled point carries `lowestFrom` or `typicalFrom` with the name of the addon.
 ## Single entry point: `Agio.PriceEngine`
 
 Widgets and modules read prices only through `Agio.PriceEngine` (`Agio/Core/PriceEngine.lua`). They never call
@@ -538,11 +580,22 @@ file. Its names are a contract with Agio Sync:
   Those facts are written to the day with `RecordScan`. The scan writes no market value.
 - While the neutral house is open, the scan is a reading of that house: it is routed to `Agio.HouseLatest` (see "Auction House prices by house").
 - If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`).
+- **Another addon's request** (#212). A secure hook on `C_AuctionHouse.ReplicateItems` notes every request while the Auction House
+  is open; Agio's own is told apart by a flag raised around its call. From another addon's request until a list is read or
+  120 s pass, the status carries `otherAddon = true`; its list is read by the `external` source above. The 15 minutes count from that
+  request, also when its list never arrives. A request made while the 15 minutes already run does not move them. Logged as
+  `fullscan.other_addon.requested`.
+- **Account with limits** (#227). When `IsTrialAccount`, `IsVeteranTrialAccount` or `IsRestrictedAccount` is true our press is refused
+  at once with the reason `limited_account`: the server would not answer it.
+- **Giving way** (#220). The reading and the saving pause for 3 s after the player's own `search`, `browse`, `bid`, `commodity`, `post` or
+  `cancel` request (`Gate.OnRequestSent`), then go on by themselves. The background kinds (`refresh`, `owned`, `sniper`) do not pause them. After
+  15 s in a row of giving way the scan goes on anyway, until 3 s pass without a request: it always ends. What was read is kept.
 - Our press is refused before sending, with its reason, when a scan runs, the AH is closed, the Sniper is active, a
   purchase, bid, posting or cancel is in flight (busy), the client's message system is throttled, or the 15 minute
   cooldown runs. The refusals are logged as `fullscan.blocked` with the busy flag and the request that holds it, the
   throttle state, the Sniper state and the scan state.
-- Cooldown 15 minutes, started by every list read to its end (own or external). An external read is blocked while
+- Cooldown 15 minutes, started by every list read to its end (own or external), by another addon's request, and by an own request
+  cancelled because the Auction House closed (it counts from the moment of that request, #213). An external read is blocked while
   the AH is closed, busy, the sniper is active or in combat (paused and resumed); our press is blocked by the same
   guards plus the cooldown.
 - `FULL_SCAN_STATE` carries `{state, source, progress, total, remainingCooldown, startedAt, slow}`: `source` is the source of
@@ -555,12 +608,21 @@ file. Its names are a contract with Agio Sync:
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
+  - `cancelled`: the Auction House closed before the list arrived (`items` = 0). The cooldown counts from the request.
+- **Notice when the next one is ready** (`Agio.FullScanReady`, `Agio/Data/FullScanReady.lua`, #214). Every cooldown start stores its end in
+  `AgioDB.fullScanReadyAt` (account-wide, readable without the history addon). When that moment comes the stamp is cleared and,
+  with the preference `fullScanReadyNotice` on (off by default) and the Auction House closed, one `info` toast says so. In combat the notice
+  waits for the end of the combat. It is armed again at login, so it survives `/reload` and a change of character; a moment that passed
+  more than 15 minutes ago is cleared without a notice.
 - On `done`, the complete scan also writes the usual price of every item and the scan day of the house (see "Usual price per house").
 - On `done`, the scan's hourly samples are stored at once, the session's live minimums are dropped, and the Buy lists
   re-render from the stored latest prices without any list query; the selected item is searched once (see
   `03-AH-UI-AND-FLIP-RADAR.md`).
 - The scanner prints nothing: the Auction House window shows the notice of the event (see `03-AH-UI-AND-FLIP-RADAR.md`).
-- Logs: `fullscan.list.settled` (info, once per scan: the final size of the list and `replicateEvents`); `fullscan.external.ignored` (once per scan and reason, for an external list that is not read); `fullscan.external.pending`, `fullscan.external.started` and `fullscan.external.dropped` for an external list; `fullscan.done`, `fullscan.empty` and `fullscan.timeout` carry `replicateEvents`, the number of replicate events of the scan.
+- Logs: `fullscan.list.settled` (info, once per scan: the final size of the list and `replicateEvents`); `fullscan.external.ignored` (once per scan and reason, for an external list that is not read); `fullscan.external.pending`, `fullscan.external.started` and `fullscan.external.dropped` for an external list; `fullscan.done`, `fullscan.empty` and `fullscan.timeout` carry `replicateEvents`, the number of replicate events of the scan. `fullscan.done` also carries how long each part took (#228): `waitMs` (request to first event), `arriveMs` (first event to a settled list), `readMs`, `saveMs`, and `pausedMs`, the time paused inside the last two.
+- **Notice for other addons** (`Agio/Core/PriceNotice.lua`, #229). `HOUSE_PRICES_UPDATED` is also announced outside Agio as
+  `EventRegistry:TriggerEvent("Agio.PricesUpdated", house, source)`, with `house` `horde`, `alliance` or `neutral` and `source` `fullscan`, `browse` or
+  `search`. Readings of one house and source that come less than 1 s apart make one notice, sent 1 s after the last one. It carries no price.
 
 ## Daily passive provider snapshot (`AuctionScanner.StartPassiveScan`)
 

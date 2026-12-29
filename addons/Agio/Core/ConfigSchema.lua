@@ -151,6 +151,7 @@ local CORE_FIELDS = {
 	F("uiToastShowSuccess", Kind.BOOLEAN, Page.UI, true),
 	F("uiToastShowWarn", Kind.BOOLEAN, Page.UI, true),
 	F("uiToastShowError", Kind.BOOLEAN, Page.UI, true),
+	F("fullScanReadyNotice", Kind.BOOLEAN, Page.UI, false),
 	-- The language of the texts: "auto" (default) follows the WoW client; "es" and "en" override it. Any other saved value
 	-- reads as "auto" (Strings.Lang, Core/Strings.lua). Changing it refreshes the texts on screen at once (LANGUAGE_CHANGED).
 	F("uiLanguage", Kind.STRING, Page.UI, "auto", { choices = LanguageChoices() }),
@@ -202,6 +203,8 @@ local CORE_FIELDS = {
 	-- step; tourSilenced[window] = true once the player left a window's tour (Leave, Escape or closing the window). Not preferences.
 	F("tourSeen", Kind.TABLE, Page.STATE, nil),
 	F("tourSilenced", Kind.TABLE, Page.STATE, nil),
+	-- Account-wide: unix seconds when the next Full Scan cooldown ends (Data/FullScanReady.lua). Not a preference.
+	F("fullScanReadyAt", Kind.NUMBER, Page.STATE, nil),
 }
 
 -- The constructor of a field, for a module's schema: Agio.ConfigSchema.Field(key, kind, page, default, extra).

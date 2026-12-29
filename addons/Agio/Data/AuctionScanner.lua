@@ -25,6 +25,12 @@ local REPLICATE_SETTLE_SEC = 0.5
 local EXTERNAL_MAX_WAIT_SEC = FULL_SCAN_TIMEOUT_SEC
 -- A replicate list read to its end less than this long ago is not read again: it is the same data.
 local REREAD_GUARD_MS = 5000
+-- Seconds the reading/saving pause after a player request (search, browse, bid, commodity, post, cancel).
+local GIVE_WAY_SEC = 3
+-- Maximum consecutive seconds the scan gives way before continuing until GIVE_WAY_SEC passes without a request.
+local GIVE_WAY_MAX_SEC = 15
+local GIVE_WAY_KINDS = { search = true, browse = true, bid = true, commodity = true, post = true, cancel = true }
+local OTHER_ADDON_MAX_SEC = FULL_SCAN_TIMEOUT_SEC
 
 -- Full Scan runtime state
 local fullState = "idle" -- "idle" | "waiting" | "processing" | "writing" | "paused"
@@ -50,6 +56,19 @@ local lastReadMs = nil -- GetTime() ms when a replicate list was last read to it
 local replicateEvents = 0 -- REPLICATE_ITEM_LIST_UPDATE events of the current scan (or pending external list)
 local replicateLogged = {} -- ignore reasons already logged during the current scan: one ignored log per reason
 local replicateGen = 0 -- bumped by every event and every scan start: a settle timer acts only if it is still the latest
+local otherRequestedMs = nil -- GetTime() ms when another addon requested a replicate while we were idle
+local otherGen = 0 -- bumped whenever otherRequestedMs is set or cleared
+local ownRequestSec = nil -- unix seconds when our own press sent ReplicateItems
+local lastPlayerRequestMs = nil -- GetTime() ms of the last player request while processing/writing/paused
+local giveWayStartedMs = nil -- GetTime() ms when the current giving-way stretch started
+local giveWayBlocked = false -- true after GIVE_WAY_MAX_SEC until GIVE_WAY_SEC passes without a player request
+local pausedMs = 0 -- accumulated paused time (ms) during reading and saving
+local pauseStartedMs = nil -- GetTime() ms when the current pause started
+local firstEventMs = nil -- GetTime() ms of the first replicate event of the current scan
+local readStartMs = nil -- GetTime() ms when reading the settled replicate list started
+local saveStartMs = nil -- GetTime() ms when writing the accumulated rows started
+local gateHooked = false
+local replicateHooked = false
 
 -- Passive Daily Scanner runtime state
 local passiveRunning = false
@@ -199,6 +218,19 @@ local function RemainingCooldown(nowSec)
 	return rem > 0 and math.ceil(rem) or 0
 end
 
+-- Starts the Full Scan cooldown at `atSec` (unix seconds) and arms the ready notice for when it ends.
+---@param atSec number|nil
+---@return number stamp
+local function StartCooldown(atSec)
+	local stamp = tonumber(atSec) or NowSec()
+	local meta = EnsureMeta()
+	meta.lastFullScanAt = stamp
+	if Agio.FullScanReady and type(Agio.FullScanReady.Arm) == "function" then
+		Agio.FullScanReady.Arm(stamp + FULL_SCAN_COOLDOWN_SEC)
+	end
+	return stamp
+end
+
 local function SniperActive()
 	local sniper = Agio.MODULES and Agio.MODULES.SniperEngine
 	return (sniper and sniper.IsActive and sniper.IsActive()) == true
@@ -234,6 +266,8 @@ function Scanner.GetFullScanStatus(nowSec)
 		startedAt = state ~= "idle" and startMs / 1000 or nil,
 		-- True while our own wait is past FULL_SCAN_SLOW_NOTICE_SEC without any answer: the scan still waits.
 		slow = fullState == "waiting" and fullSlow,
+		-- True while the scanner is idle after another addon's ReplicateItems request, younger than 120 s and no list read since.
+		otherAddon = fullState == "idle" and otherRequestedMs ~= nil and (NowMs() - otherRequestedMs) < OTHER_ADDON_MAX_SEC * 1000,
 	}
 end
 
@@ -267,6 +301,9 @@ end
 local function StartBlockReason()
 	if fullState ~= "idle" then
 		return "running"
+	end
+	if Agio.AH and Agio.AH.Api and Agio.AH.Api.IsLimitedAccount and Agio.AH.Api.IsLimitedAccount() then
+		return "limited_account"
 	end
 	if Agio.AH and Agio.AH.Gate and not Agio.AH.Gate.IsAHOpen() then
 		return Agio.Enums.PurchaseRefusal.AH_CLOSED
@@ -318,6 +355,30 @@ function Scanner.CanFullScan(nowSec)
 	return true, 0
 end
 
+local function GivingWay()
+	if not lastPlayerRequestMs then
+		return false
+	end
+	local now = NowMs()
+	if now - lastPlayerRequestMs >= GIVE_WAY_SEC * 1000 then
+		giveWayStartedMs = nil
+		giveWayBlocked = false
+		return false
+	end
+	if giveWayBlocked then
+		return false
+	end
+	if not giveWayStartedMs then
+		giveWayStartedMs = now
+	end
+	if now - giveWayStartedMs >= GIVE_WAY_MAX_SEC * 1000 then
+		giveWayBlocked = true
+		giveWayStartedMs = nil
+		return false
+	end
+	return true
+end
+
 local function ShouldPauseFullScan()
 	if InCombat() then
 		return true
@@ -325,7 +386,31 @@ local function ShouldPauseFullScan()
 	if Agio.AH and Agio.AH.Gate and Agio.AH.Gate.IsBusy() then
 		return true
 	end
+	if GivingWay() then
+		return true
+	end
 	return false
+end
+
+local function OnGateRequestSent(kind)
+	if not GIVE_WAY_KINDS[kind] then
+		return
+	end
+	if fullState ~= "processing" and fullState ~= "writing" and fullState ~= "paused" then
+		return
+	end
+	lastPlayerRequestMs = NowMs()
+end
+
+local function EnsureGateListener()
+	if gateHooked then
+		return
+	end
+	local gate = Agio.AH and Agio.AH.Gate
+	if gate and type(gate.OnRequestSent) == "function" then
+		gateHooked = true
+		gate.OnRequestSent(OnGateRequestSent)
+	end
 end
 
 -- Folds one replicate row into the per-item facts of the scan: the lowest unit price (buyout / count), the units
@@ -385,6 +470,7 @@ local function RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
 end
 
 local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
+	saveStartMs = NowMs()
 	-- The house is fixed for the whole write: read once here, not again while the rows are written.
 	local house = scanHouse
 	local stamp = nowSec or NowSec()
@@ -400,6 +486,9 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 
 	local function StepWrite()
 		if ShouldPauseFullScan() then
+			if pauseStartedMs == nil then
+				pauseStartedMs = NowMs()
+			end
 			fullState = "paused"
 			EmitFullScanState()
 			if _G.C_Timer and _G.C_Timer.After then
@@ -408,6 +497,10 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 				end)
 			end
 			return
+		end
+		if pauseStartedMs ~= nil then
+			pausedMs = pausedMs + math.max(0, NowMs() - pauseStartedMs)
+			pauseStartedMs = nil
 		end
 
 		fullState = "writing"
@@ -435,21 +528,31 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		if flushed then
 			flushed.FlushHourly()
 		end
-		local meta = EnsureMeta()
-		meta.lastFullScanAt = nowSec or NowSec()
-		lastReadMs = NowMs()
-		local durMs = math.max(0, NowMs() - fullStartMs)
+		local stampDone = StartCooldown(nowSec or NowSec())
+		local doneMs = NowMs()
+		lastReadMs = doneMs
+		local durMs = math.max(0, doneMs - fullStartMs)
+		local waitMs = (fullSource == "own" and firstEventMs) and math.max(0, math.floor(firstEventMs - fullStartMs)) or 0
+		local arriveMs = (firstEventMs and readStartMs) and math.max(0, math.floor(readStartMs - firstEventMs)) or 0
+		local readMs = (readStartMs and saveStartMs) and math.max(0, math.floor(saveStartMs - readStartMs)) or 0
+		local saveMs = saveStartMs and math.max(0, math.floor(doneMs - saveStartMs)) or 0
+		local totalPausedMs = math.max(0, math.floor(pausedMs))
 		local op = fullOp
 		fullState = "idle"
 		fullProgress = totalItems
 		fullTotal = totalItems
 		fullOp = nil
-		EmitFullScanState(meta.lastFullScanAt)
+		EmitFullScanState(stampDone)
 		Agio.Log("info", "scanner", "fullscan.done", "Full AH scan completed", {
 			itemsUpdated = totalItems,
 			source = fullSource,
 			replicateEvents = replicateEvents,
 			house = house,
+			waitMs = waitMs,
+			arriveMs = arriveMs,
+			readMs = readMs,
+			saveMs = saveMs,
+			pausedMs = totalPausedMs,
 		}, durMs, op)
 		-- The scan proved which items the house holds: the items it did not find are older than this stamp.
 		if house and Agio.HouseLatest then
@@ -477,7 +580,10 @@ end
 ---@param source "own"|"external"
 ---@param state "waiting"|"processing"
 local function BeginFullScan(source, state)
+	EnsureGateListener()
 	externalPending = false
+	otherRequestedMs = nil
+	otherGen = otherGen + 1
 	replicateGen = replicateGen + 1
 	fullState = state
 	fullSource = source
@@ -485,6 +591,16 @@ local function BeginFullScan(source, state)
 	fullTotal = 0
 	fullOp = Agio.NewOp and Agio.NewOp("fullscan") or nil
 	fullStartMs = NowMs()
+	if source == "own" then
+		firstEventMs = nil
+	end
+	readStartMs = nil
+	saveStartMs = nil
+	lastPlayerRequestMs = nil
+	giveWayStartedMs = nil
+	giveWayBlocked = false
+	pausedMs = 0
+	pauseStartedMs = nil
 	-- The house of the scan is fixed here, once: the window may close or switch house before the rows are written.
 	scanHouse = OpenHouseNow()
 	ownEmptyAttempts = 0
@@ -497,6 +613,7 @@ end
 -- folded per item, written with RecordScan, the cooldown starts and FULL_SCAN_FINISHED is emitted. The caller has
 -- set the scan with BeginFullScan and has checked that the list is readable and holds items.
 local function ProcessReplicateList()
+	readStartMs = NowMs()
 	local Api = Agio.AH.Api
 	local total = Api.GetNumReplicateItems() or 0
 	fullTotal = total
@@ -515,6 +632,9 @@ local function ProcessReplicateList()
 	local StepRead
 	StepRead = function()
 		if ShouldPauseFullScan() then
+			if pauseStartedMs == nil then
+				pauseStartedMs = NowMs()
+			end
 			fullState = "paused"
 			EmitFullScanState()
 			if _G.C_Timer and _G.C_Timer.After then
@@ -523,6 +643,10 @@ local function ProcessReplicateList()
 				end)
 			end
 			return
+		end
+		if pauseStartedMs ~= nil then
+			pausedMs = pausedMs + math.max(0, NowMs() - pauseStartedMs)
+			pauseStartedMs = nil
 		end
 
 		fullState = "processing"
@@ -680,6 +804,7 @@ local function OnExternalReplicate()
 	replicateLogged = {}
 	externalPending = true
 	externalStartMs = NowMs()
+	firstEventMs = externalStartMs
 	Agio.Log("info", "scanner", "fullscan.external.pending", "Replicate list requested by another addon: reading it once it has settled", { settleSec = REPLICATE_SETTLE_SEC })
 	ArmReplicateSettle()
 	-- The window is covered from this event on (the status is `waiting`, source external), not only when the read starts.
@@ -693,6 +818,9 @@ local function OnReplicateItemListUpdate()
 	replicateGen = replicateGen + 1
 	replicateEvents = replicateEvents + 1
 	if fullState == "waiting" then
+		if firstEventMs == nil then
+			firstEventMs = NowMs()
+		end
 		-- Our own request is pending: its list is this scan's, however late. A list that reads 0 items, or is not readable
 		-- yet, keeps the same scan waiting for the next update; the wait's timeout ends it.
 		local Api = Agio.AH.Api
@@ -742,6 +870,7 @@ function Scanner.StartFullScan()
 	-- Our press starts its own count of replicate events (the end log reports it).
 	replicateEvents = 0
 	replicateLogged = {}
+	ownRequestSec = NowSec()
 	BeginFullScan("own", "waiting")
 	EmitFullScanState()
 
@@ -750,6 +879,7 @@ function Scanner.StartFullScan()
 		Agio.Log("warn", "scanner", "fullscan.replicate_failed", "C_AuctionHouse.ReplicateItems was refused", nil, math.max(0, NowMs() - fullStartMs), fullOp)
 		fullState = "idle"
 		fullOp = nil
+		ownRequestSec = nil
 		EmitFullScanState()
 		EmitFullScanFinished("failed", 0)
 		return false, "replicate_failed"
@@ -776,9 +906,9 @@ function Scanner.StartFullScan()
 					local emptied = ownEmptyReported
 					fullState = "idle"
 					fullOp = nil
+					ownRequestSec = nil
 					if emptied then
-						local meta = EnsureMeta()
-						meta.lastFullScanAt = NowSec()
+						StartCooldown(NowSec())
 						lastReadMs = NowMs()
 					end
 					EmitFullScanState()
@@ -815,17 +945,20 @@ end
 
 -- AUCTION_HOUSE_CLOSED: the server never answers a request once the Auction House is closed, so our own wait for the
 -- replicate list is cancelled at once. Only that wait is cancelled. A list that already arrived (its settle is armed) and
--- a scan that reads or writes keep running: their data is already in the client. Nothing was read, so no cooldown starts.
+-- a scan that reads or writes keep running: their data is already in the client. The cooldown counts from our request.
 local function OnAuctionHouseClosed()
 	if fullState ~= "waiting" or fullSource ~= "own" or ownListSettling then
 		return
 	end
 	local waitedMs = math.max(0, NowMs() - fullStartMs)
 	local op = fullOp
+	local reqSec = ownRequestSec or NowSec()
+	ownRequestSec = nil
 	replicateGen = replicateGen + 1
 	fullState = "idle"
 	fullOp = nil
 	fullSlow = false
+	local stamp = StartCooldown(reqSec)
 	Agio.Log("info", "scanner", "fullscan.cancelled", "Full Scan cancelled: the Auction House closed before the server's list arrived", {
 		reason = "ah_closed",
 		source = "own",
@@ -833,7 +966,7 @@ local function OnAuctionHouseClosed()
 		attempts = ownEmptyAttempts,
 		replicateEvents = replicateEvents,
 	}, waitedMs, op)
-	EmitFullScanState()
+	EmitFullScanState(stamp)
 	EmitFullScanFinished("cancelled", 0)
 end
 
@@ -888,8 +1021,7 @@ function Scanner.ProcessReplicateItemsForTests(rows, nowSec)
 		end
 	end
 
-	local meta = EnsureMeta()
-	meta.lastFullScanAt = stamp
+	StartCooldown(stamp)
 	fullState = "idle"
 	fullProgress = updated
 	fullTotal = updated
@@ -1072,6 +1204,17 @@ function Scanner.ResetForTests()
 	replicateEvents = 0
 	replicateLogged = {}
 	replicateGen = replicateGen + 1
+	otherRequestedMs = nil
+	otherGen = otherGen + 1
+	ownRequestSec = nil
+	lastPlayerRequestMs = nil
+	giveWayStartedMs = nil
+	giveWayBlocked = false
+	pausedMs = 0
+	pauseStartedMs = nil
+	firstEventMs = nil
+	readStartMs = nil
+	saveStartMs = nil
 	fullSlow = false
 	ownListSettling = false
 	passiveRunning = false
@@ -1262,10 +1405,56 @@ function Scanner.RunExternalIngestForTests()
 	}
 end
 
+local function OnReplicateRequested(own)
+	if own or fullState ~= "idle" then
+		return
+	end
+	local gate = Agio.AH and Agio.AH.Gate
+	if not (gate and gate.IsAHOpen()) then
+		return
+	end
+	if RemainingCooldown() == 0 then
+		StartCooldown(NowSec())
+	end
+	otherRequestedMs = NowMs()
+	otherGen = otherGen + 1
+	local gen = otherGen
+	Agio.Log("info", "scanner", "fullscan.other_addon.requested", "Another addon requested a Full Scan", {
+		cooldownSec = RemainingCooldown(),
+	})
+	EmitFullScanState()
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(OTHER_ADDON_MAX_SEC, function()
+			Agio.SafeCall("scanner", "fullscan.other_addon.expire", function()
+				if otherGen == gen and otherRequestedMs ~= nil then
+					otherRequestedMs = nil
+					EmitFullScanState()
+				end
+			end)
+		end)
+	end
+end
+
+local function EnsureReplicateHook()
+	if replicateHooked then
+		return
+	end
+	local Api = Agio.AH and Agio.AH.Api
+	if Api and type(Api.OnReplicateRequested) == "function" and Api.OnReplicateRequested(OnReplicateRequested) then
+		replicateHooked = true
+	end
+end
+
 -- Registered once at load, so the list is read whoever requested it (our press or another addon's scan).
 Agio.Events.RegisterWoWEvent("REPLICATE_ITEM_LIST_UPDATE", OnReplicateItemListUpdate)
 -- The event hub keeps every listener: this one cancels our own wait when the Auction House closes (see OnAuctionHouseClosed).
 Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnAuctionHouseClosed)
+Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", function()
+	EnsureReplicateHook()
+	EnsureGateListener()
+end)
+EnsureReplicateHook()
+EnsureGateListener()
 
 Agio.Events.RegisterWoWEvent("PLAYER_ENTERING_WORLD", function()
 	if externalLoginArmed then

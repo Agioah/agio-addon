@@ -4,7 +4,7 @@ _G.Agio = Agio
 -- Full Scan status of the Auction House window: the texts of the bottom progress bar and of the Full Scan button, and the
 -- notice of every finished scan (a toast). The scanner owns the state (FULL_SCAN_STATE) and announces the end once
 -- (FULL_SCAN_FINISHED); the window shows them. Nothing here covers or locks the window.
--- The client never says who asked for a list, so no text names another addon: every scan shows the same texts.
+-- The bar shows the same texts whoever asked for the list; only the button's tooltip says that another addon is scanning.
 local FullScan = {}
 Agio.UI = Agio.UI or {}
 Agio.UI.FullScanStatus = FullScan
@@ -37,6 +37,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Lee todas las subastas de la casa abierta. Se puede repetir cada %d minutos.",
 			en = "Reads every auction of the open house. It can be repeated every %d minutes.",
 		},
+		tip_keep_open = {
+			es = "Deja la subasta abierta hasta que termine.",
+			en = "Keep the Auction House open until it ends.",
+		},
+		tip_other_addon = {
+			es = "Otro addon está escaneando. Agio usará el resultado.",
+			en = "Another addon is scanning. Agio will use the result.",
+		},
 		tip_cooldown = { es = "Solo se puede repetir un Full Scan cada %d minutos.", en = "A Full Scan can only be repeated every %d minutes." },
 		tip_again_in = { es = "Podrás escanear de nuevo en %s.", en = "You can scan again in %s." },
 		time_minutes = { es = "%d min", en = "%d min" },
@@ -54,6 +62,10 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "The Auction House is busy. Try again in a moment.",
 		},
 		start_running = { es = "Ya hay un Full Scan en curso.", en = "A Full Scan is already running." },
+		start_limited_account = {
+			es = "El Full Scan no funciona con una cuenta de prueba.",
+			en = "Full Scan does not work on a trial account.",
+		},
 		start_unsupported = { es = "Full Scan no está disponible en este cliente.", en = "Full Scan is not available on this client." },
 		start_cooldown = { es = "Full Scan en enfriamiento (%d min).", en = "Full Scan is cooling down (%d min)." },
 		notice_done = {
@@ -70,8 +82,8 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		notice_failed = { es = "No se pudo iniciar el Full Scan", en = "The Full Scan could not be started" },
 		notice_cancelled = {
-			es = "Full Scan cancelado: cerraste la subasta.",
-			en = "Full Scan cancelled: you closed the Auction House.",
+			es = "Full Scan cancelado. Quizá debas esperar %d min para otro.",
+			en = "Full Scan cancelled. You may have to wait %d min for another.",
 		},
 	})
 end
@@ -130,15 +142,15 @@ function FullScan.IsRunning(status)
 	return type(status) == "table" and Running(status)
 end
 
--- True while the bottom Full Scan button is disabled: a scan runs in any phase, or the cooldown after the last scan has
--- not ended yet. A nil status (no scanner) leaves it enabled.
+-- True while the bottom Full Scan button is disabled: a scan runs in any phase, another addon's list is on
+-- its way, or the cooldown has not ended yet. A nil status (no scanner) leaves it enabled.
 ---@param status table|nil
 ---@return boolean
 function FullScan.ButtonLocked(status)
 	if type(status) ~= "table" then
 		return false
 	end
-	return Running(status) or (status.remainingCooldown or 0) > 0
+	return Running(status) or status.otherAddon == true or (status.remainingCooldown or 0) > 0
 end
 
 -- Label of the bottom Full Scan button: always the plain "Full Scan". The minutes of a wait are not in the label: the
@@ -165,6 +177,8 @@ local function RefusalText(block)
 	local refusal = Agio.Enums and Agio.Enums.PurchaseRefusal
 	if block == "running" then
 		return T("start_running")
+	elseif block == "limited_account" then
+		return T("start_limited_account")
 	elseif block == "sniper" then
 		return T("start_sniper")
 	elseif block == "unsupported" then
@@ -190,9 +204,19 @@ function FullScan.TooltipText(status, block, lastScan)
 	if FullScan.IsRunning(status) then
 		return T("start_running")
 	end
+	if block == "limited_account" then
+		return T("start_limited_account")
+	end
 	local left = type(status) == "table" and (status.remainingCooldown or 0) or 0
 	if left <= 0 and type(block) == "number" then
 		left = block
+	end
+	if type(status) == "table" and status.otherAddon == true then
+		local text = T("tip_other_addon")
+		if left > 0 then
+			text = text .. "\n" .. T("tip_again_in", LeftText(left))
+		end
+		return text
 	end
 	if left > 0 then
 		return T("tip_cooldown", CooldownMinutes()) .. "\n" .. T("tip_again_in", LeftText(left))
@@ -201,7 +225,7 @@ function FullScan.TooltipText(status, block, lastScan)
 	if refusal then
 		return refusal
 	end
-	local text = T("tip_scan", CooldownMinutes())
+	local text = T("tip_scan", CooldownMinutes()) .. "\n" .. T("tip_keep_open")
 	if type(lastScan) == "string" and lastScan ~= "" then
 		text = text .. "\n" .. lastScan
 	end
@@ -226,6 +250,8 @@ function FullScan.FinishNotice(payload)
 		message = T(spec.key, items, secs)
 	elseif payload.outcome == "timeout" then
 		message = T("notice_timeout", (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120)
+	elseif payload.outcome == "cancelled" then
+		message = T("notice_cancelled", CooldownMinutes())
 	else
 		message = T(spec.key)
 	end
