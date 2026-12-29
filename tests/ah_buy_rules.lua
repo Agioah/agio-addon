@@ -4125,7 +4125,7 @@ return function(Test, AssertEq, AssertTrue)
 		local reset = buyView:match("function root:ResetItemSort%(%)(.-)\n\tend")
 		AssertTrue(reset ~= nil, "ResetItemSort is read")
 		AssertEq(reset:find('itemOrder = ""', 1, true), nil, "closing the Auction House keeps the saved order")
-		AssertTrue(view:find("ItemListSort.SortByOrder(browseItems, itemOrder, ItemOrderValue)", 1, true) ~= nil,
+		AssertTrue(view:find("ItemListSort.SortByOrder(items, itemOrder, function(item) return valueOf[item] end)", 1, true) ~= nil,
 			"the Buy list is sorted by the order menu")
 		AssertTrue(nav:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the header menu lists the shared orders")
 		AssertTrue(nav:find('Agio.Strings.T("ahorder", "order_header")', 1, true) ~= nil, "the header menu has the shared header")

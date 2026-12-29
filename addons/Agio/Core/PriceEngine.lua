@@ -716,6 +716,26 @@ function PriceEngine.GetReference(itemKey, opts)
 	return copper, age, tag
 end
 
+--- The two prices a list orders by, from one reading of the item: the latest lowest and the market value (typical), each nil
+--- when there is none (never one for the other). opts.house is read as GetReference does.
+---@param itemKey string|number|table
+---@param opts table|nil  house, nowDay
+---@return number|nil lowest
+---@return number|nil market
+function PriceEngine.GetListPrices(itemKey, opts)
+	local o = opts or {}
+	local pe = nil
+	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
+		pe = HousePriceEntry(itemKey, o.house)
+	else
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
+	end
+	if type(pe) ~= "table" then
+		return nil, nil
+	end
+	return Positive(pe.lowest) and pe.lowest or nil, Positive(pe.typical) and pe.typical or nil
+end
+
 --- The market value of an item in a house: the typical (market) price only, never the lowest. opts.house is read as GetReference
 --- does (another house from its houses file, else the faction's GetPrice). nil when there is no market value.
 ---@param itemKey string|number|table

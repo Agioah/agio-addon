@@ -1222,7 +1222,9 @@ end
 local function PickOrder(root, key)
 	local btn = assert(OrderButtonOf(root), "the order button is not on screen")
 	btn:Click()
-	local text = Agio.Strings.T("ahorder", ORDER_TEXT_KEY[key])
+	-- The ranking calls its own order Ventas; the categories have no such entry.
+	local ranking = key == "" and root.ModeSwitchForTests and root:ModeSwitchForTests().mode == "topsellers"
+	local text = Agio.Strings.T("ahorder", ranking and "order_sales" or ORDER_TEXT_KEY[key])
 	local row = nil
 	for i = 1, #widgets do
 		local w = widgets[i]
@@ -2288,30 +2290,31 @@ do
 		for _, w in ipairs(widgets) do
 			assert(not (w._sortToggle and ShownUnder(w, sellRoot)), "Sell still shows a sort toggle")
 		end
-		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_manual"), "the order button starts on Manual")
+		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "a category with no saved order starts on Nombre")
 	end)
 
 	local buyDefault
-	Check("AH item lists (Buy): the order menu sorts by price, and Manual gives back the default order", function()
+	Check("AH item lists (Buy): the order menu sorts by price, and Nombre gives back the default order", function()
 		SeedBuy()
 		buyDefault = Names(buyRoot:GetBrowseItems())
 		PickOrder(buyRoot, "price")
 		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_price"), "the button shows Precio")
 		assert(Names(buyRoot:GetBrowseItems()) == "arco|bolsa|Zafiro|Ámbar", "Precio ascending, the item without price last")
 		assert(RowsFollow(buyRoot, "_item", buyRoot:GetBrowseItems()), "the rows are drawn in the displayed order")
-		PickOrder(buyRoot, "")
-		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_manual"), "the button is back on Manual")
-		assert(Names(buyRoot:GetBrowseItems()) == buyDefault, "Manual gives back the default order")
+		PickOrder(buyRoot, "name")
+		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "the button is back on Nombre")
+		assert(Names(buyRoot:GetBrowseItems()) == buyDefault, "Nombre gives back the default order")
 	end)
 
-	Check("AH item lists (Buy): Nombre sorts by the name without accents, and Manual gives back the default order", function()
+	Check("AH item lists (Buy): Nombre sorts by the name without accents, and the menu has no Manual", function()
 		PickOrder(buyRoot, "name")
 		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "the button shows Nombre")
 		assert(Names(buyRoot:GetBrowseItems()) == "Ámbar|arco|bolsa|Zafiro",
 			"Nombre: Ámbar sorts as a, then arco, bolsa, Zafiro: " .. Names(buyRoot:GetBrowseItems()))
 		assert(RowsFollow(buyRoot, "_item", buyRoot:GetBrowseItems()), "the rows follow the name order")
-		PickOrder(buyRoot, "")
-		assert(Names(buyRoot:GetBrowseItems()) == buyDefault, "Manual gives back the default order")
+		assert(Names(buyRoot:GetBrowseItems()) == buyDefault, "it is the default order of a category")
+		assert(not pcall(PickOrder, buyRoot, ""), "a category offers no Manual order")
+		Agio.Theme.Menu.Hide()
 	end)
 
 	Check("AH item lists (Buy): a list rebuilt later by a new browse answer comes in the active order", function()
@@ -2323,9 +2326,9 @@ do
 		assert(Names(buyRoot:GetBrowseItems()) == "arco|Caliz|bolsa|Zafiro|Ámbar", "the new item lands in its price place: "
 			.. Names(buyRoot:GetBrowseItems()))
 		assert(RowsFollow(buyRoot, "_item", buyRoot:GetBrowseItems()), "the rows follow the active order")
-		PickOrder(buyRoot, "")
+		PickOrder(buyRoot, "name")
 		SeedBuy(items)
-		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_manual"), "Manual again")
+		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "Nombre again")
 	end)
 
 	Check("AH item lists (Buy): the selected item stays selected and its row stays on screen", function()
@@ -2337,7 +2340,7 @@ do
 		PickOrder(buyRoot, "price")
 		assert(buyRoot:GetSelectedItem().id == 3002, "the selection survives the new order")
 		assert(RowOnScreen(buyRoot, "_item", 3002), "the selected row is still on screen")
-		PickOrder(buyRoot, "")
+		PickOrder(buyRoot, "name")
 	end)
 
 	Check("AH item lists (Buy): a selected row that the new order moves out of the window is scrolled into view", function()
@@ -2349,13 +2352,14 @@ do
 		end
 		SeedBuy(many)
 		assert(#buyRoot:GetBrowseItems() > #ShownRows(buyRoot, "_item"), "the list is longer than its window")
+		PickOrder(buyRoot, "price")
 		local row = RowOnScreen(buyRoot, "_item", 3001)
-		assert(row, "the Zafiro row is not on screen in Manual order")
+		assert(row, "the Zafiro row is not on screen in the price order")
 		SelectRow(row)
 		PickOrder(buyRoot, "name")
 		assert(buyRoot:GetSelectedItem().id == 3001, "the same item stays selected")
 		assert(RowOnScreen(buyRoot, "_item", 3001), "the selected row was scrolled into view by the new order")
-		PickOrder(buyRoot, "")
+		PickOrder(buyRoot, "name")
 		SeedBuy(items)
 	end)
 
@@ -2365,19 +2369,19 @@ do
 		PickOrder(buyRoot, "price")
 		buyRoot:ResetItemSort()
 		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_price"), "the order button keeps the chosen order after reset")
-		PickOrder(buyRoot, "")
-		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_manual"), "Manual resets the button")
+		PickOrder(buyRoot, "name")
+		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "Nombre resets the button")
 		assert(Names(buyRoot:GetBrowseItems()) == before, "the reset list is in the default order")
 	end)
 
-	Check("AH item lists (Buy): % del mercado sorts ascending, one order at a time, and Manual gives back the default order", function()
+	Check("AH item lists (Buy): % del mercado sorts ascending, one order at a time, and Nombre gives back the default order", function()
 		-- Five items with a known price and market value, so each % is exact: bolsa 50%, arco 100%, Caliz 100% (a tie,
 		-- by position), Zafiro 150%; Ámbar has no market value and goes last.
 		local five = {}
 		for i = 1, #items do five[i] = items[i] end
 		five[#five + 1] = Item(3005, "Caliz", 300, 300)
 		SeedBuy(five)
-		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_manual"), "Manual at the start")
+		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "Nombre at the start")
 		local before = Names(buyRoot:GetBrowseItems())
 
 		PickOrder(buyRoot, "mkt")
@@ -2392,8 +2396,8 @@ do
 		assert(Names(buyRoot:GetBrowseItems()) == "Ámbar|arco|bolsa|Caliz|Zafiro",
 			"Nombre replaces % del mercado: " .. Names(buyRoot:GetBrowseItems()))
 
-		PickOrder(buyRoot, "")
-		assert(Names(buyRoot:GetBrowseItems()) == before, "Manual gives back the default order")
+		PickOrder(buyRoot, "name")
+		assert(Names(buyRoot:GetBrowseItems()) == before, "Nombre gives back the default order")
 		-- The neutral house: the rows take its lowest, and the faction's again once it closes.
 		local savedOpenHouse = Agio.AH.GetOpenHouseKey
 		local function ZafiroPrice()
@@ -2478,7 +2482,7 @@ do
 		local ok, err = pcall(function()
 			PickOrder(buyRoot, "price")
 			PickOrder(buyRoot, "mkt")
-			PickOrder(buyRoot, "")
+			PickOrder(buyRoot, "name")
 		end)
 		Agio.Config.Set = realSet
 		assert(ok, err)

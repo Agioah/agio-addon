@@ -1487,7 +1487,7 @@ Agio.Strings.DefineLocale("zhCN", true, function()
 		["Sale price, %s"] = "售价，%s",
 		["Sale, purchase, mail, expense or expired auction."] = "出售、购买、邮件、支出或过期拍卖。",
 		["Sale: %s (%s)"] = "售价：%s（%s）",
-		["Sales"] = "出售",
+		["Sales"] = "销售",
 		["Sales per day"] = "每日销量",
 		["Sales per day in that direction."] = "该方向的每日销量。",
 		["Sales/day"] = "日销量",

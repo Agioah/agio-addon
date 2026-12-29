@@ -474,6 +474,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 	local realCategories = Query.GetCategories
 	local realReference = Agio.PriceEngine.GetReference
+	local realListPrices = Agio.PriceEngine.GetListPrices
 	local realKeys = Agio.PriceEngine.GetKnownItemKeys
 	local realReadKnown = BI.ReadKnown
 	local realCreateFrame, realTimer, realGetTime = _G.CreateFrame, _G.C_Timer, _G.GetTime
@@ -635,6 +636,12 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return nil
 		end
+		Agio.PriceEngine.GetListPrices = function(key, opts)
+			local lowest, _, lowTag = Agio.PriceEngine.GetReference(key, opts)
+			local market, _, marketTag = Agio.PriceEngine.GetReference(key, { market = true, house = opts and opts.house })
+			return lowTag == "lowest" and lowest or nil, marketTag == "typical" and market or nil
+		end
+		Agio.MODULES.ListPrices.Forget()
 		keysNow = KEYS_ALL
 		Agio.PriceEngine.GetKnownItemKeys = function() return keysNow end
 		BI.ReadKnown = function(id)
@@ -659,6 +666,8 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.Kit.Notify, Agio.Log = realNotify, realLog
 		Query.GetCategories = realCategories
 		Agio.PriceEngine.GetReference = realReference
+		Agio.PriceEngine.GetListPrices = realListPrices
+		Agio.MODULES.ListPrices.Forget()
 		Agio.PriceEngine.GetKnownItemKeys = realKeys
 		BI.ReadKnown = realReadKnown
 		RestoreAdapter()
@@ -790,7 +799,7 @@ return function(Test, AssertEq, AssertTrue)
 				RunAfters()
 				AssertEq(IdsOf(root), "920001,920009,920003,920002", "after the answer the house's prices order the list")
 				root:SetItemOrderForTests("")
-				AssertEq(IdsOf(root), "920001,920002,920003,920009", "Manual is the name order, the items the house added last")
+				AssertEq(IdsOf(root), "920001,920002,920003,920009", "a category without a saved order is listed by name")
 			end)
 			root:SetItemOrderForTests("")
 			if not ok then error(err, 0) end
@@ -814,7 +823,7 @@ return function(Test, AssertEq, AssertTrue)
 				root:SetItemOrderForTests("name")
 				AssertEq(IdsOf(root), "920001,920002,920003", "ordered by name")
 				root:SetItemOrderForTests("")
-				AssertEq(IdsOf(root), "920001,920002,920003", "Manual is the name order again")
+				AssertEq(IdsOf(root), "920001,920002,920003", "with no saved order, the name order again")
 				root:SetItemOrderForTests("price")
 				Answer(handlers, { Entry(920001, 100, 3), Entry(920002, 700, 1) })
 				RunAfters()
@@ -855,6 +864,73 @@ return function(Test, AssertEq, AssertTrue)
 				local ids = "," .. IdsOf(root) .. ","
 				AssertTrue(ids:find("," .. (first + count - 1) .. ",", 1, true) ~= nil, "the cheapest item of the category is in it")
 				AssertEq(ids:sub(2, 7), tostring(first), "and the held answer merged: its item is the cheapest now")
+			end)
+			_G.debugprofilestop = realStop
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Categories: a click on the category on screen reads nothing again; another one, a text or a lost query does", function()
+		InWindow(function()
+			local root, handlers = BuildBuy()
+			BI.Get()
+			AssertEq(root:IsCategoryListedForTests("b:7"), false, "nothing is listed yet")
+			root:PickCategoryForTests("b:7")
+			AssertEq(root:IsCategoryListedForTests("b:7"), true, "its answer is on its way: a second click waits for it")
+			AssertEq(root:IsCategoryListedForTests("b:2"), false, "another category is read")
+			Answer(handlers, { Entry(920001, 100, 3) })
+			RunAfters()
+			AssertEq(root:IsCategoryListedForTests("b:7"), true, "and once listed it is not read again")
+			root:PickCategoryForTests("b:2")
+			AssertEq(root:IsCategoryListedForTests("b:7"), false, "after another category it is read again")
+			Agio.Events.Emit("AH_CLOSED")
+			AssertEq(root:IsCategoryListedForTests("b:2"), false, "a query that lost its answer can be asked again")
+		end)
+	end)
+
+	Test("Known rows: a big category shows the loading rows while it is ordered, and opens at once the second time", function()
+		InWindow(function()
+			local count = 400
+			keysNow = {}
+			local reads = 0
+			for i = 1, count do
+				keysNow[i] = "i:" .. (940000 + i)
+				PRICES[keysNow[i]] = 10000 - i
+			end
+			BI.ReadKnown = function(id) return string.format("Item %06d", id), 7, 5 end
+			BI.Invalidate("test")
+			local stub = Agio.PriceEngine.GetListPrices
+			Agio.PriceEngine.GetListPrices = function(...) reads = reads + 1 return stub(...) end
+			local realStop, ms = _G.debugprofilestop, 0
+			local root = BuildBuy()
+			BI.Get()
+			root:SetItemOrderForTests("price")
+			reads = 0
+			Agio.MODULES.ListPrices.Forget()
+			local ok, err = pcall(function()
+				local sawLoading = false
+				local After = _G.C_Timer.After
+				_G.C_Timer.After = function(sec, fn)
+					After(sec, function()
+						fn()
+						sawLoading = sawLoading or root:IsListLoadingForTests()
+					end)
+				end
+				_G.debugprofilestop = function() ms = ms + 7 return ms end
+				root:PickCategoryForTests("b:7")
+				RunAfters()
+				_G.C_Timer.After = After
+				AssertTrue(sawLoading, "the loading rows show while the order is worked out")
+				AssertEq(root:IsListLoadingForTests(), false, "and leave with the list")
+				AssertEq(#Events("browse.known.listed"), 1, "the list is shown")
+				AssertEq(reads, count, "each item's prices are read once")
+				_G.debugprofilestop = realStop
+				root:PickCategoryForTests("b:7")
+				AssertEq(reads, count, "the second time no price is read again")
+				Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED, { keys = { "i:940001" } })
+				root:PickCategoryForTests("b:7")
+				AssertEq(reads, count + 1, "a price that changed is read again, and only that one")
 			end)
 			_G.debugprofilestop = realStop
 			root:SetItemOrderForTests("")
@@ -1074,7 +1150,8 @@ return function(Test, AssertEq, AssertTrue)
 			keysNow = KEYS_ALL
 			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
 			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the known items join it, after it")
+			-- The client has no name for the house's row here ("Objeto #920001"): by name it goes last.
+			AssertEq(IdsOf(root), "920002,920003,920001", "the known items join it, each in its place by name")
 			AssertEq(RowOf(root, 920001).minPrice, 999, "the house row keeps its price")
 			AssertEq(#client.sent, 1, "no query is sent for them")
 		end)
@@ -1093,7 +1170,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(IdsOf(root), "", "the answer is still awaited: the list waits for it, no row is drawn over it")
 			Answer(handlers, { Entry(920001, 999, 2) }, true)
 			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the answer's row and the items the index gained are listed")
+			AssertEq(IdsOf(root), "920002,920003,920001", "the answer's row and the items the index gained are listed, by name")
 			AssertEq(RowOf(root, 920001).minPrice, 999, "the answer's price is kept")
 			AssertEq(#client.sent, 1, "no query is sent for the gained items")
 		end)

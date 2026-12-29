@@ -1048,8 +1048,8 @@ auction house.
   too (#235): an item with no quote says so in the offers grid when it is opened.
   The items a scan or a price answer adds join the index with the browse window open or shut (in slices of frames, one pass for a
   burst of events, at most 5 s after the first); the Buy tab's header count and its category counts are drawn again when they change
-  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list after its
-  rows (no query; the rows, the selection, the scroll and the sort stay). A category with no row once its answer is in shows
+  (#154). The list of a category is read when it is picked; the items the index gains while it is shown join the list, each
+  in its place in the current order (no query; the rows, the selection and the scroll stay). A category with no row once its answer is in shows
   "Nothing in this category is for sale" (es: "No hay objetos de esta categoría en subasta"), and the loading state while it waits.
   A price update with no new item starts no join.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
@@ -1465,10 +1465,18 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   category tree, no category is selected (`BuyView.lua`, `SavedBuyCategoryId`).
 - **Rows of a category.** With the Auction House open a category lists at most 300 of its known items
   (`BrowseIndex.MAX_RESULTS`) before the house answers, in the
-  order of the menu (Manual is the name order): the whole category is ordered first by the prices Agio knows, a few milliseconds per
-  frame, and only then its rows are built, in parts as the player scrolls. The house's answer updates them over frames and the list
+  order of the menu: the whole category is ordered first by the prices Agio knows, a few milliseconds per
+  frame, and only then its rows are built, in parts as the player scrolls. The prices are read once per item and kept until one
+  changes (`ListPrices.Stored`), and with an order by price they are read ahead while the window is open. The house's answer updates them over frames and the list
   is ordered again with its prices once it ends. Browse mode lists them all, with the same order. The text
   search of the Buy tab is not capped at 300 by the addon (see "Open points").
+- **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
+  list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
+  first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.
+- **Loading rows.** While a list is prepared (an order that takes more than three frames, the item index being built, a text
+  search in browse mode, or a category with no known rows whose house answer is awaited) the list box shows rows with no text, an
+  icon square and two bars each, that breathe (`OfferGrid.CreateListSkeleton`; steady with the animations off). They end with the
+  list, or with the footer's loading label. A list read again because a price arrived keeps its rows.
 
 Above the offers table, on the click-legend line, sits the **`Actualizar ofertas`** (`Refresh offers`) button, right-aligned
 with the offers table. It shows the refresh icon, the label and an `R` key badge; its tooltip is "Vuelve a pedir a la
@@ -1509,7 +1517,9 @@ selection survives closing the Auction House and reloading the client; an unknow
 sort toggle stays session-only. None of them writes a configuration preference.
 
 - **Buy tab: order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
-  header `Ordenar por` and four entries: `Manual` (the list's own order, the default), `Nombre`, `Precio` and `% del mercado`.
+  header `Ordenar por` and the entries `Nombre`, `Precio` and `% del mercado`, after the list's own order (the default) where it
+  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in the materials of a profession. The categories, in
+  Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
   Each sorts ascending; there is no direction. One order is active at a time, and the button shows its name. The texts are
   the `ahorder` strings, shared with the quick buy list, which has the same menu (`Agio.MODULES.ItemListSort.ORDERS`).
 - **Sell tab: sort toggle.** `Precio` / `Price` (`Agio.UI.ItemSortToggles`) is small muted text in the header line of the

@@ -190,6 +190,8 @@ provider; its single adapter-access function is `ProviderAdapter`.
 - `GetReference(itemKey, opts) -> copper, ageDays, tag`: `typical` when it exists, else `lowest`. `tag` is
   `"typical"` or `"lowest"`, so a widget can label the fallback. `opts.nowDay`; `opts.maxAgeDays`: an older value
   is ignored and nil is returned.
+- `GetListPrices(itemKey, opts) -> lowest, market`: both prices from one reading of the item, each nil when there is none, for
+  the order of long lists. `opts.house` as in `GetReference`.
 - `GetSellValue(itemKey, opts) -> copper, channel, ageDays`: the reference on channel `"auction"` (the AH cut applies);
   otherwise the NPC sell price on channel `"npc"`; otherwise `0, nil, nil`.
 - `GetCostValue(itemKey, opts) -> copper, channel, ageDays`: the cheaper of the NPC buy price (when an NPC sells the

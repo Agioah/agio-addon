@@ -18,6 +18,9 @@ What changed for players in each version. The section of a version is also its t
 - Browse Auction House shows every item Agio knows, with or without a price, and no longer stops at 300 per category.
 - The items of a category come in the order you chose from the start, with the prices Agio already knows, and load as you scroll, in
   Buy and in Browse Auction House. Before, with an order other than Manual, Browse could show only the first 24.
+- Big categories open faster, and while a list is being prepared it shows loading rows.
+- A click on the category you are already seeing no longer loads it again.
+- Categories no longer have the "Manual" order, which was the name order: they use "Name". In Top sellers it is now called "Sales".
 
 ## 0.18.2
 

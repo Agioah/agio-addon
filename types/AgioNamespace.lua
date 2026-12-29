@@ -1102,6 +1102,7 @@ Agio = nil
 ---@field GetKnownItemKeys fun(): string[]
 ---@field GetPrice AgioPriceEngineGetPrice
 ---@field GetReference function
+---@field GetListPrices fun(itemKey: string|number|table, opts: table|nil): number|nil, number|nil
 ---@field GetSellValue function
 ---@field GetSeries function
 ---@field GetTopSellers function

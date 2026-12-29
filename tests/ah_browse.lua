@@ -441,6 +441,11 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return 2000000 - Agio.ItemKey.ToID(key), 0, "lowest"
 		end
+		local listPrices = Agio.PriceEngine.GetListPrices
+		Agio.PriceEngine.GetListPrices = function(key)
+			return 2000000 - Agio.ItemKey.ToID(key), 100000
+		end
+		Agio.MODULES.ListPrices.Forget()
 		local highest = 0
 		for i = 1, #rows do
 			highest = math.max(highest, rows[i].id)
@@ -465,6 +470,8 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		buy:SetItemOrderForTests("")
 		Agio.PriceEngine.GetReference = listRef
+		Agio.PriceEngine.GetListPrices = listPrices
+		Agio.MODULES.ListPrices.Forget()
 		Agio.Config.SaveLayout("ah", { buyCategoryId = "" })
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
