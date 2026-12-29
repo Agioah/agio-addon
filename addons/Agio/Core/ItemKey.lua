@@ -4,7 +4,13 @@ _G.Agio = Agio
 local ItemKey = {}
 Agio.ItemKey = ItemKey
 
+-- id -> number of load requests sent to the client in this session (a login or a /reload).
 local requestedIds = {}
+-- id -> true after the client answered a request for it with a failure (ITEM_DATA_LOAD_RESULT, success not true).
+local failedIds = {}
+-- One request, then at most two more after a failed answer. Each new request needs a read of the name and an answer
+-- that failed: nothing is requested again on a timer and nothing loops.
+local MAX_REQUESTS = 3
 
 -- The labels of an item whose name is not known (es and en). The number is the item id.
 if Agio.Strings and Agio.Strings.Register then
@@ -183,8 +189,23 @@ function ItemKey.IsRawKey(str)
 	return false
 end
 
+-- The client answers every load request with ITEM_DATA_LOAD_RESULT. A failed answer lets the next read of the name ask
+-- again (at most MAX_REQUESTS times in the session); a successful one needs no request.
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("ITEM_DATA_LOAD_RESULT", function(_, itemID, success)
+		local id = tonumber(itemID)
+		if not id or not requestedIds[id] or success == true then
+			return
+		end
+		failedIds[id] = true
+		Agio.Log("debug", "itemkey", "item.load_failed", "The client could not load a requested item: the next read asks again",
+			{ itemID = id, requests = requestedIds[id] })
+	end)
+end
+
 -- Resolves a human-readable item name from hintName, C_Item/GetItemInfo
--- (triggering RequestLoadItemDataByID once per ID if uncached), or the localized label "Objeto #<id>" (ItemKey.NumberLabel).
+-- (asking RequestLoadItemDataByID for an uncached ID: once, and again after a failed answer, up to MAX_REQUESTS),
+-- or the localized label "Objeto #<id>" (ItemKey.NumberLabel).
 ---@param raw any
 ---@param hintName string|nil
 ---@return string
@@ -209,8 +230,10 @@ function ItemKey.GetName(raw, hintName)
 			if ok and type(name) == "string" and name ~= "" then
 				return name
 			end
-			if not requestedIds[id] then
-				requestedIds[id] = true
+			local sent = requestedIds[id] or 0
+			if sent == 0 or (failedIds[id] and sent < MAX_REQUESTS) then
+				failedIds[id] = nil
+				requestedIds[id] = sent + 1
 				Agio.SafeCall("itemkey", "citem.request", Agio.Client.RequestLoadItemDataByID, id)
 			end
 		end
@@ -225,4 +248,5 @@ end
 
 function ItemKey.ResetForTests()
 	requestedIds = {}
+	failedIds = {}
 end

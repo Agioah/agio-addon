@@ -71,6 +71,8 @@ local seedQueue, seedHead = {}, 1   -- seeded ids, first in first out (the throt
 local seedSet = {}                  -- id -> true: waiting in seedQueue
 ---@type table<string, integer>|nil
 local nameIndex = nil              -- folded name -> lowest id
+---@type table<string, integer[]>|nil
+local nameMore = nil               -- folded name -> the other ids sharing it, ascending; only for the names really shared
 local indexState = nil              -- nil, "building" or "ready"
 local indexEpoch = 0                -- every reset of the index increments it; an index job of an old epoch stops
 
@@ -180,6 +182,7 @@ end
 --- The name index is rebuilt on its next use (the stored records changed).
 local function ResetIndex()
 	nameIndex = nil
+	nameMore = nil
 	indexState = nil
 	indexEpoch = indexEpoch + 1
 end
@@ -244,13 +247,31 @@ local function Unpack(packed)
 	return rec
 end
 
+--- One field of a packed record (1 is the name), read without unpacking the others.
+---@param packed string
+---@param n integer the field's position in FIELDS
+---@return string
+local function PackedField(packed, n)
+	local pos = 1
+	for _ = 1, n - 1 do
+		local sep = string.find(packed, SEP, pos, true)
+		if not sep then
+			return ""
+		end
+		pos = sep + 1
+	end
+	local sep = string.find(packed, SEP, pos, true)
+	return string.sub(packed, pos, (sep or (#packed + 1)) - 1)
+end
+
 --- The name field of a packed record (the first field), without unpacking the rest.
 ---@param packed string
 ---@return string
 local function PackedName(packed)
-	local sep = string.find(packed, SEP, 1, true)
-	return string.sub(packed, 1, (sep or (#packed + 1)) - 1)
+	return PackedField(packed, 1)
 end
+
+local BIND_FIELD = 8 -- position of bindType in FIELDS
 
 ItemCatalog.FIELDS = FIELDS
 ItemCatalog.SEP = SEP
@@ -290,6 +311,29 @@ end
 -- Name index (folded name -> lowest id). Maintained on every store; built by a job at login.
 -- ---------------------------------------------------------------------------
 
+--- Adds an id to the other ids of a shared name, kept ascending and without repeats.
+---@param key string folded name
+---@param id integer
+local function AddMore(key, id)
+	---@cast nameMore table<string, integer[]> -- only called while the index exists (see IndexName)
+	local list = nameMore[key]
+	if not list then
+		nameMore[key] = { id }
+		return
+	end
+	local pos = #list + 1
+	for i = 1, #list do
+		if list[i] == id then
+			return
+		end
+		if id < list[i] then
+			pos = i
+			break
+		end
+	end
+	table.insert(list, pos, id)
+end
+
 ---@param id integer
 ---@param name string
 local function IndexName(id, name)
@@ -299,20 +343,44 @@ local function IndexName(id, name)
 		return
 	end
 	local prev = nameIndex[key]
-	if prev == nil or id < prev then
+	if prev == nil then
 		nameIndex[key] = id
+	elseif id < prev then
+		nameIndex[key] = id
+		AddMore(key, prev)
+	elseif id ~= prev then
+		AddMore(key, id)
 	end
 end
 
--- When the lowest id of a shared name is overwritten with another name, the other ids sharing it are found again by the
--- next index build (the next login).
+-- Removes an id from the name index. When it was the lowest id of a shared name, the next lowest of the others takes its
+-- place, so FindByName keeps answering with a stored id of that name.
 ---@param id integer
 ---@param name string
 local function UnindexName(id, name)
 	---@cast nameIndex table<string, integer> -- only called while the index exists (see IndexName)
 	local key = Fold(name)
-	if key and nameIndex[key] == id then
-		nameIndex[key] = nil
+	if not key or key == "" then
+		return
+	end
+	---@cast nameMore table<string, integer[]> -- only called while the index exists (see IndexName)
+	local list = nameMore[key]
+	if nameIndex[key] == id then
+		if list and #list > 0 then
+			nameIndex[key] = table.remove(list, 1)
+		else
+			nameIndex[key] = nil
+		end
+	elseif list then
+		for i = 1, #list do
+			if list[i] == id then
+				table.remove(list, i)
+				break
+			end
+		end
+	end
+	if list and #list == 0 then
+		nameMore[key] = nil
 	end
 end
 
@@ -732,6 +800,48 @@ function ItemCatalog.Peek(source)
 	return Unpack(packed)
 end
 
+--- The auction rule of a bind type: true, or false with the reason. The one rule of IsAuctionable and SearchSellable.
+---@param bindType integer|nil
+---@return boolean auctionable
+---@return string|nil reason
+local function AuctionableBind(bindType)
+	if bindType == BIND_ON_ACQUIRE then
+		return false, "bind_on_pickup"
+	end
+	if bindType == BIND_QUEST then
+		return false, "quest"
+	end
+	if BIND_ACCOUNT[bindType] then
+		return false, "account_bound"
+	end
+	return true, nil
+end
+
+-- Marks the game's developers leave in the names of items no player can get ("Monster - Sword2H", "[PH] Potion", "Hidden Belt
+-- (DNT)"). They have no binding, so the bind rule alone would take them as auctionable. Plain finds over the folded name.
+local INTERNAL_PREFIX = { "monster - ", "monstruo - ", "monster weapon", "deprecated", "unused", "placeholder" }
+local INTERNAL_MARK = { "[unused]", "[ph]", "[dep]", "[dnt]", "(dnt)", "[tmp]" }
+
+--- True when a folded name is one of the game's internal items (see INTERNAL_PREFIX).
+---@param key string folded name
+---@return boolean
+local function IsInternalName(key)
+	for i = 1, #INTERNAL_PREFIX do
+		if string.find(key, INTERNAL_PREFIX[i], 1, true) == 1 then
+			return true
+		end
+	end
+	if not string.find(key, "[%[%(]") then
+		return false
+	end
+	for i = 1, #INTERNAL_MARK do
+		if string.find(key, INTERNAL_MARK[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 ---@param source any
 ---@return boolean|nil auctionable true, or false with the reason "bind_on_pickup", "quest" or "account_bound"; nil when unknown
 ---@return string|nil reason the reason of a false
@@ -740,16 +850,7 @@ function ItemCatalog.IsAuctionable(source)
 	if not rec then
 		return nil, nil
 	end
-	if rec.bindType == BIND_ON_ACQUIRE then
-		return false, "bind_on_pickup"
-	end
-	if rec.bindType == BIND_QUEST then
-		return false, "quest"
-	end
-	if BIND_ACCOUNT[rec.bindType] then
-		return false, "account_bound"
-	end
-	return true, nil
+	return AuctionableBind(rec.bindType)
 end
 
 -- Disenchant eligibility (proposal decisions 4 and 9): quality 2-4, weapon (classID 2) or armor (classID 4), not a shirt or
@@ -830,6 +931,7 @@ function ItemCatalog.BuildIndex()
 	end
 	indexState = "building"
 	nameIndex = nameIndex or {}
+	nameMore = nameMore or {}
 	local epoch = indexEpoch
 	local result = {}
 	StartJob("index", function()
@@ -933,6 +1035,160 @@ function ItemCatalog.SearchNames(text, limit)
 	return out
 end
 
+-- How well a folded name matches the parts: 1 when the name starts with a part, 2 when a word of it starts with one, 3 when
+-- a part is inside a word, nil when no part is in the name. One pass of plain finds, no pattern and no allocation.
+---@param key string folded name
+---@param parts string[]
+---@return integer|nil class
+local function Classify(key, parts)
+	local found, class = false, 3
+	for i = 1, #parts do
+		local part = parts[i]
+		local at = string.find(key, part, 1, true)
+		while at do
+			found = true
+			if at == 1 then
+				return 1
+			end
+			if class > 2 and string.byte(key, at - 1) == 32 then
+				class = 2
+				break
+			end
+			at = string.find(key, part, at + 1, true)
+		end
+	end
+	if not found then
+		return nil
+	end
+	return class
+end
+
+--- True when a candidate (rank, key, id) comes before the entry `other` of the shortlist.
+---@return boolean
+local function Precedes(rank, key, id, other)
+	if rank ~= other.rank then
+		return rank < other.rank
+	end
+	if key ~= other.key then
+		return key < other.key
+	end
+	return id < other.id
+end
+
+---@class AgioSellableOpts
+---@field limit integer|nil the most hits kept (default 20)
+---@field isKnown fun(id: integer): boolean|nil an item with a market price (sellable by definition)
+---@field exclude fun(id: integer): boolean|nil an id left out (already in the list)
+---@field extra table[]|nil browse index entries ({ id, name, folded|searchKey }) of names not stored yet
+
+--- The items to offer for a search of the Buy lists: the stored items whose name contains the text (ItemMatch parts, folded
+--- names), and the extra entries the caller has (a browse index: names known before they are stored). Every item that
+--- shares a name is offered. Ranked: isKnown first (an item with a market price), then a name that starts with a part, then a
+--- word of the name that starts with one, then the name (folded), then the id. Left out: an item excluded (opts.exclude),
+--- and an item that is not proven sellable. The proof is a market price (isKnown), or a stored record whose bind type is
+--- known and which the auction house takes (as IsAuctionable), with a name that is not one of the game's internal items. An
+--- extra entry that is stored is left to the stored pass (when the name index is ready); an extra that is not stored needs the
+--- market price. Nothing is requested.
+--- Only the best `limit` hits are read (name, quality, icon); `total` counts every match after the exclusions.
+---@param text string
+---@param opts? { limit: integer|nil, isKnown: fun(id: integer): boolean|nil, exclude: fun(id: integer): boolean|nil, extra: table[]|nil }
+---@return { id: integer, name: string, quality: integer|nil, icon: integer|nil }[] hits at most limit, best first
+---@return integer total every match after the exclusions
+function ItemCatalog.SearchSellable(text, opts)
+	---@cast opts AgioSellableOpts|nil
+	opts = opts or {}
+	local limit = math.max(1, math.floor(tonumber(opts.limit) or 20))
+	local isKnown, exclude, extra = opts.isKnown, opts.exclude, opts.extra
+	local matcher = Agio.ItemMatch
+	local parts = matcher and matcher.Parse(text) or {}
+	if #parts == 0 then
+		return {}, 0
+	end
+	ItemCatalog.BuildIndex()
+	local index = indexState == "ready" and nameIndex or nil
+	local items = Db().items
+	local top, total = {}, 0
+
+	-- Offers one matching id to the shortlist of the best `limit`. `src` is the extra entry of a name not stored (nil when
+	-- stored). The shortlist is kept sorted; a candidate that does not beat its last entry is dropped without a table.
+	local function Consider(id, class, key, src)
+		if exclude and exclude(id) then
+			return
+		end
+		local known = isKnown ~= nil and isKnown(id) == true
+		local packed = items[id]
+		if packed == nil and src == nil then
+			return
+		end
+		if not known then
+			local bindType = packed ~= nil and tonumber(PackedField(packed, BIND_FIELD)) or nil
+			if bindType == nil or not AuctionableBind(bindType) or IsInternalName(key) then
+				return
+			end
+		end
+		total = total + 1
+		local rank = (known and 0 or 3) + class
+		local n = #top
+		if n >= limit and not Precedes(rank, key, id, top[n]) then
+			return
+		end
+		local lo, hi = 1, n + 1
+		while lo < hi do
+			local mid = math.floor((lo + hi) / 2)
+			if Precedes(rank, key, id, top[mid]) then
+				hi = mid
+			else
+				lo = mid + 1
+			end
+		end
+		table.insert(top, lo, { rank = rank, key = key, id = id, src = src })
+		if #top > limit then
+			top[#top] = nil
+		end
+	end
+
+	if index then
+		for key, lowest in pairs(index) do
+			local class = Classify(key, parts)
+			if class then
+				Consider(lowest, class, key, nil)
+				local more = nameMore and nameMore[key]
+				if more then
+					for i = 1, #more do
+						Consider(more[i], class, key, nil)
+					end
+				end
+			end
+		end
+	end
+	if extra then
+		for i = 1, #extra do
+			local entry = extra[i]
+			local id = entry.id
+			if id and entry.name then
+				local key = entry.folded or entry.searchKey or Fold(entry.name)
+				local class = key and key ~= "" and Classify(key, parts) or nil
+				if class and not (index and items[id] ~= nil) then
+					Consider(id, class, key, entry)
+				end
+			end
+		end
+	end
+
+	local out = {}
+	for i = 1, #top do
+		local e = top[i]
+		local packed = items[e.id]
+		if packed ~= nil then
+			local rec = Unpack(packed)
+			out[i] = { id = e.id, name = rec.name or e.key, quality = rec.quality, icon = rec.icon }
+		else
+			out[i] = { id = e.id, name = e.src.name, quality = nil, icon = nil }
+		end
+	end
+	return out, total
+end
+
 -- ---------------------------------------------------------------------------
 -- Stored-name lookup for the item finder (Agio.UI.ItemFinder). Reads only stored records: nothing is requested here.
 -- ---------------------------------------------------------------------------
@@ -977,6 +1233,13 @@ function ItemCatalog.AutoStart()
 		end
 	end
 	Agio.Log("info", LOG, "seed.login", "Items the player has queued for the catalog", { candidates = #raws, queued = queued })
+end
+
+--- Test hook: stores a record as StoreRecord does (the name index follows). Records are stored by the client's answer only.
+---@param id integer
+---@param rec table the fields of ItemCatalog.Get
+function ItemCatalog.StoreForTests(id, rec)
+	StoreRecord(id, rec)
 end
 
 --- Test hook: forgets the session state of this module (requests, seeds, index). It does not touch the saved table.

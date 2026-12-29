@@ -427,7 +427,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Farm widget compact: the footer strip shows the gold per hour, the coins, the time and the items, and cuts its left text to fit", function()
+	Test("Farm widget compact: the footer strip shows only the gold per hour and the items, and both fit a narrow window", function()
 		FreshDb()
 		WithStub(function()
 			Widget.Show()
@@ -438,21 +438,16 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(st.footerRate:GetParent(), st.footer, "the footer holds its texts")
 			AssertEq(VisibleText(st.footerRateText), VisibleText(Agio.Strings.T("farm_widget", "per_hour", Agio.Money.FormatCompact(16400))),
 				"the gold per hour leads the footer")
-			AssertEq(VisibleText(st.footerRestText), VisibleText(Agio.Strings.T("farm_widget", "footer_rest", VisibleText(st.footerCoins),
-				Agio.LocalTime.DurationText(3725))), "then the coins and the time")
+			AssertEq(#Widget.TourZones(st.frame).figures, 2, "two figures only: no coins and no time (#194)")
 			AssertEq(st.footerItemsText, Agio.Strings.T("farm_widget", "compact_items", 3), "the item count is at the right")
-			-- A narrow window: the left text is cut with an ellipsis, and the three texts still fit the strip.
+			-- A narrow window: the two texts still fit the strip.
 			st.frame:SetWidth(180)
 			Widget.Layout()
 			st = Widget.StateForTests()
-			AssertEq(VisibleText(st.footerRest:GetText()):sub(-3), "…", "the coins and the time are cut with an ellipsis")
-			AssertTrue(not st.footerRest:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):find("|c", 1, true),
-				"the cut never stops inside a colour code")
-			AssertTrue(#st.footerRest:GetText() < #st.footerRestText, "the shown text is shorter than the full one")
 			AssertEq(st.footerItems:GetText(), Agio.Strings.T("farm_widget", "compact_items", 3), "the item count is never cut")
 			local inner = st.frame:GetWidth() - 2 * st.geometry.footerInset - 16
-			AssertTrue(st.footerRate:GetStringWidth() + 4 + st.footerRest:GetStringWidth() + 4 + st.footerItems:GetStringWidth() <= inner,
-				"the three texts fit the strip")
+			AssertTrue(st.footerRate:GetStringWidth() + 4 + st.footerItems:GetStringWidth() <= inner,
+				"the two texts fit the strip")
 		end)
 	end)
 
@@ -681,15 +676,12 @@ return function(Test, AssertEq, AssertTrue)
 			Widget.Refresh(snap)
 			st = Widget.StateForTests()
 			AssertEq(st.mode, "compact", "the compact view after the switch")
-			AssertEq(VisibleText(st.footerCoins), "1g 02s 03c", "compact: the coins in gold, silver and copper, in the footer")
-			AssertEq(VisibleText(st.footerRestText), VisibleText(Agio.Strings.T("farm_widget", "footer_rest", VisibleText(st.footerCoins),
-				Agio.LocalTime.DurationText(3725))), "compact: the coins and the time follow the gold per hour")
 			AssertEq(VisibleText(st.footerRateText), VisibleText(Agio.Strings.T("farm_widget", "per_hour", Agio.Money.FormatCompact(16400))),
 				"compact: the gold per hour leads the footer")
-			AssertTrue(VisibleText(st.footerRestText):find(VisibleText(Agio.Money.FormatCompact(653)), 1, true) == nil, "compact: the item value is not in the footer")
-			-- An item-only change leaves the coins alone.
+			-- An item-only change leaves the coins of the full view alone.
+			Widget.ToggleMode()
 			Widget.Refresh(Snap("running", nil, nil, { money = 10203, itemsValue = 9999, total = 20202, itemCount = 3 }))
-			AssertEq(VisibleText(Widget.StateForTests().footerCoins), "1g 02s 03c", "an item change leaves the coins alone")
+			AssertEq(VisibleText(Widget.StateForTests().coinsValue), "1g 02s 03c", "an item change leaves the coins alone")
 		end)
 	end)
 

@@ -53,8 +53,8 @@ local quote = nil
 -- The open purchase attempts of each offer (by offer key): the list of the callers' onEnd, one per accepted click (see
 -- Coordinator.Click). Each runs once, with whether the purchase was confirmed.
 local attemptEnds = {}
--- Ask Mode: the commodity quote whose confirmation modal is open, once the server has answered: { handle, quote }. It can
--- outlive the quote (the Auction House closed, the tab changed), so it is closed on its own by CloseAskModal.
+-- Ask Mode: the open confirmation modal ({ handle, quote, onDismiss }), for either a commodity quote or a non-commodity
+-- purchase. It can outlive `quote` (and non-commodity asks have no `quote`), so CloseAskModal closes it on its own.
 local askModal = nil
 
 -- Seconds since `startedAt` on the client clock (0 when GetTime is not available, e.g. offline).
@@ -110,14 +110,14 @@ end
 
 -- Ends the open purchase attempts of an offer: every queued onEnd runs once, in order, with `purchased` (true only when the
 -- server confirmed it). Idempotent: a second call finds nothing queued.
-local function EndAttempt(key, purchased)
+local function EndAttempt(key, purchased, reason)
 	local ends = attemptEnds[key]
 	if not ends then
 		return
 	end
 	attemptEnds[key] = nil
 	for i = 1, #ends do
-		Agio.SafeCall(LOG, "attempt.onEnd", ends[i], purchased == true)
+		Agio.SafeCall(LOG, "attempt.onEnd", ends[i], purchased == true, reason)
 	end
 end
 
@@ -343,12 +343,12 @@ local function StartSingle(item, offer, onDone, qty)
 			elseif not IsDismissal(why) then
 				ShowRefusal(why)
 			end
-			EndAttempt(key, done == true)
+			EndAttempt(key, done == true, why)
 		end)
 	if not ok then
 		SetState(key, State.IDLE)
 		ShowRefusal(reason)
-		EndAttempt(key, false)
+		EndAttempt(key, false, reason)
 	end
 end
 
@@ -503,6 +503,9 @@ function Coordinator.CloseAskModal(reason)
 	-- The closed modal's quote is dropped here too when the presenter did not answer the close (the modal's own cancel runs
 	-- first and leaves nothing to drop, so this is a no-op then).
 	CancelQuote(open.quote, reason)
+	if open.onDismiss then
+		open.onDismiss(reason)
+	end
 	return true
 end
 
@@ -723,12 +726,36 @@ function Coordinator.Click(item, offer, radar, onDone, requestedQty, onEnd)
 			EndClick(onEnd, false)
 			return
 		end
-		presenter.ConfirmPrompt(decision.prompt, function() BuyNow(item, offer, onDone, qty, onEnd) end, function(reason)
+		local itemModal = {
+			kind = "item", key = key, item = item, offer = offer, qty = qty,
+			total = decision.totalPrice, mode = mode, savedMode = savedMode,
+		}
+		local function Decline(why)
+			if askModal and askModal.quote == itemModal then
+				askModal = nil
+			end
+			if itemModal.declined or itemModal.confirmed then
+				return
+			end
+			itemModal.declined = true
 			Agio.Log("info", LOG, "confirm.declined", "Purchase confirmation closed without confirming: nothing bought", {
-				mode = mode, reason = reason or "cancelled", itemID = item and item.id, qty = qty,
+				mode = mode, reason = why or "cancelled", itemID = item and item.id, qty = qty,
 			})
 			EndClick(onEnd, false)
-		end)
+		end
+		local handle = presenter.ConfirmPrompt(decision.prompt, function()
+			if askModal and askModal.quote == itemModal then
+				askModal = nil
+			end
+			if itemModal.declined or itemModal.confirmed then
+				return
+			end
+			itemModal.confirmed = true
+			BuyNow(item, offer, onDone, qty, onEnd)
+		end, Decline)
+		if handle and not itemModal.confirmed and not itemModal.declined then
+			askModal = { handle = handle, quote = itemModal, onDismiss = Decline }
+		end
 		return
 	end
 	-- Quick: the row's Confirmar click is the confirmation of every purchase, with or without a warning.

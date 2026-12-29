@@ -450,6 +450,18 @@ return function(Test, AssertEq, AssertTrue)
 		return sent
 	end
 
+	-- The reload timers without the client's answer: how many searches of the item they send.
+	local function RunSearches(env, itemID)
+		local before, sent = #env.ah.searches, 0
+		RunReloads(env)
+		for i = before + 1, #env.ah.searches do
+			if env.ah.searches[i] == itemID then
+				sent = sent + 1
+			end
+		end
+		return sent
+	end
+
 	local function Qty(env)
 		return env.fx.qty:GetValue()
 	end
@@ -805,7 +817,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Buy end to end: three purchases from one batch with reloads climb in price order, each one the cheapest green auction left", function()
+	Test("Buy end to end: purchases from one batch climb in price order and search again only when no green auction is left", function()
 		for _, mode in ipairs(MODES) do
 			WithClient({ goblin = mode.goblin, sizes = { [ITEM] = 1 } }, function(env)
 				SeedBatchRows(env)
@@ -813,9 +825,59 @@ return function(Test, AssertEq, AssertTrue)
 				MiddleClick(env, RowAt(env, 1000))
 				for n = 1, 3 do
 					Buy_(env, RowAt(env, 1000))
-					AssertEq(Refresh(env, ITEM), 1, mode.name .. ": one search of the item after purchase " .. n)
+					AssertEq(RunSearches(env, ITEM), n == 3 and 1 or 0, mode.name .. ": searches after purchase " .. n)
 				end
 				AssertEq(BidIds(env), "801,802,803", mode.name .. ": the purchases climb in price order")
+			end)
+		end
+	end)
+
+	Test("Buy end to end: a purchase outside a batch searches the item again, as always", function()
+		for _, mode in ipairs(MODES) do
+			WithClient({ goblin = mode.goblin, sizes = { [ITEM] = 1 } }, function(env)
+				SeedBatchRows(env)
+				OpenView(env, ITEM)
+				Buy_(env, RowAt(env, 100))
+				AssertEq(RunSearches(env, ITEM), 1, mode.name .. ": one search after the purchase")
+				-- A row outside the range of the batch is not a purchase of the batch.
+				Answer(env, ITEM)
+				MiddleClick(env, RowAt(env, 1000))
+				Buy_(env, RowAt(env, 2000))
+				AssertEq(RunSearches(env, ITEM), 1, mode.name .. ": one search after a purchase outside the range")
+			end)
+		end
+	end)
+
+	Test("Buy end to end: the auction bought from a batch leaves the list at once, and an old answer of the client does not bring it back", function()
+		for _, mode in ipairs(MODES) do
+			WithClient({ goblin = mode.goblin, sizes = { [ITEM] = 1 } }, function(env)
+				SeedBatchRows(env)
+				OpenView(env, ITEM)
+				MiddleClick(env, RowAt(env, 1000))
+				Buy_(env, RowAt(env, 1000))
+				-- The client still holds the bought auction (one piece) and reports its results again.
+				env.ah.Auction(801).quantity = 1
+				Answer(env, ITEM)
+				-- Row 1 of the view is 802 now; the client's list still starts with 801.
+				Buy_(env, 1)
+				AssertEq(BidIds(env), "801,802", mode.name .. ": the bought auction is not listed again")
+			end)
+		end
+	end)
+
+	Test("Buy end to end: a batch purchase of an auction whose price changed buys nothing and searches the item again once", function()
+		for _, mode in ipairs(MODES) do
+			WithClient({ goblin = mode.goblin, sizes = { [ITEM] = 1 } }, function(env)
+				SeedBatchRows(env)
+				OpenView(env, ITEM)
+				MiddleClick(env, RowAt(env, 1000))
+				env.ah.Auction(801).buyoutAmount = 150
+				Buy_(env, RowAt(env, 1000))
+				AssertEq(#env.ah.bids, 0, mode.name .. ": the live check stops the purchase")
+				AssertEq(RunSearches(env, ITEM), 1, mode.name .. ": one search for the list that changed")
+				Answer(env, ITEM)
+				Buy_(env, RowAt(env, 1000))
+				AssertEq(env.ah.bids[1].amount, 150, mode.name .. ": the next click buys at the price read again")
 			end)
 		end
 	end)
@@ -829,7 +891,7 @@ return function(Test, AssertEq, AssertTrue)
 				MiddleClick(env, RowAt(env, 1000))
 				for n = 1, 4 do
 					Buy_(env, RowAt(env, 1000))
-					Refresh(env, ITEM)
+					AssertEq(Refresh(env, ITEM), 1, mode.name .. ": a group of equal auctions is read again after each piece")
 					AssertEq(env.ah.Auction(811).quantity, 5 - n, mode.name .. ": " .. n .. " piece(s) left the row")
 				end
 				Buy_(env, RowAt(env, 1000))

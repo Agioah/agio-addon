@@ -159,6 +159,7 @@ return function(Test, AssertEq, AssertTrue)
 	M.SetText = function(self, text) self._text = tostring(text or "") end
 	M.GetText = function(self) return self._text end
 	M.GetStringWidth = function(self) return #self._text * CHAR_W * Scale() end
+	M.SetWordWrap = function(self, on) self._wordWrap = on == true end
 	M.GetFont = function(self) return "Font.ttf", 10, self._fontFlags or "" end
 	M.SetFont = function(self, path, size, flags)
 		self._fontPath, self._fontSize, self._fontFlags = path, size, flags
@@ -288,7 +289,7 @@ return function(Test, AssertEq, AssertTrue)
 			create = _G.CreateFrame, parent = _G.UIParent, cursor = _G.GetCursorPosition,
 			ah = _G.AgioAHFrame, over = _G.__qbMouseOver, timer = _G.C_Timer,
 			item = Agio.ItemCatalog.Get, req = Agio.ItemInfo.Request, infoName = Agio.ItemInfo.Name,
-			search = Agio.ItemCatalog.SearchNames, ready = Agio.ItemCatalog.IsIndexReady,
+			search = Agio.ItemCatalog.SearchSellable, ready = Agio.ItemCatalog.IsIndexReady,
 			ref = Agio.PriceEngine.GetReference, house = Agio.AH.GetOpenHouseKey,
 			browse = Agio.AH.IsBrowse, showBuy = Agio.UI.AHFrame.ShowBuyItem,
 			getBrowse = Agio.AH.Query.GetBrowseItems, getBuy = Agio.UI.AHFrame.GetBuyItemId,
@@ -326,16 +327,16 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.ItemInfo.Request = Noop
 		Agio.ItemCatalog.IsIndexReady = function() return true end
-		Agio.ItemCatalog.SearchNames = function(text, limit)
+		Agio.ItemCatalog.SearchSellable = function(text, opts)
 			local out = {}
 			local matcher = Agio.ItemMatch
 			for id, rec in pairs(ITEMS) do
-				if matcher.Matches(rec.name, text) then
+				if matcher.Matches(rec.name, text) and not (opts and opts.exclude and opts.exclude(id)) then
 					out[#out + 1] = { id = id, name = rec.name, quality = rec.quality, icon = rec.icon }
 				end
 			end
 			table.sort(out, function(a, b) return a.name < b.name or (a.name == b.name and a.id < b.id) end)
-			return out
+			return out, #out
 		end
 		Agio.PriceEngine.GetReference = function(key, opts)
 			local id = tonumber(tostring(key):match("(%d+)"))
@@ -385,7 +386,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.ItemCatalog.Get = savedEnv.item
 		Agio.ItemInfo.Request = savedEnv.req
 		Agio.ItemInfo.Name = savedEnv.infoName
-		Agio.ItemCatalog.SearchNames = savedEnv.search
+		Agio.ItemCatalog.SearchSellable = savedEnv.search
 		Agio.ItemCatalog.IsIndexReady = savedEnv.ready
 		Agio.PriceEngine.GetReference = savedEnv.ref
 		Agio.AH.GetOpenHouseKey = savedEnv.house
@@ -836,7 +837,7 @@ return function(Test, AssertEq, AssertTrue)
 			Quick.Show()
 			local w = Win()
 			local box = w.search
-			AssertEq(box._twSearchTip, Agio.Strings.T("theme", "search_tip"), "the search has the shared tooltip")
+			AssertEq(box._twSearchTip, Agio.Strings.T("quickbuy", "search_tip"), "the search tooltip says that items of the list are not suggested")
 			box:SetText("lino")
 			Fire(box, "OnTextChanged", true)
 			w = Win()
@@ -880,6 +881,32 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(Model.HasItem(telas, id), "the clicked suggestion is added to the root")
 				AssertEq(box:GetText(), "", "adding clears the search")
 			end
+		end)
+	end)
+
+	Test("Buy list search empty text: points to suggestions when shown, says none otherwise, hidden when search is empty", function()
+		Env(function()
+			Reset()
+			Quick.Show()
+			local w = Win()
+			local box = w.search
+			AssertEq(w.empty:IsShown(), false, "empty search box on a non-empty list shows neither text")
+			box:SetText("Rollo")
+			Fire(box, "OnTextChanged", true)
+			w = Win()
+			AssertTrue(w.suggestions:IsShown(), "suggestions show for an item not in the list")
+			AssertTrue(w.empty:IsShown(), "empty text shows when no row of the list matches")
+			AssertEq(w.emptyText:GetText(), T("search_not_in_list"), "points to the suggestions")
+			box:SetText("zzzzzz")
+			Fire(box, "OnTextChanged", true)
+			w = Win()
+			AssertEq(w.suggestions:IsShown(), false, "no suggestions for an unknown query")
+			AssertTrue(w.empty:IsShown(), "empty text shows when nothing matches")
+			AssertEq(w.emptyText:GetText(), T("search_none"), "old text shows when there are no suggestions")
+			box:SetText("")
+			Fire(box, "OnTextChanged", true)
+			w = Win()
+			AssertEq(w.empty:IsShown(), false, "clearing the search hides the empty text")
 		end)
 	end)
 
@@ -1086,7 +1113,7 @@ return function(Test, AssertEq, AssertTrue)
 			local hasEmpty = false
 			for i = 1, #Win().rows do
 				local e = Win().rows[i]._entry
-				if e and e.kind == "empty" and e.text == T("group_empty") then hasEmpty = true end
+				if e and e.kind == "empty" and e.textKey == "group_empty" then hasEmpty = true end
 			end
 			AssertTrue(hasEmpty, "an open empty group shows its empty text")
 			-- Unresolved group: no chevron, no menu, warn styling, its row shows ? / italic / dash and only Quitar.
@@ -1313,6 +1340,24 @@ return function(Test, AssertEq, AssertTrue)
 			Enter(item)
 			AssertEq(item._more:IsShown(), true, "an item row shows it on hover")
 			Leave(item)
+		end)
+	end)
+
+	Test("Quick list empty group: the text is not cut, it wraps onto a second line, and the row is as high as an item row", function()
+		Env(function()
+			local telas = Reset()
+			Model.CreateGroup(telas, "Vacío", { strict = true })
+			Quick.Show()
+			local w = Win()
+			local placeholder = nil
+			for i = 1, #w.rows do
+				local e = w.rows[i]._entry
+				if e and e.kind == "empty" then placeholder = w.rows[i] end
+			end
+			AssertTrue(placeholder ~= nil, "the open empty group draws its placeholder row")
+			AssertEq(placeholder._name:GetText(), T("group_empty"), "the whole text is drawn, not cut with an ellipsis")
+			AssertEq(placeholder._name._wordWrap, true, "the text may wrap to a second line")
+			AssertEq(placeholder._entry.h, RowOf(w, 2592)._entry.h, "the row is one item row high, which holds two lines")
 		end)
 	end)
 

@@ -563,7 +563,8 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 	local salesPerDay = (demand and demand.salesPerDay) or (provider and provider.salesPerDay) or nil
 
 	-- Full-scan facts of the latest stored day: units and listings seen, real counts (no market is derived from them).
-	local scanned = (recentEntry and recentEntry.totalQty) and recentEntry or nil
+	-- Only exposed when the units belong to the record's own day (qtyDay == day).
+	local scanned = (recentEntry and recentEntry.totalQty and recentEntry.qtyDay == recentEntry.day) and recentEntry or nil
 
 	local source = "none"
 	if todayEntry and todayEntry.lowest then
@@ -608,6 +609,40 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		quantity = scanned and scanned.totalQty or nil,
 		listings = scanned and scanned.listings or nil,
 	}
+end
+
+--- Lightweight reader of the latest scanned market stock (total units listed) for tooltips.
+--- Reads PriceLatest directly using qtyDay against LOCAL_MAX_AGE_DAYS, avoiding the full price table.
+--- Returns nil when a newer full scan of the active series did not see the item.
+---@param itemKey string|number|table
+---@param nowDay number|nil
+---@return number|nil units, number|nil ageDays
+function PriceEngine.GetMarketStock(itemKey, nowDay)
+	local key = NormalizeKey(itemKey)
+	if not key then
+		return nil, nil
+	end
+	local pl = Agio.PriceLatest
+	local latest = pl and pl.Get(key) or nil
+	if not latest or not latest.qtyDay then
+		return nil, nil
+	end
+	local qty = tonumber(latest.totalQty)
+	if not qty or qty <= 0 then
+		return nil, nil
+	end
+	local today = nowDay or TodayKey()
+	local age = today - latest.qtyDay
+	if age > LOCAL_MAX_AGE_DAYS then
+		return nil, nil
+	end
+	local adapter = ProviderAdapter()
+	local series = adapter and type(adapter.GetActiveSeriesId) == "function" and adapter.GetActiveSeriesId() or nil
+	local lastFullScanDay = series and pl.FullScanDay and pl.FullScanDay(series) or nil
+	if lastFullScanDay and lastFullScanDay > latest.qtyDay then
+		return nil, nil
+	end
+	return qty, math.max(0, age)
 end
 
 -- The reference of a GetPrice result (copper, age, tag). Without market: the latest lowest, else the market. With market:
@@ -1236,6 +1271,99 @@ local topSellers = nil
 -- The warm-up building the ranking of one provider data version in chunks (see WarmTopSellers), or nil.
 local warmUp = nil
 
+-- For another house (such as neutral, which can hold ~45,000 items), keep only the best entries so we do not create
+-- metatables for tens of thousands of items; the player can hide rows from the top 50.
+local OTHER_HOUSE_TOP_LIMIT = 1000
+local OTHER_HOUSE_TRIM_AT = 4 * OTHER_HOUSE_TOP_LIMIT
+-- Separate caches and warm-up jobs per non-own house key so own and neutral rankings never cancel each other.
+local houseTopSellers = {}
+local houseWarmUps = {}
+
+-- Total order for ranking entries: units sold per day descending, ties by item key ascending.
+local function CompareRankingEntries(a, b)
+	if a.salesPerDay ~= b.salesPerDay then
+		return a.salesPerDay > b.salesPerDay
+	end
+	return a.key < b.key
+end
+
+-- Sorts and trims a non-own house's buffer to OTHER_HOUSE_TOP_LIMIT entries. Safe to run incrementally because
+-- CompareRankingEntries is a strict total order, so the final result equals sorting every item once.
+local function TrimOtherHouseEntries(out)
+	table.sort(out, CompareRankingEntries)
+	for i = #out, OTHER_HOUSE_TOP_LIMIT + 1, -1 do
+		out[i] = nil
+	end
+end
+
+-- Resolves a requested houseKey to nil (player's own house / default path) or the other house's key string.
+---@param houseKey string|nil
+---@return string|nil
+local function OtherHouseKey(houseKey)
+	if not houseKey then
+		return nil
+	end
+	local AH = Agio.AH
+	local own = AH and type(AH.PlayerHouseKey) == "function" and AH.PlayerHouseKey() or nil
+	if own and houseKey == own then
+		return nil
+	end
+	return houseKey
+end
+
+local function RankingCache(house)
+	if house then
+		return houseTopSellers[house]
+	end
+	return topSellers
+end
+
+local function RankingWarmUp(house)
+	if house then
+		return houseWarmUps[house]
+	end
+	return warmUp
+end
+
+local function SetRankingWarmUp(house, job)
+	if house then
+		houseWarmUps[house] = job
+	else
+		warmUp = job
+	end
+end
+
+local function CanRank(adapter, house)
+	if not adapter or type(adapter.GetDataVersion) ~= "function" then
+		return false
+	end
+	if house then
+		return type(adapter.GetHouseItemIds) == "function"
+	end
+	return type(adapter.GetAllItemKeys) == "function"
+end
+
+local function ResolveRankingKeys(adapter, house)
+	if house then
+		return adapter.GetHouseItemIds(house) or {}
+	end
+	return adapter.GetAllItemKeys()
+end
+
+-- Units sold per day of one item id in a non-own house. Prefers Bridge.GetHouseSalesPerDay so scanning ~45,000 rows
+-- reads only the single field via PackedRow.Field instead of thrashing PackedRow.Cached. Never falls back to regional sales.
+---@param adapter table
+---@param house string
+---@param id integer
+---@return number|nil
+local function HouseSoldPerDay(adapter, house, id)
+	if type(adapter.GetHouseSalesPerDay) == "function" then
+		return Positive(adapter.GetHouseSalesPerDay(house, id))
+	end
+	local stats = PriceEngine.GetHouseStats("i:" .. tostring(id), house)
+	return stats and Positive(stats.salesPerDay) or nil
+end
+
 -- A warm-up step processes at most this many keys and runs for at most this many seconds (a quarter of a frame).
 local WARM_STEP_KEYS = 300
 local WARM_STEP_SEC = 0.004
@@ -1293,11 +1421,12 @@ end
 
 -- A ranking under construction for one provider data version. The caller has resolved the version already.
 -- callbacks: the onDone functions waiting for this ranking (they are carried over when a warm-up restarts).
-local function NewRankingJob(adapter, version, callbacks)
+local function NewRankingJob(adapter, version, callbacks, house)
 	return {
 		adapter = adapter,
+		house = house,
 		version = version,
-		keys = adapter.GetAllItemKeys(),
+		keys = ResolveRankingKeys(adapter, house),
 		callbacks = callbacks or {},
 		index = 1,
 		out = {},
@@ -1313,6 +1442,28 @@ local function AdvanceRanking(job, maxKeys, maxSec)
 	local chunkStarted = BudgetClock()
 	local processed = 0
 	job.chunks = job.chunks + 1
+	if job.house then
+		local adapter = job.adapter
+		local house = job.house
+		while job.index <= #keys do
+			local id = keys[job.index]
+			local sold = HouseSoldPerDay(adapter, house, id)
+			if sold then
+				-- Keep plain entries without metatables until the final top cut is sorted and trimmed.
+				local out = job.out
+				out[#out + 1] = { key = "i:" .. tostring(id), salesPerDay = sold }
+				if #out >= OTHER_HOUSE_TRIM_AT then
+					TrimOtherHouseEntries(out)
+				end
+			end
+			job.index = job.index + 1
+			processed = processed + 1
+			if (maxKeys and processed >= maxKeys) or (maxSec and BudgetClock() - chunkStarted >= maxSec) then
+				break
+			end
+		end
+		return job.index > #keys
+	end
 	while job.index <= #keys do
 		local entry = TopSellerEntry(keys[job.index])
 		if entry then
@@ -1331,17 +1482,30 @@ end
 -- of the job's version and logs the build. Returns the list.
 local function FinishRanking(job, event)
 	local out = job.out
-	table.sort(out, function(a, b)
-		if a.salesPerDay ~= b.salesPerDay then
-			return a.salesPerDay > b.salesPerDay
+	table.sort(out, CompareRankingEntries)
+	if job.house then
+		-- For another house keep only the best OTHER_HOUSE_TOP_LIMIT entries (the player can hide rows from the top 50),
+		-- and attach the live-price metatable only to the entries that survive the cut.
+		if #out > OTHER_HOUSE_TOP_LIMIT then
+			for i = #out, OTHER_HOUSE_TOP_LIMIT + 1, -1 do
+				out[i] = nil
+			end
 		end
-		return a.key < b.key
-	end)
-	topSellers = { version = job.version, list = out }
-	if warmUp == job then
-		warmUp = nil
+		for i = 1, #out do
+			setmetatable(out[i], RankingEntryMeta)
+		end
+		houseTopSellers[job.house] = { version = job.version, list = out }
+		if houseWarmUps[job.house] == job then
+			houseWarmUps[job.house] = nil
+		end
+	else
+		topSellers = { version = job.version, list = out }
+		if warmUp == job then
+			warmUp = nil
+		end
 	end
 	Agio.Log("debug", "price", event, "Top sellers ranking built from the provider data", {
+		house = job.house,
 		count = #out,
 		chunks = job.chunks,
 		durationSec = Clock() - job.started,
@@ -1353,8 +1517,8 @@ local function FinishRanking(job, event)
 end
 
 -- Synchronous build of the ranking of one version (the fallback of GetTopSellers).
-local function BuildTopSellers(adapter, version, callbacks)
-	local job = NewRankingJob(adapter, version, callbacks)
+local function BuildTopSellers(adapter, version, callbacks, house)
+	local job = NewRankingJob(adapter, version, callbacks, house)
 	AdvanceRanking(job)
 	return FinishRanking(job, "topsellers.build")
 end
@@ -1375,20 +1539,21 @@ end
 -- One step of a warm-up. A changed data version restarts the warm-up for the new version; otherwise one chunk runs and
 -- the next step is scheduled for the next frame. A step of an abandoned warm-up does nothing.
 WarmStep = function(job)
-	if warmUp ~= job then
+	if RankingWarmUp(job.house) ~= job then
 		return
 	end
 	local adapter = job.adapter
-	adapter.GetAllItemKeys()
+	ResolveRankingKeys(adapter, job.house)
 	local version = adapter.GetDataVersion()
 	if version ~= job.version then
 		Agio.Log("debug", "price", "topsellers.warm.restart", "Top sellers warm-up restarted: the provider data changed", {
+			house = job.house,
 			from = job.version,
 			to = version,
 			chunks = job.chunks,
 			durationSec = Clock() - job.started,
 		})
-		StartWarmUp(adapter, version, job.callbacks)
+		StartWarmUp(adapter, version, job.callbacks, job.house)
 		return
 	end
 	if AdvanceRanking(job, WARM_STEP_KEYS, WARM_STEP_SEC) then
@@ -1398,16 +1563,17 @@ WarmStep = function(job)
 	end
 end
 
-StartWarmUp = function(adapter, version, callbacks)
-	local job = NewRankingJob(adapter, version, callbacks)
-	warmUp = job
+StartWarmUp = function(adapter, version, callbacks, house)
+	local job = NewRankingJob(adapter, version, callbacks, house)
+	SetRankingWarmUp(house, job)
 	Agio.Log("debug", "price", "topsellers.warm.start", "Top sellers warm-up started", {
+		house = house,
 		keys = #job.keys,
 		version = version,
 	})
 	-- Without the client's timer (offline tests and tools) the warm-up runs to its end right away.
 	if not ScheduleWarmStep(job) then
-		while warmUp == job do
+		while RankingWarmUp(house) == job do
 			WarmStep(job)
 		end
 	end
@@ -1417,22 +1583,28 @@ end
 --- not freeze the game. Starts nothing when the ranking of the current provider data version is already cached.
 --- onDone(list) runs once the ranking of the current version is cached: at once when it already is, otherwise when the
 --- warm-up ends (a data version change during the warm-up restarts it and keeps the waiting callbacks).
+--- When houseKey is nil or the player's own house, the own-house ranking is built; another house (e.g. "neutral") builds
+--- its own cached ranking from that house's item ids and salesPerDay in a separate warm-up job.
 ---@param onDone fun(list: table[])|nil
-function PriceEngine.WarmTopSellers(onDone)
+---@param houseKey string|nil
+function PriceEngine.WarmTopSellers(onDone, houseKey)
+	local house = OtherHouseKey(houseKey)
 	local adapter = ProviderAdapter()
-	if not adapter or type(adapter.GetAllItemKeys) ~= "function" or type(adapter.GetDataVersion) ~= "function" then
+	if not adapter or not CanRank(adapter, house) then
 		return
 	end
-	adapter.GetAllItemKeys()
+	ResolveRankingKeys(adapter, house)
 	local version = adapter.GetDataVersion()
-	if topSellers and topSellers.version == version then
+	local cached = RankingCache(house)
+	if cached and cached.version == version then
 		if onDone then
-			Agio.SafeCall("price", "topsellers.ondone", onDone, topSellers.list)
+			Agio.SafeCall("price", "topsellers.ondone", onDone, cached.list)
 		end
 		return
 	end
-	local callbacks = warmUp and warmUp.callbacks or {}
-	if warmUp and warmUp.version == version then
+	local currentWarm = RankingWarmUp(house)
+	local callbacks = currentWarm and currentWarm.callbacks or {}
+	if currentWarm and currentWarm.version == version then
 		if onDone then
 			callbacks[#callbacks + 1] = onDone
 		end
@@ -1441,7 +1613,7 @@ function PriceEngine.WarmTopSellers(onDone)
 	if onDone then
 		callbacks[#callbacks + 1] = onDone
 	end
-	StartWarmUp(adapter, version, callbacks)
+	StartWarmUp(adapter, version, callbacks, house)
 end
 
 -- The normalized keys of a list, sorted and without a repeat: the keys are normalized once, the list is sorted in full only when
@@ -1523,50 +1695,60 @@ function PriceEngine.GetKnownItemKeys()
 	return out
 end
 
---- Every item the provider reports as sold in the region, most units sold per day first. No price filter: the list is
---- the most traded items, and the UI decides what to show. Each entry: key ("i:<id>"), salesPerDay, lowest (the row's
---- price: the latest cheapest reading of the item, nil when unknown) and market (nil when the market value is unknown).
+--- Every item the provider reports as sold in the region (or in `houseKey` when it is not the player's own house), most
+--- units sold per day first. No price filter: the list is the most traded items, and the UI decides what to show. Each
+--- entry: key ("i:<id>"), salesPerDay, lowest (the row's price: the latest cheapest reading of the item, nil when unknown)
+--- and market (nil when the market value is unknown).
 --- The ranking is cached per provider data load (the adapter's data version), but lowest and market are read at use
 --- time, so a Full Scan shows in the entries at once. Callers must not change the entries.
 --- It is normally ready from WarmTopSellers; when it is not, the ranking is built here and any running warm-up dropped.
+---@param houseKey string|nil
 ---@return table[]
-function PriceEngine.GetTopSellers()
+function PriceEngine.GetTopSellers(houseKey)
+	local house = OtherHouseKey(houseKey)
 	local adapter = ProviderAdapter()
-	if not adapter or type(adapter.GetAllItemKeys) ~= "function" or type(adapter.GetDataVersion) ~= "function" then
+	if not adapter or not CanRank(adapter, house) then
 		return {}
 	end
-	-- The key list resolves the pending scope changes first, so the version read after it is the current one.
-	adapter.GetAllItemKeys()
+	-- Resolve pending scope or lazy houses loads first, so the version read after it is the current one.
+	ResolveRankingKeys(adapter, house)
 	local version = adapter.GetDataVersion()
-	if topSellers and topSellers.version == version then
-		return topSellers.list
+	local cached = RankingCache(house)
+	if cached and cached.version == version then
+		return cached.list
 	end
 	-- The dropped warm-up's waiting callbacks get the ranking built here.
-	local callbacks = warmUp and warmUp.callbacks or {}
-	warmUp = nil
-	return BuildTopSellers(adapter, version, callbacks)
+	local currentWarm = RankingWarmUp(house)
+	local callbacks = currentWarm and currentWarm.callbacks or {}
+	SetRankingWarmUp(house, nil)
+	return BuildTopSellers(adapter, version, callbacks, house)
 end
 
---- Whether the provider has units sold per day for at least one item (Agio Sync or the desktop app): the question the
---- "Más vendidos" view asks before it is offered. It is answered from the ranking cached for the current provider data
---- version, whose entries are exactly those items, so the answer is a yes or a no at once. While that ranking is not built
---- yet, the chunked warm-up builds it (WarmTopSellers), and the answer is nil until then: onReady runs when the ranking is
---- ready, and the question is asked again. Without a provider the answer is false.
+--- Whether the provider has units sold per day for at least one item (Agio Sync or the desktop app; or the house's own
+--- sales data when `houseKey` is not the player's own house): the question the "Más vendidos" view asks before it is
+--- offered. It is answered from the ranking cached for the current provider data version, whose entries are exactly those
+--- items, so the answer is a yes or a no at once. While that ranking is not built yet, the chunked warm-up builds it
+--- (WarmTopSellers), and the answer is nil until then: onReady runs when the ranking is ready, and the question is asked
+--- again. Without a provider the answer is false.
 ---@param onReady fun()|nil
+---@param houseKey string|nil
 ---@return boolean|nil
-function PriceEngine.HasSalesData(onReady)
+function PriceEngine.HasSalesData(onReady, houseKey)
+	local house = OtherHouseKey(houseKey)
 	local adapter = ProviderAdapter()
-	if not adapter or type(adapter.GetAllItemKeys) ~= "function" or type(adapter.GetDataVersion) ~= "function" then
+	if not adapter or not CanRank(adapter, house) then
 		return false
 	end
-	adapter.GetAllItemKeys()
+	ResolveRankingKeys(adapter, house)
 	local version = adapter.GetDataVersion()
-	if not (topSellers and topSellers.version == version) then
-		PriceEngine.WarmTopSellers(onReady)
+	local cached = RankingCache(house)
+	if not (cached and cached.version == version) then
+		PriceEngine.WarmTopSellers(onReady, house)
 	end
 	-- A synchronous warm-up (the offline tests, a client without the timer) has built the ranking by now.
-	if topSellers and topSellers.version == version then
-		return #topSellers.list > 0
+	cached = RankingCache(house)
+	if cached and cached.version == version then
+		return #cached.list > 0
 	end
 	return nil
 end
@@ -1576,6 +1758,8 @@ end
 function PriceEngine.ResetForTests()
 	topSellers = nil
 	warmUp = nil
+	houseTopSellers = {}
+	houseWarmUps = {}
 end
 
 --- What one unit is worth when sold: the reference on the "auction" channel (the AH cut applies), otherwise the

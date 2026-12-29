@@ -234,6 +234,15 @@ function FontString:SetJustifyH(justify) end
 ---@param justify "TOP"|"MIDDLE"|"BOTTOM"
 function FontString:SetJustifyV(justify) end
 
+---@return "LEFT"|"CENTER"|"RIGHT"
+function FontString:GetJustifyH() end
+
+---@return "TOP"|"MIDDLE"|"BOTTOM"
+function FontString:GetJustifyV() end
+
+---@return table|nil
+function FontString:GetFontObject() end
+
 ---@param wrap boolean
 function FontString:SetWordWrap(wrap) end
 
@@ -437,6 +446,13 @@ function Frame:Raise() end
 
 ---@param toplevel boolean
 function Frame:SetToplevel(toplevel) end
+
+---@return boolean
+function Frame:IsToplevel() end
+
+---@param name string
+---@return any
+function Frame:GetAttribute(name) end
 
 ---@param clips boolean
 function Frame:SetClipsChildren(clips) end

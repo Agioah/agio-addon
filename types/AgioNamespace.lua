@@ -37,6 +37,7 @@
 ---@field DisenchantLearning AgioDisenchantLearning
 ---@field DisenchantYields AgioDisenchantYields
 ---@field RecipeItems AgioRecipeItems
+---@field EnchantTargets AgioEnchantTargets
 ---@field PrebuiltLists table
 ---@field Enums table
 ---@field Events AgioEvents
@@ -134,6 +135,10 @@ Agio = nil
 
 ---@class AgioAccounting
 ---@field GetGoldSeries function
+---@field GetCurrentGold fun(charKey: string|nil): table
+---@field GetGoldBreakdown fun(): table[]
+---@field GetCharKey fun(): string
+---@field NormalizeCharKey fun(rawKey: string|nil): string|nil
 ---@field Store fun(): table
 ---@field RecordBuy function
 ---@field RecordSale function
@@ -307,6 +312,7 @@ Agio = nil
 ---@field IsSelf function
 ---@field NormalizeIdentity function
 ---@field PROFESSIONS_EVENT unknown
+---@field ReadGameRuleset fun(): string|nil, string|nil
 ---@field RegisterCurrent unknown
 ---@field Remove function
 ---@field RESOLVED_EVENT unknown
@@ -454,9 +460,10 @@ Agio = nil
 ---@field ledgerDays table
 ---@field profQueue table
 ---@field profMatChecked table
+---@field profRecipes table|nil recipes of each profession read from the client: character key -> profession name -> { all, learned }
+---@field profBought table|nil materials bought at the Auction House and still in the mailbox: character key -> item id -> { n, at, bag }
 ---@field mailAlts table
 ---@field mailAltBoxes table
----@field mailAutoRefreshOver50 unknown
 ---@field mailFavorites table
 ---@field mailFriendChars table
 ---@field mailHiddenContacts table
@@ -506,6 +513,15 @@ Agio = nil
 
 ---@class AgioRecipeItems
 ---@field BY_SPELL table<integer, integer|integer[]> spellID -> the teaching item, or the list of the tradeable ones
+
+---@class AgioEnchantTargetGroup
+---@field class integer item class id
+---@field inv integer bitmask of inventory types (0 = any)
+---@field sub integer bitmask of item subclasses (0 = any)
+---@field recipes integer[] spell ids in this group
+
+---@class AgioEnchantTargets
+---@field GROUPS AgioEnchantTargetGroup[]
 
 ---@class AgioBisShort
 ---@field classes { id: integer, token: string }[] the nine classes, in the order of the game's ids
@@ -735,6 +751,8 @@ Agio = nil
 ---@field Prioritize fun(source: any): boolean
 ---@field quality unknown
 ---@field SearchNames function
+---@field SearchSellable fun(text: string, opts: AgioSellableOpts|nil): table[], integer
+---@field StoreForTests fun(id: integer, rec: table)
 ---@field Seed function
 ---@field sig unknown
 
@@ -851,6 +869,7 @@ Agio = nil
 ---@field IsToastAnchorUnlocked fun(): boolean
 ---@field SetToastAnchorUnlocked fun(unlocked: boolean, silent?: boolean)
 ---@field ResetToastAnchor function
+---@field ShowCraftableItemTooltip function
 ---@field ShowItemTooltip function
 ---@field ShowModal function
 ---@field ShowRefusal function
@@ -966,15 +985,19 @@ Agio = nil
 ---@field CancelProgress function
 ---@field FadeIn function
 ---@field FadeOut function
+---@field HasAttention function
 ---@field IsProgressing function
 ---@field IsSuppressed function
+---@field Out fun(x: number): number
 ---@field Progress function
 ---@field Pulse function
 ---@field RestAlpha function
 ---@field Reveal function
+---@field SetAttention function
 ---@field SetPulse function
 ---@field SetSuppressed function
 ---@field SlideY function
+---@field Smooth fun(x: number): number
 ---@field Stop function
 ---@field StopBlink function
 ---@field TickForTests function
@@ -1044,6 +1067,7 @@ Agio = nil
 ---@field HasHouse fun(faction: string|nil): boolean
 ---@field HasAnyHouse fun(): boolean
 ---@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field ReadSalesPerDay fun(faction: string|nil, itemId: integer|string): number|nil
 ---@field GetItemIds fun(faction: string|nil): integer[]
 ---@field GetAsOfHour fun(faction: string|nil): number|nil
 ---@field GetAsOfDay fun(faction: string|nil): number|nil
@@ -1084,7 +1108,7 @@ Agio = nil
 ---@field GetVendorInfo AgioPriceEngineGetVendorInfo
 ---@field HasPricebookHistory function
 ---@field SourceLabel fun(source: string|nil): string|nil
----@field HasSalesData fun(onReady: fun()|nil): boolean|nil
+---@field HasSalesData fun(onReady: fun()|nil, houseKey: string|nil): boolean|nil
 ---@field IsHistoryAllItems function
 ---@field ProviderAgeDays fun(): number|nil
 ---@field sell unknown
@@ -1107,6 +1131,8 @@ Agio = nil
 ---@field Reset function
 ---@field SeriesOf function
 ---@field SetPassiveDay function
+---@field FullScanDay fun(series: string): number|nil
+---@field SetFullScanDay fun(series: string, day: number)
 
 ---@class AgioPriceLatestGet
 ---@field day unknown
@@ -1180,6 +1206,7 @@ Agio = nil
 ---@field Frames fun(): table[]
 
 ---@class AgioThemeIcons
+---@field PaintFavoriteMark fun(row: table, isFav: boolean, markSize: number|nil)
 ---@field Apply function
 ---@field Bind function
 ---@field BindFavorite fun(tex: table|nil, isFav: boolean)
@@ -1214,6 +1241,7 @@ Agio = nil
 ---@field SetAlign fun(fs: FontString, justify: string): boolean
 ---@field SetComposed function
 ---@field SetItalic function
+---@field SetNoteLines fun(fs: table, lineH?: number)
 ---@field SetOffset function
 ---@field Upper function
 
@@ -1264,6 +1292,7 @@ Agio = nil
 ---@field DefineLocale fun(lang: string, complete: boolean, build?: fun(): table<string, string>)
 ---@field Lang fun(): string
 ---@field LanguageChoices fun(): string[]
+---@field Namespaces fun(): string[]
 ---@field Localized fun(en: any): string|nil
 ---@field Pick fun(tbl: any): string|nil
 ---@field ClientText function

@@ -49,6 +49,10 @@
     `UnitName` and `UnitFullName` is the surname: a realm candidate equal to the surname (`Characters.IsSurnameRealm`) is no
     realm and is never stored. Postings are matched to sales and expirations by the normalized character key
     (`Characters.AccountingKey`).
+  - Character ruleset on `accountCharacters` (`#156`): each record may carry `ruleset` (`"normal"`, `"pvp"`, `"roleplay"`,
+    `"roleplay_pvp"`, `"hardcore"`), read only from the client's game rules (`Characters.ReadGameRuleset`, using
+    `C_GameRules.IsGameRuleActive`, never guessed from the realm name) during `RegisterCurrent` and updated when rules
+    become ready; older records without `ruleset` stay valid with no migration, and `Characters.GetAll`/`GetAlts` carry it.
   - Character professions and tracking (current saved shape on each `accountCharacters` record, no migrations): `professions = { { slot, skillLine, name, skill, maxSkill }, ... }`, `professionsUpdatedAt`, `cooldowns = { [skillLine] = { startedAt, readyAt, duration, recipeID?, name? } }` and `follow` (the "Seguir" checkbox). Captured on login (`RegisterCurrent`) and on the `TRADE_SKILL_SHOW` event (`Characters.CaptureProfessions`) from `PlayerSkills.Professions()` (`GetProfessions`/`GetProfessionInfo`); an unavailable or failed read keeps the saved data and returns nil. `Characters.GetAll`/`GetAlts` carry the fields; the API is `GetProfessions(target)`, `GetProfessionData(target)`, `CaptureProfessions(target)`, `SetProfessionCooldown(target, skillLine, info)`, `GetProfessionCooldown(target, skillLine, now)`, `ClearProfessionCooldown(target, skillLine)`, `GetCooldownRemaining(target, skillLine, now)`, `GetFollow(target)`, `SetFollow(target, follow)`; changes emit `CHARACTER_PROFESSIONS_UPDATED` (`Characters.PROFESSIONS_EVENT`). Used by Professions > Alts and Mail > Alts.
 - `Agio.ItemKey`: the canonical item key. `i:<id>` for a normal item and `i:<id>:<suffix>` for a random-enchant item (two
   rings with different stats are different keys); `p:<petID>` for a battle pet. `ToID` always returns the base id,
@@ -302,6 +306,24 @@ money, itemsValue, total, averageGoldPerHour }`.
     maximum (the minimum wins). The text changes only when the size or the limit changes. The badge is hidden when the drag
     ends (mouse up or drag stop) and when the window is hidden mid-drag, which also ends the drag.
 
+### Item catalog search and the shared matcher (`Agio.ItemMatch`, `Agio.ItemCatalog`)
+
+- `Agio.ItemMatch.Parse(query)`: `;` separates the parts, each folded (case and accents). A part that holds the whole word
+  `lingote` or `lingotes` also adds the same part with `barra` or `barras`, and the reverse. `ingot` or `ingots` also adds
+  `bar` or `bars`, one way only. The synonyms are extra parts, so they widen the search (a name matches when any part is in
+  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`.
+- `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
+  lowest id of the old name takes it, so a name shared by several items is still found.
+- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that contain the text, one id per name (the lowest), sorted
+  by name.
+- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches, including every id that shares
+  a name, and the entries of `opts.extra` (a browse index: names not stored yet; a stored one is left to the stored pass).
+  Ranked: `opts.isKnown(id)` first (an item with a market price), then a name that starts with a part, then a word of the
+  name that starts with one, then the name, then the id. Left out: `opts.exclude(id)`, and every item that is not
+  proven sellable (#195). The proof is a market price (isKnown), or a stored record whose bind type is known and which the
+  Auction House takes (the rule of `IsAuctionable`), with a name that is not one of the game's internal items ("Monster - ...",
+  "[PH]", "(DNT)", "DEPRECATED"...). An entry of `opts.extra` that is not stored needs the market price. `hits` holds at most `opts.limit` items; `total` is every match after the exclusions.
+
 ## Preferences (`Agio.ConfigSchema`, `Agio.Config`)
 
 - **Schema.** `Agio/Core/ConfigSchema.lua` declares every key of `AgioDB` once: kind, configuration page, default and bounds. The
@@ -361,11 +383,11 @@ Used by the valuable loot alert (`docs/spec/09-FARM.md`) and by the sound picker
 
 ## Pricebook registry (`Agio.Pricebook`)
 
-The Agio Sync tables live in three addon folders (`Agio_Prices`, `Agio_History`, `Agio_Houses`), and each addon has its own
+The Agio Sync tables live in four addon folders (`Agio_Prices`, `Agio_History`, `Agio_Houses`, `Agio_Realms`), and each addon has its own
 namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`; the folders and their publish files are in
 `docs/spec/02`, "Where the Agio Sync tables are").
 
-- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history` or `houses`.
+- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
   A value that is not a table, or an unknown kind, is not published. A publish is logged (`pricebook.published`, with the row
   count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`.
 - `Agio.Pricebook.Get(kind) -> table|nil`: the published table, nil while its addon is not loaded.
@@ -407,7 +429,10 @@ faction house and the neutral house).
 - A small control that only shows a glyph (hide, remove, block, ignore, favorite star) is **the icon alone**: no button frame, no background, no border, no text. The icon is dimmed at rest, full brightness on hover, and carries a translated tooltip that names the action.
 - Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
 - **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
-  no width yet takes the text whole), and `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
+  no width yet preserves the text whole and re-fits on `OnContainerShown` once laid out, and `Text.Fit` preserves the full
+  text instead of returning bare `"…"` when `maxW <= 0` or the width is smaller than the ellipsis). The cell's room is read with
+  its whole text set, so a cut text never sets the room, and a cell where no character fits beside the ellipsis keeps its whole
+  text (no bare `"…"`) until its next pass gives a room. `Theme.MutedCell(fs)` (also `Theme.Text.MutedCell`) gives a secondary cell the muted colour (the prototype's `.m`), painted at
   each render. Every grid of the windows uses these two: no window keeps its own copy.
 - **Check boxes.** Every check box is the prototype's `.ck`: `Agio.Theme.Choice.CreateCheck(parent, { size, checked, enabled, onChange })`,
   a square (16 px by default; a place that is tight asks for its own size, such as 14 px in Professions > Alts), with a line border,
@@ -426,6 +451,25 @@ faction house and the neutral house).
 - Window sections: Auction House (Comprar | Vender | Sniper | Mis Subastas); Accounting window (Visión general | Movimientos | Objetos, and Farm while the Agio_Farm addon is loaded); Mail (Buzón | Envío masivo | Contactos | Alts); Professions (Ganancia | Fabricación | Materiales | Cooldowns | Sin conocer); Deals (Componentes | Equipamiento | Otros). The configuration window has no tabs. Their navigation follows `uiNavigation` (bottom tabs, side bar or icon rail).
 - Not sections: the Buy list modes (Categorías | Más vendidos; Categories | Top sellers), the Mis Subastas filter (Todas | Activas | Vendidas; All | Active | Sold), the Dashboard period filter and the side list of configuration modules.
 - A bottom tab or footer button with `_twPinnedWidth` keeps that width: Blizzard's own select or resize never changes it (the tab refit runs after the select).
+
+## Attention blink (`Agio.Motion.SetAttention`, `Agio.Motion.HasAttention`)
+
+One blink that asks the player to look at a control until they act on it. `Motion.SetAttention(target, active, opts)` starts
+it (`active` true) or stops it; calling it again with the same state changes nothing. `Motion.HasAttention(target)` says
+whether it is on.
+
+- `opts.part` says what blinks. `"all"` (the default) pulses the whole control with the accent glow, as the "?" button does
+  while its tour is pending. `"text"` blinks only the label (`target._label`, or `opts.label`) and leaves the control
+  steady. The text keeps its colour: the theme repaints it on every restyle, so the blink changes only its alpha.
+- The blink runs between alpha 1 and 0.25 over 1.0 s, looping (`Motion.Pulse`). Stopping it restores the rest alpha.
+- With the animations off (the setting, or `Motion.SetSuppressed`) the target is steady at full alpha and nothing animates. A
+  change of the setting while it runs makes it steady at once.
+- The blink stops while the target is hidden and starts again when it is shown (the target's `OnShow` / `OnHide` hooks,
+  added once per target).
+- Users: the "?" button while its tour is pending; the Auction House "Mis subastas" entry after a sale (`part = "text"`, until
+  the tab opens or the window closes); the Mail refresh button while mail waits on the server.
+- Not users: the Auction House stale-offers blink (`Motion.Blink`) and the Sniper / scan breathing (`Motion.SetPulse`). They
+  keep their own effects.
 
 ## Guided tour (`Agio.Tour`, `UI/Tour.lua`)
 
@@ -672,7 +716,7 @@ AgioDB.inventory = {
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bags`    | `PLAYER_LOGIN`, `PLAYER_ENTERING_WORLD`; `BAG_UPDATE` and `BAG_UPDATE_DELAYED` (one read, debounced 0.5 s)                              | bag 0 to `Agio.AH.Api.LastBagIndex()` (backpack and bag slots, through `Agio.AH.Api.GetContainerNumSlots` and `GetContainerItemInfo`); the reagent bag (`Enum.BagIndex.ReagentBag`) is read as its own step when the range does not already reach it | Counts bound items too: they are owned. Empty slots (no `itemID`) are skipped.                                                                                                                                                                                                                                                           |
 | `bank`    | `BANKFRAME_OPENED` (full read); while open, `PLAYERBANKSLOTS_CHANGED`, `BAG_UPDATE` and `BAG_UPDATE_DELAYED`; `BANKFRAME_CLOSED` (stop) | when `Enum.BagIndex.CharacterBankTab_1` exists: every existing `CharacterBankTab_n` index (1 to 9), each as its own step, never `AccountBankTab_n` and none of the old containers; otherwise the old path: the bank container (`BANK_CONTAINER`, -1), the purchased bank bags (`Enum.BagIndex.BankBag_1` onward, `NUM_BANKBAGSLOTS` of them) and the reagent bank (`Enum.BagIndex.Reagentbank`) | Read only while the bank is open. On close the last snapshot stays and its `ts` is not touched. A closed bank never writes zero. On the character bank tab path an unpurchased tab has 0 slots and is simply empty, with no `not_readable` mark; if all tabs report 0 slots the data is not ready, so no snapshot is written (a good one stays) and the read retries at most 5 times, 2 s apart (`start_skipped` debug, reason `bank_not_ready`; then `source_skipped` warn). On the old path, if a bank bag index cannot be resolved the capture is `complete = false` (reason `not_readable`). A reagent bank index the client does not have is logged (`container_unavailable`, debug) and skipped. |
-| `mail`    | `MAIL_SHOW` (mailbox open); `MAIL_INBOX_UPDATE` while open (full read); `MAIL_CLOSED` (stop)                                            | `GetInboxNumItems()` (`numItems`, `totalItems`); `GetInboxHeaderInfo(i)` (eighth return, `hasItem`) for mails with an attachment; `GetInboxItem(i, j)` per attachment (`itemID`, `count`)                                                            | Attachments only. Sold-auction gold is not an item and is not counted. `totalItems > numItems` gives `complete = false` (reason `mail_over_page`); no automatic `CheckInbox`. The shapes are listed as unverified in `Agio_Mail/Modules/MailApi.lua` and must be checked in game.                                                        |
+| `mail`    | `MAIL_SHOW` (mailbox open); `MAIL_INBOX_UPDATE` while open (full read); `MAIL_CLOSED` (stop)                                            | `GetInboxNumItems()` (`numItems`, `totalItems`); `GetInboxHeaderInfo(i)` (eighth return, `hasItem`) for mails with an attachment; `GetInboxItem(i, j)` per attachment (`itemID`, `count`)                                                            | Attachments only. Sold-auction gold is not an item and is not counted. `totalItems > numItems` gives `complete = false` (reason `mail_over_page`); no automatic `CheckInbox`. Closing the mailbox (`MAIL_CLOSED`) mid-chunked scan aborts the read (`mail_closed`) and leaves the stored snapshot untouched. The shapes are listed as unverified in `Agio_Mail/Modules/MailApi.lua` and must be checked in game. |
 | `auction` | `OWNED_AUCTIONS_UPDATED`; `AUCTION_CANCELED`; the owned list the Auction House already loads (`Agio.AH.Query.GetOwnedList`)             | rows with active status only (`saleStatus == 0`); the row `qty`                                                                                                                                                                                      | No extra server request. Sold rows (gold waiting in the mailbox) are not items and are not counted.                                                                                                                                                                                                                                      |
 
 **Cost control.** No `OnUpdate` and no per-frame work. Each source has at most one pending job: a trigger that arrives
@@ -718,7 +762,8 @@ All functions live on `Agio.Inventory`. `itemKey` is `"i:<id>"` (from `Agio.Item
 character>, stale = <bool>, complete = <bool> }`.
 - **`GetTotals(opts) -> table<itemKey, number>`**: units per item for the scope and sources (same `opts`, plus an optional
   `itemKeys` list). Units only, no price. Items with no units are absent. The logged-in character's bags and bank are read
-  live for the items in `itemKeys`; without `itemKeys` the candidate items are those of its bags and bank snapshots.
+  live for the items in `itemKeys`; without `itemKeys` the candidate items are those of its bags and bank snapshots merged
+  with the item IDs currently held in live bags (and open bank), so newly looted items appear before the next capture.
 - **`GetBreakdown(itemKey, opts) -> rows`**: one row per considered character and source: `{ charKey, source, count, ts,
 ageSec, complete, stale, enabled }`. `count` is `nil` when the source was never captured or is disabled. Rows are sorted
   by character key, then by source in the order `bags, bank, mail, auction`. For the logged-in character the `bags` and
@@ -746,8 +791,8 @@ two client calls per item, made only for the items a read asks for.
 3. A source never captured adds nothing and is reported (`status.missing`, breakdown `count = nil`). It is never 0.
 4. A stale or incomplete source keeps its last values and is reported (`stale`, `complete`). It is never hidden.
 5. The reads (`GetCount`, `GetTotals`, `GetBreakdown`) touch only memory and SavedVariables, except the live
-   `C_Item.GetItemCount` read of the logged-in character's bags and bank. No other client call feeds a count, and no other
-   addon is read for stock.
+   `C_Item.GetItemCount` read of the logged-in character's bags and bank (and discovering live bag/open-bank candidate
+   item IDs for `GetTotals` without `itemKeys`). No other client call feeds a count, and no other addon is read for stock.
 
 ### 5. Configuration
 

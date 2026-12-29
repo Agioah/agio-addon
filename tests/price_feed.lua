@@ -39,6 +39,20 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end
 
+
+	-- Runs fn with the client's commodity answer of one item holding these rows (the rows the client lists, sorted by price).
+	local function WithCommodityRows(rows, fn)
+		local saved = _G.C_AuctionHouse
+		_G.C_AuctionHouse = {
+			GetNumCommoditySearchResults = function() return #rows end,
+			GetCommoditySearchResultInfo = function(_, i) return rows[i] end,
+		}
+		local ok, err = pcall(fn)
+		_G.C_AuctionHouse = saved
+		if not ok then
+			error(err, 0)
+		end
+	end
 	Test("Live prices: an open window hears once per frame, only about its own items that moved", function()
 		WithFeed(function(env)
 			local got = env.Subscribe("w", { frame = Window(true), uses = function(key) return key ~= "i:9" end })
@@ -131,12 +145,15 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Live prices: a search answer is published by the query service, whoever asked for it", function()
 		WithFeed(function(env)
 			local got = env.Subscribe("w", { frame = Window(true) })
-			Agio.AH.Query.RecordSearchAnswer({ itemID = 990071, itemLevel = 0, itemSuffix = 0 }, { { unitPrice = 4200 } })
+			WithCommodityRows({ { unitPrice = 4200 } }, function()
+				Agio.Events.FireWoWEventForTests("COMMODITY_SEARCH_RESULTS_UPDATED", 990071)
+			end)
 			env.Frame()
 			AssertEq(got[1], "i:990071", "told about the item of the answer")
 			AssertEq(Feed.Live()["i:990071"], 4200, "at its cheapest unit price")
-			Agio.AH.Query.RecordSearchAnswer({ itemID = 990071, itemLevel = 0, itemSuffix = 0 }, {})
-			AssertEq(Feed.Live()["i:990071"], 0, "an empty answer: none for sale")
+			Agio.AH.Query.RecordSearchAbsent("i:990071")
+			env.Frame()
+			AssertEq(Feed.Live()["i:990071"], 0, "an absence: none for sale")
 		end)
 	end)
 end

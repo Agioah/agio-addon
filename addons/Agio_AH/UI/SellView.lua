@@ -627,12 +627,12 @@ function SellView.Create(parent, sideChart, executePurchase)
 	-- height (a vertical resize of the window only changes the height).
 	postBar:HookScript("OnSizeChanged", function()
 		if RelayoutColumn then
-			RelayoutColumn()
+			Theme.Window.Resized(center, "sell.column", RelayoutColumn)
 		end
 	end)
 	center:HookScript("OnSizeChanged", function()
 		if RelayoutColumn then
-			RelayoutColumn()
+			Theme.Window.Resized(center, "sell.column", RelayoutColumn)
 		end
 	end)
 
@@ -1081,7 +1081,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		if SyncCompBoxSize then
-			SyncCompBoxSize()
+			Theme.Window.Resized(compBox, "sell.comp", function()
+				if not compLayout.areaBusy and SyncCompBoxSize then
+					SyncCompBoxSize()
+				end
+			end)
 		end
 	end)
 	compBox:SetScript("OnMouseWheel", function(_, delta)
@@ -2498,15 +2502,17 @@ function SellView.Create(parent, sideChart, executePurchase)
 	end
 
 	N.bagsBox:SetScript("OnSizeChanged", function()
-		local w = N.bagsBox:GetWidth() or 0
-		local nextVis = math.max(1, math.floor(((N.bagsBox:GetHeight() or 280) - 2) / BAG_ROW_H))
-		-- A width change refits the names, the counts, the NPC tags and the prices; a height change that leaves the
-		-- number of visible rows alone changes nothing (the extra row stays clipped by the box).
-		local widthChanged = math.abs(w - lastBagsW) > 0.5
-		if not widthChanged and nextVis == visibleBagRows then
-			return
-		end
-		if RenderBags then RenderBags() end
+		Theme.Window.Resized(N.bagsBox, "sell.bags", function()
+			local w = N.bagsBox:GetWidth() or 0
+			local nextVis = math.max(1, math.floor(((N.bagsBox:GetHeight() or 280) - 2) / BAG_ROW_H))
+			-- A width change refits the names, the counts, the NPC tags and the prices; a height change that leaves the
+			-- number of visible rows alone changes nothing (the extra row stays clipped by the box).
+			local widthChanged = math.abs(w - lastBagsW) > 0.5
+			if not widthChanged and nextVis == visibleBagRows then
+				return
+			end
+			if RenderBags then RenderBags() end
+		end)
 	end)
 	N.bagsBox:SetScript("OnMouseWheel", function(_, delta)
 		local list = showHidden and ((Agio.Config and Agio.Config.GetHiddenSellItems and Agio.Config.GetHiddenSellItems()) or {}) or bagItems
@@ -2903,7 +2909,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 			RenderComp()
 			UpdateNetLine()
-			Agio.AH.Query.RecordSearchAnswer(selectedItem.itemKey, offers, selectedItem.name, selectedItem.quality, selectedItem.icon)
+			-- The price is stored by the query's central recorder, from the event. An empty answer of the selected item is an absence.
+			if #offers == 0 then
+				Agio.AH.Query.RecordSearchAbsent(selectedItem.itemKey)
+			end
 			-- The item's results are current again: the R button stops blinking (the Buy tab does the same for its list).
 			Agio.AH.Buy.ClearListStale("results", "sell")
 			if sideChart and sideChart.Refresh then

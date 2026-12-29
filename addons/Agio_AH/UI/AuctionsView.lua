@@ -551,6 +551,9 @@ function AuctionsView.Create(parent)
 			row._name:ClearAllPoints()
 			row._name:SetPoint("LEFT", row, "LEFT", ITEM_LEFT, 0)
 			row._name:SetWidth(itemW)
+			if row:IsShown() and row._auc and itemW > 0 then
+				Theme.FitText(row._name, row._auc.name or "", itemW)
+			end
 		end
 		return widthChanged
 	end
@@ -696,13 +699,9 @@ function AuctionsView.Create(parent)
 
 			Agio.Theme.Stripe(row._bg, idx % 2 == 0, 0.22, 0.10)
 			local r, g, b = Theme.QualityColor(auc.quality)
-			-- one line: a name that does not fit the item column ends with an ellipsis (the prototype td rule)
-			local nameW = row._name:GetWidth() or 0
-			if nameW > 0 then
-				Theme.FitText(row._name, auc.name or "", nameW)
-			else
-				row._name:SetText(auc.name or "")
-			end
+			-- one line: a name that does not fit the item column ends with an ellipsis (the prototype td rule);
+			-- LayoutColumns() re-applies FitText with the resolved itemW right after this loop.
+			row._name:SetText(auc.name or "")
 			row._name:SetTextColor(r, g, b, 1)
 			local icon = IconFor(auc)
 			row._ico:SetTexture(icon or 134400)
@@ -774,12 +773,14 @@ function AuctionsView.Create(parent)
 	Render = RenderNow
 
 	listBox:SetScript("OnSizeChanged", function()
-		GuardedLayout(function()
-			local prev = visibleRows
-			local widthChanged = LayoutColumns()
-			if visibleRows ~= prev or widthChanged then
-				Render()
-			end
+		Agio.Theme.Window.Resized(listBox, "auctions.list", function()
+			GuardedLayout(function()
+				local prev = visibleRows
+				local widthChanged = LayoutColumns()
+				if visibleRows ~= prev or widthChanged then
+					Render()
+				end
+			end)
 		end)
 	end)
 	-- The bar under the rows: shown only while the columns are wider than the grid.
@@ -1144,7 +1145,7 @@ function AuctionsView.Create(parent)
 				attempt = step.sendAttempt, commodity = commodity == true, offers = count, outcome = outcome,
 			})
 			if priced then
-				Agio.AH.Query.RecordSearchAnswer(step.entry.itemKey, offers)
+				-- The price is stored by the query's central recorder, from the event.
 				Step()
 				Render()
 				return

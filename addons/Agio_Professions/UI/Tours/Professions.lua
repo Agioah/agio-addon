@@ -1,85 +1,88 @@
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 
--- Guided tour (Agio.Tour, core UI/Tour.lua): one tour per section of the professions window and one for the material list.
--- Each tour walks its window from the top to the bottom as the eye reads it and explains only the main things. Each `at`
--- reads the frames the window publishes in its `tourParts` (the advisor's per section, the list's on its frame), returns
--- the shown ones (a single frame, a list joined by the engine, or nil when the zone is not there), creates nothing and never
--- clicks, selects, searches, buys or writes. `mouse` lights a mouse button for a real action of the zone. The texts are in
--- Agio.Strings namespace "tour_professions": one sentence each, es (neutral, "tú") and en.
+-- Guided tour (Agio.Tour, core UI/Tour.lua): one tour per section of the professions window (recipes, materials, missing,
+-- alts) and one for the floating material list. Each tour reads frames from `tourParts`, never clicks, selects, searches,
+-- buys or writes. Texts are in Agio.Strings namespace "tour_professions": titles <= 3 words, one sentence <= 110 chars,
+-- neutral Spanish ("tú") and English.
 
 local TEXTS = {
-	-- Professions window: Profit (advisor, section "profit") ---------------------
-	profit_header_title = { es = "Profesión y ajustes", en = "Profession and settings" },
-	profit_header_text = {
-		es = "Cambia de profesión aquí; el engranaje fija la comisión de la casa y la antigüedad de los precios.",
-		en = "Switch profession here; the gear sets the house cut and how old the prices can be.",
+	-- Professions window: Recipes (advisor, section "recipes") -----------------
+	recipes_header_title = { es = "Profesión y ajustes", en = "Profession and settings" },
+	recipes_header_text = {
+		es = "Cambia de profesión aquí; el engranaje fija la comisión y la antigüedad de precios.",
+		en = "Switch profession here; the gear sets the house cut and maximum price age.",
 	},
-	profit_filters_title = { es = "Filtros y precios", en = "Filters and prices" },
-	profit_filters_text = {
-		es = "Busca por nombre, muestra solo las rentables y Recargar recalcula con los precios más recientes.",
-		en = "Search by name, show only profitable recipes, and Reload recalculates with the latest prices.",
-	},
-	profit_list_title = { es = "Recetas y ganancia", en = "Recipes and profit" },
-	profit_list_text = {
-		es = "Ordenadas por ganancia, ves costo y venta de cada receta; haz clic para ver sus materiales.",
-		en = "Sorted by profit, you see the cost and sale of each recipe; click one to see its materials.",
-	},
-	profit_detail_title = { es = "Detalle de receta", en = "Recipe detail" },
-	profit_detail_text = {
-		es = "Con una receta elegida ves su ganancia neta, y Buscar materiales en la Subasta la busca allí.",
-		en = "With a recipe picked you see its net profit, and Search materials in the Auction House looks them up there.",
-	},
-
-	-- Professions window: Crafting (section "recipes", the craft queue) ----------
-	recipes_filters_title = { es = "Filtros", en = "Filters" },
+	recipes_filters_title = { es = "Buscar y filtrar", en = "Search and filter" },
 	recipes_filters_text = {
-		es = "Muestra solo las recetas que conoces, así no apuntas una que no puedes fabricar.",
-		en = "Show only the recipes you know, so you do not queue one you cannot craft.",
+		es = "Busca recetas, abre Filtros o pulsa Buscar recetas que faltan.",
+		en = "Search recipes, open Filters or press Search missing recipes.",
 	},
-	recipes_list_title = { es = "Añadir a cola", en = "Add to queue" },
+	recipes_list_title = { es = "Recetas y materiales", en = "Recipes and materials" },
 	recipes_list_text = {
-		es = "Pulsa + para apuntar una receta; el máximo usa los materiales de tus bolsas.",
-		en = "Press + to queue a recipe; max uses the materials in your bags.",
+		es = "Haz clic en una receta para ver sus materiales y sub-recetas inline.",
+		en = "Click a recipe to expand its materials and sub-recipes inline.",
 	},
-	recipes_craft_title = { es = "Fabricar siguiente", en = "Craft next" },
-	recipes_craft_text = {
-		es = "Fabrica una unidad por clic de la primera receta, con los materiales de tus bolsas.",
-		en = "Craft one item per click from the first recipe, using the materials in your bags.",
+	recipes_queue_title = { es = "Añadir a cola", en = "Add to queue" },
+	recipes_queue_text = {
+		es = "Usa −, +, el número o Max N para añadir recetas con los materiales de tus bolsas.",
+		en = "Use −, +, the number or Max N to queue recipes from your bag materials.",
 	},
-	recipes_matlist_title = { es = "Lista de materiales", en = "Material list" },
-	recipes_matlist_text = {
-		es = "Te muestra todo lo que necesita la cola; Vaciar cola quita todo tras confirmar.",
-		en = "Shows everything the queue needs; Clear queue removes it all after you confirm.",
+	recipes_aside_title = { es = "Cola de fabricación", en = "Craft queue" },
+	recipes_aside_text = {
+		es = "«Fabricar todos» gasta tus materiales, «Fabricar siguiente» hace una; abre Materiales o vacía la cola.",
+		en = "Craft all makes as many as you have materials for, Craft next makes one; open Materials or clear the queue.",
 	},
 
 	-- Professions window: Materials (section "materials") ----------------------
-	materials_total_title = { es = "Total de compra", en = "Total purchase" },
+	materials_total_title = { es = "Te falta comprar", en = "Left to buy" },
 	materials_total_text = {
-		es = "Ves cuánto cuesta comprar todo lo que pide la cola; Despegar la abre en su propia ventana.",
-		en = "See what buying everything the queue needs costs; Detach opens it in its own window.",
+		es = "Resta lo que llevas en tus bolsas para la cola; Despegar abre la ventana flotante.",
+		en = "Subtracts your bag stock for the queue; Detach opens the floating window.",
 	},
 	materials_filters_title = { es = "Filtros", en = "Filters" },
 	materials_filters_text = {
 		es = "Oculta los orígenes que no quieres ver: AH, NPC o Craft.",
 		en = "Hide the sources you do not want to see: AH, NPC or Craft.",
 	},
-	materials_rows_title = { es = "Buscar material", en = "Search material" },
+	materials_rows_title = { es = "Buscar materiales", en = "Search materials" },
 	materials_rows_text = {
-		es = "Haz clic en una fila AH para buscar ese material en la Subasta.",
-		en = "Click an AH row to search that material at the Auction House.",
+		es = "Las filas cubiertas dicen Completo sin costo; haz clic en una AH para buscarla.",
+		en = "Covered rows show Complete with no cost; click an AH row to search it.",
 	},
 	materials_empty_title = { es = "Cola vacía", en = "Empty queue" },
 	materials_empty_text = {
-		es = "Con la cola vacía no hay nada que comprar: añade recetas en Fabricación.",
-		en = "With an empty queue there is nothing to buy: add recipes in Crafting.",
+		es = "Con la cola vacía no hay nada que comprar: añade recetas en Recetas.",
+		en = "With an empty queue there is nothing to buy: add recipes in Recipes.",
 	},
 
-	-- Professions window: Cooldowns (section "alts") ----------------------------
+	-- Professions window: Missing recipes (section "missing") ------------------
+	missing_all_title = { es = "Buscar todas", en = "Search all" },
+	missing_all_text = {
+		es = "Busca todas las recetas comerciables de la profesión abierta en la subasta.",
+		en = "Search every tradeable recipe of the open profession on the Auction House.",
+	},
+	missing_search_title = { es = "Buscar", en = "Search" },
+	missing_search_text = {
+		es = "Encuentra una receta que te falta por nombre; solo salen las que se venden en subasta.",
+		en = "Find a missing recipe by name; only the ones sold on the AH are listed.",
+	},
+	missing_rows_title = { es = "Recetas que faltan", en = "Missing recipes" },
+	missing_rows_text = {
+		es = "Haz clic en Buscar para ver la oferta de la receta en la subasta.",
+		en = "Click Search to see the recipe's offer on the Auction House.",
+	},
+	missing_empty_title = { es = "Sin profesión", en = "No profession" },
+	missing_empty_text = {
+		es = "Sin profesión abierta, te pide abrir una para ver sus recetas que faltan.",
+		en = "With no profession open, it asks you to open one to see missing recipes.",
+	},
+
+	-- Professions window: Cooldowns (section "alts") ---------------------------
 	alts_rows_title = { es = "Personajes", en = "Characters" },
 	alts_rows_text = {
-		es = "Una fila por personaje con profesión; 'Lista' significa que ya puede volver a fabricar.",
-		en = "One row per character with a profession; 'Ready' means it can craft again.",
+		es = "Una fila por personaje con profesión; Lista indica que puede fabricar ya.",
+		en = "One row per character with a profession; Ready means it can craft now.",
 	},
 	alts_follow_title = { es = "Seguir", en = "Follow" },
 	alts_follow_text = {
@@ -88,57 +91,35 @@ local TEXTS = {
 	},
 	alts_kpi_title = { es = "Listos", en = "Ready" },
 	alts_kpi_text = {
-		es = "Cuenta los personajes con una reutilización lista; debajo, cuántos sigues de todos.",
-		en = "Counts the characters with a cooldown ready; below, how many you follow out of all.",
+		es = "Cuenta los personajes listos y debajo muestra cuántos sigues del total.",
+		en = "Counts characters with a ready cooldown and how many you follow.",
 	},
-	alts_detail_title = { es = "Detalle del personaje", en = "Character detail" },
+	alts_detail_title = { es = "Detalle", en = "Detail" },
 	alts_detail_text = {
-		es = "Haz clic en un personaje para ver su clase, sus profesiones y su reutilización.",
+		es = "Haz clic en un personaje para ver su clase, profesiones y reutilización.",
 		en = "Click a character to see its class, professions and cooldown.",
 	},
 
-	-- Professions window: Unknown recipes (section "unknown") -------------------
-	unknown_all_title = { es = "Buscar en subasta", en = "Search on AH" },
-	unknown_all_text = {
-		es = "Busca de una vez todas las recetas comerciables de la lista en la Subasta.",
-		en = "Search every tradeable recipe in the list at the Auction House at once.",
-	},
-	unknown_search_title = { es = "Buscar y filtrar", en = "Search and filter" },
-	unknown_search_text = {
-		es = "Encuentra una receta que no conoces por su nombre, y filtra si se vende en la Subasta.",
-		en = "Find a recipe you do not know by its name, and filter by whether the Auction House sells it.",
-	},
-	unknown_rows_title = { es = "Recetas sin conocer", en = "Unknown recipes" },
-	unknown_rows_text = {
-		es = "Haz clic en Buscar para ver la receta en la Subasta; PRECIO es el de su objeto de enseñanza.",
-		en = "Click Search to look the recipe up at the Auction House; PRICE is that of its teaching item.",
-	},
-	unknown_empty_title = { es = "Sin profesión", en = "No profession" },
-	unknown_empty_text = {
-		es = "Sin profesión abierta, te pide abrir una para ver sus recetas sin conocer.",
-		en = "With no profession open, it asks you to open one to see its unknown recipes.",
-	},
-
-	-- Material list (floating window "matlist") ---------------------------------
+	-- Material list (floating window "matlist") --------------------------------
 	matlist_window_title = { es = "Ventana flotante", en = "Floating window" },
 	matlist_window_text = {
-		es = "Se queda abierta al cerrar la ventana de profesiones; arrástrala para moverla.",
-		en = "It stays open when you close the professions window; drag it to move it.",
+		es = "Se queda abierta al cerrar profesiones; arrástrala para moverla.",
+		en = "It stays open when professions close; drag it to move it.",
 	},
 	matlist_rows_title = { es = "Materiales a comprar", en = "Materials to buy" },
 	matlist_rows_text = {
-		es = "Marca la casilla al comprar: la fila se tacha y queda guardada en tu personaje.",
-		en = "Tick the box when you buy: the row is struck through and saved for your character.",
+		es = "Lo que falta baja solo al comprar; la lupa busca y el clic derecho tacha.",
+		en = "What is missing goes down as you buy; the lens searches and right-click strikes out.",
 	},
-	matlist_status_title = { es = "Resumen", en = "Summary" },
+	matlist_status_title = { es = "Te falta comprar", en = "Left to buy" },
 	matlist_status_text = {
-		es = "Abajo ves cuántos materiales hay y lo que cuesta comprarlos todos.",
-		en = "At the bottom, see how many materials there are and what buying them all costs.",
+		es = "Abajo ves el costo total de lo que aún te falta comprar para la cola.",
+		en = "At the bottom you see the total cost left to buy for the queue.",
 	},
 	matlist_empty_title = { es = "Lista vacía", en = "Empty list" },
 	matlist_empty_text = {
-		es = "Con la cola vacía, añade recetas en Profesiones > Fabricación para llenarla.",
-		en = "With an empty queue, add recipes in Professions > Crafting to fill it.",
+		es = "Con la cola vacía, añade recetas en Profesiones > Recetas para llenarla.",
+		en = "With an empty queue, add recipes in Professions > Recipes to fill it.",
 	},
 }
 
@@ -146,10 +127,9 @@ if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("tour_professions", TEXTS)
 end
 
---- The frame a tour zone names in the window's `tourParts` (its section), or nil. Reads only.
----@param window table|nil the window frame
----@param section string the section id
----@param name string the zone's name in that section
+---@param window table|nil
+---@param section string
+---@param name string
 ---@return table|nil
 local function Part(window, section, name)
 	local parts = type(window) == "table" and window.tourParts or nil
@@ -157,7 +137,6 @@ local function Part(window, section, name)
 	return type(zone) == "table" and zone[name] or nil
 end
 
---- The frame of a zone of the material list (its own window, no section), or nil. Reads only.
 ---@param window table|nil
 ---@param name string
 ---@return table|nil
@@ -166,9 +145,7 @@ local function Own(window, name)
 	return type(parts) == "table" and parts[name] or nil
 end
 
---- The zone of a step from its frames: the ones on screen, as one frame or a list (the engine joins it), or nil when none is
---- shown. A zone with two frames is one step (for example the search box and the filter button of the same row).
----@param ... table|nil the frames of the zone
+---@param ... table|nil
 ---@return table|table[]|nil
 local function Zone(...)
 	local shown = {}
@@ -190,46 +167,35 @@ end
 if Agio.Tour and Agio.Tour.Register then
 	Agio.Tour.Register({
 		window = "advisor",
-		section = "profit",
-		strings = "tour_professions",
-		steps = {
-			{
-				at = function(w) return Zone(Part(w, "profit", "picker"), Part(w, "profit", "gear")) end,
-				title = "profit_header_title",
-				text = "profit_header_text",
-			},
-			{
-				at = function(w) return Zone(Part(w, "profit", "search"), Part(w, "profit", "filters"), Part(w, "profit", "reload")) end,
-				title = "profit_filters_title",
-				text = "profit_filters_text",
-			},
-			{
-				at = function(w) return Zone(Part(w, "profit", "head"), Part(w, "profit", "rows")) end,
-				title = "profit_list_title",
-				text = "profit_list_text",
-				mouse = "left",
-			},
-			{ at = function(w) return Zone(Part(w, "profit", "detail")) end, title = "profit_detail_title", text = "profit_detail_text" },
-		},
-	})
-
-	Agio.Tour.Register({
-		window = "advisor",
 		section = "recipes",
 		strings = "tour_professions",
 		steps = {
-			{ at = function(w) return Zone(Part(w, "recipes", "filters")) end, title = "recipes_filters_title", text = "recipes_filters_text" },
+			{
+				at = function(w) return Zone(Part(w, "recipes", "picker"), Part(w, "recipes", "gear")) end,
+				title = "recipes_header_title",
+				text = "recipes_header_text",
+			},
+			{
+				at = function(w) return Zone(Part(w, "recipes", "search"), Part(w, "recipes", "filters"), Part(w, "recipes", "missingBtn"), Part(w, "recipes", "reload")) end,
+				title = "recipes_filters_title",
+				text = "recipes_filters_text",
+			},
 			{
 				at = function(w) return Zone(Part(w, "recipes", "head"), Part(w, "recipes", "rows")) end,
 				title = "recipes_list_title",
 				text = "recipes_list_text",
 				mouse = "left",
 			},
-			{ at = function(w) return Zone(Part(w, "recipes", "craft")) end, title = "recipes_craft_title", text = "recipes_craft_text", mouse = "left" },
 			{
-				at = function(w) return Zone(Part(w, "recipes", "matsBtn"), Part(w, "recipes", "clearBtn")) end,
-				title = "recipes_matlist_title",
-				text = "recipes_matlist_text",
+				at = function(w) return Zone(Part(w, "recipes", "queueCol")) end,
+				title = "recipes_queue_title",
+				text = "recipes_queue_text",
+				mouse = "left",
+			},
+			{
+				at = function(w) return Zone(Part(w, "recipes", "craftAll"), Part(w, "recipes", "craft"), Part(w, "recipes", "matsBtn"), Part(w, "recipes", "clearBtn"), Part(w, "recipes", "detail")) end,
+				title = "recipes_aside_title",
+				text = "recipes_aside_text",
 				mouse = "left",
 			},
 		},
@@ -245,14 +211,52 @@ if Agio.Tour and Agio.Tour.Register then
 				title = "materials_total_title",
 				text = "materials_total_text",
 			},
-			{ at = function(w) return Zone(Part(w, "materials", "filters")) end, title = "materials_filters_title", text = "materials_filters_text" },
+			{
+				at = function(w) return Zone(Part(w, "materials", "filters")) end,
+				title = "materials_filters_title",
+				text = "materials_filters_text",
+			},
 			{
 				at = function(w) return Zone(Part(w, "materials", "head"), Part(w, "materials", "rows")) end,
 				title = "materials_rows_title",
 				text = "materials_rows_text",
 				mouse = "left",
 			},
-			{ at = function(w) return Zone(Part(w, "materials", "empty")) end, title = "materials_empty_title", text = "materials_empty_text" },
+			{
+				at = function(w) return Zone(Part(w, "materials", "empty")) end,
+				title = "materials_empty_title",
+				text = "materials_empty_text",
+			},
+		},
+	})
+
+	Agio.Tour.Register({
+		window = "advisor",
+		section = "missing",
+		strings = "tour_professions",
+		steps = {
+			{
+				at = function(w) return Zone(Part(w, "missing", "allBtn") or Part(w, "missing", "searchAll")) end,
+				title = "missing_all_title",
+				text = "missing_all_text",
+				mouse = "left",
+			},
+			{
+				at = function(w) return Zone(Part(w, "missing", "search")) end,
+				title = "missing_search_title",
+				text = "missing_search_text",
+			},
+			{
+				at = function(w) return Zone(Part(w, "missing", "head"), Part(w, "missing", "rows")) end,
+				title = "missing_rows_title",
+				text = "missing_rows_text",
+				mouse = "left",
+			},
+			{
+				at = function(w) return Zone(Part(w, "missing", "empty")) end,
+				title = "missing_empty_title",
+				text = "missing_empty_text",
+			},
 		},
 	})
 
@@ -261,15 +265,19 @@ if Agio.Tour and Agio.Tour.Register then
 		section = "alts",
 		strings = "tour_professions",
 		steps = {
-			{ at = function(w) return Zone(Part(w, "alts", "head"), Part(w, "alts", "rows")) end, title = "alts_rows_title", text = "alts_rows_text" },
 			{
-				at = function(w) return Zone(Part(w, "alts", "follow"), Part(w, "alts", "rows")) end,
+				at = function(w) return Zone(Part(w, "alts", "head"), Part(w, "alts", "rows")) end,
+				title = "alts_rows_title",
+				text = "alts_rows_text",
+			},
+			{
+				at = function(w) return Zone(Part(w, "alts", "follow")) end,
 				title = "alts_follow_title",
 				text = "alts_follow_text",
 				mouse = "left",
 			},
 			{
-				at = function(w) return Zone(Part(w, "alts", "kpi"), Part(w, "alts", "kpiSub")) end,
+				at = function(w) return Zone(Part(w, "alts", "kpi")) end,
 				title = "alts_kpi_title",
 				text = "alts_kpi_text",
 			},
@@ -283,35 +291,31 @@ if Agio.Tour and Agio.Tour.Register then
 	})
 
 	Agio.Tour.Register({
-		window = "advisor",
-		section = "unknown",
-		strings = "tour_professions",
-		steps = {
-			{ at = function(w) return Zone(Part(w, "unknown", "searchAll")) end, title = "unknown_all_title", text = "unknown_all_text", mouse = "left" },
-			{
-				at = function(w) return Zone(Part(w, "unknown", "search"), Part(w, "unknown", "filters")) end,
-				title = "unknown_search_title",
-				text = "unknown_search_text",
-			},
-			{
-				at = function(w) return Zone(Part(w, "unknown", "head"), Part(w, "unknown", "rows")) end,
-				title = "unknown_rows_title",
-				text = "unknown_rows_text",
-				mouse = "left",
-			},
-			{ at = function(w) return Zone(Part(w, "unknown", "empty")) end, title = "unknown_empty_title", text = "unknown_empty_text" },
-		},
-	})
-
-	Agio.Tour.Register({
 		window = "matlist",
 		section = "_",
 		strings = "tour_professions",
 		steps = {
-			{ at = function(w) return Zone(Own(w, "titlebar")) end, title = "matlist_window_title", text = "matlist_window_text", mouse = "drag" },
-			{ at = function(w) return Zone(Own(w, "rows")) end, title = "matlist_rows_title", text = "matlist_rows_text", mouse = "left" },
-			{ at = function(w) return Zone(Own(w, "footer")) end, title = "matlist_status_title", text = "matlist_status_text" },
-			{ at = function(w) return Zone(Own(w, "empty")) end, title = "matlist_empty_title", text = "matlist_empty_text" },
+			{
+				at = function(w) return Zone(Own(w, "window") or Own(w, "titlebar")) end,
+				title = "matlist_window_title",
+				text = "matlist_window_text",
+			},
+			{
+				at = function(w) return Zone(Own(w, "rows")) end,
+				title = "matlist_rows_title",
+				text = "matlist_rows_text",
+				mouse = "left",
+			},
+			{
+				at = function(w) return Zone(Own(w, "status") or Own(w, "footer")) end,
+				title = "matlist_status_title",
+				text = "matlist_status_text",
+			},
+			{
+				at = function(w) return Zone(Own(w, "empty")) end,
+				title = "matlist_empty_title",
+				text = "matlist_empty_text",
+			},
 		},
 	})
 end

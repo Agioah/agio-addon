@@ -8,9 +8,9 @@ return function(Test, AssertEq, AssertTrue)
 	local UNKNOWN_ID = 9123457 -- no price, no sale, no vendor price and no stock: every line has no value
 	local TOGGLES = {
 		"tooltipShowTypical", "tooltipShowLowest", "tooltipShowDemand", "tooltipShowStock",
-		"tooltipShowVendorSell",
+		"tooltipShowMarketStock", "tooltipShowVendorSell",
 	}
-	local LABEL_KEYS = { "tip_market", "tip_min_today", "tip_demand", "tip_stock", "tip_vendor_sell" }
+	local LABEL_KEYS = { "tip_market", "tip_min_today", "tip_demand", "tip_stock", "tip_market_stock", "tip_vendor_sell" }
 
 	local function ReadSource(path)
 		local fh = assert(io.open(path, "r"), "cannot open " .. path)
@@ -129,5 +129,156 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(src:find("InventoryStatus", 1, true), nil, "the decorator never reads the status notes")
 		AssertEq(src:find("Agio.Theme.C.warn", 1, true), nil, "no warning colour is left for notes")
 		AssertEq(src:find('" u."', 1, true), nil, "the unit suffix is an i18n key, never a literal")
+	end)
+
+	Test("Tooltip market stock: shows units for a recent scan, dash when missing or old, hides when off, and appends on old saved order", function()
+		local ITEM_ID = 9123459
+		local ITEM_KEY = "i:" .. tostring(ITEM_ID)
+		local today = Agio.LocalTime and Agio.LocalTime.DayKey and Agio.LocalTime.DayKey() or math.floor((_G.time and _G.time() or 0) / 86400)
+		local prevGet = Agio.PriceLatest.Get
+		local stubRecord = nil
+		Agio.PriceLatest.Get = function(key)
+			if key == ITEM_KEY then return stubRecord end
+			return prevGet(key)
+		end
+
+		local function LineOf(lines, label)
+			for i = 1, #lines do
+				if lines[i].left == label then return lines[i] end
+			end
+			return nil
+		end
+
+		local ok, err = pcall(function()
+			WithLocale("esES", function()
+				local prev = AllLinesOn()
+				local label = Agio.Strings.T("tooltip", "tip_market_stock")
+				local unitsSuffix = Agio.Strings.T("tooltip", "tip_units")
+
+				-- No scan
+				stubRecord = nil
+				local noScan = LineOf(Tooltip.BuildLines(ITEM_ID), label)
+				AssertTrue(noScan ~= nil, "market stock line is shown without a scan")
+				AssertEq(noScan.right, DASH, "no scan shows dash")
+
+				-- Recent scan
+				stubRecord = { day = today, lowest = 100, totalQty = 42, listings = 5, qtyDay = today }
+				local units, age = Agio.PriceEngine.GetMarketStock(ITEM_KEY, today)
+				AssertEq(units, 42, "GetMarketStock returns units")
+				AssertEq(age, 0, "GetMarketStock returns ageDays")
+				local withScan = LineOf(Tooltip.BuildLines(ITEM_ID), label)
+				AssertTrue(withScan ~= nil, "market stock line is shown with a recent scan")
+				AssertEq(withScan.right, "42 " .. unitsSuffix, "recent scan shows units with suffix")
+
+				-- Old scan (> 14 days)
+				stubRecord = { day = today - 15, lowest = 100, totalQty = 42, listings = 5, qtyDay = today - 15 }
+				local oldUnits, oldAge = Agio.PriceEngine.GetMarketStock(ITEM_KEY, today)
+				AssertEq(oldUnits, nil, "old scan returns nil units")
+				AssertEq(oldAge, nil, "old scan returns nil age")
+				local withOldScan = LineOf(Tooltip.BuildLines(ITEM_ID), label)
+				AssertTrue(withOldScan ~= nil, "market stock line stays on old scan")
+				AssertEq(withOldScan.right, DASH, "old scan shows dash")
+
+				-- Zero totalQty never shown as 0
+				stubRecord = { day = today, lowest = 100, totalQty = 0, listings = 0, qtyDay = today }
+				AssertEq(Agio.PriceEngine.GetMarketStock(ITEM_KEY, today), nil, "zero totalQty returns nil")
+
+				-- Preference off
+				stubRecord = { day = today, lowest = 100, totalQty = 42, listings = 5, qtyDay = today }
+				Agio.Config.Set("tooltipShowMarketStock", false)
+				AssertEq(LineOf(Tooltip.BuildLines(ITEM_ID), label), nil, "preference off hides the line")
+
+				-- Old saved order without marketStock still gets it appended and rendered
+				Agio.Config.Set("tooltipShowMarketStock", true)
+				Agio.db.tooltipLineOrder = { "typical", "lowest", "demand", "stock", "vendorSell", "disenchant" }
+				local order = Agio.Config.GetTooltipLineOrder()
+				AssertEq(#order, 7, "old saved order gains the missing line")
+				AssertEq(order[7], "marketStock", "missing marketStock is appended")
+				AssertTrue(LineOf(Tooltip.BuildLines(ITEM_ID), label) ~= nil, "old saved order still renders marketStock")
+
+				Restore(prev)
+				Agio.Config.ResetTooltipLines()
+			end)
+		end)
+
+		Agio.PriceLatest.Get = prevGet
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
+	Test("Tooltip market stock: qtyDay survives newer price-only publishes, old 6-field records decode, newer full scan clears, and GetPrice.quantity stays same-day", function()
+		local ITEM_ID = 9123460
+		local ITEM_KEY = "i:" .. tostring(ITEM_ID)
+		local PL = Agio.PriceLatest
+		local PE = Agio.PriceEngine
+		local series = (Agio.MarketProvider and Agio.MarketProvider.GetActiveSeriesId and Agio.MarketProvider.GetActiveSeriesId()) or "us.normal.horde"
+		local savedDb = Agio.db
+		Agio.db = { latestPrices = { series = series, items = {} } }
+
+		local prevActive = Agio.MarketProvider and Agio.MarketProvider.GetActiveSeriesId
+		if Agio.MarketProvider then
+			Agio.MarketProvider.GetActiveSeriesId = function() return series end
+		end
+
+		local today = Agio.LocalTime and Agio.LocalTime.DayKey and Agio.LocalTime.DayKey() or math.floor((_G.time and _G.time() or 0) / 86400)
+		local day1 = today - 2
+		local day2 = today - 1
+
+		local ok, err = pcall(function()
+			-- 1. Full scan on day1, then price-only publish on day2 keeps units and qtyDay
+			PL.Publish(series, ITEM_KEY, day1, { lowest = 500, totalQty = 33, listings = 4 })
+			PL.Publish(series, ITEM_KEY, day2, { lowest = 450, typical = 480 })
+			local rec = PL.Get(ITEM_KEY)
+			AssertEq(rec.day, day2, "price day advances to day2")
+			AssertEq(rec.lowest, 450, "price updates to day2")
+			AssertEq(rec.totalQty, 33, "totalQty survives price-only publish")
+			AssertEq(rec.listings, 4, "listings survives price-only publish")
+			AssertEq(rec.qtyDay, day1, "qtyDay stays on day1")
+
+			-- Older unit publish never replaces newer units
+			PL.Publish(series, ITEM_KEY, day1 - 1, { totalQty = 99, listings = 9 })
+			AssertEq(PL.Get(ITEM_KEY).totalQty, 33, "older day never replaces newer units")
+
+			-- 2. GetPrice.quantity is nil when qtyDay ~= day (same behavior as before)
+			local peCross = PE.GetPrice(ITEM_KEY, today)
+			AssertEq(peCross.quantity, nil, "GetPrice.quantity nil when units are from an older day")
+			AssertEq(peCross.listings, nil, "GetPrice.listings nil when units are from an older day")
+
+			-- GetMarketStock still returns the surviving units using qtyDay for age
+			local units, age = PE.GetMarketStock(ITEM_KEY, today)
+			AssertEq(units, 33, "GetMarketStock returns surviving units")
+			AssertEq(age, 2, "GetMarketStock age uses qtyDay")
+
+			-- 3. Old 6-field record decodes with qtyDay = day when totalQty is set
+			local oldEncoded = table.concat({
+				PL.Encode({ day = day1, lowest = 100, typical = 120, longTerm = 110, totalQty = 17, listings = 3 }):match("^([^;]*;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*);"),
+			})
+			local decodedOld = PL.Decode(oldEncoded)
+			AssertEq(decodedOld.totalQty, 17, "old 6-field record decodes totalQty")
+			AssertEq(decodedOld.qtyDay, day1, "old 6-field record sets qtyDay = day")
+
+			-- 4. Units older than 14 days return nil
+			PL.Put(series, ITEM_KEY, { day = today, lowest = 100, totalQty = 10, listings = 2, qtyDay = today - 15 })
+			AssertEq(PE.GetMarketStock(ITEM_KEY, today), nil, "units older than 14 days return nil")
+
+			-- 5. Newer full scan without the item returns nil
+			PL.Put(series, ITEM_KEY, { day = day1, lowest = 100, totalQty = 25, listings = 3, qtyDay = day1 })
+			PL.SetFullScanDay(series, day2)
+			AssertEq(PE.GetMarketStock(ITEM_KEY, today), nil, "newer full scan without item returns nil")
+
+			-- Same-day full scan keeps the item
+			PL.SetFullScanDay(series, day1)
+			AssertEq(PE.GetMarketStock(ITEM_KEY, today), 25, "same-day full scan keeps units")
+			AssertEq(PE.GetPrice(ITEM_KEY, today).quantity, 25, "GetPrice.quantity returns units when qtyDay == day")
+		end)
+
+		if Agio.MarketProvider then
+			Agio.MarketProvider.GetActiveSeriesId = prevActive
+		end
+		Agio.db = savedDb
+		if not ok then
+			error(err, 0)
+		end
 	end)
 end

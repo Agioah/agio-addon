@@ -66,6 +66,43 @@ Test("item finder: the shared matcher splits the query on ; and matches any part
 	AssertEq(Ids(Finder.Rank(" ; ", entries)), "1,2,3", "a query of separators alone is blank and lists every owned item")
 end)
 
+-- The finder's own search (the match cache), over owned items stored with their names. The records are the minimum the catalog
+-- stores; the ids are not used by the other tests.
+local function StoreNamed(id, name)
+	Agio.ItemCatalog.StoreForTests(id, {
+		name = name, quality = 1, itemLevel = 1, requiredLevel = 0, classID = 7, subclassID = 6, equipLoc = "",
+		bindType = 0, maxStack = 200, sellPrice = 0, icon = 134400, expansion = 0,
+	})
+end
+
+Test("item finder: typing lingot and then lingote finds Barra de cobre; the longer query with a synonym searches the whole pool", function()
+	StoreNamed(9201, "Barra de cobre")
+	StoreNamed(9202, "Mena de cobre")
+	StoreNamed(9203, "Hierro en bruto")
+	Finder.SetOwnedForTests({ [9201] = 3, [9202] = 2, [9203] = 1 })
+	local shorter = Finder.SearchForTests("lingot")
+	AssertEq(Names(shorter), "", "lingot names no item")
+	local ranked, scanned = Finder.SearchForTests("lingote")
+	AssertEq(Names(ranked), "Barra de cobre", "lingote finds the Barra item the client names it by")
+	AssertEq(scanned, 3, "the synonym query reads the whole pool, not the matches of lingot")
+	Finder.SetOwnedForTests({})
+end)
+
+Test("item finder: a plain query still narrows the matches of the query before it, and reads fewer entries", function()
+	StoreNamed(9201, "Barra de cobre")
+	StoreNamed(9202, "Mena de cobre")
+	StoreNamed(9203, "Cobre pulido")
+	StoreNamed(9204, "Hierro en bruto")
+	Finder.SetOwnedForTests({ [9201] = 3, [9202] = 2, [9203] = 1, [9204] = 1 })
+	local wide, scannedWide = Finder.SearchForTests("cobre")
+	AssertEq(Names(wide), "Barra de cobre|Cobre pulido|Mena de cobre", "cobre matches the three names that hold it")
+	AssertEq(scannedWide, 4, "the first query reads the whole pool")
+	local narrow, scannedNarrow = Finder.SearchForTests("cobre p")
+	AssertEq(Names(narrow), "Cobre pulido", "cobre p narrows the matches to the one name")
+	AssertEq(scannedNarrow, 3, "the longer plain query reads the three matches of cobre, not the pool")
+	Finder.SetOwnedForTests({})
+end)
+
 Test("item finder: names that are not real names are never listed", function()
 	local entries = {
 		{ id = 9, name = "Item #9", units = 3 },

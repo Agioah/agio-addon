@@ -374,6 +374,17 @@ function Strings.Keys(namespace)
 	return out
 end
 
+--- The namespaces that have registered texts, sorted (a fresh list). For the catalog checks of the tests.
+---@return string[]
+function Strings.Namespaces()
+	local out = {}
+	for name in pairs(registry) do
+		out[#out + 1] = name
+	end
+	table.sort(out)
+	return out
+end
+
 --- The es and en texts registered for a key, as a copy: { es = "...", en = "..." }, or nil when the key is not registered.
 ---@param namespace string
 ---@param key string

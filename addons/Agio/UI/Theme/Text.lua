@@ -18,6 +18,9 @@ Agio.Theme = Theme
 local Text = {}
 Theme.Text = Text
 
+-- The line of a wrapped note is 1.4 of its font size (the prototype's line height).
+local NOTE_LINE_RATIO = 1.4
+
 -- The base size of each window text role, and the font role (Fonts.lua) and colour of each one.
 -- The grid roles follow the prototype's table.t: `cell` is a body cell (td, 13 px), `colhead` a column header (th, 11 px,
 -- weight 600, muted) and `badge` the text of a pill (.badge, 11 px, weight 600). Base = prototype px - 1, so the default
@@ -41,6 +44,7 @@ local FONT_OFFSET_DEFAULT = 1
 ---@field _twJustify string|nil
 ---@field _twRender (fun(): string)|nil
 ---@field _twReplay boolean|nil
+---@field _twFitCellText string|nil
 
 ---@class AgioThemeContainerFrame: Frame
 ---@field _twShownOnce boolean|nil
@@ -217,7 +221,40 @@ local function CurrentTextOf(fs)
 	return current
 end
 
+local ELLIPSIS = "…"
+
+-- The whole text of a grid cell, cut to the room its column gives it. The whole text is set first and the room is read from
+-- it: the width of a cut text is its own ellipsis, so a client that reports the drawn width would keep the cell at the width
+-- of the placeholder or of the last cut and never grow back (the names stuck on "…"). The whole text stays while the room is
+-- unknown (width 0, before the first layout) and while no character fits beside the ellipsis: a bare "…" tells nothing.
+-- The whole text stays in `_twFitCellText`, so a later pass (a show, a width or a language change) cuts it again to the room
+-- then given. Returns true when the room was known.
+---@param fs AgioThemeFontString
+---@param full string
+---@return boolean
+local function FitCellRoom(fs, full)
+	Composing(fs, fs.SetText, fs, full)
+	fs._twFitCellText = full
+	local w = fs.GetWidth and fs:GetWidth() or 0
+	if type(w) ~= "number" or w <= 0 then
+		return false
+	end
+	local shown = Text.Fit(fs, full, w)
+	fs._twFitCellText = full
+	if shown == ELLIPSIS then
+		Composing(fs, fs.SetText, fs, full)
+	end
+	return true
+end
+
 local function Retext(fs, current)
+	local fitText = fs._twFitCellText
+	if type(fitText) == "string" then
+		if FitCellRoom(fs, fitText) then
+			return
+		end
+		current = fitText
+	end
 	Composing(fs, function()
 		fs:SetText(current .. " ")
 		local saved = fs._twReplay
@@ -325,7 +362,11 @@ local function RewriteInContainers(containers)
 			if matched and visible then
 				local current = CurrentTextOf(fs)
 				if current then
-					if RetextLater(spec) then
+					if type(fs._twFitCellText) == "string" then
+						if FitCellRoom(fs, fs._twFitCellText) then
+							pending[fs] = nil
+						end
+					elseif RetextLater(spec) then
 						Retext(fs, current)
 						pending[fs] = nil
 					else
@@ -714,6 +755,7 @@ local function HookSetText(fs)
 	function fs:SetText(value)
 		if not self._twComposing then
 			self._twRender = nil
+			self._twFitCellText = nil
 			if not (self._twSource and type(value) == "string" and self._twSourceText == value) then
 				self._twSource = type(value) == "string" and Agio.Strings.SourceOf(value) or nil
 				self._twSourceText = self._twSource and value or nil
@@ -871,6 +913,20 @@ function Text.Apply(fs, role, sizeOrToken, script)
 	Paint(fs, spec)
 end
 
+--- Sets the line spacing of a wrapped note so that its lines sit on `lineH` px (default: 1.4 of the font size, the
+--- prototype's note line). The client sets a text line on its font's height: the rest of the line goes between the lines.
+--- Call it after each text the note takes, as the note's font can change.
+---@param fs table the note (a FontString)
+---@param lineH number|nil
+function Text.SetNoteLines(fs, lineH)
+	local _, size = fs:GetFont()
+	size = tonumber(size) or 12
+	fs:SetSpacing(0)
+	local h = tonumber(fs.GetLineHeight and fs:GetLineHeight()) or 0
+	local want = tonumber(lineH) or NOTE_LINE_RATIO * size
+	fs:SetSpacing(math.max(0, want - (h > 0 and h or size)))
+end
+
 --- Sets the italic of a registered text and paints it again: the font offset and the live refresh still apply. A text that
 --- Create or Apply did not register is left as it is.
 ---@param fs FontString
@@ -962,7 +1018,7 @@ end
 local function FitInto(fs, full, maxW)
 	fs:SetText(full)
 	local width = Text.Measure(fs, nil)
-	if not width or not maxW or width <= maxW then
+	if not width or not maxW or maxW <= 0 or width <= maxW then
 		return full, width
 	end
 	local chars, open = Tokens(full)
@@ -978,6 +1034,13 @@ local function FitInto(fs, full, maxW)
 	end
 	local shown = Prefix(chars, open, lo)
 	fs:SetText(shown)
+	if lo == 0 and full ~= "" then
+		local ew = fs.GetStringWidth and fs:GetStringWidth()
+		if type(ew) == "number" and math.ceil(ew) > maxW then
+			fs:SetText(full)
+			return full, width
+		end
+	end
 	return shown, width
 end
 
@@ -989,6 +1052,7 @@ end
 ---@return string shown
 ---@return number|nil fullWidth
 function Text.Fit(fs, text, maxW)
+	fs._twFitCellText = nil
 	local render = type(text) == "function" and text or nil
 	local full = render and tostring(render() or "") or tostring(text or "")
 	local source = (not render) and Agio.Strings.SourceOf(full) or nil
@@ -1049,16 +1113,13 @@ function Text.Caps(text)
 end
 
 --- A grid cell cut with an ellipsis to the width its column gives it (one line, the prototype td rule). A cell with no width
---- yet (before its first layout) takes the text whole.
+--- yet (before its first layout) takes the text whole and re-fits once laid out on show. The room is read with the whole
+--- text set, and a cut that would be a bare ellipsis keeps the whole text (see FitCellRoom).
 ---@param fs FontString
 ---@param text string
 function Text.FitCell(fs, text)
-	local w = fs:GetWidth() or 0
-	if w > 0 then
-		Text.Fit(fs, text, w)
-	else
-		fs:SetText(text)
-	end
+	---@cast fs AgioThemeFontString
+	FitCellRoom(fs, tostring(text or ""))
 end
 
 --- The muted colour of a secondary grid cell (the prototype's .m), painted at each render from the muted token.

@@ -229,3 +229,30 @@ function Icons.Bind(tex, name, optsOrToken)
 	Tint(tex, tint)
 	return ok
 end
+
+local FAV_MARK = 16 -- the prototype's .ah-fv / .pf-fv svg
+local FAV_EDGE = 3 -- how much larger the dark ribbon is, so it shows as an edge
+
+--- Paints the favorite ribbon of a list row (the prototype's .ah-fv / .pf-fv) on its two textures: `_favTex`, the ribbon,
+--- over `_favBase`, a dark one. A favorite is filled in the accent with a dark edge; any other item is a white outline over
+--- a dark fill.
+---@param row table a row with `_favTex` and `_favBase`
+---@param isFav boolean
+---@param markSize number|nil default 16
+function Icons.PaintFavoriteMark(row, isFav, markSize)
+	if not row or not row._favBase or not row._favTex then
+		return
+	end
+	local size = markSize or FAV_MARK
+	local base = isFav and (size + FAV_EDGE) or size
+	Icons.Bind(row._favBase, "ribbon_fill")
+	row._favBase:SetVertexColor(0, 0, 0, isFav and 0.9 or 0.72)
+	row._favBase:SetSize(base, base)
+	row._favTex:SetSize(size, size)
+	if isFav then
+		Icons.Bind(row._favTex, "ribbon_fill", "acc")
+	else
+		Icons.Bind(row._favTex, "ribbon")
+		row._favTex:SetVertexColor(1, 1, 1, 1)
+	end
+end

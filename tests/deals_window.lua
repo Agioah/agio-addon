@@ -100,6 +100,8 @@ return function(Test, AssertEq, AssertTrue)
     end
     function FrameApi:IsShown() return self.__shown == true end
     function FrameApi:SetShown(v) self.__shown = v == true end
+    function FrameApi:SetAlpha(a) self.__alpha = a end
+    function FrameApi:GetAlpha() return self.__alpha or 1 end
     function FrameApi:IsVisible() return self.__shown == true end
     function FrameApi:SetSize(w, h)
         self.__w, self.__h = w, h
@@ -244,13 +246,9 @@ return function(Test, AssertEq, AssertTrue)
         return found
     end
 
-    -- The refresh button of the tool bar (Kit.CreateIgnoreButton keeps its translated tooltip as _tooltip).
+    -- The refresh icon of the search row (the window's own handle, as the guided tour reads it).
     local function RefreshButton()
-        local found = nil
-        Walk(WindowFrame(), function(f)
-            if f._tooltip == Strings.T("refresh_tip") then found = f end
-        end)
-        return found
+        return W.TourParts().refresh
     end
 
     -- Stubs and scenarios -----------------------------------------------------------------------------------------------
@@ -401,20 +399,64 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
-    Test("DealsWindow: the refresh button appears only while an Auction House is open", function()
+    Test("DealsWindow: the refresh icon is always shown; with no Auction House open it is dimmed and says why, and a click shows that reason", function()
         Scenario(nil, function()
             W.Show()
             local btn = RefreshButton()
-            AssertTrue(btn ~= nil, "the button exists")
-            AssertEq(btn:IsShown(), false, "no Auction House: hidden")
+            AssertTrue(btn ~= nil, "the refresh icon exists")
+            AssertEq(btn:IsShown(), true, "no Auction House: still shown")
+            AssertEq(btn:GetAlpha(), 0.35, "and dimmed")
+            AssertEq(btn._tooltip, Strings.T("refresh_no_ah"), "the tooltip gives the reason")
+            local toasts = {}
+            Patch(Kit, "Notify", function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end)
+            btn.__scripts.OnClick(btn)
+            AssertEq(#toasts, 1, "a click shows one toast")
+            AssertEq(toasts[1].text, Strings.T("refresh_no_ah"), "the existing text of the missing house")
+            AssertEq(toasts[1].kind, "warn", "as a warning")
+            AssertEq(Agio.MODULES.PriceRefresh.IsRunning("deals"), false, "and nothing runs")
             Patch(AH, "GetOpenHouse", function() return "faction" end)
             Patch(AH, "GetOpenHouseKey", function() return "horde" end)
             Agio.Events.Emit("AH_HOUSE_CHANGED")
-            AssertEq(btn:IsShown(), true, "faction house open: shown")
+            AssertEq(btn:GetAlpha(), 1, "the house open: the icon is at full strength")
+            AssertEq(btn._tooltip, Strings.T("refresh_tip"), "and its tooltip is the refresh of this list")
             Patch(AH, "GetOpenHouse", function() return nil end)
             Patch(AH, "GetOpenHouseKey", function() return nil end)
             Agio.Events.Emit("AH_HOUSE_CHANGED")
-            AssertEq(btn:IsShown(), false, "closed: hidden again")
+            AssertEq(btn:GetAlpha(), 0.35, "closed again: dimmed again")
+            AssertEq(btn:IsShown(), true, "and still shown")
+        end)
+    end)
+
+    Test("DealsWindow: the refresh icon is dimmed with the reason when the open house is not in the route, or the list is empty", function()
+        Scenario(nil, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "alliance" end)
+            W.Show()
+            local btn = RefreshButton()
+            AssertEq(btn:GetAlpha(), 0.35, "the open house (alliance) is neither end of the route: dimmed")
+            AssertEq(btn._tooltip, Strings.T("refresh_route_closed"), "the reason of the route")
+            local sent = {}
+            Patch(Agio.AH.Query, "SearchItemKeys", function(list) sent[#sent + 1] = list; return true end)
+            btn.__scripts.OnClick(btn)
+            AssertEq(#sent, 0, "a click asks nothing")
+            AssertEq(Agio.MODULES.PriceRefresh.IsRunning("deals"), false, "and nothing runs")
+        end)
+        Scenario({ keys = {} }, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            W.Show()
+            local btn = RefreshButton()
+            AssertEq(#ShownRows(), 0, "no row on screen")
+            AssertEq(btn:GetAlpha(), 0.35, "dimmed: the list on screen is empty")
+            AssertEq(btn._tooltip, Strings.T("refresh_no_items"), "the reason of the empty list")
+        end)
+        Scenario(nil, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            W.Show()
+            local btn = RefreshButton()
+            AssertEq(btn:GetAlpha(), 1, "the route uses the open house and a row is on screen: it can run")
+            AssertEq(btn._tooltip, Strings.T("refresh_tip"), "its tooltip says what it refreshes")
         end)
     end)
 
@@ -503,7 +545,7 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
-    Test("DealsWindow: the refresh asks the section on screen first, then the other sections", function()
+    Test("DealsWindow: the refresh asks the list on screen only: the section shown, its search and its order, not the other sections", function()
         Scenario({ kinds = { [ITEM_A] = "components", [ITEM_B] = "others" }, kindsStrict = true }, function()
             Patch(AH, "GetOpenHouse", function() return "faction" end)
             Patch(AH, "GetOpenHouseKey", function() return "horde" end)
@@ -514,17 +556,68 @@ return function(Test, AssertEq, AssertTrue)
             end)
             Patch(_G, "C_Timer", nil)
             W.Show()
-            local shown = ShownRows()
-            AssertEq(#shown, 1, "the section on screen lists one row")
-            local onScreen = Agio.ItemCatalog.Kind(shown[1]._rowData.id)
+            AssertEq(#ShownRows(), 1, "Otros on screen: one row")
             local btn = RefreshButton()
             btn.__scripts.OnClick(btn)
             AssertEq(#sent, 1, "the first batch goes out")
-            local first = Agio.AH.Api.KeyString(sent[1][1])
-            local expectedFirst = onScreen == "others" and KEY_B or KEY_A
-            AssertEq(first, expectedFirst, "the row of the section on screen comes first in the batch")
-            AssertEq(#sent[1], 2, "both rows of the route are in the batch")
+            AssertEq(#sent[1], 1, "only the row on screen is asked: the Componentes row is not")
+            AssertEq(Agio.AH.Api.KeyString(sent[1][1]), KEY_B, "the Otros row")
             btn.__scripts.OnClick(btn)
+            local comp = KindButton(Strings.T("kind_components"))
+            comp.__scripts.OnClick(comp)
+            btn.__scripts.OnClick(btn)
+            AssertEq(#sent, 2, "a second run on the section of Componentes")
+            AssertEq(#sent[2], 1, "one row")
+            AssertEq(Agio.AH.Api.KeyString(sent[2][1]), KEY_A, "the Componentes row, and no other")
+        end)
+    end)
+
+    Test("DealsWindow: the search narrows what the refresh asks for, and a run keeps the list it was started with", function()
+        Scenario(nil, function()
+            Patch(AH, "GetOpenHouse", function() return "faction" end)
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            local sent = {}
+            Patch(Agio.AH.Query, "SearchItemKeys", function(list) sent[#sent + 1] = list; return true end)
+            W.Show()
+            local search = W.TourParts().search
+            search:SetText(NAME_A)
+            search.__scripts.OnTextChanged(search)
+            AssertEq(#ShownRows(), 1, "the search leaves one row on screen")
+            local btn = RefreshButton()
+            btn.__scripts.OnClick(btn)
+            AssertEq(#sent, 1, "the run goes out")
+            AssertEq(#sent[1], 1, "for the row on screen")
+            AssertEq(Agio.AH.Api.KeyString(sent[1][1]), KEY_A, "the item of the search")
+            search:SetText("")
+            search.__scripts.OnTextChanged(search)
+            AssertEq(#ShownRows(), 2, "the search is cleared: both rows of Otros are back")
+            AssertTrue(WindowFrame().statusText:GetText():match("/1$") ~= nil, "the run still asks the one row it took")
+            btn.__scripts.OnClick(btn)
+        end)
+    end)
+
+    Test("DealsWindow: the refresh icon is at the right of the search box, 28 px, 6 px away and centred on it; it is not in the title bar", function()
+        Scenario(nil, function()
+            W.Show()
+            local btn = RefreshButton()
+            local search = W.TourParts().search
+            AssertEq(btn.__w, 28, "28 px wide, as the Buy list's refresh")
+            AssertEq(btn.__h, 28, "and high")
+            AssertEq(btn.__parent, WindowFrame().content, "in the body, in the search row, not in the title bar")
+            local right = nil
+            for _, p in ipairs(search.__points) do
+                if p[1] == "TOPRIGHT" then right = p end
+            end
+            AssertTrue(right ~= nil, "the search box ends at the refresh icon")
+            AssertEq(right[2], btn, "anchored to the icon's left side")
+            AssertEq(right[3], "TOPLEFT", "its left edge")
+            AssertEq(right[4], -6, "6 px away")
+            AssertEq(right[5], -3, "the search box (22 px) is centred on the icon (28 px): 3 px lower")
+            local icon = nil
+            for _, p in ipairs(btn.__points) do
+                if p[1] == "TOPRIGHT" then icon = p end
+            end
+            AssertTrue(icon ~= nil and icon[2] == WindowFrame().content, "the icon sits at the top right of the body")
         end)
     end)
 

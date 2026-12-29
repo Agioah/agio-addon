@@ -465,7 +465,7 @@ local PAGES = {
 	{ module = "cfg_mod_tooltips", name = "Tooltips",
 		keys = { "cfg_tt_preview_title", "cfg_sec_tt_lines", "cfg_tt_lines_title", "cfg_tt_reset_label" } },
 	{ module = "cfg_mod_mail", name = "Buzon",
-		keys = { "cfg_sec_mail", "cfg_mail_auto_over50", "cfg_sec_mail_alts", "cfg_sec_mail_saved" } },
+		keys = { "cfg_sec_mail_alts", "cfg_sec_mail_saved" } },
 	{ module = "cfg_mod_ui", name = "Apariencia",
 		keys = { "cfg_sec_style", "cfg_font_offset", "cfg_motion", "cfg_ui_minimap" } },
 	{ module = "cfg_mod_toasts", name = "Avisos",
@@ -2309,6 +2309,59 @@ Test("Language change with the settings open: every text of every page follows (
 	end)
 end)
 end
+
+	-- The Mailbox page laid out against a recording builder: the sections in order, each with the number of controls under it.
+	-- With withMail false the Agio_Mail modules are hidden for the build (the page then has only the saved data).
+	local function MailboxSections(withMail)
+		LoadFresh("Agio/UI/Config/ConfigMail.lua")
+		local savedAlts, savedHistory = Agio.MODULES.MailAlts, Agio.MODULES.MailHistory
+		if not withMail then
+			Agio.MODULES.MailAlts, Agio.MODULES.MailHistory = nil, nil
+		end
+		if withMail then
+			AssertTrue(savedAlts and savedHistory, "the Agio_Mail modules are loaded for the test")
+		end
+		local sections, current = {}, nil
+		local function Item()
+			if current then current.items = current.items + 1 end
+		end
+		local b = {}
+		function b.Section(_, _, key)
+			current = { key = key, items = 0 }
+			sections[#sections + 1] = current
+		end
+		function b.Note() Item() end
+		function b.Toggle() Item() end
+		function b.Action() Item() end
+		function b.Custom() Item() end
+		function b.Seg() Item() end
+		function b.Status() Item() end
+		function b.Select() Item() end
+		local ctx = {
+			CT = function(key) return key end, Theme = Agio.Theme, RefreshPage = function() end,
+			Confirm = function() end, FitButton = function() end,
+		}
+		local ok, err = pcall(function()
+			local pages = Agio.UI.ConfigPages.Mail.Create(ctx).pages
+			pages["mail"](b, nil, {})
+		end)
+		Agio.MODULES.MailAlts, Agio.MODULES.MailHistory = savedAlts, savedHistory
+		if not ok then error(err, 0) end
+		return sections
+	end
+
+	Test("configuration, Mailbox page: no section is empty, with Agio_Mail and without it", function()
+		local function CheckSections(sections, expectedKeys, label)
+			AssertEq(#sections, #expectedKeys, label .. ": the number of sections")
+			for i = 1, #expectedKeys do
+				local s = sections[i]
+				AssertEq(s and s.key, expectedKeys[i], label .. ": section " .. i .. " key")
+				AssertTrue(s and s.items > 0, label .. ": section " .. expectedKeys[i] .. " has no control under its heading")
+			end
+		end
+		CheckSections(MailboxSections(true), { "cfg_sec_mail_alts", "cfg_sec_mail_ignored", "cfg_sec_mail_saved" }, "with Agio_Mail")
+		CheckSections(MailboxSections(false), { "cfg_sec_mail_saved" }, "without Agio_Mail")
+	end)
 
 	-- Shared with tests/config_search.lua: the same client stub and the window helpers of this file.
 	_G.__configWindowKit = {

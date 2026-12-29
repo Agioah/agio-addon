@@ -12,7 +12,7 @@ _G.Agio = Agio
 local STRINGS = "tour_accounting"
 
 Agio.Strings.Register(STRINGS, {
-	-- Overview (summary): the header pickers, the four figures, the gold chart, the top list.
+	-- Overview (summary): the header pickers, the five figures, the gold chart, the top list.
 	summary_filters_title = { es = "Periodo y personaje", en = "Period and character" },
 	summary_filters_text = {
 		es = "Elige el periodo y el personaje para ver solo las cifras que te interesan.",
@@ -20,8 +20,8 @@ Agio.Strings.Register(STRINGS, {
 	},
 	summary_figures_title = { es = "Cifras del periodo", en = "Period figures" },
 	summary_figures_text = {
-		es = "Tu ganancia neta es lo vendido menos lo comprado y lo gastado; las ventas cuentan en bruto.",
-		en = "Your net gain is what you sold minus what you bought and spent; sales count gross.",
+		es = "Tu oro de ahora y, del periodo, tu ganancia neta: lo vendido en bruto menos lo comprado y lo gastado.",
+		en = "Your gold now and, for the period, your net gain: gross sales minus what you bought and spent.",
 	},
 	summary_chart_title = { es = "Oro", en = "Gold" },
 	summary_chart_text = {

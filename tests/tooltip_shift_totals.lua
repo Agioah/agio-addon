@@ -16,7 +16,7 @@ return function(Test, AssertEq, AssertTrue)
 	local MARKET, MIN, VENDOR = 12345, 9000, 250 -- copper, unit prices
 	local DASH = "—"
 	local VALUE_KEYS = { "tooltipShowTypical", "tooltipShowLowest", "tooltipShowVendorSell" }
-	local OTHER_LINE_KEYS = { "tooltipShowDemand", "tooltipShowStock", "tooltipShowDisenchant" }
+	local OTHER_LINE_KEYS = { "tooltipShowDemand", "tooltipShowStock", "tooltipShowMarketStock", "tooltipShowDisenchant" }
 	local RAW_KEYS = {}
 	for i = 1, #VALUE_KEYS do RAW_KEYS[#RAW_KEYS + 1] = VALUE_KEYS[i] end
 	for i = 1, #OTHER_LINE_KEYS do RAW_KEYS[#RAW_KEYS + 1] = OTHER_LINE_KEYS[i] end

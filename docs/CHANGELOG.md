@@ -2,6 +2,72 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
+## 0.18.2
+
+### Auction House
+
+- The buy lists search finds an item by the name the client gives it: `lingote` also finds `Barra` (and `ingot` finds `bar`),
+  every item that shares a name is offered, only items that can be auctioned are suggested (#195), and the suggestions scroll with the mouse
+  wheel and show their total.
+- Top sellers now also appears at the neutral Auction House when the neutral house has sales data, ranked by the neutral
+  house's own units sold per day instead of regional sales.
+- Buy tab lists: an item's name uses all the free room of its row instead of being cut to leave an empty price column.
+- Every price Agio reads from the Auction House stays as the most recent one after you close it: browse results, item and
+  commodity searches, price refreshes, My Auctions, the Sniper and Full Scans. A newer price from Agio Sync still wins.
+- Buying items that do not stack with the middle-click batch no longer reloads the offers after every purchase: the bought row
+  just leaves the list. The offers are read again only when an auction changed or is gone, when nothing profitable is left, or
+  when the row groups several equal auctions.
+- The tooltip of the buy lists search says that items already in the selected list are not suggested.
+- After a sale, the My Auctions tab blinks until you open it or close the Auction House, instead of flashing once.
+
+### Deals
+
+- The refresh button moved from the title bar to the right of the search box, in every section. It is always shown: when it
+  cannot run it is dimmed, and its tooltip says why (no Auction House open, the route does not use the open house, or the list
+  is empty).
+- The refresh updates the prices of the items on screen: the section, the search and the filters you have set, with no limit
+  on how many items.
+
+### Fixes
+
+- Some symbols showed as empty boxes in the game: the sort arrows, the change arrows of the summary and the menu symbol of the
+  empty buy list group. They are icons or words now, and the empty group's text wraps to a second line instead of being cut.
+
+### Professions
+
+- Craft queue Materials and the floating Material list now subtract items already in your character's bags. Each row shows
+  what you need, what you have in your bags, and what is left to buy; items you already have enough of are marked Complete
+  with no cost or Search button, and cost totals and Auction House searches use only what is left to buy. Both views
+  update live as your bags change.
+- The craft queue goes down with every craft, from Agio or from the game's own window, and Materials and the floating list go
+  down with it (#206).
+- Materials you buy at the Auction House come off what is left to buy at once: they show as In mail until you collect them (#206).
+- The floating Material list is much smaller: thin rows with what is missing, and the complete materials behind one line. Its
+  height follows its rows, a magnifier in its title searches everything missing at once, and Escape does not close it (#207).
+- Searching materials at the Auction House leaves the Buy tab ready: the quantity field already holds the units you are missing.
+- Changing profession is much faster, and going back to one is instant. The first time you open the professions window in a
+  session, Agio reads your professions in the background. Open each profession once so Agio knows its recipes (#208).
+- On the game's general professions page Agio shows an empty page that asks you to choose a profession (#208).
+- Choosing a profession in Agio's selector opens it: the game used to block it (#209).
+- Professions Materials: the Search button no longer covers the end of the cost in any language or text size (#192).
+- Professions: enchanting recipes show their own icon in the recipes table and in the craft queue instead of a question mark (#193).
+- New setting in Professions, **Open Agio when you open a profession**, off by default: Agio opens beside the game's profession
+  window and closes with it.
+- Missing recipes: the search takes several terms separated by `;` and ignores accents, like every other search.
+- Professions craft queue: **Craft all** makes the most your bags allow of the first queued recipe with one click, up to its queued count, and the queue goes down as each craft is confirmed (#196). It is not shown while the next recipe is an enchant.
+
+### Farm
+
+- Compact view: the footer shows only the gold per hour and the number of items. The coins and the time stay in the
+  full view, where they have a label (#194).
+
+### Mail
+
+- The inbox is no longer refreshed by itself, so Open All never asks the server for more mail on its own. When mail is
+  still on the server, the end of Open All says how many are left and to press Refresh. The new refresh button beside the
+  search box fetches them: it blinks while more mail waits and the game allows a refresh, and it dims while a pass runs or
+  the game is cooling down. The setting "Fetch the rest of the mail by itself" is removed.
+
 ## 0.18.1
 
 ### Languages
@@ -35,6 +101,22 @@ What changed for players in each version. The section of a version is also its t
 - Browse Auction House: items with no price quote are hidden from the category list, text search, best sellers, category
   counts and header count, and appear once a price arrives. The live auction house is unchanged.
 - Auction House, best sellers: a text left in the search box no longer stops the list from loading.
+- Auction house: the posting flight animation now works in the default tab navigation mode, and a live sale notice toast
+  appears when an auction sells (#172).
+- My Auctions and Professions materials: item names no longer get stuck as `"…"` while item data loads or before a table lays out, and materials update automatically as soon as names arrive.
+- Professions: the profession picker now includes Fishing alongside the crafting professions.
+- Character registry: stores each logged-in character's ruleset from the game rules when available.
+
+### Auction house, mail and inventory
+
+- Auction House purchases in flight keep a late completion record when an unrelated game error occurs, and newer confirmed
+  commodity purchases are never matched to an older timed-out record.
+- Ask Mode confirmation modals for non-commodity items close cleanly on a mode change, `R` refresh or closing the Auction House.
+- Cancelling an auction only releases the request lock when a cancellation owns it.
+- Accounting records sold and expired auction mails reliably without depending on mailbox slot positions or marking a mail
+  recorded before gold arrives or the attachment is removed, including items taken individually from the mail reader.
+- Closing the mailbox during a multi-page mail scan no longer overwrites saved mail stock with partial data, and inventory
+  totals include newly looted bag items right away.
 
 ## 0.18.0
 

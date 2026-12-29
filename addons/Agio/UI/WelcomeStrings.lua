@@ -144,6 +144,8 @@ Agio.Strings.Register("welcome", {
 	tip_demand_desc = { es = "Si se vende rápido.", en = "Whether it sells fast." },
 	tip_stock_name = { es = "Cuántos tienes", en = "How many you have" },
 	tip_stock_desc = { es = "Entre todos tus personajes.", en = "Across all your characters." },
+	tip_market_stock_name = { es = "Stock en subasta", en = "AH stock" },
+	tip_market_stock_desc = { es = "Unidades publicadas en el último escaneo.", en = "Units listed in the last full scan." },
 	tip_vendor_name = { es = "Precio en el vendedor", en = "Vendor price" },
 	tip_vendor_desc = { es = "Lo que paga un vendedor.", en = "What a vendor pays." },
 	tip_disenchant_name = { es = "Valor al desencantar", en = "Disenchant value" },

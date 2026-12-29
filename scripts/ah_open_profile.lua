@@ -848,7 +848,7 @@ local function WrapAnswerPath()
 	end
 	answerWraps = true
 	local QueryApi = Agio.AH.Query
-	WrapField(QueryApi, "RecordSearchAnswer", "query.record")
+	WrapField(QueryApi, "RecordSearchAbsent", "query.absent")
 	WrapField(QueryApi, "GetSearchOffers", "query.offers")
 	WrapField(Agio.PriceFeed, "Publish", "feed.publish")
 	WrapField(Agio.PriceLatest, "Put", "latest.put")
@@ -1304,7 +1304,7 @@ end
 
 -- The answer, per route: the click, the answer's events, the slowest frame of the watch, and the calls per selection.
 local ANSWER_REPAINTS = {
-	"render.items", "render.offers", "chart.refresh", "query.record", "query.offers", "feed.publish", "latest.put",
+	"render.items", "render.offers", "chart.refresh", "query.absent", "query.offers", "feed.publish", "latest.put",
 	"latest.publish", "index.join", "emit HOUSE_PRICES_UPDATED", "emit BROWSE_INDEX_CHANGED", "emit ITEM_INFO_UPDATED",
 	"emit AH_BUY_SELECTION_CHANGED",
 }

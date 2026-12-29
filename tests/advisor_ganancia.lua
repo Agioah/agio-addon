@@ -143,11 +143,23 @@ return function(Test, AssertEq, AssertTrue)
 		return found
 	end
 
+	-- A widget is shown when it and every ancestor is shown.
+	local function IsShown(w)
+		local p = w
+		while p do
+			if p._shown == false then
+				return false
+			end
+			p = p._parent
+		end
+		return true
+	end
+
 	-- The recipe rows shown: the visible row buttons of the list (the expanded lines are not used here).
 	local function ShownRecipeIDs(root)
 		local ids = {}
 		Walk(root, function(w)
-			if (w._kind == "Button" or w._kind == "row") and w._row ~= nil and w._shown then
+			if (w._kind == "Button" or w._kind == "row") and w._row ~= nil and IsShown(w) then
 				ids[#ids + 1] = w._row.recipeID
 			end
 		end)
@@ -168,6 +180,12 @@ return function(Test, AssertEq, AssertTrue)
 	local function T(key, ...)
 		return Agio.Strings.T("prof", key, ...)
 	end
+
+	-- The footer of Recetas: the recipes shown, then the queued crafts (the window counts them in the language set).
+	local function RecipesFooter(n, queued)
+		return T(n == 1 and "adv_count_one" or "adv_count", n) .. " · " .. T("queue_units_count", queued)
+	end
+
 
 	-- The Ganancia section's Filtros button: the one whose menu has the Mostrar group. Its menu is read and chosen as the
 	-- player does: an option of the menu is its click (Theme.Choice.CreateFilterButton, MenuItems).
@@ -210,14 +228,23 @@ return function(Test, AssertEq, AssertTrue)
 		return item ~= nil and item.active == true
 	end
 
-	-- Puts the window back: no search, no preset, the known recipes and the minimum price.
+	-- Puts the window back: no search, no preset, no favorites/ignored filter, the known recipes and the minimum price.
 	local function Reset()
 		Advisor.SetSearch("")
-		for _, key in ipairs({ "adv_preset_rent", "adv_preset_craft", "adv_preset_sell" }) do
+		for _, key in ipairs({ "adv_preset_rent", "adv_preset_bags", "adv_preset_fav", "adv_preset_sell" }) do
 			if IsOn(T(key)) then
 				Choose(T(key))
 			end
 		end
+		local ignView = T("adv_ignored_view", 0):gsub("0", "%%d+")
+		for _, item in ipairs(GanFilters():MenuItems()) do
+			if item.active and item.label and item.label:match("^" .. ignView .. "$") then
+				item.onClick()
+				Agio.Theme.Menu.Hide()
+			end
+		end
+		Agio.Config.Set("profFavorites", {})
+		Agio.Config.Set("profIgnored", {})
 		Choose(T("adv_known"))
 		Choose(T("adv_price_min"))
 		Advisor.Close()
@@ -236,7 +263,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#ids, 2, "the two known recipes are listed")
 			AssertEq(ids[1], 1001, "the profitable recipe is first")
 			AssertEq(ids[2], 1003, "the loss is last")
-			AssertEq(root.statusText:GetText(), T("adv_count", 2), "the status counts the recipes shown")
+			AssertEq(root.statusText:GetText(), RecipesFooter(2, 0), "the status counts the recipes shown")
 			-- The hint row is in the Ganancia content, never in the shell footer (the tab bar in tabs navigation).
 			local hints = 0
 			Walk(root, function(w)
@@ -256,20 +283,36 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Ganancia presets: each preset keeps only its recipes and two presets pass only what both allow", function()
 		WithStubs(function()
-			Advisor.Open()
-			local root = _G.AgioProfitAdvisor
-			Choose(T("adv_preset_rent"))
-			AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "rentable keeps the profitable recipe only")
-			Choose(T("adv_preset_rent"))
-			Choose(T("adv_preset_craft"))
-			AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1003", "craftable keeps the recipes with a full price")
-			Choose(T("adv_preset_craft"))
-			Choose(T("adv_preset_sell"))
-			AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "sellable keeps the item with a sales rate")
-			Choose(T("adv_preset_rent"))
-			AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "rentable and sellable together keep the recipe that passes both")
-			AssertEq(root.statusText:GetText(), T("adv_count", 1), "the status counts the filtered recipes")
+			local savedGetCount = Agio.Inventory.GetCount
+			local counts = { [3001] = 2, [3002] = 2, [3004] = 2 }
+			Agio.Inventory.GetCount = function(key)
+				local id = tonumber(tostring(key):match("(%d+)"))
+				return counts[id] or 0, {}
+			end
+			local ok, err = pcall(function()
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				Choose(T("adv_preset_rent"))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "rentable keeps the profitable recipe only")
+				Choose(T("adv_preset_rent"))
+				Choose(T("adv_preset_bags"))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "bags keeps only recipes with materials in bags")
+				Choose(T("adv_preset_bags"))
+				Agio.Config.Set("profFavorites", { ["1003"] = true })
+				Choose(T("adv_preset_fav"))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1003", "favorites keeps only favorited recipes")
+				Choose(T("adv_preset_fav"))
+				Choose(T("adv_preset_sell"))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "sellable keeps the item with a sales rate")
+				Choose(T("adv_preset_rent"))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "rentable and sellable together keep the recipe that passes both")
+				AssertEq(root.statusText:GetText(), RecipesFooter(1, 0), "the status counts the filtered recipes")
+			end)
+			Agio.Inventory.GetCount = savedGetCount
 			Reset()
+			if not ok then
+				error(err, 0)
+			end
 		end)
 	end)
 
@@ -277,24 +320,12 @@ return function(Test, AssertEq, AssertTrue)
 	local function ClickRow(recipeID)
 		local found = nil
 		Walk(_G.AgioProfitAdvisor, function(w)
-			if not found and w._kind == "row" and w._row and w._row.recipeID == recipeID then
+			if not found and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == recipeID and IsShown(w) then
 				found = w
 			end
 		end)
 		assert(found, "advisor_ganancia: no row for recipe " .. tostring(recipeID))
 		found._scripts.OnClick(found)
-	end
-
-	-- A widget is shown when it and every ancestor is shown.
-	local function IsShown(w)
-		local p = w
-		while p do
-			if p._shown == false then
-				return false
-			end
-			p = p._parent
-		end
-		return true
 	end
 
 	-- The texts shown in the side panel (the shell's aside body).
@@ -321,51 +352,68 @@ return function(Test, AssertEq, AssertTrue)
 		return false
 	end
 
-	local function AsideHasPart(part)
-		for _, t in ipairs(AsideTexts()) do
-			if t:find(part, 1, true) then
-				return true
-			end
-		end
-		return false
+	-- A label and its value are two texts of the card: both must be shown.
+	local function AsidePair(label, value)
+		return AsideHas(label) and AsideHas(value)
 	end
 
-	Test("Ganancia aside: without a selection it shows the hint, the settings and no material search", function()
+
+	local function ExpandedLines(root)
+		local lines, totals = {}, {}
+		Walk(root, function(w)
+			if w._shown and w._kind == "line" and w._name then
+				lines[#lines + 1] = w
+			elseif w._shown and w._kind == "total" and w._totalRow then
+				totals[#totals + 1] = w
+			end
+		end)
+		return lines, totals
+	end
+
+	Test("Recetas aside: with an empty queue it shows the queue hint and the calculation settings card", function()
 		WithStubs(function()
-			-- A selection left by an earlier test goes with a change of profession: switch away and back.
 			local savedBase = _G.C_TradeSkillUI.GetBaseProfessionInfo
 			_G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Otra" } end
 			Advisor.Open()
 			Advisor.Refresh()
 			_G.C_TradeSkillUI.GetBaseProfessionInfo = savedBase
 			Advisor.Refresh()
-			local root = _G.AgioProfitAdvisor
 			Advisor.SetSearch("")
-			AssertTrue(AsideHas(T("adv_hint")), "the empty side panel says what to click")
-			AssertTrue(AsideHas(T("adv_settings")), "the calculation settings are shown")
-			AssertTrue(AsideHas(T("adv_set_fee_auto")), "the house cut is Auto by default")
-			AssertTrue(AsideHas(T("adv_set_age_value", 7)), "the data age is the default 7 days")
-			AssertTrue(FindButton(root, T("adv_search_mats")) ~= nil and not IsShown(FindButton(root, T("adv_search_mats"))), "the material search is hidden without a selection")
+			AssertTrue(AsideHas(T("queue_empty_hint")), "the empty queue aside says how to queue recipes")
+			AssertTrue(AsideHas(Agio.Theme.Text.Upper(T("adv_settings"))), "the calculation settings card is shown")
+			AssertTrue(AsidePair(T("adv_set_fee"), T("adv_set_fee_auto")), "the house cut is Auto by default")
+			AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 7)), "the data age is the default 7 days")
 			Reset()
 		end)
 	end)
 
-	Test("Ganancia aside: a row click selects the recipe; its card shows the profit, the net sale and the top-level materials", function()
+	Test("Recetas inline expansion: clicking a recipe expands its reagents, totals and 'Buscar materiales (N)' button", function()
 		WithStubs(function()
 			Advisor.Open()
+			local root = _G.AgioProfitAdvisor
 			ClickRow(1001)
-			AssertTrue(AsideHas("+" .. Agio.Money.FormatCompact(185)), "the profit card shows the profit of the recipe")
-			AssertTrue(AsideHas(T("adv_net_sale", Agio.Money.FormatCompact(285))), "the net sale is the profit plus the cost")
-			AssertTrue(AsideHasPart("Loto ×1"), "the top-level material Loto is listed")
-			AssertTrue(AsideHasPart("Agua ×1"), "the vendor material is listed")
-			AssertTrue(AsideHasPart("Hierba ×2"), "the craft material is listed at its top level")
-			AssertTrue(not AsideHasPart("Sub-hierba"), "the sub-recipe is not in the side panel")
-			AssertTrue(AsideHas(T("adv_search_mats_count", 2)), "two materials are sold by the auction house, at every depth")
+			local lines, totals = ExpandedLines(root)
+			AssertEq(#lines, 4, "four reagent lines (including depth-1 sub-reagent) are expanded inline")
+			AssertEq(lines[1]._name:GetText(), "Loto x1", "first reagent line shows Loto x1")
+			AssertEq(lines[2]._name:GetText(), "Agua x1", "second reagent line shows Agua x1")
+			AssertEq(lines[3]._name:GetText(), "Hierba x2", "third reagent line shows Hierba x2")
+			AssertEq(lines[4]._name:GetText(), "Sub-hierba x1", "fourth reagent line shows Sub-hierba x1")
+			AssertEq(#totals, 1, "one total row is shown")
+			AssertTrue(totals[1]._findMatsBtn ~= nil and IsShown(totals[1]._findMatsBtn), "the Search materials (N) button is shown")
+			AssertEq(totals[1]._findMatsBtn:GetText(), T("adv_search_mats_count_btn", 2), "button counts both AH materials across depths")
+			-- Expanding a recipe with 0 AH materials hides the Search materials button. The list is windowed: 1001 is collapsed first,
+			-- so the row of 1003 is in the visible part of the list again.
+			ClickRow(1001)
+			ClickRow(1003)
+			local _, totals1003 = ExpandedLines(root)
+			AssertEq(#totals1003, 1, "1003 expands its total row")
+			AssertTrue(totals1003[1]._findMatsBtn ~= nil and not IsShown(totals1003[1]._findMatsBtn), "0 AH materials hides the Search materials button")
+			ClickRow(1003)
 			Reset()
 		end)
 	end)
 
-	Test("Ganancia aside: the material search goes to the Auction House reagent search; with the house closed it is refused with a toast", function()
+	Test("Recetas inline search: 'Buscar materiales (N)' emits PROFESSION_REAGENTS_SEARCH; with AH closed it warns", function()
 		WithStubs(function()
 			Advisor.Open()
 			local root = _G.AgioProfitAdvisor
@@ -376,30 +424,30 @@ return function(Test, AssertEq, AssertTrue)
 			local savedGate = ah.Gate
 			local savedEmit, savedNotify, savedEval = Agio.Events.Emit, Agio.Kit.Notify, Agio.MODULES.CraftProfit.EvaluateRecipe
 			local emitted, toasts = {}, {}
-			-- Only the reagent search counts: the log also goes through Events.Emit (LOG_ADDED).
 			Agio.Events.Emit = function(event, payload)
 				if event == "PROFESSION_REAGENTS_SEARCH" then
 					emitted[#emitted + 1] = { event = event, payload = payload }
 				end
 			end
-			Agio.Kit.Notify = function(text) toasts[#toasts + 1] = text end
-			Agio.MODULES.CraftProfit.EvaluateRecipe = function(recipeID)
+			Agio.Kit.Notify = function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end
+			Agio.MODULES.CraftProfit.EvaluateRecipe = function()
 				return { name = "Elixir de Salud", reagents = { { name = "Loto" }, { name = "Agua" }, { name = "Hierba" } } }
 			end
 			local ok, err = pcall(function()
-				local btn = FindButton(root, T("adv_search_mats"))
-				assert(btn, "advisor_ganancia: the material search button was not found")
+				local _, totals = ExpandedLines(root)
+				local btn = totals[1] and totals[1]._findMatsBtn
+				assert(btn and IsShown(btn), "advisor_ganancia: the inline material search button was not found")
 				ah.Gate = { IsAHOpen = function() return false end }
 				btn._scripts.OnClick(btn)
 				AssertEq(#emitted, 0, "closed: nothing is sent to the reagent search")
-				AssertEq(toasts[1], T("adv_search_ah_closed"), "closed: the refusal is a toast")
+				AssertEq(toasts[1].text, T("adv_search_ah_closed"), "closed: the refusal is a toast")
 				ah.Gate = { IsAHOpen = function() return true end }
 				btn._scripts.OnClick(btn)
 				AssertEq(#emitted, 1, "open: one reagent search is sent")
 				AssertEq(emitted[1].event, "PROFESSION_REAGENTS_SEARCH", "the search uses the overlay's event")
-				AssertEq(emitted[1].payload.recipeID, 1001, "the search is for the selected recipe")
+				AssertEq(emitted[1].payload.recipeID, 1001, "the search is for the expanded recipe")
 				AssertEq(#emitted[1].payload.reagents, 3, "the search carries the recipe's materials")
-				AssertEq(toasts[2], T("adv_search_started", 2), "open: the toast says how many materials are searched")
+				AssertEq(toasts[2].text, T("adv_search_started", 2), "open: the toast says how many materials are searched")
 			end)
 			Agio.Events.Emit, Agio.Kit.Notify = savedEmit, savedNotify
 			Agio.MODULES.CraftProfit.EvaluateRecipe = savedEval
@@ -414,18 +462,18 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Ganancia aside: the settings show the house cut and the data age the configuration holds", function()
+	Test("Recetas aside: the settings card shows the house cut and the data age the configuration holds", function()
 		WithStubs(function()
 			Advisor.Open()
 			Agio.Config.Set("profHubAHFeePct", 10)
 			Agio.Config.Set("profHubMinDataAgeDays", 14)
 			Advisor.SetSearch("")
-			AssertTrue(AsideHas("10%"), "a manual cut shows its percentage")
-			AssertTrue(AsideHas(T("adv_set_age_value", 14)), "the data age shows the configured days")
+			AssertTrue(AsidePair(T("adv_set_fee"), "10%"), "a manual cut shows its percentage")
+			AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 14)), "the data age shows the configured days")
 			Agio.Config.Set("profHubAHFeePct", 0)
 			Agio.Config.Set("profHubMinDataAgeDays", 7)
 			Advisor.SetSearch("")
-			AssertTrue(AsideHas(T("adv_set_fee_auto")), "a cut of 0 is Auto")
+			AssertTrue(AsidePair(T("adv_set_fee"), T("adv_set_fee_auto")), "a cut of 0 is Auto")
 			Reset()
 		end)
 	end)
@@ -486,10 +534,10 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(header ~= nil, "the menu has the data age section")
 				ItemLabeled(menuItems, Agio.UI.HubSettings.Label(SettingRow("profHubAHFeePct"), 10)).onClick()
 				AssertEq(Agio.Config.Get("profHubAHFeePct"), 10, "the cut is written under the key of the Configuración page")
-				AssertTrue(AsideHas("10%"), "the side panel shows the new cut at once")
+				AssertTrue(AsidePair(T("adv_set_fee"), "10%"), "the side panel shows the new cut at once")
 				ItemLabeled(menuItems, T("adv_set_age_value", 14)).onClick()
 				AssertEq(Agio.Config.Get("profHubMinDataAgeDays"), 14, "the data age is written under the key of the Configuración page")
-				AssertTrue(AsideHas(T("adv_set_age_value", 14)), "the side panel shows the new data age at once")
+				AssertTrue(AsidePair(T("adv_set_age"), T("adv_set_age_value", 14)), "the side panel shows the new data age at once")
 			end)
 			Agio.Theme.Menu = savedMenu
 			Agio.Config.Set("profHubAHFeePct", 0)
@@ -501,18 +549,22 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Ganancia aside: a change of profession clears the selection, as the prototype does", function()
+	Test("Recetas: a change of profession clears the expanded recipe", function()
 		WithStubs(function()
 			Advisor.Open()
+			local root = _G.AgioProfitAdvisor
 			ClickRow(1001)
-			AssertTrue(AsideHasPart("Loto ×1"), "the recipe is selected before the change")
+			local lines, totals = ExpandedLines(root)
+			AssertEq(#lines, 4, "recipe 1001 is expanded before profession change")
+			AssertEq(#totals, 1, "total row is shown before profession change")
 			local savedBase = _G.C_TradeSkillUI.GetBaseProfessionInfo
 			_G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Cocina" } end
 			Advisor.Refresh()
 			Advisor.SetSearch("")
 			_G.C_TradeSkillUI.GetBaseProfessionInfo = savedBase
-			AssertTrue(AsideHas(T("adv_hint")), "the new profession has no selection")
-			AssertTrue(not AsideHasPart("Loto ×1"), "the old recipe's materials are gone")
+			local afterLines, afterTotals = ExpandedLines(root)
+			AssertEq(#afterLines, 0, "the new profession clears expanded lines")
+			AssertEq(#afterTotals, 0, "the new profession clears the expanded total row")
 			Reset()
 		end)
 	end)
@@ -563,7 +615,7 @@ return function(Test, AssertEq, AssertTrue)
 			local root = _G.AgioProfitAdvisor
 			Choose(T("adv_all"))
 			AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1002,1003", "all the recipes of the profession are listed")
-			AssertEq(root.statusText:GetText(), T("adv_count", 3), "the status counts all three")
+			AssertEq(root.statusText:GetText(), RecipesFooter(3, 0), "the status counts all three")
 			Choose(T("adv_known"))
 			AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1003", "back to the known recipes")
 			AssertEq(lastPriceMode, "min", "Mínimo is the default")
@@ -633,6 +685,197 @@ return function(Test, AssertEq, AssertTrue)
 			Choose(T("adv_preset_rent"))
 			Choose(T("adv_preset_sell"))
 			AssertEq(btn._badge:IsShown(), false, "back at the defaults the badge is gone")
+			Reset()
+		end)
+	end)
+
+	Test("Professions review: legacy section ids normalize to recipes and missing", function()
+		WithStubs(function()
+			Advisor.Open()
+			Advisor.ShowSection("profit")
+			AssertEq(Advisor.GetActiveSection(), "recipes", "legacy 'profit' resolves to 'recipes'")
+			Advisor.ShowSection("unknown")
+			AssertEq(Advisor.GetActiveSection(), "missing", "legacy 'unknown' resolves to 'missing'")
+			Advisor.ShowSection("recipes")
+			Reset()
+		end)
+	end)
+
+	Test("Professions review: favorite ribbon toggles profFavorites, sorts first, and shows add/remove tooltip", function()
+		WithStubs(function()
+			local savedTip = Agio.Theme.Tooltip
+			local tips = {}
+			Agio.Theme.Tooltip = {
+				Show = function(_, text) tips[#tips + 1] = text end,
+				Hide = function() end,
+			}
+			local ok, err = pcall(function()
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				local row1003 = nil
+				Walk(root, function(w)
+					if not row1003 and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == 1003 and IsShown(w) then
+						row1003 = w
+					end
+				end)
+				assert(row1003 and row1003._favBtn, "favorite button missing on row 1003")
+				row1003._favBtn._scripts.OnEnter(row1003._favBtn)
+				AssertEq(tips[1], T("adv_fav_add"), "non-favorite shows add tooltip")
+				row1003._favBtn._scripts.OnClick(row1003._favBtn)
+				AssertEq(Agio.Config.Get("profFavorites")["1003"], true, "favorite saved per account in profFavorites")
+				local ids = ShownRecipeIDs(root)
+				AssertEq(ids[1], 1003, "favorited recipe sorts first ahead of higher-profit non-favorites")
+				local favRow = nil
+				Walk(root, function(w)
+					if not favRow and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == 1003 and IsShown(w) then
+						favRow = w
+					end
+				end)
+				favRow._favBtn._scripts.OnEnter(favRow._favBtn)
+				AssertEq(tips[2], T("adv_fav_remove"), "favorited row shows remove tooltip")
+				favRow._favBtn._scripts.OnClick(favRow._favBtn)
+				AssertEq(Agio.Config.Get("profFavorites")["1003"], nil, "second click removes favorite")
+			end)
+			Agio.Theme.Tooltip = savedTip
+			Reset()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("Professions review: a favorite and an ignored recipe are written to AgioDB and read back after the saved data loads again", function()
+		WithStubs(function()
+			local savedDB, savedLive = _G.AgioDB, Agio.db
+			local savedNotify = Agio.Kit.Notify
+			Agio.Kit.Notify = function() end
+			local ok, err = pcall(function()
+				_G.AgioDB = {}
+				Agio.db = nil
+				Agio.Config.Init()
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				local function RowFor(id)
+					local out = nil
+					Walk(root, function(w)
+						if not out and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == id and IsShown(w) then
+							out = w
+						end
+					end)
+					return out
+				end
+				-- The window's own buttons: the favorite of 1003 and the ignore of 1001.
+				local favRow = RowFor(1003)
+				favRow._favBtn._scripts.OnClick(favRow._favBtn)
+				local ignRow = RowFor(1001)
+				ignRow._ignBtn._scripts.OnClick(ignRow._ignBtn)
+				AssertEq(_G.AgioDB.profFavorites["1003"], true, "the favorite is written to the saved data")
+				AssertEq(_G.AgioDB.profIgnored["1001"], true, "the ignored recipe is written to the saved data")
+				Advisor.Close()
+				-- The saved data loads again (as at login): the same marks are read back, and the ignored recipe stays hidden.
+				Agio.db = nil
+				Agio.Config.Init()
+				AssertEq(Agio.Config.Get("profFavorites")["1003"], true, "the favorite survives the reload")
+				AssertEq(Agio.Config.Get("profIgnored")["1001"], true, "the ignored recipe survives the reload")
+				Advisor.Open()
+				AssertEq(Sorted(ShownRecipeIDs(_G.AgioProfitAdvisor)), "1003", "after the reload the ignored recipe is still hidden")
+			end)
+			_G.AgioDB, Agio.db = savedDB, savedLive
+			Agio.Kit.Notify = savedNotify
+			Reset()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("Professions review: ignoring shows one undo toast, undo restores, Ignoradas filter shows/restores, and close or profession change clears toast", function()
+		WithStubs(function()
+			local savedNotify = Agio.Kit.Notify
+			local notifies = {}
+			Agio.Kit.Notify = function(text, kind)
+				notifies[#notifies + 1] = { text = text, kind = kind }
+			end
+			local ok, err = pcall(function()
+				Advisor.Open()
+				local root = _G.AgioProfitAdvisor
+				local function RowFor(id)
+					local out = nil
+					Walk(root, function(w)
+						if not out and (w._kind == "Button" or w._kind == "row") and w._row and w._row.recipeID == id and w._shown then
+							out = w
+						end
+					end)
+					return out
+				end
+				local function FindUndoButton()
+					local out = nil
+					Walk(root, function(w)
+						if w._kind == "Button" and w._label and w._label._text == T("adv_undo") and IsShown(w) then
+							out = w
+						end
+					end)
+					return out
+				end
+				local function FindUndoText()
+					local out = nil
+					Walk(root, function(w)
+						if w._kind == "FontString" and w._text == T("adv_ign_toast", "Pócima de Ñandú") and IsShown(w) then
+							out = w
+						end
+					end)
+					return out
+				end
+				-- Ignore 1003: stored in profIgnored, removed from list, one undo toast shown, zero Agio.Kit.Notify calls.
+				local r1003 = RowFor(1003)
+				assert(r1003 and r1003._ignBtn, "ignore button missing on row 1003")
+				r1003._ignBtn._scripts.OnClick(r1003._ignBtn)
+				AssertEq(Agio.Config.Get("profIgnored")["1003"], true, "ignored recipe saved in profIgnored")
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001", "ignored recipe is hidden from the main list")
+				AssertEq(#notifies, 0, "ignoring does not send a second global notify")
+				AssertTrue(FindUndoText() ~= nil, "undo toast message is shown")
+				local undoBtn = FindUndoButton()
+				assert(undoBtn, "undo button is shown inside the toast")
+				-- Clicking Undo restores the recipe and hides the toast.
+				undoBtn._scripts.OnClick(undoBtn)
+				AssertEq(Agio.Config.Get("profIgnored")["1003"], nil, "undo removes recipe from profIgnored")
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1003", "undo restores recipe to the list")
+				AssertTrue(FindUndoText() == nil, "undo hides the toast")
+				-- Ignore again and verify Ignoradas filter + Restore all, plus Close clearing the toast.
+				RowFor(1003)._ignBtn._scripts.OnClick(RowFor(1003)._ignBtn)
+				AssertTrue(FindUndoText() ~= nil, "undo toast shown after second ignore")
+				Advisor.Close()
+				AssertTrue(FindUndoText() == nil, "closing the advisor clears the undo toast")
+				Advisor.Open()
+				Choose(T("adv_ignored_view", 1))
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1003", "Ignoradas view lists only ignored recipes")
+				Choose(T("adv_ignored_restore_all"))
+				AssertEq(Agio.Config.Get("profIgnored")["1003"], nil, "restore all clears profIgnored")
+				AssertEq(Sorted(ShownRecipeIDs(root)), "1001,1003", "restore all brings recipes back")
+				-- Changing profession also clears an active undo toast.
+				RowFor(1003)._ignBtn._scripts.OnClick(RowFor(1003)._ignBtn)
+				AssertTrue(FindUndoText() ~= nil, "undo toast shown before profession change")
+				local savedBase = _G.C_TradeSkillUI.GetBaseProfessionInfo
+				_G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Cocina" } end
+				Advisor.Refresh()
+				_G.C_TradeSkillUI.GetBaseProfessionInfo = savedBase
+				AssertTrue(FindUndoText() == nil, "changing profession clears the undo toast")
+			end)
+			Agio.Kit.Notify = savedNotify
+			Reset()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("Professions review: Missing recipes (missing) tab displays the click-only notice", function()
+		WithStubs(function()
+			Advisor.Open()
+			Advisor.ShowSection("missing")
+			local root = _G.AgioProfitAdvisor
+			AssertTrue(HasShownText(root, T("unk_list_note")), "Missing recipes tab shows the list notice")
+			Advisor.ShowSection("recipes")
 			Reset()
 		end)
 	end)

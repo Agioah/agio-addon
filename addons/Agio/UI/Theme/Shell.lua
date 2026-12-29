@@ -23,7 +23,7 @@ Window.SIZES = {
   farm = { def = { 460, 300 }, min = { 380, 200 }, max = { 640, 600 } },
   farmCompact = { def = { 260, 240 }, min = { 260, 200 }, max = { 640, 600 } },
   quicklist = { def = { 340, 680 }, min = { 300, 360 }, max = { 460, 960 } },
-  matlist = { def = { 360, 460 }, min = { 300, 280 }, max = { 480, 800 } },
+  matlist = { def = { 220, 200 }, min = { 210, 54 }, max = { 360, 800 } },
   welcome = { def = { 760, 620 }, min = { 760, 620 }, max = { 760, 620 } },
   fallback = { def = { 720, 500 }, min = { 320, 220 }, max = { 1600, 1000 } },
 }
@@ -212,10 +212,215 @@ end
 ---@class AgioThemeResizableFrame: Frame
 ---@field _agioResizeKey string|nil the layout key the window saves its size and place under (the active one)
 ---@field _agioResizeBounds number[]|nil { minW, minH, maxW, maxH } of the active layout
+---@field _agioSizing boolean|nil true while the resize grip is dragging this window
+---@field _agioSizingEndFns (fun())[]|nil callbacks run once when a grip resize ends
 ---@field _persistLayout (fun())|nil
 ---@field _grip Button|nil
 ---@field titlebar Frame|nil
 ---@field titleBar Frame|nil
+
+--- Returns the ancestor frame currently being resized with its grip, or nil.
+---@param region table|nil
+---@return AgioThemeResizableFrame|nil
+local function SizingWindowOf(region)
+  local cur = region
+  while type(cur) == "table" do
+    if cur._agioSizing == true then
+      return cur --[[@as AgioThemeResizableFrame]]
+    end
+    local getParent = cur.GetParent
+    cur = getParent and getParent(cur) or nil
+  end
+  return nil
+end
+
+--- True when `region` or one of its ancestors is being resized with its grip.
+---@param region table|nil
+---@return boolean
+function Window.IsSizing(region)
+  return SizingWindowOf(region) ~= nil
+end
+
+--- Runs `fn` once each time a grip resize of `frame` ends (mouse up, drag stop or hide).
+---@param frame Frame|nil
+---@param fn fun()
+function Window.OnSizingEnd(frame, fn)
+  if not frame or type(fn) ~= "function" then
+    return
+  end
+  ---@cast frame AgioThemeResizableFrame
+  local list = frame._agioSizingEndFns
+  if type(list) ~= "table" then
+    list = {}
+    frame._agioSizingEndFns = list
+  end
+  list[#list + 1] = fn
+end
+
+-- Throttle for heavy OnSizeChanged work during a grip resize. While a window is
+-- not being dragged, `full` runs immediately. While dragged, each (region, key)
+-- runs at most once per RESIZE_INTERVAL; pending work runs on one shared C_Timer,
+-- and OnSizingEnd always runs `full` once for the final size. No OnUpdate while idle.
+local RESIZE_INTERVAL = 0.1
+local resizeEntries = setmetatable({}, { __mode = "k" }) -- region -> { [key] = entry }
+local resizeWinEntries = setmetatable({}, { __mode = "k" }) -- win -> { [entry] = true }
+local resizeEndHooked = setmetatable({}, { __mode = "k" }) -- win -> true
+local resizePending = {} -- entry -> true
+local resizeTimerActive = false
+local resizeTimerOwner = nil
+
+local function NowTime()
+  return (type(_G.GetTime) == "function" and _G.GetTime()) or 0
+end
+
+local function ScheduleResizeTimer(delay)
+  local timer = _G.C_Timer
+  if not timer or type(timer.After) ~= "function" then
+    return
+  end
+  if resizeTimerActive and resizeTimerOwner == timer then
+    return
+  end
+  resizeTimerActive = true
+  resizeTimerOwner = timer
+  timer.After(math.max(0.01, delay), function()
+    if resizeTimerOwner ~= timer then
+      return
+    end
+    resizeTimerActive = false
+    resizeTimerOwner = nil
+    local now = NowTime()
+    local nextDelay = nil
+    local toRun = {}
+    for entry in pairs(resizePending) do
+      if not entry.pending or not entry.win or not entry.win._agioSizing then
+        entry.pending = false
+        resizePending[entry] = nil
+      elseif entry.region.IsVisible and not entry.region:IsVisible() then
+        entry.pending = false
+        resizePending[entry] = nil
+      else
+        local elapsed = now - (entry.last or 0)
+        if elapsed >= RESIZE_INTERVAL then
+          entry.pending = false
+          entry.last = now
+          resizePending[entry] = nil
+          toRun[#toRun + 1] = entry
+        else
+          local wait = RESIZE_INTERVAL - elapsed
+          if not nextDelay or wait < nextDelay then
+            nextDelay = wait
+          end
+        end
+      end
+    end
+    for i = 1, #toRun do
+      local entry = toRun[i]
+      Agio.SafeCall("theme", "window.resize." .. tostring(entry.key), entry.fn)
+    end
+    if nextDelay then
+      ScheduleResizeTimer(nextDelay)
+    end
+  end)
+end
+
+local function FlushWindowResizes(win)
+  local set = resizeWinEntries[win]
+  if not set then
+    return
+  end
+  resizeWinEntries[win] = nil
+  local toRun = {}
+  for entry in pairs(set) do
+    entry.pending = false
+    entry.last = nil
+    resizePending[entry] = nil
+    toRun[#toRun + 1] = entry
+  end
+  for i = 1, #toRun do
+    local entry = toRun[i]
+    Agio.SafeCall("theme", "window.resize_final." .. tostring(entry.key), entry.fn)
+  end
+end
+
+--- Runs `full` immediately when no ancestor is being resized by its grip.
+--- While being resized, throttles `full` per `(region, key)` to at most once every 0.1 s
+--- using one shared C_Timer, skips hidden regions during the drag, and guarantees
+--- one final call on OnSizingEnd.
+---@param region table|nil
+---@param key string
+---@param full fun()
+function Window.Resized(region, key, full)
+  if type(full) ~= "function" then
+    return
+  end
+  if not region then
+    full()
+    return
+  end
+  local sizingWin = SizingWindowOf(region)
+  local byKey = resizeEntries[region]
+  local entry = byKey and byKey[key] or nil
+  if not sizingWin then
+    if entry then
+      entry.pending = false
+      entry.last = nil
+      resizePending[entry] = nil
+    end
+    full()
+    return
+  end
+
+  if not resizeEndHooked[sizingWin] then
+    resizeEndHooked[sizingWin] = true
+    Window.OnSizingEnd(sizingWin, function()
+      FlushWindowResizes(sizingWin)
+    end)
+  end
+
+  if not byKey then
+    byKey = {}
+    resizeEntries[region] = byKey
+  end
+  if not entry then
+    entry = { region = region, key = key, fn = full, last = nil, pending = false, win = sizingWin }
+    byKey[key] = entry
+  else
+    entry.fn = full
+    entry.win = sizingWin
+  end
+
+  local set = resizeWinEntries[sizingWin]
+  if not set then
+    set = {}
+    resizeWinEntries[sizingWin] = set
+  end
+  set[entry] = true
+
+  if region.IsVisible and not region:IsVisible() then
+    entry.pending = false
+    resizePending[entry] = nil
+    return
+  end
+
+  local timer = _G.C_Timer
+  if not timer or type(timer.After) ~= "function" then
+    full()
+    return
+  end
+
+  local now = NowTime()
+  if not entry.last or (now - entry.last) >= RESIZE_INTERVAL then
+    entry.last = now
+    entry.pending = false
+    resizePending[entry] = nil
+    full()
+  else
+    entry.pending = true
+    resizePending[entry] = true
+    ScheduleResizeTimer(RESIZE_INTERVAL - (now - entry.last))
+  end
+end
 
 --- Sets the resize bounds of a window and keeps them on the frame (Theme.Windows.Frames lists them).
 ---@param frame AgioThemeResizableFrame
@@ -235,6 +440,9 @@ local function SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
   end
 end
 
+-- Forward-declared so MakeResizable can switch Agio windows to FRONT on show/drag.
+local EnsureFront
+
 ---@param frame Frame
 ---@param layoutKey string
 ---@param minW number
@@ -251,7 +459,7 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   end
   frame._agioResizeKey = layoutKey
   SetResizeBoundsOf(frame, minW, minH, maxW, maxH)
-  -- MEDIUM, as the game's panels: a click on the window raises it over them (the stacking of Agio windows is by order, below).
+  -- Starts MEDIUM; Window.Create / OnShow / OnDragStart switch all open Agio windows between FRONT (HIGH) and BEHIND (MEDIUM).
   frame:SetFrameStrata("MEDIUM")
   if frame.SetToplevel then
     frame:SetToplevel(true)
@@ -260,11 +468,13 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   frame:SetResizable(true)
   frame:SetClampedToScreen(true)
   frame:HookScript("OnShow", function(self)
+    EnsureFront(self, "show")
     if self.Raise then
       self:Raise()
     end
   end)
   frame:HookScript("OnDragStart", function(self)
+    EnsureFront(self, "drag")
     if self.Raise then
       self:Raise()
     end
@@ -308,103 +518,37 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   end)
   grip:SetScript("OnLeave", Rest)
 
-  -- The size badge of a live resize (the prototype's .rzsz). It is built on the first drag, shown while the grip drags and
-  -- hidden when the drag ends. Its text is set only when the size or the limit changes: the OnUpdate of the drag formats
-  -- nothing else.
-  ---@type Frame|nil
-  local sizeBadge = nil
-  ---@type FontString|nil
-  local sizeText = nil
-  local sizingNow = false
-  local lastW, lastH, lastLimit = nil, nil, nil
-  -- 0: inside the bounds, 1: at the minimum (it wins over the maximum, as the prototype's badge), 2: at the maximum.
-  local function LimitOf(w, h, b)
-    if w <= b[1] or h <= b[2] then
-      return 1
-    end
-    if w >= b[3] or h >= b[4] then
-      return 2
-    end
-    return 0
+  local function StartSizing()
+    frame._agioSizing = true
   end
-  local function FitSizeBadge()
-    if not sizeBadge or not sizeText then
+  local function EndSizing()
+    if not frame._agioSizing then
       return
     end
-    sizeBadge:SetSize((Theme.MeasureText(sizeText, 60) or 60) + 16, math.ceil(sizeText:GetStringHeight() or 12) + 6)
-  end
-  -- The text of the badge for the last size and limit read (run again when the language changes).
-  local function SizeBadgeText()
-    local suffix = ""
-    if lastLimit == 1 then
-      suffix = Agio.Strings.T("theme", "resize_limit_min")
-    elseif lastLimit == 2 then
-      suffix = Agio.Strings.T("theme", "resize_limit_max")
-    end
-    return string.format(Agio.Strings.T("theme", "resize_size"), lastW or 0, lastH or 0) .. suffix
-  end
-  local function UpdateSizeBadge()
-    local b = frame._agioResizeBounds
-    if not b or not sizeText then
+    frame._agioSizing = false
+    local list = frame._agioSizingEndFns
+    if not list then
       return
     end
-    local w = math.floor(frame:GetWidth() + 0.5)
-    local h = math.floor(frame:GetHeight() + 0.5)
-    local limit = LimitOf(w, h, b)
-    if w == lastW and h == lastH and limit == lastLimit then
-      return
-    end
-    lastW, lastH, lastLimit = w, h, limit
-    Theme.Text.SetComposed(sizeText, SizeBadgeText)
-    FitSizeBadge()
-  end
-  --- Builds the badge once; returns it with its text.
-  local function EnsureSizeBadge()
-    if sizeBadge and sizeText then
-      return sizeBadge, sizeText
-    end
-    local badge = CreateFrame("Frame", nil, frame)
-    sizeBadge = badge
-    badge:SetFrameLevel((frame:GetFrameLevel() or 0) + 40)
-    badge:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -18, 18)
-    Theme.Paint(badge, "sizebadge")
-    local text = Theme.CreateText(badge, "text", 11)
-    sizeText = text
-    text:SetPoint("CENTER", badge, "CENTER", 0, 0)
-    text:SetJustifyH("CENTER")
-    badge:Hide()
-    return badge, text
-  end
-  local function StartSizeBadge()
-    local badge = EnsureSizeBadge()
-    sizingNow = true
-    lastW, lastH, lastLimit = nil, nil, nil
-    UpdateSizeBadge()
-    badge:Show()
-    grip:SetScript("OnUpdate", UpdateSizeBadge)
-  end
-  local function StopSizeBadge()
-    grip:SetScript("OnUpdate", nil)
-    sizingNow = false
-    if sizeBadge then
-      sizeBadge:Hide()
+    for i = 1, #list do
+      Agio.SafeCall("theme", "window.sizing_end", list[i])
     end
   end
 
   grip:SetScript("OnMouseDown", function(_, btn)
     if btn == "LeftButton" then
       frame:StartSizing("BOTTOMRIGHT")
-      StartSizeBadge()
+      StartSizing()
     end
   end)
   grip:SetScript("OnMouseUp", function()
     frame:StopMovingOrSizing()
-    StopSizeBadge()
+    EndSizing()
     ;(frame._persistLayout or Persist)()
   end)
 
   local function PersistDrag()
-    StopSizeBadge()
+    EndSizing()
     local persist = frame._persistLayout or Persist
     persist()
   end
@@ -414,11 +558,11 @@ function Window.MakeResizable(frame, layoutKey, minW, minH, maxW, maxH)
   if dragBar and dragBar.HookScript then
     dragBar:HookScript("OnDragStop", PersistDrag)
   end
-  -- A window hidden in the middle of a resize ends the drag and its badge (the client does not end it by itself).
+  -- A window hidden in the middle of a resize ends the drag (the client does not end it by itself).
   frame:HookScript("OnHide", function()
-    if sizingNow then
+    if frame._agioSizing then
       frame:StopMovingOrSizing()
-      StopSizeBadge()
+      EndSizing()
     end
   end)
   frame._persistLayout = Persist
@@ -591,9 +735,6 @@ if Agio.Strings and Agio.Strings.Register then
       es = "Las ventanas de Agio no se abren en combate.",
       en = "Agio windows do not open in combat.",
     },
-    resize_size = { es = "%d × %d", en = "%d × %d" },
-    resize_limit_min = { es = " · mínimo", en = " · minimum" },
-    resize_limit_max = { es = " · máximo", en = " · maximum" },
   })
 end
 
@@ -834,19 +975,315 @@ local function WindowOfFrame(frame)
   return nil
 end
 
---- The mouse watcher's handler for a press (GLOBAL_MOUSE_DOWN). The press is read here, at the event: the window it is on is
---- stamped one frame later (the client has raised it by then), and the pairs are checked. A press on anything else changes nothing.
+-- Two shared layer states for all Agio windows together:
+--   FRONT  (HIGH, frame level floor >= 500): over non-toplevel unit frames and other addons' HIGH bars (cast/power bars).
+--   BEHIND (MEDIUM, frame level floor 1):    under the game's and other addons' MEDIUM/HIGH toplevel panels (bags, panels).
+-- A switch happens only on a real change of state, with no per-frame work and no work while no Agio window is open.
+local FRONT_STRATA, FRONT_LEVEL_FLOOR, FRONT_LEVEL_STEP = "HIGH", 500, 10
+local BEHIND_STRATA, BEHIND_LEVEL_FLOOR, BEHIND_LEVEL_STEP = "MEDIUM", 1, 1
+-- Grace window after AUCTION_HOUSE_SHOW / MAIL_SHOW / MERCHANT_SHOW so the client's automatic OpenAllBags does not push
+-- the Agio window behind the bags it opens alongside it.
+-- Event order in the game: AUCTION_HOUSE_SHOW / MAIL_SHOW / MERCHANT_SHOW fire together with Blizzard's OpenAllBags call
+-- in the same frame (either immediately before or right after Agio's handler). Recording the timestamp here lets the
+-- ShowUIPanel / bag-opener / foreign-bag OnShow hooks ignore that automatic open while keeping manual opens pushing BEHIND.
+local AUTO_BAG_GRACE = 0.2
+local BAG_OPENERS = { "OpenAllBags", "ToggleAllBags", "ToggleBackpack", "ToggleBag", "OpenBag" }
+local FOREIGN_BAG_FRAMES = { "EUI_Bags" }
+local layerState = "BEHIND"
+local autoBagUntil = -1
+local openEventsInstalled = false
+local hookedFrames = setmetatable({}, { __mode = "k" })
+local hookedGlobals = {}
+-- Per window: weak map of descendants that carry their own strata (SetFrameStrata resets children in the client).
+local childStrata = setmetatable({}, { __mode = "k" })
+
+local function NowSec()
+  return type(_G.GetTime) == "function" and _G.GetTime() or 0
+end
+
+local function IsAutoBagOpen(arg)
+  if NowSec() <= autoBagUntil then
+    return true
+  end
+  if arg ~= nil and (arg == _G.AuctionHouseFrame or arg == _G.MailFrame or arg == _G.MerchantFrame) then
+    return true
+  end
+  return false
+end
+
+local function AnyWindowShown()
+  for f in pairs(windowFrames) do
+    if f.IsShown and f:IsShown() then
+      return true
+    end
+  end
+  return false
+end
+
+local function LevelOf(f)
+  local level = type(f.GetFrameLevel) == "function" and f:GetFrameLevel() or nil
+  return type(level) == "number" and level or 0
+end
+
+-- The frames inside a window, parents first, as a flat list of { frame, strata, level }: strata only for a frame that has one
+-- of its own, level as the distance to the window's level.
+local function CollectChildren(parent, winStrata, winLevel, own, out, depth)
+  if depth > 32 or type(parent.GetChildren) ~= "function" then
+    return
+  end
+  local children = { parent:GetChildren() }
+  for i = 1, #children do
+    local child = children[i]
+    if type(child) == "table" and type(child.GetFrameLevel) == "function" then
+      local s = type(child.GetFrameStrata) == "function" and child:GetFrameStrata() or nil
+      if s and s ~= winStrata then
+        own[child] = s
+      end
+      out[#out + 1] = { child, own[child], LevelOf(child) - winLevel }
+      CollectChildren(child, winStrata, winLevel, own, out, depth + 1)
+    end
+  end
+end
+
+local function SortedWindows()
+  local list = {}
+  for f in pairs(windowFrames) do
+    list[#list + 1] = f
+  end
+  table.sort(list, function(a, b)
+    local ra, rb = RaisedAt(a), RaisedAt(b)
+    if ra ~= rb then
+      return ra < rb
+    end
+    local la = type(a.GetFrameLevel) == "function" and (a:GetFrameLevel() or 0) or 0
+    local lb = type(b.GetFrameLevel) == "function" and (b:GetFrameLevel() or 0) or 0
+    return la < lb
+  end)
+  return list
+end
+
+-- Puts a window in a strata at a level. The client restacks the strata and the levels of the children when the strata of
+-- their parent changes, so each one is written again: its own strata, and the same distance to the window's level.
+local function ApplyWindowLayer(f, strata, targetLevel)
+  if type(f.SetFrameStrata) ~= "function" or type(f.SetFrameLevel) ~= "function" then
+    return
+  end
+  local own = childStrata[f]
+  if not own then
+    own = setmetatable({}, { __mode = "k" })
+    childStrata[f] = own
+  end
+  local level = LevelOf(f)
+  local curStrata = type(f.GetFrameStrata) == "function" and f:GetFrameStrata() or strata
+  local children = {}
+  CollectChildren(f, curStrata, level, own, children, 0)
+  if strata == FRONT_STRATA then
+    targetLevel = math.max(level, targetLevel)
+  end
+  f:SetFrameStrata(strata)
+  f:SetFrameLevel(targetLevel)
+  for i = 1, #children do
+    local entry = children[i]
+    local child = entry[1]
+    if entry[2] and type(child.SetFrameStrata) == "function" then
+      child:SetFrameStrata(entry[2])
+    end
+    if type(child.SetFrameLevel) == "function" then
+      child:SetFrameLevel(math.max(0, targetLevel + entry[3]))
+    end
+  end
+end
+
+local EnsureOpenHooks
+
+local function SetLayerState(state, reason)
+  if state == "FRONT" and EnsureOpenHooks then
+    EnsureOpenHooks()
+  end
+  if layerState == state then
+    return
+  end
+  layerState = state
+  local strata = state == "FRONT" and FRONT_STRATA or BEHIND_STRATA
+  local floor = state == "FRONT" and FRONT_LEVEL_FLOOR or BEHIND_LEVEL_FLOOR
+  local step = state == "FRONT" and FRONT_LEVEL_STEP or BEHIND_LEVEL_STEP
+  local list = SortedWindows()
+  -- Only the shown windows take a level of their own; a hidden one waits on the floor (its next show raises it).
+  local shown = 0
+  for i = 1, #list do
+    local f = list[i]
+    ApplyWindowLayer(f, strata, floor + shown * step)
+    if f.IsShown and f:IsShown() then
+      shown = shown + 1
+    end
+  end
+  Agio.Log("debug", "theme", "window.layer", "Window layer switched", {
+    state = state,
+    reason = reason or "",
+  })
+end
+
+EnsureFront = function(f, reason)
+  if layerState ~= "FRONT" then
+    SetLayerState("FRONT", reason)
+    return
+  end
+  if EnsureOpenHooks then
+    EnsureOpenHooks()
+  end
+  if f and type(f.GetFrameStrata) == "function" and f:GetFrameStrata() ~= FRONT_STRATA then
+    ApplyWindowLayer(f, FRONT_STRATA, FRONT_LEVEL_FLOOR)
+  end
+end
+
+--- Current shared layer state for Agio windows ("FRONT" or "BEHIND").
+---@return string
+function Window.LayerState()
+  return layerState
+end
+
+local function IsUnitFrame(f)
+  return type(f.GetAttribute) == "function" and f:GetAttribute("unit") ~= nil
+end
+
+-- Walks up from a frame to a shown toplevel frame in strata MEDIUM or HIGH that is not Agio's, not UIParent, not
+-- WorldFrame and not a unit frame (a frame with a "unit" attribute). Returns nil for unit frames, action bars and the world.
+local function ForeignToplevelOf(frame)
+  local uiParent = _G.UIParent
+  local worldFrame = _G.WorldFrame
+  local f, depth = frame, 0
+  while f and depth < 64 do
+    -- A forbidden frame of the client allows no other call.
+    if type(f.IsForbidden) == "function" and f:IsForbidden() then
+      return nil
+    end
+    if f == uiParent or f == worldFrame or windowFrames[f] or IsUnitFrame(f) then
+      return nil
+    end
+    local isShown = type(f.IsShown) ~= "function" or f:IsShown()
+    local isToplevel = type(f.IsToplevel) == "function" and f:IsToplevel()
+    local strata = type(f.GetFrameStrata) == "function" and f:GetFrameStrata() or nil
+    if isShown and isToplevel and (strata == "MEDIUM" or strata == "HIGH") then
+      return f
+    end
+    f = type(f.GetParent) == "function" and f:GetParent() or nil
+    depth = depth + 1
+  end
+  return nil
+end
+
+local function MarkOutside()
+  raiseCount = raiseCount + 1
+  outsideAt = raiseCount
+end
+
+local function OnForeignPanelOpened(frame, reason)
+  if not AnyWindowShown() or IsAutoBagOpen(frame) then
+    return
+  end
+  if ForeignToplevelOf(frame) then
+    MarkOutside()
+    SetLayerState("BEHIND", reason)
+  end
+end
+
+local function AnyForeignBagShown()
+  local combined = _G.ContainerFrameCombinedBags
+  if combined and ForeignToplevelOf(combined) then
+    return combined
+  end
+  local maxBags = tonumber(_G.NUM_CONTAINER_FRAMES) or 13
+  for i = 1, maxBags do
+    local bag = _G["ContainerFrame" .. i]
+    if bag and ForeignToplevelOf(bag) then
+      return bag
+    end
+  end
+  for i = 1, #FOREIGN_BAG_FRAMES do
+    local bag = _G[FOREIGN_BAG_FRAMES[i]]
+    if bag and ForeignToplevelOf(bag) then
+      return bag
+    end
+  end
+  return nil
+end
+
+local function OnBagOpenerCalled(fnName, arg)
+  if not AnyWindowShown() or IsAutoBagOpen(arg) then
+    return
+  end
+  if AnyForeignBagShown() then
+    MarkOutside()
+    SetLayerState("BEHIND", fnName)
+  end
+end
+
+EnsureOpenHooks = function()
+  -- Check foreign addon bag frames (they may finish loading after the first window is built).
+  for i = 1, #FOREIGN_BAG_FRAMES do
+    local name = FOREIGN_BAG_FRAMES[i]
+    local f = _G[name]
+    if type(f) == "table" and type(f.HookScript) == "function" and not hookedFrames[f] then
+      hookedFrames[f] = true
+      f:HookScript("OnShow", function(self)
+        OnForeignPanelOpened(self, "bag_show:" .. name)
+      end)
+    end
+  end
+  if not openEventsInstalled then
+    openEventsInstalled = true
+    -- Record the start of AH / Mail / Merchant openings so automatic bag opens do not push Agio behind.
+    local function MarkAutoBag()
+      autoBagUntil = NowSec() + AUTO_BAG_GRACE
+    end
+    if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
+      Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", MarkAutoBag)
+      Agio.Events.RegisterWoWEvent("MAIL_SHOW", MarkAutoBag)
+      Agio.Events.RegisterWoWEvent("MERCHANT_SHOW", MarkAutoBag)
+    end
+  end
+  if type(_G.hooksecurefunc) ~= "function" then
+    return
+  end
+  if type(_G.ShowUIPanel) == "function" and hookedGlobals.ShowUIPanel ~= _G.ShowUIPanel then
+    local target = _G.ShowUIPanel
+    hookedGlobals.ShowUIPanel = target
+    _G.hooksecurefunc("ShowUIPanel", function(frame)
+      OnForeignPanelOpened(frame, "ShowUIPanel")
+    end)
+    -- Keep reference to the wrapped function if hooksecurefunc replaced it, so we do not double-hook.
+    hookedGlobals.ShowUIPanel = _G.ShowUIPanel
+  end
+  for i = 1, #BAG_OPENERS do
+    local fnName = BAG_OPENERS[i]
+    local fn = _G[fnName]
+    if type(fn) == "function" and hookedGlobals[fnName] ~= fn then
+      _G.hooksecurefunc(fnName, function(arg)
+        OnBagOpenerCalled(fnName, arg)
+      end)
+      hookedGlobals[fnName] = _G[fnName]
+    end
+  end
+end
+
+--- The mouse watcher's handler for a press (GLOBAL_MOUSE_DOWN). The press is read here, at the event: a press on an Agio
+--- window switches all Agio windows to FRONT, stamps it one frame later (the client has raised it by then) and checks the
+--- docked pairs. A press on a shown foreign toplevel frame (MEDIUM or HIGH) switches Agio to BEHIND. A press on the world,
+--- a unit frame or any non-toplevel frame changes nothing.
 function Window.OnMouseDown()
+  if not AnyWindowShown() then
+    return
+  end
   local focus = MouseFocus()
   local window = WindowOfFrame(focus)
   if not window then
-    if focus then
-      -- A frame of the game or of another addon was raised by the press (its panels are MEDIUM, as ours): the pairs know it.
-      raiseCount = raiseCount + 1
-      outsideAt = raiseCount
+    if focus and ForeignToplevelOf(focus) then
+      MarkOutside()
+      SetLayerState("BEHIND", "foreign_press")
     end
     return
   end
+  SetLayerState("FRONT", "press")
   _G.C_Timer.After(0, function()
     Agio.SafeCall("theme", "window.press", function()
       if window:IsShown() then
@@ -906,10 +1343,6 @@ end
 ---@field SetPending fun(self: AgioHelpButton, pending: boolean)
 ---@field _pending boolean
 
-local HELP_PULSE_MIN = 0.25
-local HELP_PULSE_MAX = 1.0
-local HELP_PULSE_DUR = 1.0
-
 --- The "?" of a guided tour in the title bar: the native button's size and family (28 px, the icon-button look), the glyph
 --- is the registry's help icon (design/icons/help.svg). Its click runs the tour again.
 ---@param parent Frame
@@ -928,39 +1361,12 @@ local function CreateHelpButton(parent, onClick)
     Theme.Paint(self, "iconbutton", { hover = self._hover })
     Theme.Icon(glyph, "help", self._pending and "acc" or self._hover and "text" or "dim")
   end
-  --- Single place that drives the "?" blink and accent glow. Re-checks visibility and animation state every time so a
-  --- group stopped by hiding a parent frame restarts cleanly on show, section change or after a tour ends.
+  --- Draws the "?" look for the pending state: the attention blink of the whole control while a tour is pending, steady
+  --- otherwise (Motion.SetAttention restarts it on show and follows the animations setting).
   function btn:SyncPulse()
     self:Restyle()
-    if not self._pending then
-      if Agio.Motion and Agio.Motion.SetPulse then
-        Agio.Motion.SetPulse(self, false)
-      end
-      if Agio.Motion and Agio.Motion.Stop then
-        Agio.Motion.Stop(self)
-      end
-      self:SetAlpha(1)
-      return
-    end
-    local animOn = Agio.Motion and Agio.Motion.AnimationsEnabled and Agio.Motion.AnimationsEnabled()
-    if not animOn then
-      if Agio.Motion and Agio.Motion.SetPulse then
-        Agio.Motion.SetPulse(self, false)
-      end
-      if Agio.Motion and Agio.Motion.Stop then
-        Agio.Motion.Stop(self)
-      end
-      self:SetAlpha(1)
-      return
-    end
-    if self.IsShown and not self:IsShown() then
-      return
-    end
-    if Agio.Motion and Agio.Motion.Pulse then
-      Agio.Motion.Pulse(self, HELP_PULSE_MIN, HELP_PULSE_MAX, HELP_PULSE_DUR)
-    end
-    if Agio.Motion and Agio.Motion.SetPulse then
-      Agio.Motion.SetPulse(self, true)
+    if Agio.Motion and Agio.Motion.SetAttention then
+      Agio.Motion.SetAttention(self, self._pending)
     end
   end
   --- A tour the player has not finished: the "?" takes the accent and blinks clearly (steady with animations off).
@@ -968,10 +1374,6 @@ local function CreateHelpButton(parent, onClick)
     self._pending = pending == true
     self:SyncPulse()
   end
-  -- A hidden frame stops its animation groups in the client: start the blink and glow again when shown.
-  btn:SetScript("OnShow", function(self)
-    self:SyncPulse()
-  end)
   btn:SetScript("OnEnter", function(self)
     self._hover = true
     self:Restyle()
@@ -1074,6 +1476,7 @@ function Window.Create(def)
     end
   end
   f:HookScript("OnShow", function(self)
+    EnsureFront(self, "show")
     if self.Raise then
       self:Raise()
     end

@@ -308,11 +308,11 @@ local CORE_SNAPSHOT_KEYS = {
 	"tooltipShowLowest",
 	"tooltipShowDemand",
 	"tooltipShowStock",
+	"tooltipShowMarketStock",
 	"tooltipShowVendorSell",
 	"tooltipShowDisenchant",
 	"tooltipLineOrder",
 	"mailThrottleSec",
-	"mailAutoRefreshOver50",
 	"inventorySources",
 	"priceDownload",
 	"dataRetention",
@@ -1259,7 +1259,9 @@ local function BuildConfigContent(parent)
 			LayoutPage(pageKey)
 			busy = false
 		end
-		row:SetScript("OnSizeChanged", Reflow)
+		row:SetScript("OnSizeChanged", function()
+			Theme.Window.Resized(row, "config.btnrow", Reflow)
+		end)
 		Theme.OnFontsChanged(Reflow)
 		Reflow()
 		return Reflow
@@ -1502,8 +1504,13 @@ local function BuildConfigContent(parent)
 			local lastW = row:GetWidth()
 			row:HookScript("OnSizeChanged", function(_, w)
 				if w and w ~= lastW then
-					lastW = w
-					Refit()
+					Theme.Window.Resized(row, "config.row", function()
+						local curW = row:GetWidth()
+						if curW and curW ~= lastW then
+							lastW = curW
+							Refit()
+						end
+					end)
 				end
 			end)
 			return {
@@ -2992,7 +2999,9 @@ local function BuildConfigContent(parent)
 	end
 
 	scrollFrame:SetScript("OnSizeChanged", function()
-		LayoutPage(ActiveKey())
+		Theme.Window.Resized(scrollFrame, "config.page", function()
+			LayoutPage(ActiveKey())
+		end)
 	end)
 	Theme.OnChange(function()
 		if root:IsShown() then

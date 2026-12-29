@@ -633,4 +633,108 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 	end)
+
+	Test("Purchase late: unrelated UI_ERROR_MESSAGE while gate is busy keeps a late record for a bid in flight", function()
+		WithEnv(true, function(env)
+			WithEmits(function(emitted)
+				local results = {}
+				local ok = Buy.BuySingle(41, 500, item.key, "Lino", 1, Single(41), function(done, why) results[#results + 1] = { done, why } end)
+				AssertEq(ok, true, "the bid is sent")
+				AssertEq(Agio.AH.Gate.IsBusy(), true, "the gate is busy")
+				Agio.Events.FireWoWEventForTests("UI_ERROR_MESSAGE", 0, "Spell is not ready yet")
+				AssertEq(Agio.AH.Gate.IsBusy(), false, "the gate is freed")
+				AssertEq(#results, 1, "the caller gets GAME_ERROR once")
+				AssertEq(results[1][1], false, "reported as not completed")
+				AssertEq(results[1][2], Refusal.GAME_ERROR, "with GAME_ERROR")
+				Buy.OnItemPurchaseCompleted(41)
+				local completed = Completed(emitted)
+				AssertEq(#completed, 1, "the late completion still records the purchase once")
+				AssertEq(completed[1].totalCopper, 500, "with the bid amount")
+				AssertEq(#results, 1, "the UI callback is not called again")
+			end)
+		end)
+	end)
+
+	Test("Purchase late: unrelated UI_ERROR_MESSAGE while gate is busy keeps a late record for a confirmed commodity", function()
+		WithEnv(false, function(env)
+			WithEmits(function(emitted)
+				local ends = {}
+				Purchase.Execute({ source = "buy", item = item, offer = Commodity(), qty = 5, onEnd = function(p) ends[#ends + 1] = p end })
+				Buy.HandleCommodityPrice(100, 500)
+				Accept(env)
+				AssertEq(Count(env, "confirm:5"), 1, "the confirm is sent")
+				Agio.Events.FireWoWEventForTests("UI_ERROR_MESSAGE", 0, "You cannot do that while moving")
+				AssertEq(Agio.AH.Gate.IsBusy(), false, "the gate is freed")
+				AssertEq(#ends, 1, "the click ends once")
+				AssertEq(ends[1], false, "with no purchase yet")
+				Buy.OnCommodityPurchaseSucceeded()
+				local completed = Completed(emitted)
+				AssertEq(#completed, 1, "the late success still records the commodity purchase once")
+				AssertEq(completed[1].itemKey, "i:2589", "for the confirmed item")
+				AssertEq(completed[1].totalCopper, 500, "and its quoted total")
+			end)
+		end)
+	end)
+
+	Test("Purchase late: a late commodity record does not steal the confirmation of a newer confirmed purchase", function()
+		WithEnv(false, function(env)
+			WithEmits(function(emitted)
+				Purchase.Execute({ source = "buy", item = item, offer = Commodity(100), qty = 5 })
+				Buy.HandleCommodityPrice(100, 500)
+				Accept(env)
+				Buy.OnBusyTimeout("commodity")
+				Agio.AH.Gate.SetBusy(false)
+
+				local newerItem = { id = 2590, key = "i:2590", name = "Otro" }
+				local newerOffer = { isCommodity = true, itemID = 2590, auctionID = 32, price = 20, qty = 3, maxTotalCost = 60 }
+				local newerDone = 0
+				Purchase.Execute({ source = "buy", item = newerItem, offer = newerOffer, qty = 3, onDone = function() newerDone = newerDone + 1 end })
+				Buy.HandleCommodityPrice(20, 60)
+				Accept(env)
+				AssertEq(Agio.AH.Gate.IsBusy(), true, "the newer confirm holds the gate")
+
+				Buy.OnCommodityPurchaseSucceeded()
+				local completed = Completed(emitted)
+				AssertEq(#completed, 1, "one purchase completed")
+				AssertEq(completed[1].itemKey, "i:2590", "the newer confirmed purchase settles, not the older late one")
+				AssertEq(completed[1].totalCopper, 60, "with the newer total")
+				AssertEq(newerDone, 1, "newer onDone ran")
+				AssertEq(Agio.AH.Gate.IsBusy(), false, "the gate is freed for the newer confirm")
+
+				Buy.OnCommodityPurchaseSucceeded()
+				completed = Completed(emitted)
+				AssertEq(#completed, 2, "a subsequent success still settles the older late record")
+				AssertEq(completed[2].itemKey, "i:2589", "for the older item")
+			end)
+		end)
+	end)
+
+	Test("Purchase late: a late commodity record does not steal a failure of a newer confirmed purchase", function()
+		WithEnv(false, function(env)
+			WithEmits(function(emitted)
+				Purchase.Execute({ source = "buy", item = item, offer = Commodity(100), qty = 5 })
+				Buy.HandleCommodityPrice(100, 500)
+				Accept(env)
+				Buy.OnBusyTimeout("commodity")
+				Agio.AH.Gate.SetBusy(false)
+
+				local newerItem = { id = 2590, key = "i:2590", name = "Otro" }
+				local newerOffer = { isCommodity = true, itemID = 2590, auctionID = 32, price = 20, qty = 3, maxTotalCost = 60 }
+				local newerEnds = {}
+				Purchase.Execute({ source = "buy", item = newerItem, offer = newerOffer, qty = 3,
+					onEnd = function(p) newerEnds[#newerEnds + 1] = p end })
+				Buy.HandleCommodityPrice(20, 60)
+				Accept(env)
+
+				Buy.OnCommodityPurchaseFailed()
+				AssertEq(Agio.AH.Gate.IsBusy(), false, "the failure frees the newer confirm's gate")
+				AssertEq(#newerEnds, 1, "the newer attempt ends once")
+				AssertEq(newerEnds[1], false, "as failed")
+				AssertEq(#Completed(emitted), 0, "nothing recorded")
+
+				-- Clean up the remaining late record so later tests start with an empty late queue.
+				Buy.OnCommodityPurchaseFailed()
+			end)
+		end)
+	end)
 end

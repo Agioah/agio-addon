@@ -1,7 +1,8 @@
--- Offline tests of the Professions QA tests (Agio_QA Core/Catalog.lua: prof_profit, prof_recipes, prof_unknown, prof_materials
--- and prof_alts). Each one opens the profit advisor on its section with rows built from the prototype's recipes
--- (Core/ClientProfessions.lua); Teardown puts back the craft queue, the client's profession calls, the advisor's section and
--- the advisor's caches. The profession calls that would open or craft are refused and logged, never sent to the client.
+-- Offline tests of the Professions QA tests (Agio_QA Core/Catalog.lua: prof_recipes, prof_missing, prof_materials and
+-- prof_alts, one per section of the Professions window). Each one opens the window on its section with rows built from the
+-- prototype's recipes (Core/ClientProfessions.lua); Teardown puts back the craft queue, the client's profession calls, the
+-- window's section and the window's caches. The profession calls that would open or craft are refused and logged, never
+-- sent to the client.
 -- Loaded by tests/run.lua after tests/qa_prototype_samples.lua (the QA addon's files are loaded by tests/qa_tester.lua).
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -11,11 +12,10 @@ return function(Test, AssertEq, AssertTrue)
 	local Model = Agio.MODULES and Agio.MODULES.AdvisorModel
 	local CQ = Agio.CraftQueue
 
-	local PROF_TESTS = { "prof_profit", "prof_recipes", "prof_unknown", "prof_materials", "prof_alts" }
+	local PROF_TESTS = { "prof_recipes", "prof_missing", "prof_materials", "prof_alts" }
 	local SECTION_OF = {
-		prof_profit = "profit",
 		prof_recipes = "recipes",
-		prof_unknown = "unknown",
+		prof_missing = "missing",
 		prof_materials = "materials",
 		prof_alts = "alts",
 	}
@@ -84,12 +84,19 @@ return function(Test, AssertEq, AssertTrue)
 		return nil
 	end
 
-	--- Runs fn with a character key (the craft queue and the alts are per character), restored afterwards.
+	--- Runs fn with a character key (the craft queue and the alts are per character), restored afterwards. A failed assertion
+	--- inside fn closes the QA test it opened: its swapped references are put back before the next test runs.
 	local function WithCharacter(fn)
 		local chars = Agio.Characters
 		local savedKey = chars.GetCurrentKey
 		chars.GetCurrentKey = function() return "Tester@normal" end
-		local ok, err = pcall(WithWidgets, fn)
+		local ok, err = pcall(WithWidgets, function()
+			local done, e = pcall(fn)
+			if not done then
+				QA.Close()
+				error(e, 0)
+			end
+		end)
 		chars.GetCurrentKey = savedKey
 		if not ok then
 			error(err, 0)
@@ -129,7 +136,7 @@ return function(Test, AssertEq, AssertTrue)
 		return false
 	end
 
-	Test("QA professions: the five tests are in the catalogue, one per section of the advisor, with their name keys", function()
+	Test("QA professions: the four tests are in the catalogue, one per section of the Professions window, with their name keys", function()
 		for _, id in ipairs(PROF_TESTS) do
 			local index = IndexOf(id)
 			AssertTrue(index ~= nil, id .. " is in the catalogue")
@@ -197,9 +204,9 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("QA professions: the profit list has the known recipes of Sastrería, sorted by profit, with the default filters", function()
+	Test("QA professions: the recipes list has the known recipes of Sastrería, sorted by profit, with the default filters", function()
 		WithCharacter(function()
-			QA.RunTest(IndexOf("prof_profit"))
+			QA.RunTest(IndexOf("prof_recipes"))
 			local rows = Advisor.GetRows()
 			local tela = Fixtures.ProfessionRecipeOfProduct("tela").id
 			local capa = Fixtures.ProfessionRecipeOfProduct("capa").id
@@ -232,16 +239,16 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("QA professions: the unknown test lists the client's recipes that are not learned, with the pattern of the prototype among them", function()
+	Test("QA professions: the missing test lists the client's recipes that are not learned, with the pattern of the prototype among them", function()
 		WithCharacter(function()
-			QA.RunTest(IndexOf("prof_unknown"))
+			QA.RunTest(IndexOf("prof_missing"))
 			local job = Model.StartUnknownBuild()
 			while Model.StepUnknownBuild(job) == "running" do
 			end
 			local rows = job.rows
-			-- The client reports two recipes of Sastrería as not learned: the prototype's pattern (UNKNOWN) and hombreras (known = false
-			-- in the prototype's recipes, shown only in its "Todas" scope). The addon's list has both; see the QA report.
-			AssertEq(#rows, 2, "two not-learned recipes of Sastrería")
+			-- The client reports two recipes of Sastrería as not learned: the prototype's pattern (UNKNOWN, sold on the Auction House) and
+			-- hombreras (known = false, a trainer's recipe with no teaching item). Only the pattern is listed: the Auction House sells it.
+			AssertEq(#rows, 1, "one not-learned recipe of Sastrería is sold on the Auction House: the pattern")
 			-- The pattern is the unknown recipe whose recipe item is the Moonclothe pattern (patron_luna, id 900007); its product is the bag.
 			local pattern = nil
 			for _, id in ipairs(Fixtures.ProfessionRecipeIDs("Sastrería")) do
@@ -261,7 +268,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(row ~= nil, "the pattern is one of the rows")
 			AssertEq(row.name, Fixtures.RecipeNameOf(pattern), "the pattern's name in the language shown")
 			AssertEq(row.source, Fixtures.RecipeSourceOf(pattern), "the pattern's source text in the language shown")
-			AssertEq(row.tradeable, true, "the pattern is sold on the auction house")
+			AssertEq(type(row.recipeItemID) == "number", true, "the pattern has a teaching item: it is sold on the auction house")
 			QA.Close()
 		end)
 	end)
@@ -302,7 +309,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("QA professions: Teardown forgets the advisor's rows, its cached recipes and its session state", function()
 		WithCharacter(function()
-			QA.RunTest(IndexOf("prof_profit"))
+			QA.RunTest(IndexOf("prof_recipes"))
 			local tela = Fixtures.ProfessionRecipeOfProduct("tela").id
 			AssertTrue(#Advisor.GetRows() > 0, "the list is built while the test runs")
 			QA.Close()
@@ -313,6 +320,9 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("QA professions: the client's OpenTradeSkill and CraftRecipe are refused and logged, and never reach the client", function()
+		-- An earlier test that stopped at a failed assertion may still hold swapped references (C_TradeSkillUI among them): they
+		-- are put back first, so the table this test sets up is not replaced by a stale restore inside RunTest.
+		QA.Teardown()
 		local ts = _G.C_TradeSkillUI
 		local savedTable = ts
 		local calls = 0
@@ -322,7 +332,7 @@ return function(Test, AssertEq, AssertTrue)
 		_G.C_TradeSkillUI = { CraftRecipe = Spy, OpenTradeSkill = Spy, GetAllRecipeIDs = function() return {} end }
 		local crafted, opened, insideCraft
 		local savedCatalog = QA.Catalog
-		QA.Catalog = { { id = "synthetic_prof_refuse", name = "t_prof_profit", run = function(ctx)
+		QA.Catalog = { { id = "synthetic_prof_refuse", name = "t_prof_recipes", run = function(ctx)
 			QA.ClientProfessions.Install(ctx.swap, "Sastrería")
 			insideCraft = _G.C_TradeSkillUI.CraftRecipe ~= Spy
 			crafted = _G.C_TradeSkillUI.CraftRecipe(900001, 1)
@@ -346,13 +356,52 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(restoredCraft, Spy, "Teardown puts the client's CraftRecipe back")
 	end)
 
-	Test("QA professions: the profit test forgets the rows of an earlier test, so a second run builds the same list", function()
+	Test("QA professions: the recipes test forgets the rows of an earlier test, so a second run builds the same list", function()
 		WithCharacter(function()
-			QA.RunTest(IndexOf("prof_profit"))
+			QA.RunTest(IndexOf("prof_recipes"))
 			local first = #Advisor.GetRows()
 			QA.Close()
-			QA.RunTest(IndexOf("prof_profit"))
+			QA.RunTest(IndexOf("prof_recipes"))
 			AssertEq(#Advisor.GetRows(), first, "the second run lists the same recipes")
+			QA.Close()
+		end)
+	end)
+
+	Test("QA professions: the bags are capped at one in the materials test only, and Teardown puts the real count back", function()
+		WithCharacter(function()
+			local tela = Fixtures.SampleOf("i:14047")
+			QA.RunTest(IndexOf("prof_recipes"))
+			AssertEq(Fixtures.ProfBagCount(tela), 3, "the recipes test reads the bags as they are")
+			QA.Close()
+			QA.RunTest(IndexOf("prof_materials"))
+			AssertEq(Fixtures.ProfBagCount(tela), 1, "the materials test caps the bags at one, so the costs left to buy show")
+			QA.Close()
+			AssertEq(Fixtures.ProfBagCount(tela), 3, "Teardown puts the real bag count back")
+		end)
+	end)
+
+	Test("QA professions: prof_craft_all queues three tela, and Craft all reads three crafts from the bags", function()
+		WithCharacter(function()
+			QA.RunTest(IndexOf("prof_craft_all"))
+			local queue = CQ.GetQueue()
+			AssertEq(#queue, 1, "one recipe is queued")
+			AssertEq(queue[1].count, 3, "its count is three")
+			local recipeID, n = CQ.GetCraftAll(queue)
+			AssertEq(recipeID, Fixtures.ProfessionRecipeOfProduct("tela").id, "Craft all makes the tela recipe")
+			AssertEq(n, 3, "Craft all reads Fabricar todos (3): the bags hold the materials for three")
+			QA.Close()
+		end)
+	end)
+
+	Test("QA professions: a QA enchant answers its icon from GetRecipeInfo, and a recipe with a product answers none", function()
+		local enchant = Fixtures.EnchantRecipeOf("crusader")
+		AssertTrue(enchant ~= nil and enchant.product == nil, "the crusader enchant is a recipe without a product")
+		AssertEq(Fixtures.RecipeIconOf(enchant), "Interface\\Icons\\inv_enchant_essenceeternallarge", "its icon is the cached client texture")
+		AssertEq(Fixtures.RecipeIconOf(Fixtures.ProfessionRecipeOfProduct("tela")), nil, "a recipe with a product has no icon of its own")
+		WithCharacter(function()
+			QA.RunTest(IndexOf("prof_enchant"))
+			local info = _G.C_TradeSkillUI.GetRecipeInfo(enchant.id)
+			AssertEq(info.icon, "Interface\\Icons\\inv_enchant_essenceeternallarge", "GetRecipeInfo answers the enchant's icon while the test runs")
 			QA.Close()
 		end)
 	end)

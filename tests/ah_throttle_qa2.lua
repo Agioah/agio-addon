@@ -116,7 +116,7 @@ return function(Test, AssertEq, AssertTrue)
 			inCombat = _G.InCombatLockdown, log = Agio.Log, register = Agio.Events.RegisterWoWEvent, notify = Agio.Kit.Notify,
 			scan = Agio.AH.Post.ScanSellableBags, find = Agio.AH.Post.FindSellableBag, post = Agio.AH.Post.PostFromBag,
 			deposit = Agio.AH.Post.CalculateDeposit, offers = Agio.AH.Query.GetSearchOffers,
-			answer = Agio.AH.Query.RecordSearchAnswer, vendor = Agio.PriceEngine.VendorVsAuction,
+			answer = Agio.AH.Query.RecordSearchAbsent, vendor = Agio.PriceEngine.VendorVsAuction,
 			createButton = Agio.Theme.Button.Create, bagInfo = Agio.AH.Api.GetContainerItemInfo,
 			location = Agio.AH.Api.ItemLocationFromBagSlot,
 		}
@@ -164,7 +164,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.AH.Post.CalculateDeposit = function() return 0 end
 		Agio.AH.Query.GetSearchOffers = function() return {}, false end
-		Agio.AH.Query.RecordSearchAnswer = function() end
+		Agio.AH.Query.RecordSearchAbsent = function() end
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Gate.ResetForTests()
 		Gate.SetStateForTests(true, false)
@@ -178,7 +178,7 @@ return function(Test, AssertEq, AssertTrue)
 		_G.C_AuctionHouse, _G.ItemLocation, _G.GetTime, _G.CreateFrame = saved.ahApi, saved.itemLocation, saved.getTime, saved.createFrame
 		_G.InCombatLockdown, Agio.Log, Agio.Events.RegisterWoWEvent, Agio.Kit.Notify = saved.inCombat, saved.log, saved.register, saved.notify
 		Agio.AH.Post.ScanSellableBags, Agio.AH.Post.FindSellableBag, Agio.AH.Post.PostFromBag = saved.scan, saved.find, saved.post
-		Agio.AH.Post.CalculateDeposit, Agio.AH.Query.GetSearchOffers, Agio.AH.Query.RecordSearchAnswer = saved.deposit, saved.offers, saved.answer
+		Agio.AH.Post.CalculateDeposit, Agio.AH.Query.GetSearchOffers, Agio.AH.Query.RecordSearchAbsent = saved.deposit, saved.offers, saved.answer
 		Agio.PriceEngine.VendorVsAuction, Agio.Theme.Button.Create = saved.vendor, saved.createButton
 		Agio.AH.Api.GetContainerItemInfo, Agio.AH.Api.ItemLocationFromBagSlot = saved.bagInfo, saved.location
 		AssertTrue(ok, tostring(err))

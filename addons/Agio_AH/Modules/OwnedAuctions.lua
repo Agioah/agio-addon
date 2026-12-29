@@ -233,6 +233,9 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 			item = item,
 			session = saleNotices,
 		})
+		if Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_AUCTION_SOLD", { name = item })
+		end
 	end)
 end
 

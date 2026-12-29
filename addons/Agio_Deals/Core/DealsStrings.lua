@@ -87,7 +87,14 @@ Agio.Strings.Register("deals", {
 	building = { es = "Calculando…", en = "Calculating…" },
 	toast_open_ah = { es = "Abre la casa de subastas para buscar el objeto.", en = "Open the Auction House to search the item." },
 	window_missing = { es = "El módulo Deals no se pudo abrir.", en = "The Deals module could not be opened." },
-	refresh_tip = { es = "Actualizar los precios de la casa abierta", en = "Refresh the open house prices" },
+	refresh_tip = {
+		es = "Actualizar los precios de esta lista en la casa de subastas abierta",
+		en = "Refresh this list's prices from the open Auction House",
+	},
+	refresh_route_closed = {
+		es = "Esta ruta no usa la casa de subastas abierta.",
+		en = "This route does not use the open Auction House.",
+	},
 	refresh_no_items = { es = "No hay objetos en la lista para actualizar.", en = "There are no items in the list to refresh." },
 	refresh_refused = {
 		es = "No se pudo actualizar: espera a que termine el otro escaneo.",

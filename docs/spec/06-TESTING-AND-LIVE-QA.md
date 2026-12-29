@@ -31,8 +31,8 @@
    - Buy quantity units (`tests/ah_buy_max.lua`): the `Cantidad | Max | Stack` pills and the `ahQtyUnit` values (any other saved value reads as units); Max buys every unit from the cheapest offer up to the clicked row through the same flow, with its real count in the confirmation; a non-stackable item and an item auction show no pills and no field, and their `Comprar` buys exactly the clicked row.
    - Quick buy list window (`tests/quick_buy_list_layout.lua`): the header (the name as plain text, the Lists dropdown and its popup of every list, the choice of a row), the refresh icon and its progress in the search row, docking and resize, sorting, search, the new-list, rename and delete strips, the body (the list's own items without a title row, above the groups; an empty list), drops onto groups, the name and the popup rows, the import/export/edit text box (mouse, focus at the padding, caret scrolling), and the collapse-all control.
    - Professions cut (`tests/prof_cut_auto.lua`): Auto by default, manual 5 / 10 / 15 overrides, and the neutral net tooltip line.
-   - Professions craft queue and character data (`tests/prof_queue.lua`, `tests/prof_characters.lua`): D9 tool check
-     and `CraftRecipe(recipeID, 1)`, queue mutations `Add/Remove/SetCount/Clear`, `PROFESSIONS_QUEUE_CHANGED`,
+   - Professions craft queue and character data (`tests/prof_queue.lua`, `tests/prof_characters.lua`): D9 requirement log
+     (an unmet requirement never blocks the craft) and `CraftRecipe(recipeID, 1)`, queue mutations `Add/Remove/SetCount/Clear`, `PROFESSIONS_QUEUE_CHANGED`,
      checked materials in `profMatChecked` per character, success toasts; core capture of professions/skill/rank on
      login and `TRADE_SKILL_SHOW` (`PlayerSkills.Professions`), cooldowns and `follow` per character record.
    - Deals (`tests/deals_model.lua`, `tests/deals_window.lua`, `tests/deals_config_page.lua`): see `docs/spec/10-DEALS.md`.
@@ -44,7 +44,7 @@
 - Branches: `dev` is the work branch; `main` holds what was tested in the game; `curse-prod` is the curated release that is
   published to CurseForge (see the root `AGENTS.md`, "Branches and releases").
 - The release modules are the folders listed in `scripts/release-modules.txt`: `Agio`, `Agio_Prices`, `Agio_AH`,
-  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
+  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Realms`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
   (`mise run deploy:release`) contain exactly these. `Agio_Professions`, `Agio_Farm`, `Agio_Deals` and
   `Agio_QA` are not in the list, so they are not in the release ZIP.
 - A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.

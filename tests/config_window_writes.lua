@@ -43,7 +43,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Legacy writes outside the configuration module, each with its reason. Remove an entry when its write is moved.
 	local KNOWN_LEGACY = {
 		["Agio/UI/MinimapButton.lua"] = "the minimap drag writes minimapAngle, a window state key, not a preference",
-		["Agio_Professions/Core/HubSettings.lua"] = "the Hub's preference rows write through an alias (cfg.Set of Agio.Config)",
+		["Agio_Professions/Core/HubSettings.lua"] = "the Hub's preference rows write through an alias (cfg.Set of Agio.Config); the favorite and ignored state maps are written the same way (state, not preferences)",
 	}
 
 	-- The first-run welcome (Agio/UI/Welcome.lua): an onboarding window that applies its choices at once with the keys of the

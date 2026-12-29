@@ -18,6 +18,9 @@ local COMMAND_POLL_SEC = 0.05
 local COMMAND_WAIT_MAX_SEC = 5.0
 local DB_ERROR_BACKOFF_SEC = 1.5 -- wait before the retry of a take after a client database error
 local DB_ERROR_RETRY_MAX = 3 -- retries of one mail after client database errors; the next error skips it
+-- The mailbox shows one page of mails at a time: a full page of this size cannot load more by a refresh (the inbox is not
+-- refreshed for it, see MailFSM.GetRefreshState).
+local INBOX_PAGE_SIZE = 50
 
 MailFSM._api = Agio.MODULES.MailApi.MakeDefault()
 local HistoryModule
@@ -44,8 +47,8 @@ local openedCount = 0 -- mails Open All finished with (a mail with gold and item
 local goldCollected = 0
 local skippedCount = 0
 local noRoomSkips = 0 -- mails skipped in this run because their items do not fit; one bags-full notice when the run ends
-local cooldownTargetAt = 0
-local waitingInboxRefresh = false
+local mailboxOpen = false -- the mailbox is open (MAIL_SHOW to MAIL_CLOSED): the inbox refresh is a player action of that session
+local refreshCheck = nil -- the refresh the player asked for, until the inbox update that answers it (its result is logged there)
 local lastReason = nil
 -- Take items queue: FIFO entries, see the take queue block below. Memory only: it lives while the mailbox is open.
 local takeQueue = {}
@@ -54,7 +57,6 @@ local bagsFullFn = nil -- the panel's warning for the bags-full notice (MailFSM.
 local dbErrorFn = nil -- the panel's notice for a mail skipped after client database errors (MailFSM.SetDatabaseErrorCallback)
 local lastSendAt = nil -- client time of the last take call (the spacing of the calls is logged)
 local openPattern = nil -- kept nil: the Buzón search is a view filter and never restricts a take
-local refreshSpent = false -- an inbox refresh was made and no flight started since: an empty scan then stops the pass
 local openAllNoticeFn = nil -- the panel's notices of the pass (MailFSM.SetOpenAllNoticeCallback)
 local passList = nil -- the eligible mails of the running pass, highest index first (nil: the next pass is not scanned yet)
 local passPos = 0 -- entries of passList already started
@@ -90,13 +92,6 @@ local function GetThrottleSec()
 		v = DEFAULT_THROTTLE_SEC
 	end
 	return v
-end
-
-local function AutoRefreshOver50Enabled()
-	if Agio.db and Agio.db.mailAutoRefreshOver50 == false then
-		return false
-	end
-	return true
 end
 
 local function NextOpId(prefix)
@@ -401,10 +396,6 @@ function MailFSM.GetState()
 	local numItems, totalItems = MailFSM._api.GetInboxNumItems()
 	numItems = tonumber(numItems) or 0
 	totalItems = tonumber(totalItems) or numItems
-	local cdRem = 0
-	if state == "COOLDOWN_50" and cooldownTargetAt > 0 then
-		cdRem = math.max(0, math.ceil(cooldownTargetAt - Now()))
-	end
 	local pending = OpenAllPending()
 	return {
 		kind = opKind,
@@ -418,7 +409,6 @@ function MailFSM.GetState()
 		remaining = pending,
 		visible = numItems,
 		total = totalItems,
-		cooldownRemaining = cdRem,
 		queued = #takeQueue,
 		batchIndex = sendBatchIndex,
 		batchTotal = (type(sendBatches) == "table") and #sendBatches or 0,
@@ -426,6 +416,50 @@ function MailFSM.GetState()
 		dest = sendDest,
 		reason = lastReason,
 	}
+end
+
+--- The inbox refresh of the mailbox (the button beside the search box). `missing` is the mails the server holds that the inbox
+--- does not show (total - visible). `needed` says a refresh can bring them: some are missing and the inbox is not a full page
+--- of INBOX_PAGE_SIZE mails, which would not load more. `allowed` is what the client says about a refresh now, and
+--- `secondsLeft` the seconds until it allows one (0 when it does).
+---@return { needed: boolean, allowed: boolean, secondsLeft: integer, missing: integer }
+function MailFSM.GetRefreshState()
+	local numItems, totalItems = MailFSM._api.GetInboxNumItems()
+	numItems = tonumber(numItems) or 0
+	totalItems = tonumber(totalItems) or numItems
+	local missing = math.max(0, totalItems - numItems)
+	local allowed, secondsUntil = CanCheckInbox()
+	return {
+		needed = missing > 0 and numItems < INBOX_PAGE_SIZE,
+		allowed = allowed,
+		secondsLeft = allowed and 0 or math.ceil(secondsUntil),
+		missing = missing,
+	}
+end
+
+--- Refreshes the inbox once, on the player's click of the refresh button: one CheckInbox, and nothing else calls it. Returns
+--- true, or false and the reason: closed (the mailbox is not open), busy (an Open All pass, a queued take or a send runs) or
+--- cooldown (the client does not allow a refresh yet). The result is logged with the next inbox update.
+---@return boolean ok
+---@return string|nil reason
+function MailFSM.RefreshInbox()
+	if not mailboxOpen then
+		return false, "closed"
+	end
+	if MailFSM.IsBusy() then
+		return false, "busy"
+	end
+	local allowed = CanCheckInbox()
+	if not allowed then
+		return false, "cooldown"
+	end
+	local numItems, totalItems = MailFSM._api.GetInboxNumItems()
+	numItems = tonumber(numItems) or 0
+	totalItems = tonumber(totalItems) or numItems
+	refreshCheck = { visible = numItems, total = totalItems, at = Now() }
+	Agio.Log("info", "mail", "fsm.refresh.start", "Inbox refresh started", { visible = numItems, total = totalItems }, nil, currentOpId)
+	MailFSM._api.CheckInbox()
+	return true, nil
 end
 
 ---@return string|true|nil
@@ -610,8 +644,6 @@ function MailFSM.Stop(reason)
 	activeTarget = nil
 	passList = nil
 	passPos = 0
-	waitingInboxRefresh = false
-	cooldownTargetAt = 0
 	sendBatches = nil
 	sendBatchDests = nil
 	sendBatchMoney = nil
@@ -700,18 +732,17 @@ local function ReportNoRoom(source)
 	return true
 end
 
--- The pass has nothing left to take. It ends with the bags-full stop when a mail was skipped for lack of room, else with
--- doneReason (done, or no_progress when an inbox refresh brought nothing new).
----@param doneReason string|nil
-local function FinishOpenAll(doneReason)
+-- The pass has nothing left to take. It ends with the bags-full stop when a mail was skipped for lack of room, else as done.
+local function FinishOpenAll()
 	if ReportNoRoom("open_all") then
 		MailFSM.Stop("bags_full")
 		return
 	end
-	MailFSM.Stop(doneReason or "done")
+	MailFSM.Stop("done")
 end
 
--- A notice of the running pass for the panel (MailFSM.SetOpenAllNoticeCallback): reason no_progress | search_limit.
+-- A notice of the running pass for the panel (MailFSM.SetOpenAllNoticeCallback): reason more_left (the server holds mails
+-- the loaded ones do not cover).
 ---@param reason string
 ---@param info table
 local function NotifyOpenAll(reason, info)
@@ -724,7 +755,6 @@ end
 
 -- Forward declarations for the Open All run (defined with the run below).
 local StepPass
-local StepCooldownTick
 local StepSendBatch
 
 -- =========================================================================
@@ -1362,7 +1392,8 @@ function MailFSM.ReadTakeItem(index, slot, key)
 	local attachments = #ReadAttachments(index, h.hasItem)
 	-- The 7-day history records what this take gave: the mail as it is now is the baseline, the next inbox update the reading.
 	readerTake = { before = HistorySnapshot(index, h), key = h.stableKey, hint = index }
-	MailFSM._api.TakeInboxItem(index, slot)
+	CaptureTake(index)
+	CallWithoutHooks(MailFSM._api.TakeInboxItem, index, slot)
 	LogReaderAction("read.take", "Took an item from mail", h, { kind = "item", slot = slot, attachments = attachments }, started)
 	return true, nil
 end
@@ -2112,7 +2143,7 @@ function MailFSM.SetBagsFullCallback(fn)
 end
 
 ---@param fn function|nil fn(info) runs when an Open All pass ends early or does not cover the whole inbox: info.reason is
----no_progress (a refresh brought no eligible mail) or search_limit (the inbox holds more mails than the search checked),
+---more_left (the pass ended with mails still on the server that the inbox does not show; the player refreshes for them),
 ---and info.visible and info.total are the mails shown and the mails the inbox holds
 function MailFSM.SetOpenAllNoticeCallback(fn)
 	openAllNoticeFn = (type(fn) == "function") and fn or nil
@@ -2764,8 +2795,8 @@ end
 -- =========================================================================
 -- Open All run. A pass is the list of eligible mails of one scan, highest index first. Each entry is resolved by its stable
 -- key right before its call, and the next entry starts the moment the previous take is confirmed: the happy path has no
--- timer. A scan runs at the start of the run and at the end of each pass. More than 50 mails: the inbox is refreshed as soon
--- as C_Mail.CanCheckInbox allows it.
+-- timer. A scan runs at the start of the run and at the end of each pass. The run never refreshes the inbox: when mails remain
+-- beyond the visible page, the end toast asks the player to press Refresh (MailFSM.RefreshInbox).
 -- =========================================================================
 
 -- Gold of every mail with this stable key (the gold path judges its own mail only, never the whole inbox).
@@ -3248,7 +3279,6 @@ local function StartEntry(e)
 	end
 	-- The accounting records the mail once, before its first call.
 	CaptureTake(index)
-	refreshSpent = false -- a flight is progress: an empty scan after it may refresh the inbox again
 	activeTarget = {
 		path = path,
 		index = index,
@@ -3277,70 +3307,17 @@ local function StartEntry(e)
 	return "started"
 end
 
--- The pass has no eligible mail left: the scan is over. A search covers the visible mails only (the player is told when the
--- inbox holds more). Otherwise, with more mails than visible, the inbox is refreshed once; a refresh that brings no eligible
--- mail stops the pass. Else the run finishes.
+-- The pass has no eligible mail left: the scan is over, in every mode (a search covers the visible mails only). The loaded
+-- mails are done. When the server still holds more than the inbox shows, the player is told how many are left and presses
+-- Refrescar for them (MailFSM.RefreshInbox): nothing is refreshed by the pass itself.
 local function EndOfScan()
 	local numItems, totalItems = MailFSM._api.GetInboxNumItems()
 	numItems = tonumber(numItems) or 0
 	totalItems = tonumber(totalItems) or numItems
-	if openPattern then
-		if totalItems > numItems then
-			NotifyOpenAll("search_limit", { visible = numItems, total = totalItems })
-		end
-		FinishOpenAll("done")
-		return
-	end
-	-- No more eligible visible mails and the inbox holds more: refresh it once. A refresh that brings no eligible mail
-	-- stops the pass (F4); without that check the pass refreshed forever.
-	if totalItems > numItems and AutoRefreshOver50Enabled() then
-		if refreshSpent then
-			Agio.Log("warn", "mail", "fsm.noProgress", "Open All stopped: the inbox refresh brought no eligible mail", {
-				visible = numItems,
-				total = totalItems,
-			}, nil, currentOpId)
-			NotifyOpenAll("no_progress", { visible = numItems, total = totalItems })
-			FinishOpenAll("no_progress")
-			return
-		end
-		refreshSpent = true
-		cooldownTargetAt = Now()
-		waitingInboxRefresh = false
-		SetState("COOLDOWN_50", "over_50")
-		StepCooldownTick()
-		return
+	if totalItems > numItems then
+		NotifyOpenAll("more_left", { visible = numItems, total = totalItems })
 	end
 	FinishOpenAll()
-end
-
--- Refresh of an over-50 inbox: CheckInbox as soon as C_Mail.CanCheckInbox allows it, never on the 60 s check timer. The 5 s
--- fallback still applies when no update arrives.
-StepCooldownTick = function()
-	if state ~= "COOLDOWN_50" or opKind ~= "open" then
-		return
-	end
-	local rem = cooldownTargetAt - Now()
-	if rem > 0 then
-		Notify()
-		Schedule(math.min(1.0, rem), StepCooldownTick)
-		return
-	end
-	local canCheck, secondsUntilAllowed = CanCheckInbox()
-	if not canCheck then
-		local wait = math.max(COMMAND_POLL_SEC, secondsUntilAllowed)
-		cooldownTargetAt = Now() + wait
-		Schedule(math.min(1.0, wait), StepCooldownTick)
-		return
-	end
-	waitingInboxRefresh = true
-	Agio.Log("info", "mail", "fsm.checkInbox", "Refreshing inbox (>50)", nil, nil, currentOpId)
-	MailFSM._api.CheckInbox()
-	Schedule(5.0, function()
-		if state == "COOLDOWN_50" and waitingInboxRefresh then
-			waitingInboxRefresh = false
-			StepPass()
-		end
-	end)
 end
 
 -- Starts the next entry of the pass. When the pass has no entry left it scans again (the only scan of a pass) and, when that
@@ -3389,7 +3366,6 @@ function MailFSM.StartOpenAll(mode, pattern)
 	goldCollected = 0
 	skippedCount = 0
 	noRoomSkips = 0
-	refreshSpent = false
 	lastReason = nil
 	runStartedAt = Now()
 	runCalls = 0
@@ -3450,7 +3426,13 @@ end
 
 ---@param event string
 function MailFSM.OnWoWEvent(event, arg1, arg2)
+	if event == "MAIL_SHOW" then
+		mailboxOpen = true
+		return
+	end
 	if event == "MAIL_CLOSED" then
+		mailboxOpen = false
+		refreshCheck = nil
 		-- Snapshots of the calls still outstanding are recorded while the inbox can still be read.
 		if activeTarget then
 			RecordDroppedSnapshot(activeTarget.histBefore, activeTarget.key, activeTarget.index)
@@ -3493,9 +3475,6 @@ function MailFSM.OnWoWEvent(event, arg1, arg2)
 			readerTake = nil
 			RecordHistorySnapshot(rt.before, HistoryCurrent(rt.key, rt.hint))
 		end
-		-- A refresh the pass asked for is answered by the update that comes after its CheckInbox. The update that the take just
-		-- judged is not that answer: the flag is read before the judgement.
-		local refreshAwaited = opKind == "open" and state == "COOLDOWN_50" and waitingInboxRefresh
 		local t = activeTarget
 		if t then
 			if not t.dbPending then
@@ -3507,10 +3486,18 @@ function MailFSM.OnWoWEvent(event, arg1, arg2)
 		else
 			OnTakeInboxUpdate()
 		end
-		if refreshAwaited and opKind == "open" and state == "COOLDOWN_50" and waitingInboxRefresh then
-			waitingInboxRefresh = false
-			runToken = runToken + 1
-			StepPass()
+		-- The answer of the player's refresh (MailFSM.RefreshInbox): the inbox counts after it, logged once.
+		if refreshCheck then
+			local before = refreshCheck
+			refreshCheck = nil
+			local numItems, totalItems = MailFSM._api.GetInboxNumItems()
+			numItems = tonumber(numItems) or 0
+			totalItems = tonumber(totalItems) or numItems
+			Agio.Log("info", "mail", "fsm.refresh.result", "Inbox refresh answered", {
+				visible = numItems,
+				total = totalItems,
+				gained = numItems - before.visible,
+			}, (Now() - before.at) * 1000, currentOpId)
 		end
 		return
 	end
@@ -3639,6 +3626,7 @@ end
 
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	local WOW_EVENTS = {
+		"MAIL_SHOW",
 		"MAIL_INBOX_UPDATE",
 		"MAIL_CLOSED",
 		"MAIL_OPEN_ALL_CANCELED",

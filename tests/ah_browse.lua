@@ -2094,6 +2094,83 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	-- ---------------------------------------------------------------------------
+	-- The landing mark of "Mis Subastas" (#199): a posting that lands makes the entry blink until its tab opens or the window closes
+	-- ---------------------------------------------------------------------------
+	Test("Sale landing mark: a landed posting blinks Mis Subastas until its tab opens, the window closes, or the layout moves it", function()
+		local Flight = Agio.UI.SaleMotion
+		local savedNav = Agio.db.uiNavigation
+		local savedAnim = Agio.db.uiAnimationsEnabled
+		local ok, err = pcall(function()
+			AH.SetBrowse(false)
+			Agio.Config.Set("uiAnimationsEnabled", true)
+			Agio.Config.Set("uiNavigation", "side")
+			AHFrame.ApplyMode()
+			if not f:IsShown() then
+				f:Show()
+			end
+			local navBar = f.nav
+			assert(navBar, "landing mark: the side bar is built in the side navigation")
+			local auc = navBar:ButtonFor("auctions")
+			local buy = navBar:ButtonFor("buy")
+			assert(auc and buy, "landing mark: the side bar has the Mis Subastas and Buy entries")
+			-- The entry is on screen at a known place, so a flight lands on it.
+			-- The flight lands on the counter when the entry shows one, else on the entry: both have a centre here.
+			auc.GetCenter = function() return 500, 300 end
+			if auc._count then
+				auc._count.GetCenter = function() return 500, 300 end
+			end
+			local function Click(btn)
+				btn._scripts.OnClick(btn)
+			end
+			local function Land()
+				AssertEq(Flight.FlyFrom({ x = 100, y = 100, icon = "icon-path" }), true, "the posting flight starts")
+				Agio.Motion.TickForTests(1)
+			end
+
+			Click(buy)
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "a landing with another tab open starts the mark on Mis Subastas")
+
+			Click(auc)
+			AssertEq(Agio.Motion.HasAttention(auc), false, "opening the tab ends the mark")
+
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a landing with its tab already open does not start the mark")
+
+			Click(buy)
+			Land()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "the next landing starts it again")
+			Agio.Motion.TickForTests(5)
+			AssertEq(Agio.Motion.HasAttention(auc), true, "the mark keeps blinking, however long, until the tab opens")
+
+			-- The layout moves the entry to the tab row: the mark moves with it and leaves the side bar.
+			Agio.Config.Set("uiNavigation", "tabs")
+			AHFrame.ApplyMode()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a layout that drops the side bar stops the mark there")
+
+			Agio.Config.Set("uiNavigation", "side")
+			AHFrame.ApplyMode()
+			AssertEq(Agio.Motion.HasAttention(auc), true, "back in the side bar the mark is laid on its entry again")
+
+			f:Hide()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "closing the window ends the mark")
+			f:Show()
+			AssertEq(Agio.Motion.HasAttention(auc), false, "a reopened window does not blink for the old posting")
+			Click(auc)
+		end)
+		Agio.Config.Set("uiNavigation", savedNav or "side")
+		Agio.Config.Set("uiAnimationsEnabled", savedAnim ~= false)
+		Agio.Motion.TickForTests(1)
+		if f:IsShown() then
+			f:Hide()
+		end
+		AH.SetBrowse(false)
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	-- Put the client back as the file found it.
 	_G.CreateFrame, _G.UIParent = realCreateFrame, realUIParent
 	_G.NineSliceUtil = realNineSlice

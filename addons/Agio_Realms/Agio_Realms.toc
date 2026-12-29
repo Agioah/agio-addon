@@ -1,0 +1,25 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Realms
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Agio Sync prices of the other realms in the player's list. Loaded on demand when the character's realm is not in the current-realm files.
+## Version: 0.18.2
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+## LoadOnDemand: 1
+
+pricebook_realm_1.lua
+pricebook_realm_2.lua
+pricebook_realm_3.lua
+Publish.lua

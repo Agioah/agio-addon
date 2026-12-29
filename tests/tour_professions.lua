@@ -13,7 +13,7 @@ return function(Test, AssertEq, AssertTrue)
 	assert(Advisor and Tour and Tour.Get and Agio.UI.MaterialList, "tour_professions: the advisor, the tour engine and the material list must be loaded first")
 
 	local STRINGS = "tour_professions"
-	local SECTIONS = { "profit", "recipes", "materials", "alts", "unknown" }
+	local SECTIONS = { "recipes", "materials", "missing", "alts" }
 	local MOUSE = { left = true, middle = true, right = true, drag = true }
 	local PROFESSION = "Ingenieria de la Alquimia"
 	local savedCreateFrame, savedTradeSkill = _G.CreateFrame, _G.C_TradeSkillUI

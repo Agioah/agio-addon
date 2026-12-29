@@ -477,14 +477,12 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Advisor column header: adv_col_perday is POR DÍA / PER DAY", function()
+	Test("Advisor column header: the removed adv_col_perday text is gone", function()
 		local entry = Agio.Strings.Entry("prof", "adv_col_perday")
-		AssertTrue(type(entry) == "table", "adv_col_perday exists in the prof namespace")
-		AssertEq(entry.es, "POR DÍA", "Spanish short header is POR DÍA")
-		AssertEq(entry.en, "PER DAY", "English short header is PER DAY")
+		AssertEq(entry, nil, "the POR DÍA column and its texts are removed")
 	end)
 
-	-- The header order of the advisor: the movable headers form a chain of RIGHT anchors that starts at the header bar.
+	-- The header order of the advisor: the shown movable headers, by the x of their LEFT anchor on the header strip.
 	local function AdvisorHeaderOrder(root, labelToKey)
 		local shown = {}
 		local function Walk(f, hidden)
@@ -494,34 +492,18 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			local isHidden = hidden or f._shown == false
 			if not isHidden and f._text and labelToKey[f._text] and f._shown and f._points then
-				shown[#shown + 1] = f
+				for _, p in ipairs(f._points) do
+					if p[1] == "LEFT" then
+						shown[#shown + 1] = { key = labelToKey[f._text], x = p[4] or 0 }
+					end
+				end
 			end
 			for _, c in ipairs(f._children or {}) do Walk(c, isHidden) end
 		end
 		Walk(root, false)
-		local isShown = {}
-		for _, f in ipairs(shown) do isShown[f] = true end
-		local function RightRel(f)
-			for _, p in ipairs(f._points) do
-				if p[1] == "RIGHT" then return p[2] end
-			end
-			return nil
-		end
-		local start = nil
-		for _, f in ipairs(shown) do
-			if not isShown[RightRel(f)] then start = f end
-		end
-		local chain, cur = {}, start
-		while cur do
-			chain[#chain + 1] = labelToKey[cur._text]
-			local nextF = nil
-			for _, f in ipairs(shown) do
-				if RightRel(f) == cur then nextF = f end
-			end
-			cur = nextF
-		end
+		table.sort(shown, function(a, b) return a.x < b.x end)
 		local out = {}
-		for i = #chain, 1, -1 do out[#out + 1] = chain[i] end
+		for i = 1, #shown do out[i] = shown[i].key end
 		return table.concat(out, ",")
 	end
 
@@ -557,11 +539,11 @@ return function(Test, AssertEq, AssertTrue)
 			}, function()
 				Advisor.Open()
 				local root = _G.AgioProfitAdvisor
-				AssertEq(AdvisorHeaderOrder(root, labelToKey), "cost,sale,profit,mkt,perDay", "the default order of the movable headers")
-				Agio.Config.Set("profColumns", { cost = false, sale = true, profit = true, mkt = true, perDay = true })
-				AssertEq(AdvisorHeaderOrder(root, labelToKey), "sale,profit,mkt,perDay", "cost hidden: its header is gone")
+				AssertEq(AdvisorHeaderOrder(root, labelToKey), "cost,sale,profit,mkt", "the default order of the movable headers")
+				Agio.Config.Set("profColumns", { cost = false, sale = true, profit = true, mkt = true })
+				AssertEq(AdvisorHeaderOrder(root, labelToKey), "sale,profit,mkt", "cost hidden: its header is gone")
 				Agio.Config.Set("profColumnOrder", { "perDay", "mkt", "profit", "sale", "cost" })
-				AssertEq(AdvisorHeaderOrder(root, labelToKey), "perDay,mkt,profit,sale", "the saved order is rendered")
+				AssertEq(AdvisorHeaderOrder(root, labelToKey), "mkt,profit,sale", "the saved order is rendered: a stale perDay is ignored")
 			end)
 		end)
 		Agio.Config.Set("profColumns", prevVis)

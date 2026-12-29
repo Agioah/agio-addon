@@ -121,7 +121,9 @@ function Table.Create(parent, opts)
 
 	-- A resize lays the table out again (the widths follow the width of the body).
 	body:SetScript("OnSizeChanged", function()
-		t:Refresh()
+		Agio.Theme.Window.Resized(body, "accounting.table", function()
+			t:Refresh()
+		end)
 	end)
 
 	local emptyText = Agio.Theme.CreateText(body, "small", "muted")

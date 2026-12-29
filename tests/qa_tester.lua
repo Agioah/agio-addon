@@ -1015,7 +1015,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(IndexOf("minimap_menu") ~= nil, "the minimap menu has a QA capture")
 		AssertTrue(IndexOf("mail_bulk") ~= nil and IndexOf("mail_contacts") ~= nil and IndexOf("mail_alts") ~= nil,
 			"the mail sections have their QA captures")
-		for _, id in ipairs({ "prof_profit", "prof_recipes", "prof_unknown", "prof_materials", "prof_alts" }) do
+		for _, id in ipairs({ "prof_recipes", "prof_missing", "prof_materials", "prof_alts" }) do
 			AssertTrue(IndexOf(id) ~= nil, "the professions tab " .. id .. " has its QA capture")
 		end
 		local function LabelOf(lang, key)
@@ -1039,5 +1039,87 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(LabelOf("en", "item_finder"), "Find item", "the find item label in en")
 		AssertEq(LabelOf("es", "settings"), "Configuración", "the settings label in es")
 		AssertEq(LabelOf("en", "settings"), "Settings", "the settings label in en")
+	end)
+
+	-- The catalogue index of a test id (the scenes below are run by their id).
+	local function IndexOfScene(id)
+		for i = 1, #QA.Catalog do
+			if QA.Catalog[i].id == id then
+				return i
+			end
+		end
+		error("no catalogue test " .. id)
+	end
+
+	Test("QA scenes: lists_search types lingote de cobre over the copper sample: seven matches, the bar first, while the test runs", function()
+		QA.RunTest(IndexOfScene("lists_search"))
+		AssertEq(QA.active.status, "shown", "the search scene shows its window: " .. tostring(QA.active.message))
+		local BI = Agio.MODULES.BrowseIndex
+		-- As the lists window asks: an item with a market price is known.
+		local index = BI.Get()
+		local function Known(id)
+			return index.byId[id] ~= nil
+		end
+		local all, allTotal = Agio.ItemCatalog.SearchSellable("lingote de cobre", { limit = 50, extra = index.entries, isKnown = Known })
+		local names = {}
+		for i = 1, #all do
+			names[i] = tostring(all[i].id) .. "=" .. tostring(all[i].name)
+		end
+		-- The store of this harness may hold other copper bars (another test stores one): the sample's seven must be among them.
+		local found = 0
+		for i = 1, #all do
+			if all[i].id >= 900501 and all[i].id <= 900507 then
+				found = found + 1
+			end
+		end
+		AssertEq(found, 7, "the seven copper sample items match (matches: " .. table.concat(names, "; ") .. ")")
+		AssertTrue(allTotal >= 7, "more than five items match, so the counter shows")
+		local shown, total = Agio.ItemCatalog.SearchSellable("lingote de cobre", { limit = 5, extra = index.entries, isKnown = Known })
+		AssertEq(total, allTotal, "the total is the same at any limit")
+		AssertEq(#shown, 5, "the suggestions show five rows at a time")
+		AssertTrue(shown[1].name:find("Barra de cobre", 1, true) ~= nil, "the first suggestion is a copper bar")
+		QA.Close()
+	end)
+
+	Test("QA scenes: lists_empty_group shows the shopping lists with a group that has no item, and closes clean", function()
+		QA.RunTest(IndexOfScene("lists_empty_group"))
+		AssertEq(QA.active.status, "shown", "the scene shows its window: " .. tostring(QA.active.message))
+		QA.Close()
+	end)
+
+	Test("QA scenes: mail_refresh holds 18 mails more on the server than the inbox shows, below one page, and a refresh is allowed", function()
+		QA.RunTest(IndexOfScene("mail_refresh"))
+		AssertEq(QA.active.status, "shown", "the scene shows its window: " .. tostring(QA.active.message))
+		local api = Agio.MODULES.MailFSM._api
+		local visible, total = api.GetInboxNumItems()
+		AssertTrue(visible < total and visible < 50, "the server holds more mails than the inbox shows, below one page of 50")
+		AssertEq(total - visible, 18, "18 mails are missing from the inbox")
+		AssertEq(api.CanCheckInbox(), true, "the client allows a refresh now")
+		QA.Close()
+	end)
+
+	Test("QA scenes: deals_refresh opens the Deals window with the Auction House open on the route's own house", function()
+		QA.RunTest(IndexOfScene("deals_refresh"))
+		AssertEq(QA.active.status, "shown", "the scene shows its window: " .. tostring(QA.active.message))
+		local open = Agio.AH.GetOpenHouseKey()
+		local own = Agio.AH.PlayerHouseKey() or "horde"
+		AssertEq(open, own, "the open house is the player's own house, the route's source")
+		QA.Close()
+	end)
+
+	Test("QA scenes: ah_top_sellers opens the neutral house with sales data, and its Buy tab ranks it at once", function()
+		QA.RunTest(IndexOfScene("ah_top_sellers"))
+		AssertEq(QA.active.status, "shown", "the scene shows its window: " .. tostring(QA.active.message))
+		AssertEq(Agio.AH.GetOpenHouseKey(), "neutral", "the neutral house is the open one")
+		AssertEq(Agio.PriceEngine.HasSalesData(nil, "neutral"), true, "the neutral house has sales data, its ranking is built")
+		AssertTrue(#Agio.PriceEngine.GetTopSellers("neutral") > 0, "the ranking lists the sample items with sales")
+		QA.Close()
+	end)
+
+	Test("QA scenes: farm_compact_loot shows the compact widget with a running session, not the idle one", function()
+		QA.RunTest(IndexOfScene("farm_compact_loot"))
+		AssertEq(QA.active.status, "shown", "the scene shows its widget: " .. tostring(QA.active.message))
+		AssertEq(Agio.FarmWidget.StateForTests().mode, "compact", "the widget is compact")
+		QA.Close()
 	end)
 end

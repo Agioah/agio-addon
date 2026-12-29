@@ -687,4 +687,18 @@ Test("Inventory 24: a character without some captures is reported missing, the s
 	end)
 end)
 
+-- Test 25: a newly looted item in bags is included in GetTotals even before the next debounced snapshot runs.
+Test("Inventory 25: GetTotals includes newly looted bag items before the next capture", function()
+	Scenario(function()
+		Fire("PLAYER_LOGIN")
+		-- Loot a brand-new item into bag 0 without firing BAG_UPDATE / capture yet.
+		local LOOT_ID = 98765
+		Client.containers[0][3] = { itemID = LOOT_ID, stackCount = 6 }
+		local charTotals = Inv.GetTotals({ scope = "character", charKey = ME })
+		local acctTotals = Inv.GetTotals({ scope = "account" })
+		AssertEq(charTotals["i:" .. LOOT_ID], 6, "character GetTotals finds the newly looted item before capture")
+		AssertEq(acctTotals["i:" .. LOOT_ID], 6, "account GetTotals finds the newly looted item before capture")
+	end)
+end)
+
 end

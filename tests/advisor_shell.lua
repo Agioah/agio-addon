@@ -59,10 +59,39 @@ return function(Test, AssertEq, AssertTrue)
 					end
 				end
 				if k == "ClearAllPoints" then return function(self) self._points = {} end end
-				if k == "SetScript" or k == "HookScript" then
+				if k == "SetScript" then
 					return function(self, ev, fn) self._scripts[ev] = fn end
 				end
+				if k == "HookScript" then
+					return function(self, ev, fn)
+						local prev = self._scripts[ev]
+						self._scripts[ev] = function(...)
+							if prev then prev(...) end
+							return fn(...)
+						end
+					end
+				end
 				if k == "GetScript" then return function(self, ev) return self._scripts[ev] end end
+				if k == "HasFocus" then return function(self) return self._focused == true end end
+				if k == "SetFocus" then
+					return function(self)
+						self._focused = true
+						if self._scripts.OnEditFocusGained then self._scripts.OnEditFocusGained(self) end
+					end
+				end
+				if k == "ClearFocus" then
+					return function(self)
+						self._focused = false
+						if self._scripts.OnEditFocusLost then self._scripts.OnEditFocusLost(self) end
+					end
+				end
+				if k == "SetEnabled" then
+					return function(self, v)
+						self._enabled = (v and true) or false
+						self._disabled = not self._enabled
+					end
+				end
+				if k == "IsEnabled" then return function(self) return self._enabled ~= false end end
 				return function() end
 			end,
 		})
@@ -118,7 +147,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(f._w, 860, "the window is built at its default width")
 				AssertEq(f._h, 580, "the window is built at its default height")
 			end
-			AssertEq(f.titleText:GetText(), Agio.Strings.T("prof", "adv_title_prof", PROFESSION), "the title is Profesiones · <profession>")
+			AssertEq((f.titleText:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), Agio.Strings.T("prof", "adv_title_prof", PROFESSION), "the title is Profesiones · <profession>")
 		end)
 	end)
 
@@ -152,7 +181,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Advisor shell: four sections (Ganancia, Fabricación, Materiales, Alts) with navigation; Ganancia is the header", function()
+	Test("Advisor shell: four sections (Recetas, Materiales, Recetas que faltan, Cooldowns) with navigation; Recetas is the header", function()
 		WithClient(function()
 			Advisor.Prewarm()
 			local f = _G.AgioProfitAdvisor
@@ -161,10 +190,10 @@ return function(Test, AssertEq, AssertTrue)
 			for i, sec in ipairs(f.nav._sections) do
 				ids[i] = sec.id
 			end
-			AssertEq(table.concat(ids, ","), "profit,recipes,materials,alts,unknown", "the five sections of the window, in order")
-			AssertEq(f.headerTitle:GetText(), Agio.Strings.T("prof", "tab_craft"), "the section title is Ganancia")
-			AssertEq(f.headerSub:GetText(), "", "Ganancia has no subtitle text: its line is the profession picker")
-			AssertTrue(f.headerPicker ~= nil and f.headerPicker._shown == true, "the profession picker is the subtitle line of Ganancia")
+			AssertEq(table.concat(ids, ","), "recipes,materials,missing,alts", "the four sections of the window, in order")
+			AssertEq(f.headerTitle:GetText(), Agio.Strings.T("prof", "tab_recipes"), "the section title is Recetas")
+			AssertEq(f.headerSub:GetText(), " · " .. Agio.Strings.T("prof", "adv_count", 0), "Recetas subtitle is its count: the profession picker sits on that line")
+			AssertTrue(f.headerPicker ~= nil and f.headerPicker._shown == true, "the profession picker is the subtitle line of Recetas")
 		end)
 	end)
 
@@ -240,7 +269,8 @@ return function(Test, AssertEq, AssertTrue)
 			assert(filters, "advisor_shell: the Filtros button of Ganancia was not found")
 			local labels = {
 				rent = Agio.Strings.T("prof", "adv_preset_rent"),
-				craft = Agio.Strings.T("prof", "adv_preset_craft"),
+				bags = Agio.Strings.T("prof", "adv_preset_bags"),
+				fav = Agio.Strings.T("prof", "adv_preset_fav"),
 				sell = Agio.Strings.T("prof", "adv_preset_sell"),
 			}
 			local function On(key)
@@ -254,20 +284,24 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(On("rent"), false, "the presets start off")
 			Choose("rent")
 			AssertEq(On("rent"), true, "a choice turns a preset on")
-			Choose("craft")
-			AssertEq(On("craft"), true, "presets combine")
+			Choose("bags")
+			AssertEq(On("bags"), true, "presets combine")
 			AssertEq(On("rent"), true, "the first preset stays on")
+			Choose("fav")
+			AssertEq(On("fav"), true, "the favorites preset turns on")
 			Choose("rent")
-			Choose("craft")
+			Choose("bags")
+			Choose("fav")
 			AssertEq(On("rent"), false, "a second choice turns it off")
-			AssertEq(On("craft"), false, "the other preset is off too")
+			AssertEq(On("bags"), false, "the bags preset is off too")
+			AssertEq(On("fav"), false, "the fav preset is off too")
 			AssertEq(On("sell"), false, "a preset that was never chosen stays off")
 			Agio.Theme.Menu.Hide()
 		end)
 	end)
 
 	-- The client's profession list: GetProfessions gives the positions, GetProfessionInfo the name (1) and the skill line (7).
-	-- Positions 3 (archaeology) and 4 (fishing) have no recipes and are not offered.
+	-- Position 3 (archaeology) has no recipes and is not offered; position 4 (fishing) and the crafting professions are offered.
 	local function WithProfessions(fn)
 		local savedList, savedInfo = _G.GetProfessions, _G.GetProfessionInfo
 		local infos = {
@@ -317,50 +351,138 @@ return function(Test, AssertEq, AssertTrue)
 				for i, item in ipairs(picker._items) do
 					labels[i] = item.label
 				end
-				AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Cocina,Primeros auxilios", "the professions with recipes, in the client's order")
+				AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Pesca,Cocina,Primeros auxilios", "the professions with recipes (Fishing included, Archaeology excluded), in the client's order")
 				AssertEq(picker._active, 171, "the open profession is selected by its skill line")
 				AssertEq(picker._label._text, "Alquimia", "the picker shows the open profession")
 			end)
 		end)
 	end)
 
-	Test("Advisor shell: choosing another profession opens it through the client; without that call the choice is refused with a toast", function()
+	Test("Advisor shell: First Aid is offered in WoW: Forever, where it holds the third position", function()
+		WithProfessions(function()
+			_G.GetProfessions = function() return 11, 12, 16, 14, 15 end
+			local labels = {}
+			for i, item in ipairs(Agio.MODULES.AdvisorModel.CraftProfessions()) do
+				labels[i] = item.label
+			end
+			AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Primeros auxilios,Pesca,Cocina", "every learned profession, in the client's order")
+		end)
+	end)
+
+	-- The spell of each profession in the client's spell book, by its offset (GetProfessionInfo's sixth value is 0 in the list above).
+	local function WithSpells(fn)
+		local savedInfo, savedBook, savedNotify = _G.GetProfessionInfo, _G.C_SpellBook, Agio.Kit.Notify
+		local base = _G.GetProfessionInfo
+		_G.GetProfessionInfo = function(index)
+			local name, icon, rank, max, n, _, line = base(index)
+			return name, icon, rank, max, n, index * 10, line
+		end
+		_G.C_SpellBook = { GetSpellBookItemInfo = function(slot) return { spellID = slot * 100 } end }
+		-- Fishing's spell fishes: it opens no recipe list.
+		_G.C_TradeSkillUI.CanTradeSkillShowCraftingUI = function(spellID) return spellID ~= 14100 end
+		local toasts = {}
+		Agio.Kit.Notify = function(text) toasts[#toasts + 1] = text end
+		local ok, err = pcall(fn, toasts)
+		_G.GetProfessionInfo, _G.C_SpellBook, Agio.Kit.Notify = savedInfo, savedBook, savedNotify
+		_G.ProfessionsFrame, _G.InCombatLockdown = nil, nil
+		Agio.UI.ProfessionMenu.ResetForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	Test("Advisor shell: the profession list is made of secure buttons that cast each profession's spell; nothing protected is called", function()
+		local savedFrame, savedCombat, savedParent = _G.ProfessionsFrame, _G.InCombatLockdown, _G.UIParent
+		_G.UIParent = NewWidget("Frame")
 		WithClient(function()
 			WithProfessions(function()
-				_G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Alquimia" } end
-				local opened = {}
-				_G.C_TradeSkillUI.OpenTradeSkill = function(skillLine) opened[#opened + 1] = skillLine end
-				local savedMenu, savedNotify = Agio.Theme.Menu, Agio.Kit.Notify
-				local menuItems = nil
-				Agio.Theme.Menu = { Show = function(_, items) menuItems = items end }
-				local toasts = {}
-				Agio.Kit.Notify = function(text) toasts[#toasts + 1] = text end
-				local ok, err = pcall(function()
+				WithSpells(function(toasts)
+					_G.ProfessionsFrame = nil
+					_G.C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionName = "Alquimia" } end
+					_G.C_TradeSkillUI.OpenTradeSkill = function() error("OpenTradeSkill is protected") end
+					local closed = 0
+					_G.C_TradeSkillUI.CloseTradeSkill = function() closed = closed + 1 end
+					Agio.UI.ProfessionMenu.ResetForTests()
+					local parents = {}
+					local create = _G.CreateFrame
+					_G.CreateFrame = function(kind, name, parent, template)
+						local w = create(kind, name, parent)
+						w._attr = {}
+						w.SetAttribute = function(self, k, v) self._attr[k] = v end
+						if template == "SecureActionButtonTemplate" then
+							w._secure = true
+							parents[#parents + 1] = parent
+						end
+						return w
+					end
 					Advisor.Refresh()
 					local picker = FindPicker(_G.AgioProfitAdvisor)
 					assert(picker, "advisor_shell: the profession picker was not found")
 					picker._scripts.OnClick(picker)
-					local cocina = nil
-					for _, item in ipairs(menuItems or {}) do
-						if item.label == "Cocina" then
-							cocina = item
-						end
+					local rows, labels, spells = Agio.UI.ProfessionMenu.RowsForTests(), {}, {}
+					for i, row in ipairs(rows) do
+						AssertEq(row._secure, true, "each row is a secure button")
+						labels[i], spells[i] = row._label._text, tostring(row._attr.spell)
+						AssertEq(row._attr.type, row._attr.spell and "spell" or nil, "that casts, or does nothing on the open profession")
 					end
-					assert(cocina, "advisor_shell: the menu does not offer Cocina")
-					cocina.onClick()
-					AssertEq(table.concat(opened, ","), "185", "the client opens the picked profession by its skill line")
-					AssertEq(picker._active, 185, "the picker shows the profession it asked the client for")
-					_G.C_TradeSkillUI.OpenTradeSkill = nil
-					cocina.onClick()
-					AssertEq(#toasts, 1, "a refused switch says so once")
-					AssertEq(toasts[1], Agio.Strings.T("prof", "adv_prof_switch_unavailable"), "the refusal is the switch toast")
-					AssertEq(picker._active, 171, "the picker goes back to the open profession")
+					AssertEq(table.concat(labels, ","), "Alquimia,Herrería,Cocina,Primeros auxilios", "Fishing would fish: it is not offered")
+					AssertEq(table.concat(spells, ","), "nil,12100,15100,16100", "the open profession casts nothing")
+					AssertEq(parents[1]._parent, _G.UIParent, "the menu is no child of Agio's window, which would become protected")
+					rows[2]._scripts.PreClick(rows[2])
+					AssertEq(closed, 0, "a change of profession closes nothing first")
+					rows[2]._scripts.PostClick(rows[2])
+					AssertEq(Agio.UI.ProfessionMenu.IsShown(), false, "a choice closes the menu")
+
+					-- The game's general page, with Alquimia still open behind it.
+					_G.ProfessionsFrame = { IsShown = function() return true end, BookPage = { IsShown = function() return true end } }
+					picker._scripts.OnClick(picker)
+					rows = Agio.UI.ProfessionMenu.RowsForTests()
+					AssertEq(rows[1]._attr.spell, 11100, "there every profession can be chosen")
+					rows[1]._scripts.PreClick(rows[1])
+					AssertEq(closed, 1, "the one still open is closed first, or its spell would only close it")
+					Agio.UI.ProfessionMenu.Hide()
+
+					_G.InCombatLockdown = function() return true end
+					picker._scripts.OnClick(picker)
+					AssertEq(toasts[#toasts], Agio.Strings.T("prof", "adv_prof_switch_unavailable"), "in combat it says it cannot")
+					AssertEq(Agio.UI.ProfessionMenu.IsShown(), false, "and shows nothing")
 				end)
-				Agio.Theme.Menu, Agio.Kit.Notify = savedMenu, savedNotify
-				if not ok then
-					error(err, 0)
-				end
 			end)
 		end)
+		_G.ProfessionsFrame, _G.InCombatLockdown, _G.UIParent = savedFrame, savedCombat, savedParent
+	end)
+
+	Test("Advisor shell: on the game's general page the recipe sections show a text instead of the last profession", function()
+		local savedFrame = _G.ProfessionsFrame
+		local ok, err = pcall(WithClient, function()
+			WithProfessions(function()
+				local overview = true
+				_G.ProfessionsFrame = { IsShown = function() return true end, BookPage = { IsShown = function() return overview end } }
+				Advisor.ResetForTests()
+				Advisor.Open()
+				local f = _G.AgioProfitAdvisor
+				local texts = {}
+				Walk(f, function(w)
+					if w._shown and w._text and w._text ~= "" then
+						texts[w._text] = true
+					end
+				end)
+				AssertEq(texts[Agio.Strings.T("prof", "adv_prof_choose")], true, "it asks to choose a profession")
+				AssertEq(texts[Agio.Strings.T("prof", "adv_overview_hint")], true, "and says how")
+				AssertEq(f.titleText:GetText(), Agio.Strings.T("prof", "adv_title"), "the title names no profession")
+				AssertEq(f.aside:IsShown(), false, "there is no side panel")
+				Agio.Events.FireWoWEventForTests("TRADE_SKILL_CLOSE")
+				AssertEq(Advisor.IsShown(), true, "a profession closed behind the page does not close Agio")
+				overview = false
+				Advisor.Refresh()
+				AssertEq(f.aside:IsShown(), true, "a profession brings the side panel back")
+				Agio.Events.FireWoWEventForTests("TRADE_SKILL_CLOSE")
+				AssertEq(Advisor.IsShown(), false, "and closing it closes Agio")
+			end)
+		end)
+		_G.ProfessionsFrame = savedFrame
+		if not ok then
+			error(err, 0)
+		end
 	end)
 end

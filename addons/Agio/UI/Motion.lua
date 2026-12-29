@@ -46,6 +46,9 @@ local progressDriver = nil
 local MAX_FRAME_STEP = 1 / 30
 local progressHooked = setmetatable({}, { __mode = "k" })
 
+-- Re-draws every attention blink for the current setting and suppression (defined with Motion.SetAttention).
+local RefreshAttentions
+
 local function IsEnabled()
 	if suppressed then
 		return false
@@ -145,6 +148,16 @@ local function EaseOut(t)
 	return 1 - u * u * u
 end
 
+--- The ease-out curve of the sale animations and of Motion.Progress: out(x) = 1 - (1 - x)^3, for x from 0 to 1.
+Motion.Out = EaseOut
+
+--- The smoothstep curve of the sale animations: smooth(x) = x * x * (3 - 2 * x), for x from 0 to 1.
+---@param x number
+---@return number
+function Motion.Smooth(x)
+	return x * x * (3 - 2 * x)
+end
+
 local function Advance(step)
 	local runs = {}
 	for owner, run in pairs(progressRuns) do
@@ -157,7 +170,8 @@ local function Advance(step)
 			if run.t >= run.dur then
 				EndRun(owner, run)
 			else
-				Agio.SafeCall("motion", "progress.tick", run.fn, EaseOut(run.t / run.dur))
+				local linearP = run.t / run.dur
+				Agio.SafeCall("motion", "progress.tick", run.fn, run.linear and linearP or EaseOut(linearP))
 			end
 		end
 	end
@@ -230,6 +244,7 @@ function Motion.SetSuppressed(on)
 			EndRun(runs[i].owner, runs[i].run)
 		end
 	end
+	RefreshAttentions()
 	if Agio.Log then
 		Agio.Log("info", "motion", "motion.suppressed", on and "Animations suppressed for this session" or "Animations back to the player's setting", { on = on })
 	end
@@ -241,13 +256,15 @@ function Motion.IsSuppressed()
 	return suppressed
 end
 
---- Runs fn(progress) from 0 to 1 over `duration` seconds on a shared driver, with an ease-out, and always ends with fn(1).
+--- Runs fn(progress) from 0 to 1 over `duration` seconds on a shared driver, and always ends with fn(1). By default the
+--- progress is eased (ease-out); with opts.linear = true it is the linear time, so the caller applies its own curve.
 --- A new run for the same owner replaces the old one (the old run's last call is dropped). Hiding the owner ends the run
 --- with fn(1). With animations off, or without a driver, fn(1) runs at once. The caller owns what the value draws.
 ---@param owner table|Frame the frame the run belongs to (its hide ends the run)
 ---@param duration number seconds
 ---@param fn fun(progress: number)
-function Motion.Progress(owner, duration, fn)
+---@param opts table|nil optional: linear = true gives fn the linear time (0 to 1) instead of the ease-out
+function Motion.Progress(owner, duration, fn, opts)
 	if not owner or type(fn) ~= "function" then
 		return
 	end
@@ -262,7 +279,7 @@ function Motion.Progress(owner, duration, fn)
 		return
 	end
 	HookOwner(owner)
-	progressRuns[owner] = { dur = dur, t = 0, fn = fn }
+	progressRuns[owner] = { dur = dur, t = 0, fn = fn, linear = type(opts) == "table" and opts.linear == true }
 	driver:SetScript("OnUpdate", OnProgressTick)
 	Agio.SafeCall("motion", "progress.start", fn, 0)
 end
@@ -762,6 +779,244 @@ end
 function Motion.IsPulsing(button)
 	local overlay = button and pulseOverlays[button]
 	return overlay ~= nil and overlay._pulseActive == true
+end
+
+-- ============================================================================
+-- Attention (SetAttention): the blink that calls for the player's eye on a control that needs them (the "?" of a tour, the
+-- mailbox refresh, a tab with news). Part "all" (the default) is the whole control: it pulses between ATTENTION_LOW and
+-- ATTENTION_HIGH and carries the accent glow of SetPulse. Part "text" blinks only the text of its label: the background, the
+-- border and the icon stay steady. With the player's animations off, the control is steady at full alpha.
+-- ============================================================================
+local ATTENTION_LOW = 0.25
+local ATTENTION_HIGH = 1.0
+local ATTENTION_DUR = 1.0
+
+---@class AgioAttentionTarget: Frame
+---@field _label FontString|nil the text of a labelled button (Theme.Button)
+
+-- target -> state { active, part, label, rest, mode }. mode is "blink", "steady" or nil (nothing is drawn: the control is
+-- hidden). rest is the alpha the blinking part had before the attention started, restored when it stops. The table is
+-- weak-keyed and a state never refers to its target, so a dropped control is collected.
+local attention = setmetatable({}, { __mode = "k" })
+local attentionHooked = setmetatable({}, { __mode = "k" })
+local attentionEvents = false
+
+local function IsShownTarget(target)
+	return not (target.IsShown and not target:IsShown())
+end
+
+-- The part's own frame: the label for "text", the whole control for "all".
+local function AttentionOwner(target, state)
+	if state.part == "text" then
+		return state.label
+	end
+	return target
+end
+
+local function ReadAlpha(frame)
+	if frame and frame.GetAlpha then
+		return frame:GetAlpha() or 1
+	end
+	return 1
+end
+
+-- Stops the animations of a state's part. The alpha is left as it is.
+local function StopAttentionParts(target, state)
+	if state.part == "text" then
+		if state.label then
+			Motion.Stop(state.label)
+			Motion.CancelProgress(state.label)
+		end
+	else
+		Motion.SetPulse(target, false)
+		Motion.Stop(target)
+	end
+end
+
+-- The steady look: full alpha, no glow, no animation (animations off, suppressed, or the state turned steady).
+local function SteadyAttentionParts(target, state)
+	StopAttentionParts(target, state)
+	local owner = AttentionOwner(target, state)
+	if owner and owner.SetAlpha then
+		owner:SetAlpha(ATTENTION_HIGH)
+	end
+	state.mode = "steady"
+end
+
+-- Offline frame without an animation group (the label of a fake client): the same cycle as a progress run on the shared driver.
+-- The run starts again at its end while the attention is on; a stop or a hide cancels it.
+local function DriveAttentionText(state)
+	local label = state.label
+	Motion.Progress(label, ATTENTION_DUR, function(p)
+		if label.SetAlpha then
+			label:SetAlpha(ATTENTION_LOW + (ATTENTION_HIGH - ATTENTION_LOW) * Motion.Smooth(math.abs(p * 2 - 1)))
+		end
+		if p >= 1 and state.active and state.label == label and IsEnabled() then
+			DriveAttentionText(state)
+		end
+	end, { linear = true })
+end
+
+local function StartAttentionParts(target, state)
+	local owner = AttentionOwner(target, state)
+	if not owner then
+		return
+	end
+	if state.part == "text" then
+		if CanAnimate(owner) then
+			Motion.Pulse(owner, ATTENTION_LOW, ATTENTION_HIGH, ATTENTION_DUR)
+		else
+			DriveAttentionText(state)
+		end
+	else
+		Motion.Pulse(target, ATTENTION_LOW, ATTENTION_HIGH, ATTENTION_DUR)
+		Motion.SetPulse(target, true)
+	end
+	-- A session suppression ends the blink at its steady look, as it does for Pulse and SetPulse.
+	SetFinisher(owner, "attention", function()
+		SteadyAttentionParts(target, state)
+	end)
+end
+
+-- True while the state's blink really runs: its cycle group plays (or the driver runs it, offline). A group that a hidden
+-- parent stopped in the client reports false, so the next call starts it again (as SetPulse does for its group).
+local function AttentionRunning(target, state)
+	local owner = AttentionOwner(target, state)
+	if not owner then
+		return true
+	end
+	if not CanAnimate(owner) then
+		return state.part ~= "text" or Motion.IsProgressing(owner)
+	end
+	local slots = frameSlots[owner]
+	local group = slots and slots.pulse
+	return group ~= nil and (type(group.IsPlaying) ~= "function" or group:IsPlaying() == true)
+end
+
+-- Draws what the state asks for now. `force` restarts a blink that is already on (a show, a setting change).
+local function RenderAttention(target, state, force)
+	if not state.active then
+		return
+	end
+	if not IsEnabled() then
+		if state.mode ~= "steady" or force then
+			SteadyAttentionParts(target, state)
+		end
+		return
+	end
+	if not IsShownTarget(target) then
+		StopAttentionParts(target, state)
+		state.mode = nil
+		return
+	end
+	if state.mode == "blink" and not force and AttentionRunning(target, state) then
+		return
+	end
+	StopAttentionParts(target, state)
+	StartAttentionParts(target, state)
+	state.mode = "blink"
+end
+
+-- Ends a state: stops its animations and puts back the alpha its part had before.
+local function ClearAttention(target, state)
+	StopAttentionParts(target, state)
+	local owner = AttentionOwner(target, state)
+	if owner and owner.SetAlpha and state.rest then
+		owner:SetAlpha(state.rest)
+	end
+	state.mode = nil
+end
+
+RefreshAttentions = function()
+	for target, state in pairs(attention) do
+		if state.active then
+			RenderAttention(target, state, true)
+		end
+	end
+end
+
+-- Once per control: a show restarts its blink, a hide stops it (the client stops the groups of a hidden frame anyway).
+local function EnsureAttentionHooks(target)
+	if not attentionEvents and Agio.Events and type(Agio.Events.On) == "function" then
+		attentionEvents = true
+		local event = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.CONFIG_CHANGED) or "CONFIG_CHANGED"
+		Agio.Events.On(event, function(key)
+			if key == nil or key == "uiAnimationsEnabled" then
+				RefreshAttentions()
+			end
+		end)
+	end
+	if attentionHooked[target] then
+		return
+	end
+	attentionHooked[target] = true
+	if type(target.HookScript) ~= "function" then
+		return
+	end
+	target:HookScript("OnShow", function(self)
+		local state = attention[self]
+		if state and state.active then
+			RenderAttention(self, state, true)
+		end
+	end)
+	target:HookScript("OnHide", function(self)
+		local state = attention[self]
+		if state and state.active then
+			StopAttentionParts(self, state)
+			state.mode = nil
+		end
+	end)
+end
+
+--- Starts or stops the attention blink of a control that calls for the player (the "?" of a tour with a tour pending, a
+--- mailbox that can be refreshed, a tab with news). Idempotent: a second call with the same part and label changes nothing.
+--- It restarts by itself when the control, or a parent, is hidden and shown again; with the player's animations off (or a
+--- session suppression) it stays steady at full alpha, and it follows the setting when it changes. A stop restores the alpha.
+--- opts nil or { part = "all" }: the whole control pulses, with the accent glow (the look of the "?").
+--- opts { part = "text", label = FontString|nil }: only the text blinks; label defaults to the control's own `_label`
+--- (Theme.Button). The background, border and icon stay steady, and the text keeps its colour (the theme owns it).
+---@param target AgioAttentionTarget
+---@param active boolean
+---@param opts table|nil
+function Motion.SetAttention(target, active, opts)
+	if not target then
+		return
+	end
+	if active ~= true then
+		local state = attention[target]
+		if state then
+			state.active = false
+			ClearAttention(target, state)
+			attention[target] = nil
+		end
+		return
+	end
+	local part = (type(opts) == "table" and opts.part == "text") and "text" or "all"
+	local label = nil
+	if part == "text" then
+		label = (type(opts) == "table" and opts.label) or target._label
+	end
+	local state = attention[target]
+	if state and (state.part ~= part or state.label ~= label) then
+		ClearAttention(target, state)
+		state = nil
+	end
+	if not state then
+		local owner = (part == "text") and label or target
+		state = { part = part, label = label, rest = ReadAlpha(owner), mode = nil, active = true }
+		attention[target] = state
+	end
+	state.active = true
+	EnsureAttentionHooks(target)
+	RenderAttention(target, state, false)
+end
+
+--- True while the attention blink of `target` is on (it may be steady when the animations are off).
+---@param target AgioAttentionTarget|nil
+---@return boolean
+function Motion.HasAttention(target)
+	local state = target and attention[target]
+	return state ~= nil and state.active == true
 end
 
 ---@param frame Frame

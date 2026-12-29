@@ -2,13 +2,20 @@ local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
 
--- The "Visión general" section of the accounting window (Agio_Accounting): four cards (net result with its change against the
--- previous period, sales, purchases, expenses), the gold chart of the account, and "Lo que más deja", every item that leaves a
--- gain in the period, the best first. Every figure is read from the ledger through Agio.AccountingWindow for the window's period
--- and character. The section is a view of the Dashboard host (RegisterTab): Refresh redraws it, Subtitle gives its count.
+-- The "Visión general" section of the accounting window (Agio_Accounting): five cards (current gold, net result with its
+-- change against the previous period, sales, purchases, expenses), the gold chart of the account, and "Lo que más deja",
+-- every item that leaves a gain in the period, the best first. Every figure is read from the ledger through
+-- Agio.AccountingWindow for the window's period and character; current gold is read from Agio.Accounting.GetCurrentGold.
+-- The section is a view of the Dashboard host (RegisterTab): Refresh redraws it, Subtitle gives its count.
 
 if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("accounting_window", {
+		kpi_gold = { es = "Oro actual", en = "Current gold" },
+		kpi_gold_chars_one = { es = "%d personaje", en = "%d character" },
+		kpi_gold_chars_many = { es = "%d personajes", en = "%d characters" },
+		kpi_gold_no_data = { es = "sin datos: entra con este personaje", en = "no data: log in with this character" },
+		kpi_gold_tip_more = { es = "y %d más", en = "and %d more" },
+		kpi_gold_tip_realm = { es = "Solo cuentan los personajes que Agio ha visto en este reino.", en = "Only characters Agio has seen on this realm count." },
 		kpi_net = { es = "Ganancia neta", en = "Net result" },
 		kpi_sales = { es = "Ventas", en = "Sales" },
 		kpi_purchases = { es = "Compras", en = "Purchases" },
@@ -19,8 +26,7 @@ if Agio.Strings and Agio.Strings.Register then
 		kpi_sales_many = { es = "%d ventas", en = "%d sales" },
 		kpi_purchases_one = { es = "%d compra", en = "%d purchase" },
 		kpi_purchases_many = { es = "%d compras", en = "%d purchases" },
-		kpi_change_up = { es = "▲ %d%%", en = "▲ %d%%" },
-		kpi_change_down = { es = "▼ %d%%", en = "▼ %d%%" },
+		kpi_change_pct = { es = "%d%%", en = "%d%%" },
 		kpi_change_vs = { es = " vs. período anterior", en = " vs. previous period" },
 		kpi_no_previous = { es = "sin período anterior con datos", en = "no previous period with data" },
 		chart_title = { es = "Oro", en = "Gold" },
@@ -99,6 +105,8 @@ Agio.UI.SummaryTab = Summary
 ---@field label FontString
 ---@field value FontString
 ---@field sub FontString
+---@field _fullValue string|nil
+---@field _shortValue string|nil
 
 -- The empty state of a panel (the prototype's .empty): the chart icon of the section over its text, centred in the panel.
 ---@class AccountingEmptyBlock: Frame
@@ -143,10 +151,49 @@ local function NewCard(parent)
 	local Theme = Agio.Theme
 	local card = Theme.Panels.CreateKPI(parent, "", "0") --[[@as AccountingCard]]
 	Theme.Text.Apply(card.value, "header", 21)
+	card.value:SetWordWrap(false)
 	card.sub:SetPoint("RIGHT", card, "RIGHT", -PAD_X, 0)
 	card.sub:SetJustifyH("LEFT")
+	card.sub:SetWordWrap(true)
 	return card
 end
+
+-- Fits a money figure inside its KPI card: if the compact string exceeds the card's inner width, fall back to gold only.
+local function FitCardValue(card, fullText, shortText)
+	card._fullValue = fullText
+	card._shortValue = shortText
+	card.value:SetText(fullText)
+	local cardW = (card.GetWidth and card:GetWidth()) or 0
+	local maxW = cardW - 2 * PAD_X
+	if shortText and maxW > 0 and card.value.GetStringWidth and (card.value:GetStringWidth() or 0) > maxW then
+		card.value:SetText(shortText)
+	end
+end
+
+local function FormatShortMoney(copper, signed)
+	if copper == nil or not Agio.Money or type(Agio.Money.FormatGold) ~= "function" then
+		return nil
+	end
+	local n = tonumber(copper) or 0
+	if not signed then
+		return Agio.Money.FormatGold(n)
+	end
+	local g = Agio.Money.ToParts(n)
+	if g <= 0 then
+		return Agio.AccountingWindow.Money(n, true)
+	end
+	local positive = n >= 0
+	local sign = positive and "+" or "-"
+	return Agio.Money.SignColor(positive) .. sign .. Agio.Money.FormatGold(n) .. "|r"
+end
+
+local function SetCardMoney(card, copper, signed)
+	local fullText = Agio.AccountingWindow.Money(copper, signed)
+	local shortText = FormatShortMoney(copper, signed) or fullText
+	FitCardValue(card, fullText, shortText)
+end
+
+local GOLD_TIP_MAX_ROWS = 10
 
 ---@class AccountingTopRow: Frame
 ---@field name FontString
@@ -217,18 +264,47 @@ local function GoldAxisText(copper)
 	return string.format("%dg", math.floor(gold + 0.5))
 end
 
--- The change of the net result against the previous period, as the card's line.
+-- The change of the net result against the previous period, as the card's line: the text, and the direction ("up" or
+-- "down", nil without a previous period). The direction is an arrow icon (SetChangeArrow): the card's font has no arrow glyph.
 local function ChangeText(figures)
 	local net = figures.totals.net
 	local prev = figures.previous.net
 	if prev <= 0 then
-		return T("kpi_no_previous")
+		return T("kpi_no_previous"), nil
 	end
 	local pct = math.floor(((net - prev) / prev) * 100 + (net >= prev and 0.5 or -0.5))
 	local positive = pct >= 0
-	local amount = positive and T("kpi_change_up", pct) or T("kpi_change_down", -pct)
+	local amount = T("kpi_change_pct", math.abs(pct))
 	-- The percentage takes the sign's colour (the prototype's .g and .b), the rest of the line the card's text colour.
-	return Agio.Money.SignColor(positive) .. amount .. "|r" .. T("kpi_change_vs")
+	return Agio.Money.SignColor(positive) .. amount .. "|r" .. T("kpi_change_vs"), positive and "up" or "down"
+end
+
+local CHANGE_ARROW = 8 -- the arrow icon of the change line, in pixels
+local CHANGE_GAP = 4 -- from the arrow to the line
+local CHANGE_SUB_Y = -9 -- the line's offset from the figure's box (the same as Theme.Panels' KPI line)
+
+--- The arrow of a card's change line, before the line ("up", "down"), or none (dir nil: the line keeps its place). The line
+--- is anchored after the arrow. Both anchors are set here, from the card's figure, so no anchor is read back.
+---@param card table
+---@param dir string|nil
+local function SetChangeArrow(card, dir)
+	if not card.changeArrow then
+		card.changeArrow = card:CreateTexture(nil, "OVERLAY")
+		card.changeArrow:SetSize(CHANGE_ARROW, CHANGE_ARROW)
+	end
+	local arrow = card.changeArrow
+	local indent = dir and (CHANGE_ARROW + CHANGE_GAP) or 0
+	card.sub:ClearAllPoints()
+	card.sub:SetPoint("TOPLEFT", card.value, "BOTTOMLEFT", indent, CHANGE_SUB_Y)
+	card.sub:SetPoint("RIGHT", card, "RIGHT", -PAD_X, 0)
+	if dir then
+		Agio.Theme.Icons.Bind(arrow, dir == "up" and "up" or "down", dir == "up" and "good" or "bad")
+		arrow:ClearAllPoints()
+		arrow:SetPoint("TOPLEFT", card.value, "BOTTOMLEFT", 0, CHANGE_SUB_Y - 2)
+		arrow:Show()
+	else
+		arrow:Hide()
+	end
 end
 
 local function CountText(n, one, many)
@@ -252,19 +328,61 @@ function Summary.Create(host, ctx)
 	kpiRow:SetHeight(CARD_H)
 
 	local cards = {}
-	for i = 1, 4 do
+	for i = 1, 5 do
 		cards[i] = NewCard(kpiRow)
 	end
-	-- The four cards share the row: each takes a quarter of its width, CARD_GAP apart.
+	-- The five cards share the row: each takes a fifth of its width, CARD_GAP apart.
 	local function LayoutCards()
-		local w = (kpiRow:GetWidth() - 3 * CARD_GAP) / 4
-		for i = 1, 4 do
+		local w = (kpiRow:GetWidth() - 4 * CARD_GAP) / 5
+		for i = 1, 5 do
 			cards[i]:ClearAllPoints()
 			cards[i]:SetPoint("TOPLEFT", kpiRow, "TOPLEFT", (i - 1) * (w + CARD_GAP), 0)
 			cards[i]:SetSize(math.max(1, w), CARD_H)
+			if cards[i]._fullValue then
+				FitCardValue(cards[i], cards[i]._fullValue, cards[i]._shortValue)
+			end
 		end
 	end
-	kpiRow:SetScript("OnSizeChanged", LayoutCards)
+	kpiRow:SetScript("OnSizeChanged", function()
+		Theme.Window.Resized(kpiRow, "summary.cards", LayoutCards)
+	end)
+
+	-- Tooltip of the current gold card: exact money, and for "all" up to 10 characters sorted largest first plus the realm note.
+	local goldCard = cards[1]
+	goldCard:EnableMouse(true)
+	goldCard:SetScript("OnEnter", function(self)
+		local Tooltip = Agio.Theme and Agio.Theme.Tooltip
+		if not Tooltip or type(Tooltip.ShowLines) ~= "function" then
+			return
+		end
+		local charKey = ctx.getCharacter()
+		local all = charKey == nil or charKey == "" or charKey == "all"
+		local info = Agio.Accounting.GetCurrentGold(charKey)
+		local lines = { T("kpi_gold") }
+		if all then
+			lines[#lines + 1] = Agio.Money.Format(info.copper or 0)
+			local breakdown = type(Agio.Accounting.GetGoldBreakdown) == "function" and Agio.Accounting.GetGoldBreakdown() or {}
+			local shown = math.min(#breakdown, GOLD_TIP_MAX_ROWS)
+			for i = 1, shown do
+				local entry = breakdown[i]
+				lines[#lines + 1] = string.format("%s: %s", entry.name, Agio.Money.Format(entry.copper))
+			end
+			if #breakdown > GOLD_TIP_MAX_ROWS then
+				lines[#lines + 1] = T("kpi_gold_tip_more", #breakdown - GOLD_TIP_MAX_ROWS)
+			end
+			lines[#lines + 1] = T("kpi_gold_tip_realm")
+		elseif info.copper == nil then
+			lines[#lines + 1] = T("kpi_gold_no_data")
+		else
+			lines[#lines + 1] = Agio.Money.Format(info.copper)
+		end
+		Tooltip.ShowLines(self, lines, "ANCHOR_TOP")
+	end)
+	goldCard:SetScript("OnLeave", function()
+		if Agio.Theme and Agio.Theme.Tooltip and type(Agio.Theme.Tooltip.Hide) == "function" then
+			Agio.Theme.Tooltip.Hide()
+		end
+	end)
 
 	local lower = CreateFrame("Frame", nil, host)
 	lower:SetPoint("TOPLEFT", kpiRow, "BOTTOMLEFT", 0, -LOWER_GAP)
@@ -410,26 +528,57 @@ function Summary.Create(host, ctx)
 		topBar:SetRange(count * TOP_ROW_STEP, topList:GetHeight() or 0)
 		DrawTop(false)
 	end
-	topList:SetScript("OnSizeChanged", Relayout)
+	topList:SetScript("OnSizeChanged", function()
+		Theme.Window.Resized(topList, "summary.top", Relayout)
+	end)
 	-- The wheel moves one row a step; the bar takes the offset, clamps it and redraws.
 	topList:SetScript("OnMouseWheel", function(_, delta)
 		topBar:SetOffset(topBar:GetOffset() - delta * TOP_ROW_STEP)
 	end)
 
+	local function RefreshGoldCard()
+		local charKey = ctx.getCharacter()
+		local all = charKey == nil or charKey == "" or charKey == "all"
+		local info = Agio.Accounting.GetCurrentGold(charKey)
+		SetUpperLabel(cards[1].label, "kpi_gold")
+		if not all and info.copper == nil then
+			FitCardValue(cards[1], "—", nil)
+			cards[1].sub:SetText(T("kpi_gold_no_data"))
+			return
+		end
+		SetCardMoney(cards[1], info.copper or 0, false)
+		if all then
+			cards[1].sub:SetText(CountText(info.characters or 0, "kpi_gold_chars_one", "kpi_gold_chars_many"))
+		else
+			cards[1].sub:SetText("")
+		end
+	end
+
 	local function RefreshCards(figures)
 		local tot = figures.totals
-		SetUpperLabel(cards[1].label, "kpi_net")
-		cards[1].value:SetText(Agio.AccountingWindow.Money(tot.net, true))
-		cards[1].sub:SetText(ChangeText(figures))
-		SetUpperLabel(cards[2].label, "kpi_sales")
-		cards[2].value:SetText(Agio.AccountingWindow.Money(tot.sales))
-		cards[2].sub:SetText(CountText(tot.nSales, "kpi_sales_one", "kpi_sales_many"))
-		SetUpperLabel(cards[3].label, "kpi_purchases")
-		cards[3].value:SetText(Agio.AccountingWindow.Money(tot.purchases))
-		cards[3].sub:SetText(CountText(tot.nPurchases, "kpi_purchases_one", "kpi_purchases_many"))
-		SetUpperLabel(cards[4].label, "kpi_expenses")
-		cards[4].value:SetText(Agio.AccountingWindow.Money(tot.expenses))
-		cards[4].sub:SetText(T("kpi_expenses_hint"))
+		RefreshGoldCard()
+		SetUpperLabel(cards[2].label, "kpi_net")
+		SetCardMoney(cards[2], tot.net, true)
+		local change, dir = ChangeText(figures)
+		cards[2].sub:SetText(change)
+		SetChangeArrow(cards[2], dir)
+		SetUpperLabel(cards[3].label, "kpi_sales")
+		SetCardMoney(cards[3], tot.sales, false)
+		cards[3].sub:SetText(CountText(tot.nSales, "kpi_sales_one", "kpi_sales_many"))
+		SetUpperLabel(cards[4].label, "kpi_purchases")
+		SetCardMoney(cards[4], tot.purchases, false)
+		cards[4].sub:SetText(CountText(tot.nPurchases, "kpi_purchases_one", "kpi_purchases_many"))
+		SetUpperLabel(cards[5].label, "kpi_expenses")
+		SetCardMoney(cards[5], tot.expenses, false)
+		cards[5].sub:SetText(T("kpi_expenses_hint"))
+	end
+
+	if Agio.Events and type(Agio.Events.On) == "function" then
+		Agio.Events.On(Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.ACCOUNTING_UPDATED or "ACCOUNTING_UPDATED", function()
+			if host:IsShown() then
+				RefreshGoldCard()
+			end
+		end)
 	end
 
 	-- The section opening (its host shows) grows the bars: the next draw with rows, while the host is shown, animates them.
@@ -477,7 +626,7 @@ function Summary.Create(host, ctx)
 			})
 	end
 
-	-- The zones the guided tour lights (Agio.Tour): the four cards, the gold chart panel and "Lo que más deja".
+	-- The zones the guided tour lights (Agio.Tour): the five cards, the gold chart panel and "Lo que más deja".
 	view.tourParts = { kpis = cards, chart = chartPanel, top = topPanel }
 
 	--- The count of the window's subtitle: the movements of the period.

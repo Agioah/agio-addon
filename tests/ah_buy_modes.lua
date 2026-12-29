@@ -1367,4 +1367,41 @@ return function(Test, AssertEq, AssertTrue)
 				end)
 			end)
 		end)
+
+		Test("Ask Mode (non-commodity): mode change, R (StopAll) and AH_CLOSED close the open confirmation modal and end the click once", function()
+			for _, trigger in ipairs({ "mode", "refresh", "ah_closed" }) do
+				WithStubbedBuy(function(calls)
+					WithCase(false, nil, function()
+						local shown, closes = {}, 0
+						Coord.SetPresenter({
+							ConfirmPrompt = function(_, onConfirm, onCancel)
+								shown[#shown + 1] = { accept = onConfirm, cancel = onCancel }
+								return { id = #shown }
+							end,
+							CloseConfirm = function() closes = closes + 1 end,
+							ShowRefusal = function() end, Notify = function() end,
+						})
+						local offer = { isCommodity = false, itemID = 2589, auctionID = 77, price = 500, qty = 1, hasBuyout = true }
+						local item = { id = 2589, key = "i:2589", name = "Espada" }
+						local ends = {}
+						Coord.Click(item, offer, nil, nil, 1, function(purchased) ends[#ends + 1] = purchased end)
+						AssertEq(#shown, 1, trigger .. ": non-commodity Ask modal opened")
+						AssertEq(#calls, 0, trigger .. ": nothing sent yet")
+						if trigger == "mode" then
+							Agio.Config.Set("ahGoblinMode", true)
+						elseif trigger == "refresh" then
+							Coord.StopAll(Refusal.CANCELLED)
+						else
+							Agio.Events.Emit("AH_CLOSED")
+						end
+						AssertEq(closes, 1, trigger .. ": modal closed")
+						AssertEq(#ends, 1, trigger .. ": onEnd ran once")
+						AssertEq(ends[1], false, trigger .. ": with no purchase")
+						local sent = #calls
+						shown[1].accept()
+						AssertEq(#calls, sent, trigger .. ": stale confirm click buys nothing")
+					end)
+				end)
+			end
+		end)
 end

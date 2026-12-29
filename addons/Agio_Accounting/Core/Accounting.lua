@@ -42,6 +42,7 @@ local hooksInstalled = false
 local suppressMailHooks = 0
 local recentExplicit = {} -- { { delta = number, ts = number } }
 local pendingMailOps = {} -- FIFO queue of captured mail takes
+local pendingExpiredOps = {} -- expired-mail takes waiting for MAIL_INBOX_UPDATE confirmation
 local lastCapturedMail = nil -- { mailIndex, sig, at }
 local expiredSnapshot = {} -- [mailIndex] = attachment of an expired-auction mail, read while the mailbox is open
 local lastMailTake = nil -- last non-AH mail take snapshot for fallback
@@ -54,6 +55,25 @@ local inMail = false
 local pendingRepairAt = 0
 local pendingQuestAt = 0
 local pendingVendorBuy = nil -- { itemKey, name, qty, at }
+
+-- Keeps the stable keys of recorded mails (expired or sold) bounded: the oldest ones are dropped first.
+---@param keysByMail table  stable key -> time it was recorded
+local function PruneMailKeys(keysByMail)
+	local keys = {}
+	for k, ts in pairs(keysByMail) do
+		keys[#keys + 1] = { key = k, ts = tonumber(ts) or 0 }
+	end
+	local excess = #keys - MAIL_KEY_LIMIT
+	if excess <= 0 then
+		return
+	end
+	table.sort(keys, function(a, b)
+		return a.ts < b.ts
+	end)
+	for i = 1, excess do
+		keysByMail[keys[i].key] = nil
+	end
+end
 
 local function MarkExplicitDelta(delta, ts)
 	if type(delta) ~= "number" or delta == 0 then
@@ -833,6 +853,11 @@ function Accounting.ClassifyAndRecordMoneyDelta(delta, ctx, nowSec)
 		local matched = ConsumePendingMailOp(amt, exactTs)
 		if matched then
 			if matched.kind == "sale" then
+				if matched.soldKey then
+					local acc = EnsureStore()
+					acc.soldMails[matched.soldKey] = ts
+					PruneMailKeys(acc.soldMails)
+				end
 				local netSale = (matched.netSale and matched.netSale > 0) and matched.netSale or amt
 				-- The deposit comes back with the sale mail: the gold above the net price is income (ah_refund).
 				local refund = ((matched.deposit or 0) > 0) and math.max(0, amt - netSale) or 0
@@ -1034,6 +1059,101 @@ local function CashDelta(e)
 	return 0
 end
 
+-- Reads the current gold of the target realm (ruleset), shared by GetCurrentGold, GetGoldBreakdown and GetGoldSeries so
+-- the current gold card always equals the chart's last point. For the character being played, live GetMoney() is used
+-- when available so the value is never behind the last snapshot.
+---@param acc table
+---@param charKey string|nil
+---@return table { filterKey, targetRealm, selfKey, total, count, byChar }
+local function ReadRealmGold(acc, charKey)
+	local filterKey = nil
+	if charKey ~= nil and charKey ~= "" and charKey ~= "all" then
+		filterKey = Accounting.NormalizeCharKey(charKey) or charKey
+	end
+	local selfKey = Accounting.NormalizeCharKey(Accounting.GetCharKey())
+	local targetRealm = RealmFromCharKey(filterKey or selfKey)
+	local byChar = {}
+	local total, count = 0, 0
+	for k, v in pairs(acc.goldByChar) do
+		local nk = Accounting.NormalizeCharKey(k) or k
+		if not targetRealm or RealmFromCharKey(nk) == targetRealm then
+			local copper = (type(v) == "table" and tonumber(v.copper)) or 0
+			if byChar[nk] == nil then
+				count = count + 1
+			else
+				total = total - byChar[nk]
+			end
+			byChar[nk] = copper
+			total = total + copper
+		end
+	end
+	if selfKey and type(_G.GetMoney) == "function" and (not targetRealm or RealmFromCharKey(selfKey) == targetRealm) then
+		local live = tonumber(_G.GetMoney())
+		if live ~= nil then
+			local amt = math.max(0, math.floor(live))
+			if byChar[selfKey] == nil then
+				count = count + 1
+			else
+				total = total - byChar[selfKey]
+			end
+			byChar[selfKey] = amt
+			total = total + amt
+		end
+	end
+	return {
+		filterKey = filterKey,
+		targetRealm = targetRealm,
+		selfKey = selfKey,
+		total = total,
+		count = count,
+		byChar = byChar,
+	}
+end
+
+--- Current gold for one character or the whole realm ("all" or nil).
+--- A selected character with no stored gold (and not the live player) returns copper = nil, characters = 0.
+---@param charKey string|nil
+---@return table { copper: number|nil, characters: number }
+function Accounting.GetCurrentGold(charKey)
+	local acc = EnsureStore()
+	local data = ReadRealmGold(acc, charKey)
+	if data.filterKey then
+		local copper = data.byChar[data.filterKey]
+		if copper == nil then
+			return { copper = nil, characters = 0 }
+		end
+		return { copper = copper, characters = 1 }
+	end
+	return { copper = data.total, characters = data.count }
+end
+
+--- Per-character gold on the current realm, largest first (for the current gold card tooltip).
+---@return table[] { key, name, copper }
+function Accounting.GetGoldBreakdown()
+	local acc = EnsureStore()
+	local data = ReadRealmGold(acc, nil)
+	local out = {}
+	for nk, copper in pairs(data.byChar) do
+		local name = nk:match("^([^%-]+)") or nk
+		out[#out + 1] = {
+			key = nk,
+			name = name,
+			copper = copper,
+		}
+	end
+	table.sort(out, function(a, b)
+		if a.copper ~= b.copper then
+			return a.copper > b.copper
+		end
+		local na, nb = string.lower(a.name), string.lower(b.name)
+		if na ~= nb then
+			return na < nb
+		end
+		return a.key < b.key
+	end)
+	return out
+end
+
 -- The gold curve. "1D" (Hoy) is the 24 local hours that end with the current one (one point per hour); "7D" is the
 -- 7 local days that end with today (one point per day); the 30D and 90D ranges keep one point per recorded day. Both
 -- series are computed from the current gold (goldByChar of the realm) and the cash movements of the ledger of the window:
@@ -1050,23 +1170,10 @@ function Accounting.GetGoldSeries(rangeKey, nowDay, nowSec, charKey)
 	local now = tonumber(nowSec) or NowSec()
 	local today = nowDay or DayFromSec(now)
 	local range = Agio.LocalTime.NormalizePeriod(rangeKey)
-	local filterKey = nil
-	if charKey ~= nil and charKey ~= "" and charKey ~= "all" then
-		filterKey = Accounting.NormalizeCharKey(charKey) or charKey
-	end
-	local targetRealm = RealmFromCharKey(filterKey or Accounting.GetCharKey())
-	local currentAccount, charCount, charGold = 0, 0, {}
-	for k, v in pairs(acc.goldByChar) do
-		local nk = Accounting.NormalizeCharKey(k) or k
-		if not targetRealm or RealmFromCharKey(nk) == targetRealm then
-			local copper = (type(v) == "table" and tonumber(v.copper)) or 0
-			currentAccount = currentAccount + copper
-			if charGold[nk] == nil then
-				charCount = charCount + 1
-			end
-			charGold[nk] = copper
-		end
-	end
+	local data = ReadRealmGold(acc, charKey)
+	local filterKey = data.filterKey
+	local targetRealm = data.targetRealm
+	local currentAccount, charCount, charGold = data.total, data.count, data.byChar
 	local currentChar = filterKey and (charGold[filterKey] or 0) or nil
 
 	local function LoadMoves(fromDay)
@@ -1255,6 +1362,7 @@ function Accounting.ResetForTests()
 	end
 	recentExplicit = {}
 	pendingMailOps = {}
+	pendingExpiredOps = {}
 	lastCapturedMail = nil
 	expiredSnapshot = {}
 	lastMailTake = nil
@@ -1391,131 +1499,35 @@ local function ReadInboxAttachment(mailIndex)
 	return { name = (type(name) == "string" and name ~= "") and name or nil, link = link, count = math.floor(count) }
 end
 
--- Keeps the stable keys of recorded mails (expired or sold) bounded: the oldest ones are dropped first.
----@param keysByMail table  stable key -> time it was recorded
-local function PruneMailKeys(keysByMail)
-	local keys = {}
-	for k, ts in pairs(keysByMail) do
-		keys[#keys + 1] = { key = k, ts = tonumber(ts) or 0 }
-	end
-	local excess = #keys - MAIL_KEY_LIMIT
-	if excess <= 0 then
-		return
-	end
-	table.sort(keys, function(a, b)
-		return a.ts < b.ts
-	end)
-	for i = 1, excess do
-		keysByMail[keys[i].key] = nil
-	end
-end
-
--- Records the "Auction expired" mail once per mail. The attachment comes from the client while the mail still holds
--- it, or from the snapshot taken on the last inbox update when the take has already removed it (the take hooks run
--- after the take). The stable key holds the sender, subject, item, quantity, days left, the creation time of the mail
--- and its inbox index: two expirations of one item in one batch are two mails, and the same mail taken again (a
--- retry, a second hook, another open of the mailbox) is the same key. The lost deposit is matched by ConsumePostings.
--- Returns the record (nil when nothing was recorded) and skipped = true when the mail was already recorded.
----@param mailIndex number
----@param sender string|nil
----@param subject string|nil
----@param daysLeft number|nil
----@param textCreated number|nil
----@param subjectItem string|nil
----@param now number
----@return table|nil record
----@return boolean skipped
-local function RecordExpiredMail(mailIndex, sender, subject, daysLeft, textCreated, subjectItem, now)
-	local att = ReadInboxAttachment(mailIndex)
-	if not att then
-		local snap = expiredSnapshot[mailIndex]
-		if snap and snap.sender == sender and snap.subject == subject and snap.textCreated == textCreated then
-			att = snap
-		end
-	end
-	if not att then
-		Agio.Log("warn", "accounting", "expire.attachment_unreadable", "Expired auction mail taken without a readable attachment, not recorded", {
-			mailIndex = mailIndex,
-		})
-		return nil, false
-	end
-
-	local itemName = att.name or ((type(subjectItem) == "string" and subjectItem ~= "") and subjectItem or nil)
-	local itemKey = ItemKeyFromLink(att.link) or (itemName and ResolveItemKeyByName(itemName)) or nil
-	if not itemKey then
-		Agio.Log("warn", "accounting", "expire.unresolved_mail", "Expired auction mail without a resolvable item", {
-			subject = tostring(subject or ""),
-		})
-		return nil, false
-	end
-
-	local acc = EnsureStore()
-	local count = att.count
-	local stableKey = table.concat({
+-- Position-independent base key for a sold mail (no mailIndex, so inbox shifts never collide or duplicate).
+local function SaleBaseKey(sender, subject, itemKeyOrName, count, mailMoney, bid, consignment, textCreated)
+	return table.concat({
+		"sale",
 		tostring(sender or ""),
 		tostring(subject or ""),
-		itemKey,
-		tostring(count),
-		tostring(daysLeft or ""),
+		tostring(itemKeyOrName or ""),
+		tostring(count or 1),
+		tostring(mailMoney or 0),
+		tostring(bid or 0),
+		tostring(consignment or 0),
 		tostring(textCreated or ""),
-		tostring(mailIndex),
 	}, "|")
-	if acc.expiredMails[stableKey] ~= nil then
-		Agio.Log("debug", "accounting", "expire.dedupe_skip", "Expired mail already recorded, skipped", {
-			itemKey = itemKey,
-			qty = count,
-		})
-		return nil, true
-	end
-	acc.expiredMails[stableKey] = now
-	PruneMailKeys(acc.expiredMails)
-
-	local lost = ConsumePostings(acc, itemKey, count, now)
-	Accounting.RecordExpire(itemKey, itemName or itemKey, count, lost, now)
-	Agio.Log("info", "accounting", "expire.record", "Recorded expired auction", {
-		itemKey = itemKey,
-		qty = count,
-		lostDeposit = lost,
-		fromSnapshot = (att == expiredSnapshot[mailIndex]),
-	})
-	return { kind = "expired", itemKey = itemKey, qty = count, lostDeposit = lost }, false
 end
 
--- The expired-auction subject of a mail: the item name it carries, or nil.
----@param subject string|nil
----@return boolean isExpired
----@return string|nil itemName
+-- Position-independent base key for an expired mail (no mailIndex and no ticking daysLeft).
+local function ExpiredBaseKey(sender, subject, itemKey, count, textCreated)
+	return table.concat({
+		"expire",
+		tostring(sender or ""),
+		tostring(subject or ""),
+		tostring(itemKey or ""),
+		tostring(count or 1),
+		tostring(textCreated or ""),
+	}, "|")
+end
+
 local function IsExpiredSubject(subject)
 	return Agio.AuctionMail.MatchSubject(subject, "expired")
-end
-
--- Reads the attachments of the expired-auction mails still in the mailbox. It runs on every inbox update, so a take
--- that removes an attachment can still be recorded with the data of the mail as it was before the take. While the
--- same mail stands at the same index (same sender, subject and creation time) the earlier reading is kept, so the
--- take of the gold after the item still finds it.
-function Accounting.RefreshExpiredSnapshot()
-	local previous = expiredSnapshot
-	expiredSnapshot = {}
-	if type(_G.GetInboxNumItems) ~= "function" or type(_G.GetInboxHeaderInfo) ~= "function" then
-		return
-	end
-	local n = math.floor(tonumber((_G.GetInboxNumItems())) or 0)
-	for i = 1, n do
-		local _, _, sender, subject, _, _, _, _, _, _, textCreated = _G.GetInboxHeaderInfo(i)
-		if IsExpiredSubject(subject) then
-			local att = ReadInboxAttachment(i)
-			local old = previous[i]
-			if not att and old and old.sender == sender and old.subject == subject and old.textCreated == textCreated then
-				att = old
-			end
-			if att then
-				att.sender = sender
-				att.subject = subject
-				att.textCreated = textCreated
-				expiredSnapshot[i] = att
-			end
-		end
-	end
 end
 
 local function DetectAuctionMailKind(sender, subject, invoiceType, mailMoney, bid)
@@ -1562,6 +1574,271 @@ local function DetectAuctionMailKind(sender, subject, invoiceType, mailMoney, bi
 	return nil, nil
 end
 
+-- Counts how many collectible mails in the current inbox share `targetBase` (either sale or expired).
+-- Falls back to `1` when GetInboxNumItems is unavailable (e.g. unit-test stubs that only mock slot 1).
+local function CountMatchingInboxMails(kind, targetBase)
+	if type(_G.GetInboxNumItems) ~= "function" or type(_G.GetInboxHeaderInfo) ~= "function" then
+		return 1
+	end
+	local n = math.floor(tonumber((_G.GetInboxNumItems())) or 0)
+	if n <= 0 then
+		return 1
+	end
+	local matches = 0
+	for i = 1, n do
+		local _, _, sender, subject, mailMoney, cod, _, _, _, _, textCreated = _G.GetInboxHeaderInfo(i)
+		cod = math.max(0, math.floor(tonumber(cod) or 0))
+		if cod <= 0 then
+			mailMoney = math.max(0, math.floor(tonumber(mailMoney) or 0))
+			if kind == "expired" then
+				local isExpired, expItem = IsExpiredSubject(subject)
+				if isExpired then
+					local att = ReadInboxAttachment(i)
+					if att then
+						local iName = att.name or ((type(expItem) == "string" and expItem ~= "") and expItem or nil)
+						local iKey = ItemKeyFromLink(att.link) or (iName and ResolveItemKeyByName(iName)) or nil
+						if iKey and ExpiredBaseKey(sender, subject, iKey, att.count, textCreated) == targetBase then
+							matches = matches + 1
+						end
+					end
+				end
+			elseif kind == "sale" then
+				local invoiceType, invItem, _, invBid, _, invDeposit, invConsignment, _, _, _, invCount = nil, nil, nil, 0, 0, 0, 0, nil, nil, nil, 1
+				if type(_G.GetInboxInvoiceInfo) == "function" then
+					invoiceType, invItem, _, invBid, _, invDeposit, invConsignment, _, _, _, invCount = _G.GetInboxInvoiceInfo(i)
+				end
+				local bid = math.max(0, math.floor(tonumber(invBid) or 0))
+				local deposit = math.max(0, math.floor(tonumber(invDeposit) or 0))
+				local consignment = math.max(0, math.floor(tonumber(invConsignment) or 0))
+				local count = math.max(1, math.floor(tonumber(invCount) or 1))
+				local detected, soldItem = DetectAuctionMailKind(sender, subject, invoiceType, mailMoney, bid)
+				if detected == "sale" then
+					local effectiveMoney = (mailMoney > 0) and mailMoney or math.max(0, bid + deposit - consignment)
+					if effectiveMoney > 0 then
+						local rName = (type(invItem) == "string" and invItem ~= "") and invItem
+							or (type(soldItem) == "string" and soldItem ~= "" and soldItem)
+							or nil
+						local iKey = ResolveMailItemKey(i, rName)
+						if SaleBaseKey(sender, subject, iKey or tostring(rName or ""), count, effectiveMoney, bid, consignment, textCreated) == targetBase then
+							matches = matches + 1
+						end
+					end
+				end
+			end
+		end
+	end
+	return math.max(1, matches)
+end
+
+local function PrunePendingExpiredOps(nowTs)
+	local i = 1
+	while i <= #pendingExpiredOps do
+		if (pendingExpiredOps[i].expiresAt or 0) < nowTs then
+			table.remove(pendingExpiredOps, i)
+		else
+			i = i + 1
+		end
+	end
+end
+
+local function CommitExpiredOp(acc, op)
+	acc.expiredMails[op.stableKey] = op.now
+	PruneMailKeys(acc.expiredMails)
+	local lost = ConsumePostings(acc, op.itemKey, op.count, op.now)
+	Accounting.RecordExpire(op.itemKey, op.itemName or op.itemKey, op.count, lost, op.now)
+	Agio.Log("info", "accounting", "expire.record", "Recorded expired auction", {
+		itemKey = op.itemKey,
+		qty = op.count,
+		lostDeposit = lost,
+		fromSnapshot = op.fromSnapshot == true,
+	})
+end
+
+-- Drops persisted mail keys once all matching mails have left the inbox and no take for that signature is in flight,
+-- so future identical sales/expirations are never skipped across sessions.
+local function PruneAbsentMailKeys(keysByMail, activeBases, pendingBases)
+	for k in pairs(keysByMail) do
+		local base = type(k) == "string" and k:match("^(.*)|#%d+$") or nil
+		if base and (activeBases[base] or 0) == 0 and not pendingBases[base] then
+			keysByMail[k] = nil
+		end
+	end
+end
+
+-- Queues an "Auction expired" mail take without writing acc.expiredMails, ConsumePostings or RecordExpire until
+-- MAIL_INBOX_UPDATE confirms the attachment actually left the inbox. The deduplication key uses the position-independent
+-- mail signature plus the count of matching mails currently in the inbox (never mailIndex).
+---@param mailIndex number
+---@param sender string|nil
+---@param subject string|nil
+---@param textCreated any
+---@param subjectItem string|nil
+---@param now number
+---@return table|nil record
+---@return boolean skipped
+local function PrepareExpiredTake(mailIndex, sender, subject, textCreated, subjectItem, now)
+	local liveAtt = ReadInboxAttachment(mailIndex)
+	local att = liveAtt
+	local fromSnapshot = false
+	if not att then
+		local snap = expiredSnapshot[mailIndex]
+		if snap and snap.sender == sender and snap.subject == subject and snap.textCreated == textCreated then
+			att = snap
+			fromSnapshot = true
+		end
+	end
+	if not att then
+		Agio.Log("warn", "accounting", "expire.attachment_unreadable", "Expired auction mail taken without a readable attachment, not recorded", {
+			mailIndex = mailIndex,
+		})
+		return nil, false
+	end
+
+	local itemName = att.name or ((type(subjectItem) == "string" and subjectItem ~= "") and subjectItem or nil)
+	local itemKey = ItemKeyFromLink(att.link) or (itemName and ResolveItemKeyByName(itemName)) or nil
+	if not itemKey then
+		Agio.Log("warn", "accounting", "expire.unresolved_mail", "Expired auction mail without a resolvable item", {
+			subject = tostring(subject or ""),
+		})
+		return nil, false
+	end
+
+	local acc = EnsureStore()
+	local count = att.count
+	local baseKey = ExpiredBaseKey(sender, subject, itemKey, count, textCreated)
+	local inboxCount = liveAtt and CountMatchingInboxMails("expired", baseKey) or 1
+	local stableKey = baseKey .. "|#" .. tostring(inboxCount)
+	if acc.expiredMails[stableKey] ~= nil then
+		Agio.Log("debug", "accounting", "expire.dedupe_skip", "Expired mail already recorded, skipped", {
+			itemKey = itemKey,
+			qty = count,
+		})
+		return nil, true
+	end
+
+	PrunePendingExpiredOps(now)
+	for i = 1, #pendingExpiredOps do
+		local op = pendingExpiredOps[i]
+		if op.stableKey == stableKey then
+			op.now = now
+			op.expiresAt = now + PENDING_MAIL_TTL
+			return { kind = "expired", itemKey = itemKey, qty = count, pending = true }, false
+		end
+	end
+
+	pendingExpiredOps[#pendingExpiredOps + 1] = {
+		stableKey = stableKey,
+		baseKey = baseKey,
+		beforeCount = liveAtt and inboxCount or 1,
+		itemKey = itemKey,
+		itemName = itemName,
+		count = count,
+		now = now,
+		expiresAt = now + PENDING_MAIL_TTL,
+		fromSnapshot = fromSnapshot,
+	}
+	return { kind = "expired", itemKey = itemKey, qty = count, pending = true }, false
+end
+
+-- Reads the attachments of the expired-auction mails still in the mailbox and confirms any pending expired takes whose
+-- attachment disappeared from the inbox. Also prunes stale dedupe keys whose mails are no longer in the inbox.
+function Accounting.RefreshExpiredSnapshot()
+	local previous = expiredSnapshot
+	expiredSnapshot = {}
+	if type(_G.GetInboxNumItems) ~= "function" or type(_G.GetInboxHeaderInfo) ~= "function" then
+		return
+	end
+	local activeExpiredBases = {}
+	local activeSaleBases = {}
+	local n = math.floor(tonumber((_G.GetInboxNumItems())) or 0)
+	for i = 1, n do
+		local _, _, sender, subject, mailMoney, cod, _, _, _, _, textCreated = _G.GetInboxHeaderInfo(i)
+		cod = math.max(0, math.floor(tonumber(cod) or 0))
+		mailMoney = math.max(0, math.floor(tonumber(mailMoney) or 0))
+		if cod <= 0 then
+			local isExpired, expItem = IsExpiredSubject(subject)
+			if isExpired then
+				local att = ReadInboxAttachment(i)
+				if att then
+					local iName = att.name or ((type(expItem) == "string" and expItem ~= "") and expItem or nil)
+					local iKey = ItemKeyFromLink(att.link) or (iName and ResolveItemKeyByName(iName)) or nil
+					if iKey then
+						local bKey = ExpiredBaseKey(sender, subject, iKey, att.count, textCreated)
+						activeExpiredBases[bKey] = (activeExpiredBases[bKey] or 0) + 1
+					end
+				end
+				local old = previous[i]
+				if not att and old and old.sender == sender and old.subject == subject and old.textCreated == textCreated then
+					att = old
+				end
+				if att then
+					att.sender = sender
+					att.subject = subject
+					att.textCreated = textCreated
+					expiredSnapshot[i] = att
+				end
+			else
+				local invoiceType, invItem, _, invBid, _, invDeposit, invConsignment, _, _, _, invCount = nil, nil, nil, 0, 0, 0, 0, nil, nil, nil, 1
+				if type(_G.GetInboxInvoiceInfo) == "function" then
+					invoiceType, invItem, _, invBid, _, invDeposit, invConsignment, _, _, _, invCount = _G.GetInboxInvoiceInfo(i)
+				end
+				local bid = math.max(0, math.floor(tonumber(invBid) or 0))
+				local deposit = math.max(0, math.floor(tonumber(invDeposit) or 0))
+				local consignment = math.max(0, math.floor(tonumber(invConsignment) or 0))
+				local count = math.max(1, math.floor(tonumber(invCount) or 1))
+				local detected, soldItem = DetectAuctionMailKind(sender, subject, invoiceType, mailMoney, bid)
+				if detected == "sale" then
+					local effectiveMoney = (mailMoney > 0) and mailMoney or math.max(0, bid + deposit - consignment)
+					if effectiveMoney > 0 then
+						local rName = (type(invItem) == "string" and invItem ~= "") and invItem
+							or (type(soldItem) == "string" and soldItem ~= "" and soldItem)
+							or nil
+						local iKey = ResolveMailItemKey(i, rName)
+						local sBase = SaleBaseKey(sender, subject, iKey or tostring(rName or ""), count, effectiveMoney, bid, consignment, textCreated)
+						activeSaleBases[sBase] = (activeSaleBases[sBase] or 0) + 1
+					end
+				end
+			end
+		end
+	end
+
+	local now = NowSec()
+	PrunePendingExpiredOps(now)
+	local acc = EnsureStore()
+	if #pendingExpiredOps > 0 then
+		local committedDelta = {}
+		local remaining = {}
+		for i = 1, #pendingExpiredOps do
+			local op = pendingExpiredOps[i]
+			local cur = activeExpiredBases[op.baseKey] or 0
+			local used = committedDelta[op.baseKey] or 0
+			if (cur + used) < op.beforeCount then
+				committedDelta[op.baseKey] = used + 1
+				CommitExpiredOp(acc, op)
+			else
+				remaining[#remaining + 1] = op
+			end
+		end
+		pendingExpiredOps = remaining
+	end
+
+	local pendingExpBases = {}
+	for i = 1, #pendingExpiredOps do
+		pendingExpBases[pendingExpiredOps[i].baseKey] = true
+	end
+	PruneAbsentMailKeys(acc.expiredMails, activeExpiredBases, pendingExpBases)
+
+	PrunePendingMailOps(now)
+	local pendingSaleBases = {}
+	for i = 1, #pendingMailOps do
+		local b = pendingMailOps[i].saleBase
+		if b then
+			pendingSaleBases[b] = true
+		end
+	end
+	PruneAbsentMailKeys(acc.soldMails, activeSaleBases, pendingSaleBases)
+end
+
 -- Public helper invoked by hooks and MailFSM before taking inbox money/items.
 ---@param mailIndex number
 ---@param nowSec number|nil
@@ -1604,9 +1881,9 @@ function Accounting.CaptureInboxTake(mailIndex, nowSec)
 	end
 	local now = (type(nowSec) == "number" and nowSec > 0) and nowSec or NowSec()
 	if kind == "expired" then
-		-- The expiration is recorded once, whether this call records it or finds it already recorded. An expired mail
-		-- that still carries gold goes on to the refund path for that gold, whatever order the item and the gold are taken in.
-		local record = RecordExpiredMail(mailIndex, sender, subject, daysLeft, textCreated, subjectItem, now)
+		-- The expiration is queued now and committed only when MAIL_INBOX_UPDATE confirms the attachment left. An expired
+		-- mail that still carries gold goes on to the refund path for that gold, whatever order the item and the gold are taken in.
+		local record = PrepareExpiredTake(mailIndex, sender, subject, textCreated, subjectItem, now)
 		if mailMoney <= 0 then
 			return record
 		end
@@ -1651,19 +1928,13 @@ function Accounting.CaptureInboxTake(mailIndex, nowSec)
 		netSale = math.max(0, math.floor(bid - consignment))
 	end
 
+	local saleBase, soldKey = nil, nil
 	if kind == "sale" then
-		-- A sold mail is recorded once (its sale consumes its postings once): taken again later (a retry, another hook,
-		-- another open of the mailbox) it is the same key and is skipped.
+		-- A sold mail is recorded once (and marked in soldMails only when PLAYER_MONEY confirms the gold arrived).
+		-- Its key uses the position-independent mail signature plus matching inbox count, never mailIndex.
 		local acc = EnsureStore()
-		local soldKey = table.concat({
-			"sale",
-			tostring(sender or ""),
-			tostring(subject or ""),
-			itemKey or tostring(resolvedName or ""),
-			tostring(count),
-			tostring(textCreated or ""),
-			tostring(mailIndex),
-		}, "|")
+		saleBase = SaleBaseKey(sender, subject, itemKey or tostring(resolvedName or ""), count, mailMoney, bid, consignment, textCreated)
+		soldKey = saleBase .. "|#" .. tostring(CountMatchingInboxMails("sale", saleBase))
 		if acc.soldMails[soldKey] ~= nil then
 			Agio.Log("debug", "accounting", "sale.dedupe_skip", "Sold mail already recorded, skipped", {
 				itemKey = itemKey,
@@ -1671,14 +1942,14 @@ function Accounting.CaptureInboxTake(mailIndex, nowSec)
 			})
 			return nil
 		end
-		acc.soldMails[soldKey] = now
-		PruneMailKeys(acc.soldMails)
 	end
 
 	PrunePendingMailOps(now)
 	local entry = {
 		kind = kind,
 		sig = sig,
+		saleBase = saleBase,
+		soldKey = soldKey,
 		mailMoney = mailMoney,
 		netSale = netSale,
 		bid = bid,
@@ -1901,6 +2172,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		lastCapturedMail = nil
 		lastMailTake = nil
 		pendingMailSend = nil
+		pendingExpiredOps = {}
 		expiredSnapshot = {}
 	end)
 	Agio.Events.RegisterWoWEvent("MAIL_INBOX_UPDATE", function()

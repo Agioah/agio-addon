@@ -51,8 +51,35 @@ local function NewFrame(kind, name, parent)
 end
 
 function Methods.SetAlpha(self, a) self._alpha = a end
-function Methods.SetFrameStrata(self, strata) self._strata = strata end
+-- Matches the client: SetFrameStrata resets the strata of all child frames recursively.
+function Methods.SetFrameStrata(self, strata)
+	self._strata = strata
+	for _, child in ipairs(self._children or {}) do
+		if child._kind ~= "Texture" and child._kind ~= "FontString" and child._kind ~= "Line" then
+			Methods.SetFrameStrata(child, strata)
+		end
+	end
+end
 function Methods.GetFrameStrata(self) return self._strata end
+function Methods.SetFrameLevel(self, level) self._level = level end
+function Methods.SetToplevel(self, v) self._toplevel = v == true end
+function Methods.IsToplevel(self) return self._toplevel == true end
+function Methods.SetAttribute(self, k, v)
+	self._attrs = self._attrs or {}
+	self._attrs[k] = v
+end
+function Methods.GetAttribute(self, k)
+	return self._attrs and self._attrs[k] or nil
+end
+function Methods.GetChildren(self)
+	local out = {}
+	for _, child in ipairs(self._children or {}) do
+		if child._kind ~= "Texture" and child._kind ~= "FontString" and child._kind ~= "Line" then
+			out[#out + 1] = child
+		end
+	end
+	return unpack(out)
+end
 function Methods.GetAlpha(self) return self._alpha end
 function Methods.Show(self)
 	if not self._shown then
@@ -1259,10 +1286,42 @@ local function Pressed(frame)
 	Press({ frame })
 end
 
-Test("Window strata (#155): every window of the shell is MEDIUM, as the game's panels, and a click raises it over them", function()
+local STRATA_RANK = {
+	BACKGROUND = 1,
+	LOW = 2,
+	MEDIUM = 3,
+	HIGH = 4,
+	DIALOG = 5,
+	FULLSCREEN = 6,
+	FULLSCREEN_DIALOG = 7,
+	TOOLTIP = 8,
+}
+
+local function StrataRank(frame)
+	return STRATA_RANK[frame:GetFrameStrata() or "MEDIUM"] or 3
+end
+
+local function IsAbove(top, bottom)
+	local tr, br = StrataRank(top), StrataRank(bottom)
+	if tr ~= br then
+		return tr > br
+	end
+	return DrawLevel(top) > DrawLevel(bottom)
+end
+
+Test("Window strata (#155): every window starts MEDIUM and opens in FRONT (HIGH, level >= 500)", function()
 	WithStub(function()
-		for _, f in ipairs(WindowPerKey()) do
-			AssertEq(f:GetFrameStrata(), "MEDIUM", "a window of key " .. tostring(f._agioWindowKey) .. " is MEDIUM")
+		local windows = WindowPerKey()
+		for _, f in ipairs(windows) do
+			AssertEq(f:GetFrameStrata(), "MEDIUM", "hidden window " .. tostring(f._agioWindowKey) .. " starts MEDIUM")
+		end
+		for _, f in ipairs(windows) do
+			f:Show()
+		end
+		AssertEq(Theme.Window.LayerState(), "FRONT", "showing a window switches to FRONT")
+		for _, f in ipairs(windows) do
+			AssertEq(f:GetFrameStrata(), "HIGH", "in FRONT, window " .. tostring(f._agioWindowKey) .. " is HIGH")
+			AssertTrue(f:GetFrameLevel() >= 500, "in FRONT, window " .. tostring(f._agioWindowKey) .. " level is >= 500")
 		end
 	end)
 end)
@@ -1281,8 +1340,8 @@ Test("Window order (#155): a press on any window, in both directions, puts it ov
 			for _, b in ipairs(windows) do
 				if a ~= b then
 					Pressed(a)
-					AssertTrue(DrawLevel(a) > DrawLevel(b), "a press on " .. a._agioWindowKey .. " puts it over " .. b._agioWindowKey)
-					AssertTrue(DrawLevel(a) > DrawLevel(game), "and over the game's MEDIUM frame")
+					AssertTrue(IsAbove(a, b), "a press on " .. a._agioWindowKey .. " puts it over " .. b._agioWindowKey)
+					AssertTrue(IsAbove(a, game), "and over the game's MEDIUM frame")
 				end
 			end
 		end
@@ -1299,10 +1358,10 @@ Test("Window order (#155): a press on a child that takes the mouse raises its wi
 		local childB = _G.CreateFrame("Button", nil, b)
 		Methods.Raise(childA)
 		Press({ childA })
-		AssertTrue(DrawLevel(a) > DrawLevel(b), "a button of the first window raises it over the second")
+		AssertTrue(IsAbove(a, b), "a button of the first window raises it over the second")
 		Methods.Raise(childB)
 		Press({ childB })
-		AssertTrue(DrawLevel(b) > DrawLevel(a), "a button of the second window raises it over the first")
+		AssertTrue(IsAbove(b, a), "a button of the second window raises it over the first")
 	end)
 end)
 
@@ -1320,9 +1379,11 @@ Test("Window order (#155): a window of the game's or another addon's MEDIUM topl
 			Pressed(a)
 			Methods.Raise(bag)
 			Press({ bag })
-			AssertTrue(DrawLevel(bag) > DrawLevel(a), "the bag clicked over " .. a._agioWindowKey)
+			AssertEq(Theme.Window.LayerState(), "BEHIND", "clicking the bag switches Agio to BEHIND")
+			AssertTrue(IsAbove(bag, a), "the bag clicked over " .. a._agioWindowKey)
 			Pressed(a)
-			AssertTrue(DrawLevel(a) > DrawLevel(bag), "and the window clicked back over the bag")
+			AssertEq(Theme.Window.LayerState(), "FRONT", "clicking Agio switches back to FRONT")
+			AssertTrue(IsAbove(a, bag), "and the window clicked back over the bag")
 		end
 	end)
 end)
@@ -1341,7 +1402,7 @@ Test("Window order (#155): a bag over the docked pair is not pulled back by a ch
 		Methods.Raise(bag)
 		Press({ bag })
 		local before = { DrawLevel(house), DrawLevel(list), DrawLevel(other), DrawLevel(bag) }
-		AssertTrue(DrawLevel(bag) > DrawLevel(house) and DrawLevel(bag) > DrawLevel(list), "the bag is over the pair")
+		AssertTrue(IsAbove(bag, house) and IsAbove(bag, list), "the bag is over the pair")
 		ResetRaises()
 		Theme.Window.Regroup()
 		FlushTimers()
@@ -1349,8 +1410,8 @@ Test("Window order (#155): a bag over the docked pair is not pulled back by a ch
 		AssertEq(DrawLevel(bag), before[4], "the bag keeps its place")
 		ClickOn(house)
 		AssertEq(Raises(), 2, "a press on the house raises it and its list (once) over the bag")
-		AssertTrue(DrawLevel(house) > DrawLevel(bag) and DrawLevel(list) > DrawLevel(bag), "both over the bag")
-		AssertTrue(DrawLevel(list) > DrawLevel(other) and DrawLevel(house) > DrawLevel(other), "and over the window between")
+		AssertTrue(IsAbove(house, bag) and IsAbove(list, bag), "both over the bag")
+		AssertTrue(IsAbove(list, other) and IsAbove(house, other), "and over the window between")
 	end)
 end)
 
@@ -1364,11 +1425,185 @@ Test("Window order (#155): the minimap menu stays over every window and a press 
 		local menu = _G.CreateFrame("Frame", "AgioMinimapMenuTest", _G.UIParent)
 		menu:SetFrameStrata("FULLSCREEN_DIALOG")
 		menu._level = 900
+		local dialog = _G.CreateFrame("Frame", "AgioDialogTest", _G.UIParent)
+		dialog:SetFrameStrata("DIALOG")
+		dialog._level = 10
 		for _, a in ipairs(windows) do
 			Pressed(a)
+			AssertTrue(IsAbove(menu, a), "the minimap menu stays over " .. a._agioWindowKey)
+			AssertTrue(IsAbove(dialog, a), "a DIALOG frame stays over " .. a._agioWindowKey)
 		end
 		AssertEq(menu:GetFrameStrata(), "FULLSCREEN_DIALOG", "the minimap menu keeps its strata")
 		AssertEq(menu._level, 900, "a press on a window does not raise the menu, nor lower it")
+		AssertEq(dialog:GetFrameStrata(), "DIALOG", "the dialog keeps its strata")
+	end)
+end)
+
+Test("Window order: an open window covers a MEDIUM unit frame and a HIGH cast bar; pressing them or the world does not change that", function()
+	WithStub(function()
+		local win = MakeWindow("AgioBarCoverWin")
+		win:Show()
+		local unitFrame = _G.CreateFrame("Frame", "EUI_Player", _G.UIParent)
+		unitFrame:SetFrameStrata("MEDIUM")
+		unitFrame:SetAttribute("unit", "player")
+		unitFrame._level = 20
+		local castBar = _G.CreateFrame("Frame", "EUI_PlayerCast", unitFrame)
+		castBar:SetFrameStrata("HIGH")
+		castBar._level = 80
+		local world = _G.CreateFrame("Frame", "WorldFrame")
+		_G.WorldFrame = world
+
+		AssertTrue(IsAbove(win, unitFrame), "open Agio window is over a MEDIUM unit frame")
+		AssertTrue(IsAbove(win, castBar), "open Agio window is over a HIGH cast bar")
+		Press({ castBar, unitFrame })
+		AssertEq(Theme.Window.LayerState(), "FRONT", "pressing a cast bar inside a unit frame keeps Agio in FRONT")
+		AssertTrue(IsAbove(win, castBar), "Agio stays over the HIGH cast bar")
+		Press({ world })
+		AssertEq(Theme.Window.LayerState(), "FRONT", "pressing WorldFrame keeps Agio in FRONT")
+		_G.WorldFrame = nil
+	end)
+end)
+
+Test("Window order: a bag or panel opened by key switches Agio to BEHIND, except during auto-open events", function()
+	WithStub(function()
+		local savedHook = _G.hooksecurefunc
+		local savedShow = _G.ShowUIPanel
+		local savedOpen = _G.OpenAllBags
+		local savedToggle = _G.ToggleAllBags
+		local savedTime = _G.GetTime
+		local savedEui = _G.EUI_Bags
+		local now = 100
+		_G.GetTime = function() return now end
+		local postHooks = {}
+		_G.hooksecurefunc = function(name, fn)
+			postHooks[name] = postHooks[name] or {}
+			postHooks[name][#postHooks[name] + 1] = fn
+		end
+		local function CallHooked(name, orig, ...)
+			orig(...)
+			for _, fn in ipairs(postHooks[name] or {}) do
+				fn(...)
+			end
+		end
+
+		local bag = _G.CreateFrame("Frame", "ContainerFrame1", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		bag._level = 200
+		bag:Hide()
+		_G.ContainerFrame1 = bag
+
+		local charPanel = _G.CreateFrame("Frame", "CharacterFrame", _G.UIParent)
+		charPanel:SetFrameStrata("MEDIUM")
+		charPanel:SetToplevel(true)
+		charPanel._level = 200
+		charPanel:Hide()
+
+		local euiBags = _G.CreateFrame("Frame", "EUI_Bags", _G.UIParent)
+		euiBags:SetFrameStrata("MEDIUM")
+		euiBags:SetToplevel(true)
+		euiBags._level = 200
+		euiBags:Hide()
+		_G.EUI_Bags = euiBags
+
+		_G.ShowUIPanel = function(frame) if frame then frame:Show() end end
+		_G.OpenAllBags = function() bag:Show() end
+		_G.ToggleAllBags = function()
+			if bag:IsShown() then bag:Hide() else bag:Show() end
+		end
+
+		local win = MakeWindow("AgioKeyOpenWin")
+		win:Show()
+		AssertEq(Theme.Window.LayerState(), "FRONT", "window opens in FRONT")
+
+		CallHooked("OpenAllBags", _G.OpenAllBags)
+		AssertEq(Theme.Window.LayerState(), "BEHIND", "OpenAllBags switches Agio to BEHIND")
+		AssertTrue(IsAbove(bag, win), "the bag opened by key is over Agio")
+
+		Pressed(win)
+		AssertEq(Theme.Window.LayerState(), "FRONT", "pressing Agio returns to FRONT")
+		CallHooked("ToggleAllBags", _G.ToggleAllBags) -- closes the bag
+		AssertEq(Theme.Window.LayerState(), "FRONT", "closing bags does not switch to BEHIND")
+
+		CallHooked("ShowUIPanel", _G.ShowUIPanel, charPanel)
+		AssertEq(Theme.Window.LayerState(), "BEHIND", "ShowUIPanel switches Agio to BEHIND")
+		AssertTrue(IsAbove(charPanel, win), "character panel is over Agio")
+
+		Pressed(win)
+		euiBags:Show()
+		AssertEq(Theme.Window.LayerState(), "BEHIND", "EUI_Bags OnShow switches Agio to BEHIND")
+
+		-- Auto-open exception (AUCTION_HOUSE_SHOW / MAIL_SHOW / MERCHANT_SHOW)
+		euiBags:Hide()
+		bag:Hide()
+		Pressed(win)
+		AssertEq(Theme.Window.LayerState(), "FRONT", "back in FRONT before auto-open")
+		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_SHOW")
+		CallHooked("OpenAllBags", _G.OpenAllBags)
+		AssertEq(Theme.Window.LayerState(), "FRONT", "auto-opened bag during AUCTION_HOUSE_SHOW keeps Agio in FRONT")
+
+		now = now + 1
+		CallHooked("OpenAllBags", _G.OpenAllBags)
+		AssertEq(Theme.Window.LayerState(), "BEHIND", "after the grace window, OpenAllBags switches Agio to BEHIND")
+
+		_G.hooksecurefunc = savedHook
+		_G.ShowUIPanel = savedShow
+		_G.OpenAllBags = savedOpen
+		_G.ToggleAllBags = savedToggle
+		_G.GetTime = savedTime
+		_G.EUI_Bags = savedEui
+		_G.ContainerFrame1 = nil
+	end)
+end)
+
+Test("Window order: every frame inside a window keeps its distance to the window's level after each switch", function()
+	WithStub(function()
+		local win = MakeWindow("AgioLevelsWin")
+		-- The stub's raise leaves the frames inside where they are: it stays out, only the switch is under test.
+		win.Raise = function() end
+		local panel = _G.CreateFrame("Frame", nil, win)
+		local overlay = _G.CreateFrame("Frame", nil, panel)
+		panel:SetFrameLevel(win:GetFrameLevel() + 2)
+		overlay:SetFrameLevel(win:GetFrameLevel() + 20)
+		local bag = _G.CreateFrame("Frame", "GameBagLevels", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+		bag:Show()
+		local function Check(step)
+			AssertEq(panel:GetFrameLevel() - win:GetFrameLevel(), 2, step .. ": the panel")
+			AssertEq(overlay:GetFrameLevel() - win:GetFrameLevel(), 20, step .. ": the overlay")
+		end
+		win:Show()
+		AssertEq(win:GetFrameStrata(), "HIGH", "the window opens in front")
+		Check("front")
+		Press({ bag })
+		AssertEq(win:GetFrameStrata(), "MEDIUM", "a press on the bag puts it behind")
+		Check("behind")
+		Press({ win })
+		Check("front again")
+	end)
+end)
+
+Test("Window order: children with their own strata keep it after two switches", function()
+	WithStub(function()
+		local win = MakeWindow("AgioChildStrataWin")
+		local suggest = _G.CreateFrame("Frame", nil, win)
+		suggest:SetFrameStrata("DIALOG")
+		local bag = _G.CreateFrame("Frame", "GameBagStrata", _G.UIParent)
+		bag:SetFrameStrata("MEDIUM")
+		bag:SetToplevel(true)
+
+		win:Show()
+		AssertEq(win:GetFrameStrata(), "HIGH", "window is HIGH in FRONT")
+		AssertEq(suggest:GetFrameStrata(), "DIALOG", "child keeps DIALOG after switching to FRONT")
+
+		Press({ bag })
+		AssertEq(win:GetFrameStrata(), "MEDIUM", "window is MEDIUM in BEHIND")
+		AssertEq(suggest:GetFrameStrata(), "DIALOG", "child keeps DIALOG after switching to BEHIND")
+
+		Pressed(win)
+		AssertEq(win:GetFrameStrata(), "HIGH", "window is HIGH in FRONT again")
+		AssertEq(suggest:GetFrameStrata(), "DIALOG", "child keeps DIALOG after second switch back to FRONT")
 	end)
 end)
 

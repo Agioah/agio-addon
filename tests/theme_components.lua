@@ -243,6 +243,71 @@ Test("Theme.Menu: rows (icon, active check, header, separator, key hint, disable
 	end)
 end)
 
+Test("Theme.Menu: texture field draws an item picture at 18px and resets when the row is reused", function()
+	WithFrameStub(function(uiparent)
+		Theme.Menu.ResetForTests()
+		local anchor = _G.CreateFrame("Button", nil, uiparent)
+		local texCalls = {}
+		local savedCreate = _G.CreateFrame
+		_G.CreateFrame = function(kind, name, parent, template)
+			local f = savedCreate(kind, name, parent, template)
+			local origCreateTex = f.CreateTexture
+			f.CreateTexture = function(self, ...)
+				local t = origCreateTex(self, ...)
+				local rec = { tex = nil, coords = nil, color = nil, w = nil, h = nil }
+				texCalls[#texCalls + 1] = rec
+				t._rec = rec
+				t.SetTexture = function(_, v) rec.tex = v end
+				t.SetTexCoord = function(_, l, r, top, b) rec.coords = { l, r, top, b } end
+				t.SetVertexColor = function(_, r, g, b, a) rec.color = { r, g, b, a } end
+				t.SetSize = function(_, w, h) rec.w, rec.h = w, h end
+				return t
+			end
+			return f
+		end
+		local ok, err = pcall(function()
+			Theme.Menu.Show(anchor, {
+				{ label = "Test Bracer", texture = 132606 },
+			})
+			local row = Theme.Menu.Active()._rows[1]
+			local rec = row._icon._rec
+			AssertTrue(row._icon:IsShown(), "texture row shows icon")
+			AssertEq(rec.tex, 132606, "texture file id applied")
+			AssertEq(rec.w, 18, "texture width is 18")
+			AssertEq(rec.h, 18, "texture height is 18")
+			AssertEq(rec.coords[1], 0.08, "cropped left texcoord")
+			AssertEq(rec.coords[2], 0.92, "cropped right texcoord")
+			AssertEq(rec.color[1], 1, "white vertex color R")
+			AssertEq(rec.color[2], 1, "white vertex color G")
+			AssertEq(rec.color[3], 1, "white vertex color B")
+
+			-- Reuse the same pooled row with a named icon
+			Theme.Menu.Show(anchor, {
+				{ label = "Add", icon = "plus" },
+			})
+			AssertTrue(row._icon:IsShown(), "icon row shows icon")
+			AssertEq(rec.w, 14, "reused row reset width to 14")
+			AssertEq(rec.h, 14, "reused row reset height to 14")
+			AssertEq(rec.coords[1], 0, "reused row reset left texcoord")
+			AssertEq(rec.coords[2], 1, "reused row reset right texcoord")
+
+			-- Reuse the same pooled row with no icon or texture
+			Theme.Menu.Show(anchor, {
+				{ label = "Plain" },
+			})
+			AssertTrue(not row._icon:IsShown(), "plain row hides icon")
+			AssertEq(rec.w, 14, "plain row keeps reset width 14")
+			AssertEq(rec.coords[1], 0, "plain row keeps reset texcoord")
+			AssertEq(rec.color[1], 1, "plain row keeps white vertex color")
+		end)
+		_G.CreateFrame = savedCreate
+		Theme.Menu.ResetForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+end)
+
 Test("Theme.Dialog: flexible dialog, input prompt with Enter and Escape, extra actions, confirm texts", function()
 	WithFrameStub(function()
 		local okValue, cancelled, acted = nil, false, 0
@@ -326,7 +391,7 @@ Test("Theme.Window: sizes match DECISIONS, header/subtitle/aside/footer/status/t
 		finder = { 640, 520, 520, 380, 960, 800 },
 		farm = { 460, 300, 380, 200, 640, 600 },
 		quicklist = { 340, 680, 300, 360, 460, 960 },
-		matlist = { 360, 460, 300, 280, 480, 800 },
+		matlist = { 220, 200, 210, 54, 360, 800 },
 		welcome = { 760, 620, 760, 620, 760, 620 },
 	}
 	for key, s in pairs(expected) do

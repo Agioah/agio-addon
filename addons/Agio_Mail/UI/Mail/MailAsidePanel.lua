@@ -69,7 +69,7 @@ function Panel.Create(S)
 	N.boxes = {}
 	N.openHost:SetScript("OnSizeChanged", Guard("aside.size", function()
 		if N.boxes then
-			N.Layout()
+			Theme.Window.Resized(N.openHost, "mail.aside", N.Layout)
 		end
 	end))
 
@@ -240,9 +240,8 @@ function Panel.Create(S)
 		N.title:SetPoint("RIGHT", N.openHost, "TOPRIGHT", 0, -labelH / 2)
 		-- The client sets a text line on its font's height: the rest of the prototype's line goes between the lines.
 		N.note:SetWidth(math.max(1, width))
-		N.note:SetSpacing(0)
+		Agio.Theme.Text.SetNoteLines(N.note, NOTE_LINE)
 		local lineH = LineHeight(N.note)
-		N.note:SetSpacing(NOTE_LINE - lineH)
 		local lines = math.max(1, math.floor(((tonumber(N.note:GetStringHeight()) or lineH) + NOTE_LINE - lineH) / NOTE_LINE + 0.5))
 		local noteTop = labelH + BLOCK_GAP
 		N.note:ClearAllPoints()

@@ -20,6 +20,7 @@ local Post = {}
 Agio.AH.Post = Post
 
 local LOG = "ah.post"
+local pendingCancelID = nil -- auctionID of the cancellation currently holding the busy lock
 
 --- Fallback cap of one posting, used only when the client does not report what it allows (Api.GetAvailablePostCount is
 --- missing). The live count of the client is the limit: a posting above it is clamped, never split into several
@@ -627,6 +628,7 @@ local function SendCancel(r)
 	end
 	local ok = Api.CancelAuction(auctionID)
 	if ok then
+		pendingCancelID = auctionID
 		PostLedger.HoldCancel({ auctionID = auctionID, itemKey = r.itemKey, name = r.name, qty = r.qty or 1, unitPrice = r.unitPrice or 0 })
 		Gate.SetBusy(true, "cancel")
 		Agio.Log("info", LOG, "auction.cancel", "CancelAuction sent", { auctionID = auctionID, itemKey = r.itemKey, qty = r.qty })
@@ -715,7 +717,16 @@ end
 if Agio.Events and Agio.Events.On then
 	-- The Auction House closing, or the purchase mode changing, closes an open cancellation confirmation (as the purchase's).
 	Agio.Events.On("AH_CLOSED", function()
+		pendingCancelID = nil
 		Post.CloseCancelConfirm("ah_closed")
+	end)
+	Agio.Events.On("AH_BUSY_TIMEOUT", function()
+		pendingCancelID = nil
+	end)
+	Agio.Events.On("AH_REQUEST_FAILED", function(kind)
+		if kind == "cancel" then
+			pendingCancelID = nil
+		end
 	end)
 	Agio.Events.On("CONFIG_CHANGED", function(key)
 		if (key == "ahGoblinMode" or key == "ahAskMode") and not AskMode() then
@@ -738,8 +749,16 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		})
 	end)
 
-	-- AUCTION_CANCELED: the server answered the cancellation in flight, so the busy flag is released.
-	Agio.Events.RegisterWoWEvent("AUCTION_CANCELED", function()
+	-- AUCTION_CANCELED: only free the gate when a cancel request owns the busy lock (and matches its auction id).
+	Agio.Events.RegisterWoWEvent("AUCTION_CANCELED", function(_, auctionID)
+		if Gate.GetBusyKind() ~= "cancel" then
+			return
+		end
+		local id = (not Api.IsSecret(auctionID)) and tonumber(auctionID) or nil
+		if pendingCancelID ~= nil and id ~= nil and id ~= pendingCancelID then
+			return
+		end
+		pendingCancelID = nil
 		Gate.SetBusy(false)
 	end)
 

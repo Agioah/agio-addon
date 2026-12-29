@@ -213,7 +213,9 @@ function Page.Create(ctx)
 		end
 
 		Theme.OnFontsChanged(Layout)
-		box:SetScript("OnSizeChanged", Layout)
+		box:SetScript("OnSizeChanged", function()
+			Theme.Window.Resized(box, "config.data.layout", Layout)
+		end)
 		return lines, Layout
 	end
 

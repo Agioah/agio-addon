@@ -106,7 +106,7 @@ return function(Test, AssertEq, AssertTrue)
 			fromBag = Post.PostFromBag, getPending = Post.GetPending, confirm = Post.Confirm,
 			cancel = Post.Dismiss, isBusy = Gate.IsBusy, isReady = Gate.IsReadyToSend,
 			getPrice = PE.GetPrice, getReference = PE.GetReference, getOffers = Agio.AH.Query.GetSearchOffers,
-			recordAnswer = Agio.AH.Query.RecordSearchAnswer,
+			recordAnswer = Agio.AH.Query.RecordSearchAbsent,
 		}
 		local env = {
 			needs = false, gateRefuse = false, busy = false, ready = true, clock = 100, bags = {},
@@ -238,7 +238,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.AH.Query.GetSearchOffers = function()
 			return env.answerOffers or {}, false
 		end
-		Agio.AH.Query.RecordSearchAnswer = function(itemKey)
+		Agio.AH.Query.RecordSearchAbsent = function(itemKey)
 			local key = "i:" .. tostring(itemKey.itemID)
 			env.answers[#env.answers + 1] = key
 			local copper = env.answerLowest and env.answerLowest[key]
@@ -317,7 +317,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.Theme.SetButtonActive = saved.setActive
 		Agio.AH.Query.SearchItem = saved.search
 		Agio.AH.Query.GetSearchOffers = saved.getOffers
-		Agio.AH.Query.RecordSearchAnswer = saved.recordAnswer
+		Agio.AH.Query.RecordSearchAbsent = saved.recordAnswer
 		PE.GetPrice = saved.getPrice
 		PE.GetReference = saved.getReference
 		Post.ScanSellableBags = saved.scan

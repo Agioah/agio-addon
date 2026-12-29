@@ -308,6 +308,28 @@ function AdvisorModel.RecipesUsing(list, keys)
 	return out
 end
 
+--- The recipe's own icon from C_TradeSkillUI.GetRecipeInfo, or nil when unavailable.
+---@param recipeID number|nil
+---@return number|string|nil
+local function RecipeIcon(recipeID)
+	local id = tonumber(recipeID)
+	local ts = _G.C_TradeSkillUI
+	if not id or id <= 0 or not ts or type(ts.GetRecipeInfo) ~= "function" then
+		return nil
+	end
+	local ok, info = Agio.SafeCall("prof.advisor", "recipeIcon", ts.GetRecipeInfo, id)
+	if ok and type(info) == "table" then
+		local icon = tonumber(info.icon)
+		if icon and icon > 0 then
+			return icon
+		end
+		if type(info.icon) == "string" and info.icon ~= "" then
+			return info.icon
+		end
+	end
+	return nil
+end
+
 -- Builds the row of one recipe from a craft tree.
 ---@param recipeID number
 ---@param opts table|nil  price options (HubPrices.Prefs)
@@ -326,11 +348,14 @@ function AdvisorModel.BuildRow(recipeID, opts)
 	if not tree then
 		return nil
 	end
+	local outputItemID = tonumber(tree.outputItemID)
+	local icon = (not outputItemID or outputItemID <= 0) and RecipeIcon(recipeID) or nil
 	local row = {
 		recipeID = recipeID,
 		name = tree.name,
 		outputItemID = tree.outputItemID,
 		outputQty = tree.outputQty,
+		icon = icon,
 		cost = tree.craftCost or 0,
 		sale = tree.outputValue or 0,
 		saleChannel = tree.saleChannel,
@@ -445,6 +470,31 @@ local function ConsumeReagents(nodes, counts, depth)
 	return trial
 end
 
+-- The craft tree of a recipe that has reagents, for the bag counts: opts.tree, else the cached row's tree, else the tree
+-- CraftProfit builds, else its schematic. nil when none of them has a reagent list.
+---@param recipeID number
+---@param opts table
+---@return table|nil
+local function TreeWithReagents(recipeID, opts)
+	local tree = opts.tree
+	if type(tree) ~= "table" then
+		local CP = Agio.MODULES and Agio.MODULES.CraftProfit
+		local cached = AdvisorModel.GetCachedRow(recipeID)
+		tree = cached and cached.tree or (CP and type(CP.BuildCraftTree) == "function" and CP.BuildCraftTree(recipeID, opts) or nil)
+		if (type(tree) ~= "table" or type(tree.reagents) ~= "table" or #tree.reagents == 0)
+			and CP and type(CP.ExtractSchematic) == "function" then
+			local schematic = CP.ExtractSchematic(recipeID)
+			if type(schematic) == "table" and type(schematic.reagents) == "table" and #schematic.reagents > 0 then
+				tree = schematic
+			end
+		end
+	end
+	if type(tree) ~= "table" or type(tree.reagents) ~= "table" or #tree.reagents == 0 then
+		return nil
+	end
+	return tree
+end
+
 --- Maximum crafts of a recipe that the materials currently in the player's bags can pay for (no buying). A sub-recipe
 --- is crafted from its own reagents when the bags lack the sub-item. Returns 0 when the recipe has no reagents or the
 --- bags hold none. opts: { tree = cached tree, bagCount = test override, ...price options }.
@@ -453,13 +503,8 @@ end
 ---@return number
 function AdvisorModel.MaxCrafts(recipeID, opts)
 	opts = type(opts) == "table" and opts or {}
-	local tree = opts.tree
-	if type(tree) ~= "table" then
-		local CP = Agio.MODULES and Agio.MODULES.CraftProfit
-		local cached = AdvisorModel.GetCachedRow(recipeID)
-		tree = cached and cached.tree or (CP and type(CP.BuildCraftTree) == "function" and CP.BuildCraftTree(recipeID, opts) or nil)
-	end
-	if type(tree) ~= "table" or type(tree.reagents) ~= "table" or #tree.reagents == 0 then
+	local tree = TreeWithReagents(recipeID, opts)
+	if not tree then
 		return 0
 	end
 	local counts = {}
@@ -486,6 +531,42 @@ function AdvisorModel.MaxCrafts(recipeID, opts)
 		n = n + 1
 	end
 	return n
+end
+
+--- Maximum crafts that the DIRECT reagents of a recipe in the player's bags can pay for, one craft at a time. Sub-recipes
+--- are not counted: a sub-item missing from the bags is never crafted here (the client cannot craft it within one call).
+--- The quantities of one item are summed over the reagent list. A reagent without a valid itemID or quantity is skipped, as
+--- ConsumeReagents skips it; when none is valid the result is 0. Capped at 999. Returns 0 when there is no reagent list.
+--- opts: as MaxCrafts (tree, bagCount).
+---@param recipeID number
+---@param opts table|nil
+---@return number
+function AdvisorModel.MaxCraftsDirect(recipeID, opts)
+	opts = type(opts) == "table" and opts or {}
+	local tree = TreeWithReagents(recipeID, opts)
+	if not tree then
+		return 0
+	end
+	local perCraft = {}
+	for i = 1, #tree.reagents do
+		local node = tree.reagents[i]
+		local id = tonumber(node.itemID)
+		local qty = math.max(0, math.floor(tonumber(node.qty) or 0))
+		if id and id > 0 and qty > 0 then
+			perCraft[id] = (perCraft[id] or 0) + qty
+		end
+	end
+	local n = nil
+	for id, qty in pairs(perCraft) do
+		local crafts = math.floor(BagCount(id, opts) / qty)
+		if n == nil or crafts < n then
+			n = crafts
+		end
+	end
+	if n == nil then
+		return 0
+	end
+	return math.min(999, n)
 end
 
 --- A row built earlier in this session for the recipe, or nil.
@@ -518,13 +599,16 @@ local function MaterialSource(source)
 end
 
 -- Aggregates the queue's craft trees into the material rows of the Materials section and the material list:
---   leaves = rows bought at the Auction House (AH), from an NPC vendor (NPC) or a sub-recipe (Craft), with { id,
---            itemID, name, source, sourceKey, qty, unitCost, cost, key }
---   crafts = sub-recipes of the queue, with { id, itemID, name, source = "Craft", sourceKey = "craft", qty, cost = nil,
---            key = "<itemID>|Craft" }
--- The source tags follow the prototype: craft, ah and vendor map to Craft, AH and NPC. Queue entries are
--- { recipeID, count }; getRow(recipeID) can return a row built earlier (with its tree); otherwise the tree is built
--- with CraftProfit.BuildCraftTree (live schematic first, then the generated PROF_DB when the profession is closed).
+--   leaves = rows bought at the Auction House (AH), from an NPC vendor (NPC), with { id, itemID, name, source,
+--            sourceKey, need, have, mail (bought, in the mailbox), buy, qty, n, unitCost, cost, key }
+--   crafts = sub-recipes of the queue, with { id, itemID, name, source = "Craft", sourceKey = "craft", need, have,
+--            buy, qty, n, cost = nil, key = "<itemID>|Craft" }
+-- Bag stock is read once per itemID from the logged-in character's bags only (BagCount, reusing Agio.Inventory.GetCount;
+-- unknown/nil counts as 0) and shared across the entire queue in queue order so a unit is never used twice. An
+-- intermediate Craft already in bags reduces its own children (only the missing quantity is expanded). Leaf cost and
+-- totalCost use buy only; qty/n keep need for callers that read the raw queue total. Queue entries are { recipeID, count };
+-- getRow(recipeID) can return a row built earlier (with its tree); otherwise the tree is built with
+-- CraftProfit.BuildCraftTree (live schematic first, then the generated PROF_DB when the profession is closed).
 ---@param queue table[]
 ---@param opts table|nil
 ---@param getRow (fun(recipeID: number): table|nil)|nil
@@ -539,10 +623,39 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 	cfg.maxDepth = MAX_TREE_DEPTH
 	local leavesByKey, leaves = {}, {}
 	local craftsByID, crafts = {}, {}
+	local stock = {}
 	local totalCost = 0
 
+	---@param id number
+	---@return number
+	local function RemainingStock(id)
+		local n = stock[id]
+		if n == nil then
+			n = BagCount(id, cfg)
+			stock[id] = n
+		end
+		return n
+	end
+
+	-- Units bought at the Auction House that wait in the mailbox: they cover what the bags do not (opts.mailCount in tests).
+	local mailStock = {}
+	---@param id number
+	---@param missing number
+	---@return number
+	local function TakeFromMail(id, missing)
+		if mailStock[id] == nil then
+			local CQ = Agio.CraftQueue
+			mailStock[id] = type(cfg.mailCount) == "function" and cfg.mailCount(id)
+				or (CQ and type(CQ.GetBoughtInMail) == "function" and CQ.GetBoughtInMail(id)) or 0
+		end
+		local taken = math.min(mailStock[id], missing)
+		mailStock[id] = mailStock[id] - taken
+		return taken
+	end
+
 	local function ItemName(id, hint)
-		if type(hint) == "string" and hint ~= "" and hint ~= "?" then
+		if type(hint) == "string" and hint ~= "" and hint ~= "?"
+			and not (Names and type(Names.IsPlaceholder) == "function" and Names.IsPlaceholder(hint)) then
 			return hint
 		end
 		if Names and type(Names.Name) == "function" then
@@ -562,6 +675,11 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 				if id and id > 0 then
 					local qty = math.max(1, math.floor(tonumber(node.qty) or tonumber(node.n) or 1))
 					local totalQty = qty * mult
+					local available = RemainingStock(id)
+					local used = math.min(available, totalQty)
+					stock[id] = available - used
+					local mailed = TakeFromMail(id, totalQty - used)
+					local missing = totalQty - used - mailed
 					local source, sourceKey = MaterialSource(node.bestSource or node.costSource or node.source)
 					if source == "Craft" then
 						local craft = craftsByID[id]
@@ -573,6 +691,9 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 								source = "Craft",
 								src = "Craft",
 								sourceKey = "craft",
+								need = 0,
+								have = 0,
+								buy = 0,
 								qty = 0,
 								n = 0,
 								cost = nil,
@@ -581,10 +702,14 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 							craftsByID[id] = craft
 							crafts[#crafts + 1] = craft
 						end
-						craft.qty = craft.qty + totalQty
-						craft.n = craft.qty
-						if type(node.children) == "table" and #node.children > 0 then
-							Walk(node.children, totalQty)
+						craft.need = craft.need + totalQty
+						craft.have = craft.have + used
+						craft.mail = (craft.mail or 0) + mailed
+						craft.buy = craft.buy + missing
+						craft.qty = craft.need
+						craft.n = craft.need
+						if missing > 0 and type(node.children) == "table" and #node.children > 0 then
+							Walk(node.children, missing)
 						end
 					else
 						local key = tostring(id) .. "|" .. source
@@ -602,6 +727,9 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 								source = source,
 								src = source,
 								sourceKey = sourceKey,
+								need = 0,
+								have = 0,
+								buy = 0,
 								qty = 0,
 								n = 0,
 								unitCost = unit,
@@ -612,9 +740,13 @@ function AdvisorModel.GetQueueMaterials(queue, opts, getRow)
 							leaves[#leaves + 1] = leaf
 						end
 						leaf.unitCost = leaf.unitCost > 0 and leaf.unitCost or unit
-						leaf.qty = leaf.qty + totalQty
-						leaf.n = leaf.qty
-						leaf.cost = math.floor(leaf.unitCost * leaf.qty + 0.5)
+						leaf.need = leaf.need + totalQty
+						leaf.have = leaf.have + used
+						leaf.mail = (leaf.mail or 0) + mailed
+						leaf.buy = leaf.buy + missing
+						leaf.qty = leaf.need
+						leaf.n = leaf.need
+						leaf.cost = math.floor(leaf.unitCost * leaf.buy + 0.5)
 					end
 				end
 			end
@@ -722,12 +854,32 @@ function AdvisorModel.ManualCutPct()
 	return tonumber(Config("profHubAHFeePct", 0)) or 0
 end
 
--- The positions of GetProfessions that hold a profession with recipes: the two primary professions, cooking and first
--- aid. Position 3 (archaeology) and 4 (fishing) have no recipe list, so they are not offered.
-local RECIPE_PROFESSION_SLOTS = { 1, 2, 5, 6 }
+-- GetProfessions answers up to seven positions and their meaning depends on the client: in WoW: Forever the third is First Aid,
+-- in others it is Archaeology. Every position is read, and archaeology (no recipe list) is left out by its skill line.
+local PROFESSION_SLOTS = 7
+local ARCHAEOLOGY = 794
+
+--- The spell that opens a profession's window: the first one of its spell book section, as the tabs of the game's window read
+--- it. nil when casting it opens no recipe list (fishing would fish).
+---@param offset any the profession's spell offset (GetProfessionInfo)
+---@return number|nil spellID
+local function ProfessionSpell(offset)
+	local book, ts = _G.C_SpellBook, _G.C_TradeSkillUI
+	if type(offset) ~= "number" or type(book) ~= "table" or type(book.GetSpellBookItemInfo) ~= "function" then
+		return nil
+	end
+	local bank = _G.Enum and _G.Enum.SpellBookSpellBank and _G.Enum.SpellBookSpellBank.Player or 0
+	local ok, info = Agio.SafeCall("prof.advisor", "professionSpell", book.GetSpellBookItemInfo, offset + 1, bank)
+	local spellID = ok and type(info) == "table" and tonumber(info.spellID) or nil
+	if not spellID or type(ts) ~= "table" or type(ts.CanTradeSkillShowCraftingUI) ~= "function" then
+		return nil
+	end
+	local okShow, shows = Agio.SafeCall("prof.advisor", "professionShows", ts.CanTradeSkillShowCraftingUI, spellID)
+	return okShow and shows == true and spellID or nil
+end
 
 --- The professions of the character that have recipes: the client's profession list (GetProfessions and
---- GetProfessionInfo). Each entry is { id = skill line, label = name }; empty when the client has no profession API.
+--- GetProfessionInfo). Each entry is { id = skill line, label = name, icon, spellID }; empty when the client has no profession API.
 ---@return table[] professions
 function AdvisorModel.CraftProfessions()
 	local getList, getInfo = _G.GetProfessions, _G.GetProfessionInfo
@@ -741,37 +893,25 @@ function AdvisorModel.CraftProfessions()
 		return {}
 	end
 	local out = {}
-	for _, slot in ipairs(RECIPE_PROFESSION_SLOTS) do
+	for slot = 1, PROFESSION_SLOTS do
 		local index = slots[slot]
 		if type(index) == "number" then
 			local okInfo, info = Agio.SafeCall("prof.advisor", "professionInfo", function()
 				return { getInfo(index) }
 			end)
 			local name, skillLine = okInfo and type(info) == "table" and info[1], okInfo and type(info) == "table" and info[7]
-			if type(name) == "string" and name ~= "" and type(skillLine) == "number" then
-				out[#out + 1] = { id = skillLine, label = name }
+			if type(name) == "string" and name ~= "" and type(skillLine) == "number" and skillLine ~= ARCHAEOLOGY then
+				out[#out + 1] = { id = skillLine, label = name, icon = info[2], spellID = ProfessionSpell(info[6]) }
 			end
 		end
 	end
 	return out
 end
 
---- Asks the client to open a profession (its recipe list then loads; the window refreshes on TRADE_SKILL_LIST_UPDATE).
---- Uses C_TradeSkillUI.OpenTradeSkill; false when the client has no such call or the call fails.
----@param skillLine number the profession's skill line
----@return boolean requested
-function AdvisorModel.OpenProfession(skillLine)
-	local ts = _G.C_TradeSkillUI
-	if not ts or type(ts.OpenTradeSkill) ~= "function" or type(skillLine) ~= "number" then
-		return false
-	end
-	local ok = Agio.SafeCall("prof.advisor", "openTradeSkill", ts.OpenTradeSkill, skillLine)
-	return ok == true
-end
-
--- Unknown recipes ("Sin conocer"): the recipes of the open profession the character has not learned. One row per recipe with
+-- Unknown recipes ("Recetas que faltan"): the recipes of the open profession the character has not learned and that a tradeable
+-- item teaches (the ones sold on the Auction House; a trainer's or bound recipe is never listed). One row per recipe with
 -- its skill, the client's source text, the recipe's icon, the crafted item (for the tooltip; enchants have none), and the
--- teaching item (RecipeItems: the cheapest tradeable one with a known price, else the lowest id) with its price. There is no
+-- teaching item (RecipeItems: the cheapest one with a known price, else the lowest id) with its price (nil when unknown). There is no
 -- craft tree here: the gain and the payback are not shown. The list is built in slices of a time budget
 -- (StartUnknownBuild, then StepUnknownBuild once per frame), so a profession with many recipes never freezes the game. The
 -- result is kept while the profession, the character and its unlearned recipes are unchanged; a live price reprices only the
@@ -874,7 +1014,7 @@ local function CraftedItemOf(recipeID, ts)
 	if type(ts.GetRecipeSchematic) ~= "function" then
 		return nil
 	end
-	local ok, schematic = Agio.SafeCall("prof.advisor", "unknownSchematic", ts.GetRecipeSchematic, recipeID)
+	local ok, schematic = Agio.SafeCall("prof.advisor", "unknownSchematic", ts.GetRecipeSchematic, recipeID, false)
 	if ok and type(schematic) == "table" then
 		local id = tonumber(schematic.outputItemID)
 		if id and id > 0 then
@@ -884,7 +1024,7 @@ local function CraftedItemOf(recipeID, ts)
 	return nil
 end
 
----@param recipeID number
+---@param recipeID number a recipe with at least one teaching item (the scan skips the others)
 ---@param info table the client's RecipeInfo of the recipe
 ---@param ts table C_TradeSkillUI
 ---@return table row
@@ -896,12 +1036,11 @@ local function NewRow(recipeID, info, ts)
 		recipeID = recipeID,
 		name = info.name or ("#" .. tostring(recipeID)),
 		skill = tonumber(info.learnedSkill or info.requiredSkill or info.minSkill) or 0,
-		source = SourceTextOf(recipeID, ts) or "—",
+		source = SourceTextOf(recipeID, ts),
 		icon = tonumber(info.icon),
 		hyperlink = (type(hyperlink) == "string" and hyperlink ~= "") and hyperlink or nil,
 		craftedItemID = CraftedItemOf(recipeID, ts),
 		items = items,
-		tradeable = #items > 0,
 		recipeItemID = itemID,
 		recipePrice = price,
 	}
@@ -1034,7 +1173,8 @@ local function BuildStep(job)
 		end
 		job.pos = job.pos + 1
 		local id = job.ids[job.pos]
-		if type(job.ts.GetRecipeInfo) == "function" then
+		-- A recipe no tradeable item teaches (a trainer's or a bound one) is never listed: it is skipped before the client is asked.
+		if #TeachingItemsOf(id) > 0 and type(job.ts.GetRecipeInfo) == "function" then
 			local ok, info = Agio.SafeCall("prof.advisor", "unknownRecipeInfo", job.ts.GetRecipeInfo, id)
 			if ok and type(info) == "table" and info.learned == false then
 				job.unlearned[#job.unlearned + 1] = id
@@ -1108,25 +1248,19 @@ function AdvisorModel.ForgetUnknown()
 end
 
 ---@param rows table[]|nil
----@param query string|nil
----@param sourceFilter string|nil "all" | "ah" | "other"
+---@param query string|nil the search text: the name or the source of a recipe matches it (Agio.ItemMatch: `;`
+---  separates terms, case and accents ignored). The rows are the open profession's only, so no other recipe can match.
 ---@return table[]
-function AdvisorModel.FilterUnknownRows(rows, query, sourceFilter)
+function AdvisorModel.FilterUnknownRows(rows, query)
 	if type(rows) ~= "table" then
 		return {}
 	end
-	local q = type(query) == "string" and query:lower() or ""
-	local f = sourceFilter or "all"
+	local parts = Agio.ItemMatch.Parse(query)
 	local out = {}
 	for i = 1, #rows do
 		local r = rows[i]
-		local matchSrc = (f == "all")
-			or (f == "ah" and r.tradeable == true)
-			or (f == "other" and r.tradeable ~= true)
-		local matchQ = q == ""
-			or (type(r.name) == "string" and r.name:lower():find(q, 1, true) ~= nil)
-			or (type(r.source) == "string" and r.source:lower():find(q, 1, true) ~= nil)
-		if matchSrc and matchQ then
+		local matchQ = Agio.ItemMatch.Matches(r.name, parts) or Agio.ItemMatch.Matches(r.source, parts)
+		if matchQ then
 			out[#out + 1] = r
 		end
 	end

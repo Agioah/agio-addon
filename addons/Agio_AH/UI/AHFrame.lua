@@ -350,7 +350,7 @@ local function BuildFrame()
 
 	local vSplit1, vSplit2
 
-	local function ApplyColumnLayout()
+	local function ApplyColumnLayout(forceAll)
 		local totalW = body:GetWidth() or 1196
 		if InBrowse() then
 			-- Browse mode (Ver subasta): the list keeps its own width and the price panel takes the rest.
@@ -358,18 +358,26 @@ local function BuildFrame()
 		else
 			currentCol1W, currentChartW = ComputeColumnWidths(totalW)
 		end
-		sideChart:SetWidth(currentChartW)
-		sniperAside:SetWidth(currentChartW)
+		local sizing = (not forceAll) and Theme.Window and Theme.Window.IsSizing and Theme.Window.IsSizing(body)
 		local sideRoom = currentChartW + ASIDE_INSET
-		if buyView.SetColumnWidths then
-			buyView:SetColumnWidths(currentCol1W, sideRoom)
-		elseif buyView.SetSideWidth then
-			buyView:SetSideWidth(sideRoom)
+		if not sizing or (sideChart.IsShown and sideChart:IsShown()) then
+			sideChart:SetWidth(currentChartW)
 		end
-		if sellView then
+		if not sizing or (sniperAside.IsShown and sniperAside:IsShown()) then
+			sniperAside:SetWidth(currentChartW)
+		end
+		local buyShown = not sizing or (buyView and (not buyView.IsShown or buyView:IsShown()))
+		if buyShown then
+			if buyView.SetColumnWidths then
+				buyView:SetColumnWidths(currentCol1W, sideRoom)
+			elseif buyView.SetSideWidth then
+				buyView:SetSideWidth(sideRoom)
+			end
+		end
+		if sellView and (not sizing or not sellView.IsShown or sellView:IsShown()) then
 			sellView:SetColumnWidths(currentCol1W, sideRoom)
 		end
-		if sniperView then
+		if sniperView and (not sizing or not sniperView.IsShown or sniperView:IsShown()) then
 			if sniperView.SetColumnWidths then
 				sniperView:SetColumnWidths(currentCol1W, currentChartW + ASIDE_INSET)
 			elseif sniperView.SetSideWidth then
@@ -474,8 +482,15 @@ local function BuildFrame()
 
 	ensureViews = { sell = EnsureSellView, auctions = EnsureAuctionsView, sniper = EnsureSniperView }
 
-	body:SetScript("OnSizeChanged", ApplyColumnLayout)
-	ApplyColumnLayout()
+	body:SetScript("OnSizeChanged", function()
+		ApplyColumnLayout(false)
+	end)
+	if Theme.Window and Theme.Window.OnSizingEnd then
+		Theme.Window.OnSizingEnd(f, function()
+			ApplyColumnLayout(true)
+		end)
+	end
+	ApplyColumnLayout(true)
 
 	if Agio.Events and Agio.Events.On then
 		Agio.Events.On("AH_LAYOUT_RESET", function()
@@ -533,6 +548,61 @@ local function BuildFrame()
 	local tabButtons = {}
 	local navBar = nil
 	local navActive = false
+	-- The landing mark of a posting (#199): once a posting lands, "Mis Subastas" blinks (Motion.SetAttention) until its tab is
+	-- opened or the window closes. The mark is laid on the entry as the navigation lays it out now: a layout change moves it,
+	-- and a layout with no button stops it, so it is never left on a place that is not there.
+	local saleMarkPending = false
+	local saleMarkButton = nil
+	-- The entry of "Mis Subastas" as it is laid out now: its aim (the posting flight lands there), its button, and its label when
+	-- the label shows (nil for the bar or the tab row, which have no entry button on screen).
+	local function AuctionsEntry()
+		if navActive and navBar then
+			local btn = navBar:ButtonFor("auctions")
+			if btn and btn:IsVisible() then
+				local aim = (btn._count and btn._count:IsShown()) and btn._count or btn
+				local label = (btn._label and btn._label:IsVisible()) and btn._label or nil
+				return aim, btn, label
+			end
+			return navBar, nil, nil
+		end
+		local tab = tabButtons["auctions"]
+		if tab and tab:IsVisible() then
+			local label = (tab._label and tab._label:IsVisible()) and tab._label or nil
+			return tab, tab, label
+		end
+		return tabRow, nil, nil
+	end
+	-- Lays the mark on the entry now, or takes it off: it stays only while a posting is pending, its tab is not open and the
+	-- window is shown. The label's text blinks; an entry without a visible label blinks as a whole.
+	local function SyncSaleMark()
+		local _, button, label = AuctionsEntry()
+		local wanted = saleMarkPending and activeTab ~= "auctions" and f:IsShown() and button ~= nil
+		if not wanted then
+			if saleMarkButton then
+				Agio.Motion.SetAttention(saleMarkButton, false)
+				saleMarkButton = nil
+			end
+			return
+		end
+		if saleMarkButton and saleMarkButton ~= button then
+			Agio.Motion.SetAttention(saleMarkButton, false)
+		end
+		saleMarkButton = button
+		Agio.Motion.SetAttention(button, true, label and { part = "text", label = label } or { part = "all" })
+	end
+	-- A posting landed: the mark starts, unless its tab is the one on screen (the player is looking at it already).
+	local function OnSaleLanded()
+		if activeTab == "auctions" then
+			return
+		end
+		saleMarkPending = true
+		SyncSaleMark()
+	end
+	-- The mark ends: its tab was opened, or the window closed.
+	local function ClearSaleMark()
+		saleMarkPending = false
+		SyncSaleMark()
+	end
 	-- The pane splitters follow the tab and the mode: the Buy and Sell tabs have the list's divider, and the normal mode has the
 	-- offers divider too. Browse mode (Ver subasta) shows only the list's divider, which sizes the list and the price panel. The
 	-- Auctions tab has no splitters. SelectTab and ApplyMode both call it, so a switch of mode shows them at once.
@@ -563,6 +633,10 @@ local function BuildFrame()
 		end
 		local tabChanged = key ~= activeTab
 		activeTab = key
+		if key == "auctions" then
+			-- Any route to the tab (click, key or code) opens it: the landing mark of its entry ends here.
+			ClearSaleMark()
+		end
 		f._activeSection = key
 		if staleTab and key == staleTab and not listStaleOn and Agio.AH.Buy.IsListStale() then
 			listStaleOn = true
@@ -668,6 +742,7 @@ local function BuildFrame()
 				btn:SetShown(not InBrowse() or tabDefs[i].key == "buy")
 			end
 		end
+		SyncSaleMark()
 	end
 	-- The counts of the side bar (the prototype's Vender and Mis Subastas): the items ready to sell and the active auctions.
 	local function SellCount()
@@ -693,6 +768,7 @@ local function BuildFrame()
 		if navBar and navActive and not InBrowse() then
 			navBar:Layout()
 		end
+		SyncSaleMark()
 	end
 
 	local function SyncNav(mode)
@@ -701,6 +777,7 @@ local function BuildFrame()
 				navBar:Hide()
 			end
 			navActive = false
+			SyncSaleMark()
 			return false
 		end
 		if not navBar then
@@ -718,15 +795,6 @@ local function BuildFrame()
 					group = function() return Agio.Strings.T("ah", def.group) end }
 			end
 			navBar = Theme.Nav.Create(f, sections, mode, activeTab, function(key) SelectTab(key) end)
-			-- A posting flies to "Mis Subastas": its counter when it shows one, else its label. The entry jumps once; the bar
-			-- (when the entry is hidden) is the aim with no jump, so the whole bar never grows (#256).
-			Agio.UI.SaleMotion.SetTarget(function()
-				local btn = navBar and navBar:ButtonFor("auctions") or nil
-				if btn and btn:IsVisible() then
-					return (btn._count and btn._count:IsShown()) and btn._count or btn, btn
-				end
-				return navBar, nil
-			end)
 			f.nav = navBar
 		else
 			navBar:SetMode(mode)
@@ -735,8 +803,17 @@ local function BuildFrame()
 		navActive = true
 		navBar:Show()
 		SyncNavVisibility()
+		SyncSaleMark()
 		return true
 	end
+
+	-- A posting flies to "Mis Subastas" in every navigation mode (#256, #172): in side/rail it lands on the nav entry (or its
+	-- counter when shown, falling back to the bar), and in the default tabs mode it lands on the tab button (falling back to
+	-- the tab row). A landing starts the entry's mark (#199), which stays until its tab opens or the window closes.
+	Agio.UI.SaleMotion.SetTarget(function()
+		return (AuctionsEntry())
+	end)
+	Agio.UI.SaleMotion.SetLanded(OnSaleLanded)
 
 	-- The Sniper tab breathes while its engine scans, even when another tab is on screen: the tab remains visible in the
 	-- shared tab row. Motion never dims the button or its label; it only pulses an ADD overlay.
@@ -1264,6 +1341,8 @@ local function BuildFrame()
 			fullScanHovered = false
 			Theme.Tooltip.Hide()
 		end
+		-- The window closed: the landing mark of "Mis Subastas" ends (a reopened window does not blink for an old posting).
+		ClearSaleMark()
 		-- Read first: the end of a browse session clears the flag below. A browse session opened no auction house, so the
 		-- Blizzard frame and the client's close are not touched when it ends.
 		local wasBrowse = InBrowse()
@@ -1381,6 +1460,7 @@ local function BuildFrame()
 			navBar:SetActive(activeTab)
 			SyncNavVisibility()
 		end
+		SyncSaleMark()
 		-- The price panel and the columns follow the mode first: the lists drawn next read their widths.
 		Agio.OpenTiming.Mark("mode.layout")
 		sideChart:SetBrowseLayout(browse)
@@ -1607,10 +1687,11 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
 		Timing.Mark("history")
 		Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
-		-- The Top sellers ranking is rebuilt here, in chunks, for the Más vendidos view (cached while the data is unchanged).
-		-- The neutral house does not offer that view (its ranking is the own house's), so it is not warmed there.
-		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers and not Agio.IsNeutralAH() then
-			Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows)
+		-- The Top sellers ranking of the open house is rebuilt here, in chunks, for the Más vendidos view (cached while
+		-- the data is unchanged). At the neutral house it uses the neutral house's own sales data.
+		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
+			local openHouse = Agio.AH and type(Agio.AH.GetOpenHouseKey) == "function" and Agio.AH.GetOpenHouseKey() or nil
+			Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
 		end
 		Timing.Mark("ranking")
 		Timing.Finish()
