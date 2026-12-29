@@ -792,13 +792,6 @@ local function BuildFrame()
 			end
 		end
 
-		if st.state == "COOLDOWN_50" then
-			local pct = math.max(0.05, math.min(1, (60 - (st.cooldownRemaining or 0)) / 60))
-			SetProgress(pct, 0.95, 0.72, 0.20, 0.90)
-			Show(T("mail_status_cooldown", Int(st.cooldownRemaining), Int(st.visible), Int(st.total)), true)
-			return
-		end
-
 		local tok = Theme.Token("acc")
 
 		if st.kind == "open" and st.state ~= "IDLE" then
@@ -962,6 +955,7 @@ local function BuildFrame()
 		if boxView ~= "in" then
 			boxView = "in"
 			NMailInboxPanel.boxView = "in"
+			NMailInboxPanel.SetSegmentView("in")
 			NMailInboxPanel.histBox:Hide()
 			NMailInboxPanel.histNote:Hide()
 		end
@@ -1411,7 +1405,83 @@ local function BuildFrame()
 
 	-- The Buzón: the inbox list (filtered by the search box) and the 7-day history; the subtitle with the mails, the gold
 	-- and the auction sales; the section count and the activity strip.
+	-- The refresh button beside the inbox search (#198). It blinks while the server holds mails the inbox does not show, a refresh
+	-- can bring them and the client allows it; it is dimmed while a refresh is not allowed or an operation runs. Its tooltip is
+	-- written from the same state, and the open window re-reads it when the client's cooldown ends (one timer, no CheckInbox).
+	local REFRESH_DIM_ALPHA = 0.35
+	local REFRESH_REST_ALPHA = 0.75 -- the glyph at rest (as MailInboxPanel builds it)
+	local refreshTimerArmed = false
+	local SyncRefreshButton -- assigned below, read by the timer
+
+	local function RefreshTipText(refresh, busy)
+		local lines = { T("mail_refresh_tip") }
+		if refresh.missing > 0 then
+			lines[#lines + 1] = T(refresh.missing == 1 and "mail_refresh_more_one" or "mail_refresh_more_many", Int(refresh.missing))
+		end
+		if busy then
+			lines[#lines + 1] = T("mail_refresh_wait")
+		elseif not refresh.allowed then
+			lines[#lines + 1] = T("mail_refresh_cooldown", Int(refresh.secondsLeft))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	local function ArmRefreshTimer(btn, refresh)
+		local timer = _G.C_Timer
+		if refresh.allowed or refreshTimerArmed or not (mainFrame and mainFrame:IsShown())
+			or not (timer and type(timer.After) == "function") then
+			return
+		end
+		-- One timer: it runs at the end of the cooldown, or every second while the pointer is on the button (the tooltip's number).
+		local delay = Int(refresh.secondsLeft) + 0.2
+		if btn.IsMouseOver and btn:IsMouseOver() then
+			delay = math.min(delay, 1)
+		end
+		refreshTimerArmed = true
+		timer.After(delay, function()
+			refreshTimerArmed = false
+			if mainFrame and mainFrame:IsShown() then
+				SyncRefreshButton()
+			end
+		end)
+	end
+
+	SyncRefreshButton = function()
+		local btn = NMailInboxPanel.refreshBtn
+		local fsm = Fsm()
+		if not btn or not fsm then
+			return
+		end
+		local refresh = fsm.GetRefreshState()
+		local busy = fsm.IsBusy() == true
+		local dim = (not refresh.allowed) or busy
+		local call = refresh.needed and refresh.allowed and not busy
+		-- The glyph takes the accent while it calls for the player, as the "?" does: the call shows with the animations off too.
+		if btn._calls ~= call then
+			btn._calls = call
+			Agio.Theme.Icons.Bind(btn._icon, "refresh", { tint = call and "acc" or "text" })
+			btn._restAlpha = call and 1 or REFRESH_REST_ALPHA
+			btn._icon:SetAlpha(btn._restAlpha)
+		end
+		if call then
+			if not Agio.Motion.HasAttention(btn) then
+				btn:SetAlpha(1)
+			end
+			Agio.Motion.SetAttention(btn, true)
+		else
+			Agio.Motion.SetAttention(btn, false)
+			btn:SetAlpha(dim and REFRESH_DIM_ALPHA or 1)
+		end
+		btn._tooltip = RefreshTipText(refresh, busy)
+		local tip = _G.GameTooltip
+		if tip and type(tip.IsOwned) == "function" and tip:IsOwned(btn) then
+			tip:SetText(btn._tooltip)
+		end
+		ArmRefreshTimer(btn, refresh)
+	end
+
 	RenderInbox = function(st)
+		SyncRefreshButton()
 		if not MailFSM then
 			return
 		end
@@ -2808,16 +2878,31 @@ local function BuildFrame()
 		MailFSM.SetDatabaseErrorCallback(function()
 			Agio.Kit.Notify(T("mail_toast_db_error_skipped"), "warn")
 		end)
-		-- Notices of an Open All pass that stopped early or covers only part of the inbox (a search over more mails than shown).
+		-- The end of an Open All pass while the server still holds mails the inbox does not show: the player is told how
+		-- many are left and presses Refrescar for them.
 		MailFSM.SetOpenAllNoticeCallback(function(info)
-			if info.reason == "no_progress" then
-				Agio.Kit.Notify(T("mail_toast_no_progress"), "warn")
-			elseif info.reason == "search_limit" then
-				Agio.Kit.Notify(T("mail_toast_search_limit", Int(info.visible), Int(info.total)), "warn")
+			if info.reason == "more_left" then
+				local left = Int(info.total) - Int(info.visible)
+				Agio.Kit.Notify(T(left == 1 and "mail_toast_more_left_one" or "mail_toast_more_left_many", left), "info")
 			end
 		end)
 	end
 
+	-- The only door to CheckInbox of this addon: the player's click. A refusal says why in a toast (the closed mailbox shows
+	-- nothing, the button is not reachable then).
+	NMailInboxPanel.refreshBtn:SetScript("OnClick", Guard("inbox.refresh", function()
+		local fsm = Fsm()
+		if not fsm then
+			return
+		end
+		local ok, reason = fsm.RefreshInbox()
+		if not ok and reason == "busy" then
+			Agio.Kit.Notify(T("mail_refresh_wait"), "info")
+		elseif not ok and reason == "cooldown" then
+			Agio.Kit.Notify(T("mail_refresh_cooldown", Int(fsm.GetRefreshState().secondsLeft)), "info")
+		end
+		SyncRefreshButton()
+	end))
 	NMailInboxPanel.openAllBtn:SetScript("OnClick", Guard("openall.all", function()
 		if MailFSM then
 			MailFSM.StartOpenAll("all")
@@ -3025,7 +3110,7 @@ local function BuildFrame()
 			sendModePicker = NMailSendPanel.sendModePicker, previewHdrWhy = NMailSendPanel.previewHdrWhy,
 			previewTblHdr = NMailSendPanel.previewTblHdr, sendSearchRow = NMailSendPanel.searchRow,
 			asideContactsHost = NMailAside.contactsHost,
-			viewInBtn = NMailInboxPanel.viewInBtn, viewHistBtn = NMailInboxPanel.viewHistBtn,
+			viewInBtn = NMailInboxPanel.viewInBtn, viewHistBtn = NMailInboxPanel.viewHistBtn, refreshBtn = NMailInboxPanel.refreshBtn,
 			histBox = NMailInboxPanel.histBox, histNote = NMailInboxPanel.histNote, histRows = NMailInboxPanel.histRows,
 			histReaderBox = NMailHistoryReader.readerBox, histBackBtn = NMailHistoryReader.backBtn,
 			histFromTxt = NMailHistoryReader.fromTxt, histSubjectTxt = NMailHistoryReader.subjectTxt,

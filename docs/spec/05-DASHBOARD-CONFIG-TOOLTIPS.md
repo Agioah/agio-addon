@@ -72,7 +72,7 @@ skin, accent or class colour at once, and it is right at login.
   `—` with `sin datos: entra con este personaje` / `no data: log in with this character` when a selected character has
   no stored gold. Its tooltip shows the exact money and, for all characters, up to 10 characters sorted largest first as
   `Name: gold`, `y %d más` / `and %d more` when there are more, and a note that only characters Agio has seen on this
-  realm count. It updates on `ACCOUNTING_UPDATED`), `Ganancia neta` (net result, with `▲ n%` or `▼ n%` against the
+  realm count. It updates on `ACCOUNTING_UPDATED`), `Ganancia neta` (net result, with an arrow icon (up or down) and `n%` against the
   previous period of the same length, or `sin periodo anterior con datos` when that period has no movement), `Ventas`
   (count of sales), `Compras` (count of purchases) and `Gastos` (hint `depósitos, comisiones, reparación`).
 - **Net result** = sales − purchases − expenses of the period (`Agio.AccountingWindow.Totals`).
@@ -375,10 +375,11 @@ The rules for which toasts appear are in "Messages" below.
 
 ### Mailbox page (`mail`, `Agio/UI/Config/ConfigMail.lua`)
 
-Sidebar item **Mailbox** (`cfg_mod_mail`), a module page: its header switch is the addon switch of `Agio_Mail`. Its sections, in order:
+Sidebar item **Mailbox** (`cfg_mod_mail`), a module page: its header switch is the addon switch of `Agio_Mail`. The page has
+no settings switch of its own: the automatic fetch beyond 50 mails is gone, and the inbox is refreshed by hand with the
+refresh button beside the search box (`docs/spec/04-FASTMAIL-SQL-AND-FSM.md`, Refresh). Its sections, in order (with
+`Agio_Mail` not loaded only the last one is built, and no section is left empty):
 
-- **MAILBOX - SETTINGS** (es: BUZÓN - CONFIGURACIÓN): the switch **Fetch the rest of the mail by itself** (`mailAutoRefreshOver50`),
-  unchanged.
 - **ALTS** (es: ALTS):
   - **Market alt** (es: Alt de mercado): one choice, **None** (es: Ninguno) or an account character that can receive mail
     (`Alts.AltReachable`: not the connected character, and the same realm and faction). It is stored with the Mailbox alt

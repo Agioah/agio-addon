@@ -1,10 +1,10 @@
 -- The posting flight (#256): when the house accepts a posting, a copy of the item's icon leaves its row in Vender and flies to
--- the "Mis Subastas" entry of the navigation. Three fading copies trail it. On landing, when the entry's label FontString is on
--- screen and animations are on, a second FontString over that label blinks once in the theme's accent colour (alpha 0 -> 0.8 -> 0
--- in 0.5 s, up 0.2 s, down 0.3 s). The label itself is never touched. Every progress is linear time (Motion.Progress with
--- opts.linear); the curves are written below. The flight runs on Motion.Progress (one run per copy, no work while idle) and the
--- copies and the trail are pooled. It ends when the copies go back to the pool. Nothing moves when the animations are off or the
--- entry is not on screen, and a flight never blocks or delays a click.
+-- the "Mis Subastas" entry of the navigation. Three fading copies trail it. On landing the flight calls the landing hook
+-- (SetLanded): the Auction House window then keeps the entry's text blinking until the player opens its tab or closes the
+-- window (Motion.SetAttention, #199). Every progress is linear time (Motion.Progress with opts.linear); the curves are written
+-- below. The flight runs on Motion.Progress (one run per copy, no work while idle) and the copies and the trail are pooled. It
+-- ends when the copies go back to the pool. Nothing moves when the animations are off or the entry is not on screen, and a
+-- flight never blocks or delays a click.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
@@ -25,22 +25,25 @@ local MAIN_LEVEL = 20 -- the main copy is drawn above its trail (TRAIL_LEVEL)
 local TRAIL_LEVEL = 19
 local CONTROL_LIFT = 120 -- the curve's control point is raised (screen up) by this much at most, or by CONTROL_RATIO of the
 local CONTROL_RATIO = 0.25 -- distance from the start to the aim, whichever is smaller
-local BLINK_SEC = 0.5 -- the whole landing blink of the entry's text
-local BLINK_UP_SEC = 0.2 -- rise: alpha 0 -> BLINK_PEAK (down takes the remaining 0.3 s)
-local BLINK_PEAK = 0.8 -- peak alpha of the blink FontString
 
 local pool = {} -- frames not in use (they are reused, never destroyed)
 local flying = {} -- main copies flying now, in the order they started (FlyingCopies)
 local trailsOf = setmetatable({}, { __mode = "k" }) -- main copy -> its trail copies, while it flies
-local blinksOf = setmetatable({}, { __mode = "k" }) -- label FontString -> { fs: FontString, driver: Frame }
-local targetOf = nil -- the function that returns the flight's aim and optional label FontString
+local targetOf = nil -- the function that returns the flight's aim
+local landedOf = nil -- the function a landing calls (SetLanded)
 
---- Sets the function that returns where a flight lands. It returns the aim frame (the entry, its counter or the bar) and,
---- optionally as the second value, the entry's label FontString to blink on landing (nil for no blink). It is read at each
+--- Sets the function that returns where a flight lands: the aim frame (the entry, its counter or the bar). It is read at each
 --- flight; nil clears it.
----@param fn (fun(): Frame|nil, FontString|nil)|nil
+---@param fn (fun(): Frame|nil)|nil
 function SaleMotion.SetTarget(fn)
 	targetOf = type(fn) == "function" and fn or nil
+end
+
+--- Sets the function a landing calls once the copy is gone (nil clears it). The Auction House window starts the landing mark of
+--- its "Mis Subastas" entry from it. A flight only exists with the animations on, so a landing never happens with them off.
+---@param fn fun()|nil
+function SaleMotion.SetLanded(fn)
+	landedOf = type(fn) == "function" and fn or nil
 end
 
 local function Shown(frame)
@@ -139,135 +142,6 @@ local function Skipped(reason)
 	Agio.Log("debug", "sale.motion", "flight.skipped", "No posting flight", { reason = reason })
 end
 
--- Live accent colour from the theme store ("acc").
-local function AccentColor()
-	if Agio.Theme then
-		if type(Agio.Theme.Get) == "function" then
-			local r, g, b = Agio.Theme.Get("acc")
-			if type(r) == "number" and type(g) == "number" and type(b) == "number" then
-				return r, g, b
-			end
-		end
-		if type(Agio.Theme.Token) == "function" then
-			local acc = Agio.Theme.Token("acc")
-			if type(acc) == "table" and type(acc[1]) == "number" then
-				return acc[1], acc[2] or 0, acc[3] or 0
-			end
-		end
-	end
-	return 1, 0.82, 0
-end
-
--- Alpha of the landing blink at linear progress p (0 -> BLINK_PEAK in BLINK_UP_SEC, then back to 0).
-local function BlinkAlphaAt(p)
-	local t = p * BLINK_SEC
-	if t <= BLINK_UP_SEC then
-		return BLINK_PEAK * (t / BLINK_UP_SEC)
-	end
-	return BLINK_PEAK * (1 - (t - BLINK_UP_SEC) / (BLINK_SEC - BLINK_UP_SEC))
-end
-
----@class AgioSaleBlink
----@field fs FontString the overlay text drawn over the entry's label
----@field driver Frame small hidden-when-idle helper frame owning the Progress run
-
--- Builds (once per label) the overlay FontString and its helper frame on the label's own parent frame.
----@param label FontString
----@return AgioSaleBlink|nil
-local function EnsureBlink(label)
-	local existing = blinksOf[label]
-	if existing then
-		return existing
-	end
-	local parent = label.GetParent and label:GetParent() or nil
-	if not parent or type(parent.CreateFontString) ~= "function" or type(_G.CreateFrame) ~= "function" then
-		return nil
-	end
-	local driver = _G.CreateFrame("Frame", nil, parent)
-	if not driver then
-		return nil
-	end
-	driver:SetSize(1, 1)
-	driver:EnableMouse(false)
-	driver:Hide()
-	local fs = parent:CreateFontString(nil, "OVERLAY")
-	if not fs then
-		return nil
-	end
-	fs:Hide()
-	local blink = { fs = fs, driver = driver }
-	blinksOf[label] = blink
-	return blink
-end
-
--- Syncs the overlay FontString to the label's current font, justification, anchor and text without touching the label.
----@param blink AgioSaleBlink
----@param label FontString
-local function SyncBlink(blink, label)
-	local fs = blink.fs
-	if label.GetFontObject and fs.SetFontObject then
-		local fo = label:GetFontObject()
-		if fo then
-			fs:SetFontObject(fo)
-		end
-	end
-	if label.GetFont and fs.SetFont then
-		local file, size, flags = label:GetFont()
-		if file and size then
-			fs:SetFont(file, size, flags)
-		end
-	end
-	local justH = (label.GetJustifyH and label:GetJustifyH()) or "CENTER"
-	local justV = (label.GetJustifyV and label:GetJustifyV()) or "MIDDLE"
-	if fs.SetJustifyH then
-		fs:SetJustifyH(justH)
-	end
-	if fs.SetJustifyV then
-		fs:SetJustifyV(justV)
-	end
-	local point = (justH == "LEFT" or justH == "RIGHT") and justH or "CENTER"
-	fs:ClearAllPoints()
-	fs:SetPoint(point, label, point, 0, 0)
-	if label.GetText and fs.SetText then
-		fs:SetText(label:GetText() or "")
-	end
-	local r, g, b = AccentColor()
-	if fs.SetTextColor then
-		fs:SetTextColor(r, g, b, 1)
-	end
-end
-
--- Hides the blink FontString and parks its helper frame idle.
----@param blink AgioSaleBlink
-local function HideBlink(blink)
-	blink.fs:SetAlpha(0)
-	blink.fs:Hide()
-	blink.driver:Hide()
-end
-
--- Starts (or restarts) the one short accent blink over the entry's label FontString.
----@param label FontString|nil
-local function BlinkLabel(label)
-	if not label or not Agio.Motion.AnimationsEnabled() or not Shown(label) then
-		return
-	end
-	local blink = EnsureBlink(label)
-	if not blink then
-		return
-	end
-	SyncBlink(blink, label)
-	blink.fs:SetAlpha(0)
-	blink.fs:Show()
-	blink.driver:Show()
-	Agio.Motion.Progress(blink.driver, BLINK_SEC, function(p)
-		if p >= 1 or not Shown(label) then
-			HideBlink(blink)
-			return
-		end
-		blink.fs:SetAlpha(BlinkAlphaAt(p))
-	end, { linear = true })
-end
-
 --- Where a flight starts: the first of `sources` (each { frame, icon }) that is on screen now and has an icon, as its centre in
 --- UIParent's units and its icon. The record is read at the click, so the flight does not depend on the row still being there
 --- when the answer comes. Nil when none of them can start one; the reason is written when the flight is asked for (FlyFrom).
@@ -340,9 +214,8 @@ local function DrawFlight(copy, trails, f, p)
 	end
 	if p >= 1 then
 		Release(copy)
-		if targetOf then
-			local _, label = targetOf()
-			BlinkLabel(label)
+		if landedOf then
+			Agio.SafeCall("sale.motion", "flight.landed", landedOf)
 		end
 	end
 end

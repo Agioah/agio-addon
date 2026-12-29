@@ -119,7 +119,6 @@ local CORE_FIELDS = {
 
 	-- Mail
 	F("mailThrottleSec", Kind.NUMBER, Page.MAIL, 0.25),
-	F("mailAutoRefreshOver50", Kind.BOOLEAN, Page.MAIL, true),
 	F("mailAlts", Kind.TABLE, Page.STATE, { rules = {}, sends = {}, ignored = {}, marketScope = "comp" }),
 	F("mailHistory", Kind.TABLE, Page.STATE, {}),
 	F("mailRecents", Kind.TABLE, Page.STATE, {}),

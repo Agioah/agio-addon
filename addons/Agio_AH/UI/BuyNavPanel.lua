@@ -61,7 +61,6 @@ local COLUMN = {
 	PCT_GAP = 6, -- space between the icon column and the % column
 	COL_GAP = 6, -- space between two columns
 	PCT_W = 45, -- the % column (a larger text scale makes it wider)
-	PRICE_W = 72, -- the price column (a larger text scale makes it wider)
 	PLAIN_PCT_X = -5, -- right edge of the % column in a list without the hide icon (every list has the % column last)
 }
 -- The search row: the search box, then the refresh icon at its right. The row runs from ROW_INSET on the left to ROW_INSET
@@ -144,6 +143,39 @@ end
 local BuyNavPanel = {}
 Agio.UI.BuyNavPanel = BuyNavPanel
 BuyNavPanel.COLUMN = COLUMN
+
+--- True when some item of the list can show a % (it has a market value). Without one the % column is not reserved. The whole
+--- list is asked, not the rows on screen, so the price column does not move while the list scrolls.
+---@param items table[]
+---@return boolean
+function BuyNavPanel.HasPct(items)
+	for i = 1, #items do
+		if (tonumber(items[i].marketPrice) or 0) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+--- Where the name of an item row ends, as the distance from the row's right edge. The name takes all the room the row's own
+--- figures leave: a row without a price or without a % does not keep their columns empty and cut its name.
+---@param cols table the offsets of N.Columns
+---@param topMode boolean "Más vendidos" has the hide icon at the right
+---@param priceW number the width of the row's price text, 0 without a price
+---@param pctW number the width of the row's % text, 0 without one
+---@return number edge
+function BuyNavPanel.NameEdge(cols, topMode, priceW, pctW)
+	if priceW > 0 then
+		return -cols.priceX + priceW + COLUMN.COL_GAP
+	end
+	if pctW > 0 then
+		return -cols.pctX + pctW + COLUMN.COL_GAP
+	end
+	if topMode then
+		return -cols.iconX + COLUMN.ICON + COLUMN.COL_GAP
+	end
+	return -cols.pctX
+end
 --- The height of one row of the item list (BuyView draws its rows at this pitch): the variation's row height, as the
 --- prototype's list rows (.ah-li) take var(--rowh).
 ---@return number
@@ -511,8 +543,9 @@ function BuyNavPanel.Create(root, S)
 	--- The column offsets of the item list for the current list: the rows and the header line both place their
 	--- controls with these numbers. The scrollbar moves the right edge of the rows (see N.SetItemsScrolled).
 	---@param topMode boolean "Más vendidos" has the hide icon column, to the right of the % column
+	---@param withPct boolean|nil false when no item of the list has a %: the price takes that column
 	---@return table cols { rowLeft, rowRight, iconX, pctX, priceX }
-	function N.Columns(topMode)
+	function N.Columns(topMode, withPct)
 		local cols = {
 			rowLeft = COLUMN.ROW_LEFT,
 			rowRight = N.itemsScrolled and COLUMN.ROW_RIGHT_SCROLL or COLUMN.ROW_RIGHT,
@@ -520,7 +553,7 @@ function BuyNavPanel.Create(root, S)
 		}
 		-- Every list reads item, Precio, %MKT: the % column is the last one, the price column sits left of it.
 		cols.pctX = topMode and (COLUMN.ICON_X - COLUMN.ICON - COLUMN.PCT_GAP) or COLUMN.PLAIN_PCT_X
-		cols.priceX = cols.pctX - PctSlotWidth() - COLUMN.COL_GAP
+		cols.priceX = withPct == false and cols.pctX or (cols.pctX - PctSlotWidth() - COLUMN.COL_GAP)
 		return cols
 	end
 

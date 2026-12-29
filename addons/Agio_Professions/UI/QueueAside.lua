@@ -23,6 +23,8 @@ local CRAFT_REFUSED_KEYS = {
 	target_mismatch = "queue_enchant_target_mismatch",
 	send_failed = "queue_craft_refused",
 	no_api = "queue_craft_refused",
+	no_materials = "queue_craft_all_none_tip",
+	busy = "queue_craft_busy",
 }
 
 ---@class ProfQueueCraftButton: AgioThemeButton
@@ -82,8 +84,9 @@ local function QualityColoredName(name, quality)
 end
 
 ---@param itemID number|nil
+---@param fallbackIcon number|string|nil
 ---@return number|string
-local function ItemIcon(itemID)
+local function ItemIcon(itemID, fallbackIcon)
 	local id = tonumber(itemID)
 	if id and id > 0 then
 		if Agio.Client.Has("GetItemIconByID") then
@@ -98,6 +101,10 @@ local function ItemIcon(itemID)
 				return icon
 			end
 		end
+		return 134400
+	end
+	if (type(fallbackIcon) == "number" and fallbackIcon > 0) or (type(fallbackIcon) == "string" and fallbackIcon ~= "") then
+		return fallbackIcon
 	end
 	return 134400
 end
@@ -206,6 +213,7 @@ function QueueAside.Create(asideHost, ctx)
 					cost = cost,
 					gain = gain,
 					row = row,
+					icon = (entry and entry.icon) or (row and row.icon) or nil,
 					maxCrafts = Model and type(Model.MaxCrafts) == "function" and Model.MaxCrafts(recipeID, { tree = row and row.tree }) or nil,
 				}
 				totalCost = totalCost + cost * count
@@ -349,15 +357,14 @@ function QueueAside.Create(asideHost, ctx)
 	slot:Hide()
 	aside.enchantSlot = slot
 
-	local craftBtn = Button(asideHost, T("adv_craft_next"), ASIDE_W, function()
-		if aside.craftBtn._disabled then
-			return
-		end
+	--- The click of a craft button: sends the craft the button starts (CraftNext or CraftAll), toasts a refusal and refreshes
+	--- the aside. The caller has checked that the button is enabled.
+	---@param send fun(queue: table[]): boolean, string|nil
+	local function SendCraft(send)
 		if not Agio.CraftQueue then
 			return
 		end
-		local queue = Agio.CraftQueue.GetQueue()
-		local ok, reason = Agio.CraftQueue.CraftNext(queue)
+		local ok, reason = send(Agio.CraftQueue.GetQueue())
 		if not ok and reason == "empty" and Agio.Kit and Agio.Kit.Notify then
 			Agio.Kit.Notify(T("queue_empty"), "info")
 		end
@@ -369,7 +376,39 @@ function QueueAside.Create(asideHost, ctx)
 		if ctx.UpdateChrome then
 			ctx.UpdateChrome()
 		end
-	end, { variant = "primary", icon = "hammer", height = 30, guard = false }) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	end
+
+	-- Craft all (primary): one hardware click sends one craft call for the most the bags allow of the first craftable recipe.
+	-- Its state (text, disabled, tooltip) is set by RefreshCraftAll.
+	local craftAllBtn = Button(asideHost, T("queue_craft_all_none"), ASIDE_W, function()
+		if aside.craftAllBtn._disabled then
+			return
+		end
+		SendCraft(function(queue)
+			return Agio.CraftQueue.CraftAll(queue)
+		end)
+	end, { variant = "primary", icon = "hammer", height = 28, guard = false }) -- guard = false: CraftAll starts a craft (C_TradeSkillUI), a protected action on a hardware click.
+	aside.craftAllBtn = craftAllBtn --[[@as ProfQueueCraftButton]]
+	aside.craftAllBtn:HookScript("OnEnter", function()
+		if aside.craftAllBtn._tooltip and Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
+			Theme.Tooltip.Show(aside.craftAllBtn, aside.craftAllBtn._tooltip)
+		end
+	end)
+	aside.craftAllBtn:HookScript("OnLeave", function()
+		if Theme.Tooltip and type(Theme.Tooltip.Hide) == "function" then
+			Theme.Tooltip.Hide()
+		end
+	end)
+
+	-- Craft Next (secondary): one craft of the first queued recipe, from the hardware click.
+	local craftBtn = Button(asideHost, T("adv_craft_next"), ASIDE_W, function()
+		if aside.craftBtn._disabled then
+			return
+		end
+		SendCraft(function(queue)
+			return Agio.CraftQueue.CraftNext(queue)
+		end)
+	end, { icon = "hammer", height = 30, guard = false }) -- guard = false: CraftNext starts a craft (C_TradeSkillUI), a protected action on a hardware click.
 	aside.craftBtn = craftBtn --[[@as ProfQueueCraftButton]]
 	aside.craftBtn:HookScript("OnEnter", function()
 		if aside.craftBtn._tooltip and Theme.Tooltip and type(Theme.Tooltip.Show) == "function" then
@@ -501,6 +540,42 @@ function QueueAside.Create(asideHost, ctx)
 		Theme.Text.SetComposed(setAgeV, function() return T("adv_set_age_value", age or 7) end)
 	end
 
+	--- Sets Craft all from the bags and the queue: the recipe and count it would make (GetCraftAll). Busy (a craft is pending or
+	--- the player is casting) and nothing to make both disable it, each with its reason in the tooltip. The state is read on every
+	--- refresh, so a stale pending craft that expired is no longer shown as busy.
+	---@param items table[]
+	local function RefreshCraftAll(items)
+		local CQ = Agio.CraftQueue
+		local busy = CQ ~= nil and CQ.IsCraftAllBusy() == true
+		local recipeID, n = nil, 0
+		if CQ then
+			recipeID, n = CQ.GetCraftAll(CQ.GetQueue())
+		end
+		n = n or 0
+		local btn = aside.craftAllBtn
+		if busy then
+			btn:SetText(n > 0 and T("queue_craft_all", n) or T("queue_craft_all_none"))
+			btn._disabled = true
+			btn._tooltip = T("queue_craft_busy")
+		elseif n <= 0 then
+			btn:SetText(T("queue_craft_all_none"))
+			btn._disabled = true
+			btn._tooltip = T("queue_craft_all_none_tip")
+		else
+			local name = tostring(recipeID)
+			for i = 1, #items do
+				if items[i].recipeID == recipeID then
+					name = tostring(items[i].name)
+				end
+			end
+			btn:SetText(T("queue_craft_all", n))
+			btn._disabled = false
+			btn._tooltip = T("queue_craft_all_tip", n, name)
+		end
+		btn:SetAlpha(btn._disabled and 0.45 or 1)
+		btn:SetWidth(ASIDE_W)
+	end
+
 	--- Updates the aside from the queue.
 	RefreshAside = function()
 		UpdateSettingsCard()
@@ -519,6 +594,7 @@ function QueueAside.Create(asideHost, ctx)
 			aside.totalGainL:Hide()
 			aside.totalGainV:Hide()
 			aside.enchantSlot:Hide()
+			aside.craftAllBtn:Hide()
 			aside.craftBtn:Hide()
 			aside.nextNote:Hide()
 			aside.matsBtn:Hide()
@@ -535,7 +611,7 @@ function QueueAside.Create(asideHost, ctx)
 			local outputID = item.row and item.row.outputItemID
 			local quality = Agio.ItemInfo and type(Agio.ItemInfo.Quality) == "function" and Agio.ItemInfo.Quality(outputID) or nil
 			Theme.PaintItemIcon(line.iconBox, quality)
-			line.icon:SetTexture(ItemIcon(outputID))
+			line.icon:SetTexture(ItemIcon(outputID, item.icon))
 			line.name:SetText(tostring(item.name))
 			if quality and Theme.QualityColor then
 				line.name:SetTextColor(Theme.QualityColor(quality))
@@ -602,6 +678,16 @@ function QueueAside.Create(asideHost, ctx)
 		local isEnchant = Agio.CraftQueue
 			and type(Agio.CraftQueue.IsEnchantRecipe) == "function"
 			and Agio.CraftQueue.IsEnchantRecipe(firstRecipeID)
+		-- Craft all is not offered while the next recipe is an enchant: each enchant needs its own click and its target.
+		if isEnchant then
+			aside.craftAllBtn:Hide()
+		else
+			RefreshCraftAll(items)
+			PlaceLeft(aside.craftAllBtn, y)
+			aside.craftAllBtn:Show()
+			-- 28 px button and an 8 px gap: the step of the note block's minimum, so the plain block never ends lower than HEAD.
+			y = y + 36
+		end
 		local mismatch = false
 		if isEnchant then
 			local target = type(Agio.CraftQueue.GetEnchantTarget) == "function" and Agio.CraftQueue.GetEnchantTarget() or nil
@@ -634,28 +720,35 @@ function QueueAside.Create(asideHost, ctx)
 			aside.enchantSlot:Hide()
 			aside.craftBtn:SetText(T("adv_craft_next"))
 		end
+
+		-- The note is drawn for the two warnings only. A plain craft names the next recipe in the Craft Next tooltip instead.
+		local warn = nil
+		local target = isEnchant and aside.enchantSlot._target or nil
+		if mismatch then
+			warn = T("queue_enchant_target_mismatch")
+		elseif target and target.hasEnchant then
+			warn = target.currentEnchant
+				and T("queue_enchant_will_replace", target.currentEnchant)
+				or T("queue_enchant_will_replace_unknown")
+		end
 		aside.craftBtn._disabled = mismatch
-		aside.craftBtn._tooltip = mismatch and T("queue_enchant_target_mismatch") or nil
+		aside.craftBtn._tooltip = mismatch and warn or T("queue_next_note", tostring(items[1].name))
 		aside.craftBtn:SetAlpha(mismatch and 0.45 or 1)
 		aside.craftBtn:SetWidth(ASIDE_W)
 		PlaceLeft(aside.craftBtn, y)
 		aside.craftBtn:Show()
 		y = y + 38
-		if mismatch then
-			aside.nextNote:SetText(T("queue_enchant_target_mismatch"))
-		elseif isEnchant and aside.enchantSlot._target and aside.enchantSlot._target.hasEnchant then
-			local warn = aside.enchantSlot._target.currentEnchant
-				and T("queue_enchant_will_replace", aside.enchantSlot._target.currentEnchant)
-				or T("queue_enchant_will_replace_unknown")
+		if warn then
 			aside.nextNote:SetText(warn)
+			Theme.Text.SetNoteLines(aside.nextNote)
+			PlaceLeft(aside.nextNote, y)
+			aside.nextNote:Show()
+			local noteH = aside.nextNote.GetStringHeight and aside.nextNote:GetStringHeight() or 36
+			y = y + math.max(36, math.ceil(noteH) + 12)
 		else
-			aside.nextNote:SetText(T("queue_next_note", tostring(items[1].name)))
+			aside.nextNote:Hide()
 		end
-		Theme.Text.SetNoteLines(aside.nextNote)
-		PlaceLeft(aside.nextNote, y)
-		aside.nextNote:Show()
-		local noteH = aside.nextNote.GetStringHeight and aside.nextNote:GetStringHeight() or 36
-		y = y + math.max(36, math.ceil(noteH) + 12)
+
 		aside.matsBtn:SetWidth(ASIDE_W)
 		PlaceLeft(aside.matsBtn, y)
 		aside.matsBtn:Show()
@@ -672,11 +765,14 @@ function QueueAside.Create(asideHost, ctx)
 		RefreshAside = RefreshAside,
 		OnQueueChanged = RefreshAside,
 		tourParts = {
+			craftAll = aside.craftAllBtn,
 			craft = aside.craftBtn,
 			matsBtn = aside.matsBtn,
 			clearBtn = aside.clearBtn,
 		},
+		craftAllBtn = aside.craftAllBtn,
 		craftBtn = aside.craftBtn,
+		nextNote = aside.nextNote,
 		matsBtn = aside.matsBtn,
 		clearBtn = aside.clearBtn,
 	}

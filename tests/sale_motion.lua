@@ -1,5 +1,5 @@
 -- Offline tests of the sale animations (#256): the posting flight (SaleMotion, on Motion.Progress with linear time: a trail of three
--- copies, pooled frames, and one short accent blink of the entry's label FontString on landing), the sale notice (SaleNotice: the sales
+-- copies, pooled frames, and the landed hook that starts the entry's landing mark), the sale notice (SaleNotice: the sales
 -- within one second make one toast, the exact net, the count up, the coin's effects on one timeline), the linear option of
 -- Motion.Progress, and the wiring of the accounting event, the Vender posting and the "Mis Subastas" target. Loaded by
 -- tests/run.lua:
@@ -268,11 +268,41 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(trails[1]._shown, false, "the trail ends with the copy")
 	end))
 
-	Test("Sale flight: landing without a label does not touch the entry or create any overlay", Scoped(true, function()
+	Test("Sale flight landing: the landed hook runs once, at the landing, and never during or after the flight", Scoped(true, function()
+		local source, entry = At(100, 100), At(500, 300)
+		local landed = 0
+		Flight.SetLanded(function() landed = landed + 1 end)
+		Flight.SetTarget(function() return entry end)
+		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight starts")
+		Motion.TickForTests(0.5)
+		AssertEq(landed, 0, "no landing while the copy is still flying")
+		Motion.TickForTests(0.5)
+		AssertEq(landed, 1, "the hook runs once when the copy lands")
+		AssertEq(#Flight.FlyingCopies(), 0, "the copy is back in the pool when the hook runs")
+		Motion.TickForTests(1)
+		AssertEq(landed, 1, "nothing runs again after the landing")
+		Flight.SetLanded(nil)
+		Flight.SetTarget(nil)
+	end))
+
+	Test("Sale flight landing: a hook set after the flight started is the one that runs at the landing", Scoped(true, function()
+		local source, entry = At(100, 100), At(500, 300)
+		local landed = 0
+		Flight.SetTarget(function() return entry end)
+		Flight.Fly(source, "icon-path")
+		Flight.SetLanded(function() landed = landed + 1 end)
+		Motion.TickForTests(1)
+		AssertEq(landed, 1, "the hook is read at the landing")
+		Flight.SetLanded(nil)
+		Flight.SetTarget(nil)
+	end))
+
+	Test("Sale flight landing: with no hook set, a landing only returns the copies and never touches the entry", Scoped(true, function()
 		local source, entry = At(100, 100), At(500, 300)
 		entry._scale = 1
 		entry._alpha = 1
-		Flight.SetTarget(function() return entry, nil end)
+		Flight.SetLanded(nil)
+		Flight.SetTarget(function() return entry end)
 		AssertEq(Flight.Fly(source, "icon-path"), true, "the flight starts")
 		local copy = Flight.FlyingCopies()[1]
 		local trails = Flight.TrailsOf(copy)
@@ -283,90 +313,14 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(entry._alpha, 1, "the entry's alpha does not change")
 		AssertEq(entry._kids, nil, "no new frame is made on the entry")
 		AssertEq(entry._textures, nil, "no new texture is made on the entry")
-		AssertEq(entry._fontStrings, nil, "no blink FontString is made without a label")
+		AssertEq(entry._fontStrings, nil, "no FontString is made on the entry")
 		AssertEq(entry._groups, nil, "no animation group is made on the entry")
 		AssertEq(Flight.Pooled(), beforePool + 4, "all four copies are back in the pool")
 		AssertEq(copy._shown, false, "the main copy is hidden")
 		for k = 1, 3 do
 			AssertEq(trails[k]._shown, false, "trail copy " .. k .. " is hidden")
 		end
-	end))
-
-	Test("Sale flight landing blink: one OVERLAY FontString blinks 0 -> 0.8 -> 0 in 0.5 s over the label without touching it", Scoped(true, function()
-		local source, entry = At(100, 100), At(500, 300)
-		local label = entry:CreateFontString(nil, "ARTWORK")
-		label._text = "Mis Subastas"
-		label._fontFile, label._fontSize, label._fontFlags = "Fonts\\FRIZQT__.TTF", 12, ""
-		label._fontObj = "GameFontNormal"
-		label._justH, label._justV = "LEFT", "MIDDLE"
-		label._color = { 0.8, 0.8, 0.8, 1 }
-		label._alpha = 1
-		label._pt, label._rel, label._rpt, label._px, label._py = "LEFT", entry, "LEFT", 10, 0
-
-		Flight.SetTarget(function() return entry, label end)
-		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(0.95)
-		-- Landing happened: one overlay FontString created on label's parent, no textures or animation groups.
-		AssertEq(#entry._fontStrings, 2, "one blink FontString created on the label's parent")
-		AssertEq(entry._textures, nil, "no texture is created for the blink")
-		AssertEq(entry._groups, nil, "no animation group is created on the entry")
-		local blink = entry._fontStrings[2]
-		AssertEq(blink._layer, "OVERLAY", "blink FontString is on OVERLAY layer")
-		AssertEq(blink._text, "Mis Subastas", "blink copies the label text")
-		AssertEq(blink._fontFile, "Fonts\\FRIZQT__.TTF", "blink copies the font file")
-		AssertEq(blink._fontSize, 12, "blink copies the font size")
-		AssertEq(blink._fontObj, "GameFontNormal", "blink copies the font object")
-		AssertEq(blink._justH, "LEFT", "blink copies horizontal justification")
-		AssertEq(blink._pt, "LEFT", "blink anchors with one point to the label's justify side")
-		AssertEq(blink._rel, label, "blink anchors to the label itself")
-		AssertEq(blink._points, 1, "blink uses exactly one SetPoint")
-		AssertEq(blink._allPoints, nil, "blink never calls SetAllPoints")
-		AssertEq(blink._shown, true, "blink is shown on landing")
-		Near(blink._alpha, 0, "blink starts at alpha 0")
-
-		Motion.TickForTests(0.2)
-		Near(blink._alpha, 0.8, "blink peaks at alpha 0.8 at 0.2 s")
-		Motion.TickForTests(0.15)
-		Near(blink._alpha, 0.4, "blink fades linearly down (0.4 at 0.35 s)")
-		Motion.TickForTests(0.15)
-		AssertEq(blink._shown, false, "blink is hidden after 0.5 s")
-		AssertEq(blink._alpha, 0, "blink ends at alpha 0")
-		-- The label itself is completely untouched.
-		AssertEq(label._text, "Mis Subastas", "label text untouched")
-		AssertEq(label._alpha, 1, "label alpha untouched")
-		AssertEq(label._color[1], 0.8, "label colour untouched")
-		AssertEq(label._pt, "LEFT", "label point untouched")
-		AssertEq(label._px, 10, "label offset untouched")
-
-		-- Second landing reuses the single FontString and restarts the blink.
-		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(0.95)
-		AssertEq(#entry._fontStrings, 2, "still only one blink FontString after a second landing")
-		AssertEq(blink._shown, true, "blink starts again on second landing")
-		Motion.TickForTests(0.2)
-		Near(blink._alpha, 0.8, "second landing peaks at 0.8")
-		-- Third landing mid-blink restarts it cleanly instead of stacking.
-		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(0.95)
-		AssertEq(#entry._fontStrings, 2, "still only one blink FontString after overlapping landings")
-		Near(blink._alpha, 0, "overlapping landing restarts the blink at 0")
-		Motion.TickForTests(0.5)
-		AssertEq(blink._shown, false, "restarted blink hides after 0.5 s")
-	end))
-
-	Test("Sale flight landing blink: hiding the label during the blink hides it at once", Scoped(true, function()
-		local source, entry = At(100, 100), At(500, 300)
-		local label = entry:CreateFontString(nil, "ARTWORK")
-		label._text = "Mis Subastas"
-		Flight.SetTarget(function() return entry, label end)
-		Flight.Fly(source, "icon-path")
-		Motion.TickForTests(0.95)
-		local blink = entry._fontStrings[2]
-		Motion.TickForTests(0.1)
-		AssertEq(blink._shown, true, "blink is running")
-		label._visible = false
-		Motion.TickForTests(0.05)
-		AssertEq(blink._shown, false, "blink hides when the label is hidden")
+		Flight.SetTarget(nil)
 	end))
 
 	Test("Sale flight: an entry that is not on screen takes no flight", Scoped(true, function()

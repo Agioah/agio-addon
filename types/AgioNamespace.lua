@@ -460,9 +460,10 @@ Agio = nil
 ---@field ledgerDays table
 ---@field profQueue table
 ---@field profMatChecked table
+---@field profRecipes table|nil recipes of each profession read from the client: character key -> profession name -> { all, learned }
+---@field profBought table|nil materials bought at the Auction House and still in the mailbox: character key -> item id -> { n, at, bag }
 ---@field mailAlts table
 ---@field mailAltBoxes table
----@field mailAutoRefreshOver50 unknown
 ---@field mailFavorites table
 ---@field mailFriendChars table
 ---@field mailHiddenContacts table
@@ -750,6 +751,8 @@ Agio = nil
 ---@field Prioritize fun(source: any): boolean
 ---@field quality unknown
 ---@field SearchNames function
+---@field SearchSellable fun(text: string, opts: AgioSellableOpts|nil): table[], integer
+---@field StoreForTests fun(id: integer, rec: table)
 ---@field Seed function
 ---@field sig unknown
 
@@ -982,6 +985,7 @@ Agio = nil
 ---@field CancelProgress function
 ---@field FadeIn function
 ---@field FadeOut function
+---@field HasAttention function
 ---@field IsProgressing function
 ---@field IsSuppressed function
 ---@field Out fun(x: number): number
@@ -989,6 +993,7 @@ Agio = nil
 ---@field Pulse function
 ---@field RestAlpha function
 ---@field Reveal function
+---@field SetAttention function
 ---@field SetPulse function
 ---@field SetSuppressed function
 ---@field SlideY function
@@ -1062,6 +1067,7 @@ Agio = nil
 ---@field HasHouse fun(faction: string|nil): boolean
 ---@field HasAnyHouse fun(): boolean
 ---@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field ReadSalesPerDay fun(faction: string|nil, itemId: integer|string): number|nil
 ---@field GetItemIds fun(faction: string|nil): integer[]
 ---@field GetAsOfHour fun(faction: string|nil): number|nil
 ---@field GetAsOfDay fun(faction: string|nil): number|nil
@@ -1102,7 +1108,7 @@ Agio = nil
 ---@field GetVendorInfo AgioPriceEngineGetVendorInfo
 ---@field HasPricebookHistory function
 ---@field SourceLabel fun(source: string|nil): string|nil
----@field HasSalesData fun(onReady: fun()|nil): boolean|nil
+---@field HasSalesData fun(onReady: fun()|nil, houseKey: string|nil): boolean|nil
 ---@field IsHistoryAllItems function
 ---@field ProviderAgeDays fun(): number|nil
 ---@field sell unknown
@@ -1286,6 +1292,7 @@ Agio = nil
 ---@field DefineLocale fun(lang: string, complete: boolean, build?: fun(): table<string, string>)
 ---@field Lang fun(): string
 ---@field LanguageChoices fun(): string[]
+---@field Namespaces fun(): string[]
 ---@field Localized fun(en: any): string|nil
 ---@field Pick fun(tbl: any): string|nil
 ---@field ClientText function

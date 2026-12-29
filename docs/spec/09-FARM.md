@@ -168,10 +168,9 @@ name, icon, quality }`.
   that item (`FarmWidget.CompactRecent`). With no most valuable item the pinned row is hidden and the recent rows start at
   the top.
 - **Compact footer:** a strip at the bottom of the window (18 px high, 4 px from the edges). It shows the gold per hour in
-  the accent colour, then the coins and the running time (`· <coins> · <time>`), and the item count at the right
-  (`%d items`, es: `%d obj.`). The texts are fitted to the strip: with little room the coins and the time are cut with an
-  ellipsis, and they are left out when less than 24 px would remain for them. The item count keeps its full text: it takes
-  its room first, and the minimum width always leaves room for it.
+  the accent colour and the item count at the right (`%d items`, es: `%d obj.`), nothing else. The coins and the running time
+  are only in the full view, where they have a label (#194). The item count keeps its full text: it takes its room first, and
+  the gold per hour is cut with an ellipsis if it does not fit.
 - **Geometry.** Each view has its own resize limits. The full view resizes between 380 x 200 px and 640 px wide; its maximum
   height is the height of its content (the summary and the most valuable box), but never less than the 300 px default, and
   at most 600 px. The compact view resizes between 260 x 200 px and 640 x 320 px (the ten rows the list can hold above the

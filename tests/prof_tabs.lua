@@ -1055,6 +1055,10 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	local function MaterialListRefresh()
+		Agio.UI.MaterialList.Refresh()
+	end
+
 	Test("Lista de materiales: floating window, rows, checked persistence, search icon, live updates and stays open when the profession closes", function()
 		WithTabs(function(_, emitted)
 			CQ.Add(1001, 1)
@@ -1063,15 +1067,16 @@ return function(Test, AssertEq, AssertTrue)
 			local frame = Agio.UI.MaterialList.Open()
 			AssertTrue(frame ~= nil and Agio.UI.MaterialList.IsShown(), "the floating list opens")
 			local root = frame
-			AssertEq(root.titleText:GetText(), T("matlist_title"), "the title is Lista de materiales")
+			AssertEq(root.titleText:GetText(), T("materials_title"), "the title is Materiales")
 			local rows = {}
 			Walk(root, function(w)
-				if w._rowKey ~= nil and w._check then
+				if w._rowKey ~= nil and w._strike then
 					rows[#rows + 1] = w
 				end
 			end)
 			AssertEq(#rows, 4, "the list shows every material row")
-			AssertEq(root.statusText:GetText(), T("matlist_status", Agio.Money.FormatCompact(105)), "the status shows total money left to buy")
+			AssertEq(root.statusText:GetText(), Agio.Money.FormatCompact(105), "the footer shows the money left to buy")
+			AssertTrue(root:GetHeight() < 250, "the window is as tall as its rows")
 			local loto = nil
 			for _, r in ipairs(rows) do
 				if r._rowKey == "3001|AH" then
@@ -1079,12 +1084,42 @@ return function(Test, AssertEq, AssertTrue)
 				end
 			end
 			AssertTrue(loto ~= nil, "the Loto AH row exists")
-			Click(loto._check)
+			loto._scripts.OnClick(loto, "RightButton")
 			AssertEq(Agio.db.profMatChecked["Tester@normal"]["3001|AH"], true, "the checked row is saved in profMatChecked[character]")
 			local checkAfter = Find(root, function(w)
 				return w._rowKey == "3001|AH"
 			end)
 			AssertTrue(checkAfter._strike._shown == true, "a bought row is struck through")
+			AssertEq(root._foldButton, nil, "the list has no fold button")
+			-- The general search asks for everything left to buy, without what is marked as bought.
+			local gate = Agio.AH.Gate
+			local savedOpen = gate.IsAHOpen
+			gate.IsAHOpen = function() return false end
+			local before = #emitted
+			AssertEq(Agio.UI.MaterialList.SearchAll(), false, "refused while the Auction House is closed")
+			AssertEq(#emitted, before, "nothing is sent")
+			gate.IsAHOpen = function() return true end
+			loto._scripts.OnClick(loto, "RightButton")
+			Click(root.searchAllButton)
+			gate.IsAHOpen = savedOpen
+			local all = emitted[#emitted].payload
+			AssertEq(emitted[#emitted].name, "PROFESSION_REAGENTS_SEARCH", "the search goes to the Auction House")
+			local expected = 0
+			for _, row in ipairs(Agio.UI.MaterialList.GetRows()) do
+				if row.source == "AH" and row.buy > 0 then
+					expected = expected + 1
+				end
+			end
+			AssertEq(#all.reagents, expected, "every material left to buy at the Auction House")
+			AssertTrue(all.reagents[1].qty > 0, "with the units left to buy")
+			loto._scripts.OnClick(loto, "RightButton")
+			-- A purchase goes off the list at once.
+			local savedBought = Agio.db.profBought
+			Agio.db.profBought = nil
+			Agio.CraftQueue.OnAuctionBought({ itemKey = "i:3001", qty = 500 })
+			AssertTrue(checkAfter._find._shown == false or checkAfter._rowKey ~= "3001|AH", "nothing is left to search for it")
+			Agio.db.profBought = savedBought
+			MaterialListRefresh()
 			Click(checkAfter._find)
 			local payload = nil
 			for _, e in ipairs(emitted) do
@@ -1096,7 +1131,7 @@ return function(Test, AssertEq, AssertTrue)
 			Advisor.Close()
 			AssertTrue(Agio.UI.MaterialList.IsShown(), "the floating list stays open when the profession window closes")
 			CQ.Clear()
-			AssertEq(root.statusText:GetText(), T("matlist_status", Agio.Money.FormatCompact(0)), "the list follows the queue live")
+			AssertEq(root.statusText:GetText(), Agio.Money.FormatCompact(0), "the list follows the queue live")
 			AssertTrue(root.empty._shown == true and root.empty._text == T("matlist_empty"), "an empty queue shows the empty text")
 		end)
 	end)

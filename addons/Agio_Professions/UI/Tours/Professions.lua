@@ -30,8 +30,8 @@ local TEXTS = {
 	},
 	recipes_aside_title = { es = "Cola de fabricación", en = "Craft queue" },
 	recipes_aside_text = {
-		es = "Fabrica una unidad con Fabricar siguiente, abre Materiales o vacía la cola.",
-		en = "Craft one item with Craft next, open Materials or clear the queue.",
+		es = "«Fabricar todos» gasta tus materiales, «Fabricar siguiente» hace una; abre Materiales o vacía la cola.",
+		en = "Craft all makes as many as you have materials for, Craft next makes one; open Materials or clear the queue.",
 	},
 
 	-- Professions window: Materials (section "materials") ----------------------
@@ -108,8 +108,8 @@ local TEXTS = {
 	},
 	matlist_rows_title = { es = "Materiales a comprar", en = "Materials to buy" },
 	matlist_rows_text = {
-		es = "Marca la casilla al comprar: la fila se tacha y los cubiertos dicen Completo.",
-		en = "Tick the box when buying: the row strikes out and covered ones show Complete.",
+		es = "Lo que falta baja solo al comprar; la lupa busca y el clic derecho tacha.",
+		en = "What is missing goes down as you buy; the lens searches and right-click strikes out.",
 	},
 	matlist_status_title = { es = "Te falta comprar", en = "Left to buy" },
 	matlist_status_text = {
@@ -193,7 +193,7 @@ if Agio.Tour and Agio.Tour.Register then
 				mouse = "left",
 			},
 			{
-				at = function(w) return Zone(Part(w, "recipes", "craft"), Part(w, "recipes", "matsBtn"), Part(w, "recipes", "clearBtn"), Part(w, "recipes", "detail")) end,
+				at = function(w) return Zone(Part(w, "recipes", "craftAll"), Part(w, "recipes", "craft"), Part(w, "recipes", "matsBtn"), Part(w, "recipes", "clearBtn"), Part(w, "recipes", "detail")) end,
 				title = "recipes_aside_title",
 				text = "recipes_aside_text",
 				mouse = "left",

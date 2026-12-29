@@ -1,6 +1,6 @@
--- Configuration window: Mailbox page (docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md, "Mailbox page"): the auto refresh switch,
--- the market alt and what it receives, the ignored alt suggestions (each one restorable) and the saved data of the mailbox
--- (the 7-day history of every character, and the recent recipients), each with its own Clear behind a confirmation.
+-- Configuration window: Mailbox page (docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md, "Mailbox page"): the market alt and what it
+-- receives, the ignored alt suggestions (each one restorable) and the saved data of the mailbox (the 7-day history of every
+-- character, and the recent recipients), each with its own Clear behind a confirmation.
 -- The account characters and the friends cache are not on this page; their saved data is left as it is.
 -- Built by ConfigWindow through ConfigPages.Mail.Create(ctx): `ctx` carries the window helpers (theme, texts, the page
 -- builder, RefreshPage, Confirm, FitButton); `Create` returns the page builders by page key. The rows come from saved data,
@@ -145,11 +145,6 @@ function Page.Create(ctx)
 		if not Agio.db then Agio.Config.Init() end
 		local Alts = Agio.MODULES and Agio.MODULES.MailAlts
 		local History = Agio.MODULES and Agio.MODULES.MailHistory
-
-		b.Section(CT("cfg_sec_mail"), nil, "cfg_sec_mail")
-		b.Toggle(CT("cfg_mail_auto_over50"), "mailAutoRefreshOver50",
-			function() return Agio.Config.Get("mailAutoRefreshOver50") == true end,
-			function(v) Agio.Config.Set("mailAutoRefreshOver50", v) end, { hint = CT("cfg_mail_auto_help"), kw = "cfg_kw_mail" })
 
 		-- The alts and their ignored suggestions are Agio_Mail's: without that module they are not built.
 		if Alts then

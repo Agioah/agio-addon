@@ -323,6 +323,32 @@ function WebPrices.ReadItem(faction, itemKey)
 	}
 end
 
+--- Reads only the salesPerDay field of one item id from `faction`'s web house table without populating PackedRow.Cached.
+---@param faction string|nil
+---@param itemId integer|string
+---@return number|nil
+function WebPrices.ReadSalesPerDay(faction, itemId)
+	local tbl = WebPrices.GetHouse(faction)
+	if not tbl then
+		return nil
+	end
+	local pos = ColumnIndex(tbl).salesPerDay
+	if not pos then
+		return nil
+	end
+	local items = tbl.items
+	local raw = items[itemId] or items[tostring(itemId)]
+	if raw == nil then
+		return nil
+	end
+	local v = tonumber(PackedRow.Field(raw, pos))
+	local noVal = tonumber(tbl.no_value) or 0
+	if v and v > noVal then
+		return v
+	end
+	return nil
+end
+
 --- Sorted, deduplicated positive integer item IDs of `faction`'s web house (cached lazily).
 ---@param faction string|nil
 ---@return integer[]

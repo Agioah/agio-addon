@@ -263,6 +263,21 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- Search answers and browses: one event each ------------------------------------------------------------------
 
+
+	-- Runs fn with the client's commodity answer of one item holding these rows (the rows the client lists, sorted by price).
+	local function WithCommodityRows(rows, fn)
+		local saved = _G.C_AuctionHouse
+		_G.C_AuctionHouse = {
+			GetNumCommoditySearchResults = function() return #rows end,
+			GetCommoditySearchResultInfo = function(_, i) return rows[i] end,
+		}
+		local ok, err = pcall(fn)
+		_G.C_AuctionHouse = saved
+		if not ok then
+			error(err, 0)
+		end
+	end
+
 	Test("Live answers: a search answer emits one HOUSE_PRICES_UPDATED for the open house, own or other", function()
 		FreshHistory()
 		local got = Listen(HOUSE_EVENT)
@@ -273,8 +288,10 @@ return function(Test, AssertEq, AssertTrue)
 						SetNpc("neutral")
 						AH.HandleShow()
 						local before = #got
-						local copper = Query.RecordSearchAnswer({ itemID = 990041, itemLevel = 0, itemSuffix = 0 }, { { unitPrice = 4200 } })
-						AssertEq(copper, 4200, "the answer's price")
+						WithCommodityRows({ { unitPrice = 4200 } }, function()
+							Agio.Events.FireWoWEventForTests("COMMODITY_SEARCH_RESULTS_UPDATED", 990041)
+						end)
+						AssertEq(HouseLatest.Get("neutral", "i:990041"), 4200, "the answer's price, stored by the central recorder")
 						AssertEq(#got - before, 1, "one event")
 						AssertEq(got[before + 1].house, "neutral", "for the neutral house")
 						AssertEq(got[before + 1].keys[1], "i:990041", "for the item of the answer")
@@ -285,7 +302,9 @@ return function(Test, AssertEq, AssertTrue)
 						SetNpc("faction")
 						AH.HandleShow()
 						before = #got
-						Query.RecordSearchAnswer({ itemID = 990042, itemLevel = 0, itemSuffix = 0 }, { { unitPrice = 3100 } })
+						WithCommodityRows({ { unitPrice = 3100 } }, function()
+							Agio.Events.FireWoWEventForTests("COMMODITY_SEARCH_RESULTS_UPDATED", 990042)
+						end)
 						AssertEq(#got - before, 1, "the own house answer also emits one event")
 						AssertEq(got[before + 1].house, "horde", "for the own house")
 						AssertEq(Agio.PriceLatest.Get("i:990042").lowest, 3100, "and the own answer still enters the history")

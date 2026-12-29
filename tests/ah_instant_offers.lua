@@ -75,7 +75,7 @@ return function(Test, AssertEq, AssertTrue)
 		local saved = {
 			ahApi = _G.C_AuctionHouse, getTime = _G.GetTime, createFrame = _G.CreateFrame, log = Agio.Log,
 			register = Agio.Events.RegisterWoWEvent, notify = Agio.Kit.Notify, frame = Agio.UI.AHFrame and Agio.UI.AHFrame.SetLoading,
-			getOffers = Query.GetSearchOffers, answer = Query.RecordSearchAnswer, vendor = Agio.PriceEngine.VendorVsAuction,
+			getOffers = Query.GetSearchOffers, answer = Query.RecordSearchAbsent, vendor = Agio.PriceEngine.VendorVsAuction,
 			scan = Agio.AH.Post.ScanSellableBags, on = Agio.Events.On,
 		}
 		local env = { wire = {}, handlers = {}, logs = {}, bar = {}, bags = {}, clock = 100 }
@@ -111,7 +111,7 @@ return function(Test, AssertEq, AssertTrue)
 			local id = tonumber(itemKey and itemKey.itemID) or 0
 			return Offers(id), false
 		end
-		Query.RecordSearchAnswer = function() end
+		Query.RecordSearchAbsent = function() end
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Agio.AH.Post.ScanSellableBags = function() return env.bags end
 		Gate.ResetForTests()
@@ -129,7 +129,7 @@ return function(Test, AssertEq, AssertTrue)
 		if Agio.UI.AHFrame then
 			Agio.UI.AHFrame.SetLoading = saved.frame
 		end
-		Query.GetSearchOffers, Query.RecordSearchAnswer = saved.getOffers, saved.answer
+		Query.GetSearchOffers, Query.RecordSearchAbsent = saved.getOffers, saved.answer
 		Agio.PriceEngine.VendorVsAuction, Agio.AH.Post.ScanSellableBags = saved.vendor, saved.scan
 		AssertTrue(ok, tostring(err))
 	end

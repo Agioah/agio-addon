@@ -110,14 +110,14 @@ end
 
 -- Ends the open purchase attempts of an offer: every queued onEnd runs once, in order, with `purchased` (true only when the
 -- server confirmed it). Idempotent: a second call finds nothing queued.
-local function EndAttempt(key, purchased)
+local function EndAttempt(key, purchased, reason)
 	local ends = attemptEnds[key]
 	if not ends then
 		return
 	end
 	attemptEnds[key] = nil
 	for i = 1, #ends do
-		Agio.SafeCall(LOG, "attempt.onEnd", ends[i], purchased == true)
+		Agio.SafeCall(LOG, "attempt.onEnd", ends[i], purchased == true, reason)
 	end
 end
 
@@ -343,12 +343,12 @@ local function StartSingle(item, offer, onDone, qty)
 			elseif not IsDismissal(why) then
 				ShowRefusal(why)
 			end
-			EndAttempt(key, done == true)
+			EndAttempt(key, done == true, why)
 		end)
 	if not ok then
 		SetState(key, State.IDLE)
 		ShowRefusal(reason)
-		EndAttempt(key, false)
+		EndAttempt(key, false, reason)
 	end
 end
 

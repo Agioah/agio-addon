@@ -126,7 +126,6 @@ Agio.Strings.Register("cfg", {
 	cfg_toast_test_btn = { es = "Probar", en = "Test" },
 	cfg_toast_move = { es = "Mover", en = "Move" },
 	cfg_toast_move_hint = { es = "Arrastra los avisos a donde quieras. Pulsa Mover otra vez para terminar.", en = "Drag the toasts wherever you want. Press Move again to finish." },
-	cfg_mail_auto_over50 = { es = "Traer el resto del correo solo", en = "Fetch the rest of the mail by itself" },
 	cfg_sec_mail_alts = { es = "ALTS", en = "ALTS" },
 	cfg_mail_market = { es = "Alt de mercado", en = "Market alt" },
 	cfg_mail_market_help = { es = "Recibe lo que ninguna regla envía a otro alt.", en = "Receives what no rule sends to another alt." },
@@ -339,7 +338,6 @@ Agio.Strings.Register("cfg", {
 	cfg_toast_position = { es = "Dónde aparecen", en = "Where they appear" },
 	cfg_sec_log = { es = "REGISTRO", en = "LOG" },
 	cfg_log_tools = { es = "Registro", en = "Log" },
-	cfg_sec_mail = { es = "BUZÓN - CONFIGURACIÓN", en = "MAILBOX - SETTINGS" },
 	-- Page header: the breadcrumb ("General > Apariencia") and the one-line description of each page.
 	cfg_crumb = { es = "%s › %s", en = "%s › %s" },
 	cfg_crumb_general = { es = "General", en = "General" },
@@ -436,7 +434,6 @@ Agio.Strings.Register("cfg", {
 	cfg_cols_label_deals = { es = "Columnas de la lista de Deals", en = "Columns of the Deals list" },
 	cfg_cols_always_first = { es = "Siempre va primero", en = "Always first" },
 	cfg_cols_always_last = { es = "Botón · siempre al final", en = "Button · always last" },
-	cfg_mail_auto_help = { es = "El buzón muestra 50 cartas a la vez. Si tienes más, Agio lo vuelve a abrir para traer las siguientes.", en = "The mailbox shows 50 letters at a time. If you have more, Agio opens it again to fetch the next ones." },
 	cfg_mail_recents_help = { es = "Los nombres que Agio sugiere cuando escribes un destinatario.", en = "The names Agio suggests when you type a recipient." },
 	cfg_tt_lines_help = { es = "Marca las líneas que quieres ver y arrástralas para cambiar su orden.", en = "Tick the lines you want to see and drag them to change their order." },
 	cfg_tt_reset_help = { es = "Vuelve las líneas a su orden y visibilidad originales.", en = "Puts the lines back to their original order and visibility." },

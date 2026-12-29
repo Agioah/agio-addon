@@ -2909,7 +2909,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 			RenderComp()
 			UpdateNetLine()
-			Agio.AH.Query.RecordSearchAnswer(selectedItem.itemKey, offers, selectedItem.name, selectedItem.quality, selectedItem.icon)
+			-- The price is stored by the query's central recorder, from the event. An empty answer of the selected item is an absence.
+			if #offers == 0 then
+				Agio.AH.Query.RecordSearchAbsent(selectedItem.itemKey)
+			end
 			-- The item's results are current again: the R button stops blinking (the Buy tab does the same for its list).
 			Agio.AH.Buy.ClearListStale("results", "sell")
 			if sideChart and sideChart.Refresh then

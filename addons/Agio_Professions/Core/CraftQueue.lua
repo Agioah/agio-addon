@@ -5,8 +5,9 @@
 -- type, met) when one is not met, and never blocks on them: the client decides whether the craft can be made. It then calls
 -- C_TradeSkillUI.CraftRecipe(recipeID, 1) once per player click (the owner's exception in AGENTS.md). The queue entry leaves
 -- only when the client confirms the craft:
--- TRADE_SKILL_ITEM_CRAFTED_RESULT calls CraftQueue.ConfirmCraft, which takes one off for the oldest craft sent by Craft
--- Next. Every mutation notifies PROFESSIONS_QUEUE_CHANGED so the MaterialList and the tabs follow live. Without a current
+-- UNIT_SPELLCAST_SUCCEEDED of the recipe's spell takes one off (OnSpellcastSucceeded), also when the player crafts it from the
+-- game's own window. TRADE_SKILL_ITEM_CRAFTED_RESULT is only logged: this client does not send it for every craft.
+-- Every mutation notifies PROFESSIONS_QUEUE_CHANGED so the MaterialList and the tabs follow live. Without a current
 -- character key nothing is written: the write is refused and logged.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
@@ -30,6 +31,11 @@ local LOG = "prof.craftnext"
 local ENCHANT_RECIPE_TYPE = 3
 local REPLACE_WINDOW_SEC = 20
 local PENDING_GRACE_SEC = 2
+-- A refresh of the queue aside this long after a craft is sent or a batch is kept alive, so a button that waits on a refused
+-- craft or a silent batch is re-read once the grace has passed (a refresh only: it never sends a craft).
+local BUSY_CHECK_SEC = 2.5
+-- How long a batch whose current cast was cancelled waits for the results it still owes (the client sends them at once).
+local OWED_GRACE_SEC = 10
 local ENCHANT_POPUPS = {
 	"REPLACE_ENCHANT",
 	"REPLACE_TRADESKILL_ENCHANT",
@@ -168,6 +174,10 @@ CraftQueue.MAX_COUNT = 999
 ---@field targetGUID string|nil
 ---@field sentAt number|nil
 ---@field replaceAnswered boolean|nil
+---@field batch boolean|nil true for a craft-all batch: one CraftRecipe(recipeID, n) call, n results expected
+---@field left number|nil results still expected from the client (1 for a single craft, n for a batch)
+---@field ended number|nil batch casts superseded by a newer cast before their result came (owed results)
+---@field dropped boolean|nil a batch whose current cast failed or was interrupted: it only waits for its owed results
 
 ---@class CraftQueueEnchantTarget
 ---@field guid string
@@ -308,6 +318,44 @@ function CraftQueue.TotalCount()
 	return n
 end
 
+--- Reads the icon to persist on a queue entry for recipes without an output item (e.g. enchants).
+--- Uses the cached AdvisorModel row first, then C_TradeSkillUI.GetRecipeInfo; returns nil for items or when unavailable.
+---@param recipeID number
+---@return number|string|nil
+local function QueueEntryIcon(recipeID)
+	local model = Agio.MODULES and Agio.MODULES.AdvisorModel
+	local cached = model and type(model.GetCachedRow) == "function" and model.GetCachedRow(recipeID) or nil
+	if cached then
+		local outID = tonumber(cached.outputItemID)
+		if outID and outID > 0 then
+			return nil
+		end
+		local icon = cached.icon
+		if (type(icon) == "number" and icon > 0) or (type(icon) == "string" and icon ~= "") then
+			return icon
+		end
+	end
+	local ts = _G.C_TradeSkillUI
+	if ts and type(ts.GetRecipeInfo) == "function" then
+		local ok, info
+		if Agio.SafeCall then
+			ok, info = Agio.SafeCall(LOG, "recipe.icon", ts.GetRecipeInfo, recipeID)
+		else
+			ok, info = pcall(ts.GetRecipeInfo, recipeID)
+		end
+		if ok and type(info) == "table" then
+			local icon = tonumber(info.icon)
+			if icon and icon > 0 then
+				return icon
+			end
+			if type(info.icon) == "string" and info.icon ~= "" then
+				return info.icon
+			end
+		end
+	end
+	return nil
+end
+
 --- Adds `count` items of a recipe to the queue, keeping one entry per recipe in first-added order. The count of a recipe
 --- never goes above MAX_COUNT.
 ---@param recipeID number
@@ -327,11 +375,18 @@ function CraftQueue.Add(recipeID, count)
 		local entry = queue[i]
 		if entry.recipeID == id then
 			entry.count = math.min(CraftQueue.MAX_COUNT, (tonumber(entry.count) or 0) + n)
+			if not entry.icon then
+				entry.icon = QueueEntryIcon(id)
+			end
 			Changed("add", id)
 			return entry
 		end
 	end
 	local entry = { recipeID = id, count = math.min(CraftQueue.MAX_COUNT, n) }
+	local icon = QueueEntryIcon(id)
+	if icon then
+		entry.icon = icon
+	end
 	queue[#queue + 1] = entry
 	Changed("add", id)
 	return entry
@@ -390,6 +445,9 @@ function CraftQueue.SetCount(recipeID, count)
 				table.remove(queue, i)
 			else
 				entry.count = n
+				if not entry.icon then
+					entry.icon = QueueEntryIcon(id)
+				end
 			end
 			Changed("set", id)
 			return true
@@ -398,7 +456,12 @@ function CraftQueue.SetCount(recipeID, count)
 	if n <= 0 then
 		return false
 	end
-	queue[#queue + 1] = { recipeID = id, count = n }
+	local entry = { recipeID = id, count = n }
+	local icon = QueueEntryIcon(id)
+	if icon then
+		entry.icon = icon
+	end
+	queue[#queue + 1] = entry
 	Changed("set", id)
 	return true
 end
@@ -520,6 +583,12 @@ function CraftQueue.GetPendingCountForTests()
 	return #pendingCrafts
 end
 
+--- The pending crafts themselves, oldest first (tests; the live list, never changed by the caller).
+---@return CraftQueuePending[]
+function CraftQueue.GetPendingForTests()
+	return pendingCrafts
+end
+
 ---@return boolean
 local function InCombat()
 	if type(_G.InCombatLockdown) ~= "function" then
@@ -607,6 +676,114 @@ local function NowSeconds()
 		end
 	end
 	return 0
+end
+
+-- Materials bought at the Auction House that are still in the mailbox. Per character in Agio.db.profBought[<character key>]:
+-- itemID -> { n = units, at = time of the last purchase, bag = units in the bags when last read }. The purchase adds them
+-- (AH_BUY_COMPLETED); units that reach the bags while the mailbox is open take them off. Items from loot or the bank never do.
+local BOUGHT_KEEP_SEC = 30 * 86400 -- the game keeps a mail 30 days
+local MAIL_GRACE_SEC = 3 -- the bags may answer a little after the mailbox closes
+local mailOpen, mailClosedAt = false, nil
+
+---@param create boolean
+---@return table<number, table>|nil
+local function BoughtOf(create)
+	local db, key = Agio.db, CharacterKey()
+	if type(db) ~= "table" or not key then
+		return nil
+	end
+	if type(db.profBought) ~= "table" then
+		if not create then
+			return nil
+		end
+		db.profBought = {}
+	end
+	if type(db.profBought[key]) ~= "table" and create then
+		db.profBought[key] = {}
+	end
+	return db.profBought[key]
+end
+
+---@param itemID number
+---@return number|nil units in the character's bags; nil when they are not read yet
+local function BagUnits(itemID)
+	local Inv = Agio.Inventory
+	if not (Inv and type(Inv.GetCount) == "function") then
+		return nil
+	end
+	local n = Inv.GetCount("i:" .. tostring(itemID), { scope = "character", sources = { "bags" } })
+	return type(n) == "number" and n or nil
+end
+
+--- Units of a material bought at the Auction House and not collected from the mailbox yet.
+---@param itemID number
+---@return number
+function CraftQueue.GetBoughtInMail(itemID)
+	local list = BoughtOf(false)
+	local rec = list and list[itemID] or nil
+	if type(rec) ~= "table" or ((_G.time and _G.time() or 0) - (rec.at or 0)) > BOUGHT_KEEP_SEC then
+		return 0
+	end
+	return math.max(0, math.floor(tonumber(rec.n) or 0))
+end
+
+--- A purchase of the player was confirmed: its units travel by mail and no longer have to be bought.
+---@param buy table|nil the AH_BUY_COMPLETED payload
+---@return boolean
+function CraftQueue.OnAuctionBought(buy)
+	local id = type(buy) == "table" and Agio.ItemKey and Agio.ItemKey.ToID(buy.itemKey) or nil
+	local qty = type(buy) == "table" and math.floor(tonumber(buy.qty) or 0) or 0
+	local list = id and qty > 0 and BoughtOf(true) or nil
+	if not (id and list) then
+		return false
+	end
+	local now = _G.time and _G.time() or 0
+	for itemID, rec in pairs(list) do
+		if type(rec) ~= "table" or (now - (rec.at or 0)) > BOUGHT_KEEP_SEC then
+			list[itemID] = nil
+		end
+	end
+	local rec = list[id] or { n = 0 }
+	rec.n, rec.at, rec.bag = (rec.n or 0) + qty, now, BagUnits(id)
+	list[id] = rec
+	Agio.Log("info", LOG, "bought.mail", "Bought units wait in the mailbox and are no longer to buy", { itemID = id, qty = qty, waiting = rec.n })
+	Changed("bought", nil)
+	return true
+end
+
+--- The bags changed: units that came in while the mailbox is open are the bought ones being collected.
+---@return boolean changed
+function CraftQueue.CollectBought()
+	local list = BoughtOf(false)
+	if not list or next(list) == nil then
+		return false
+	end
+	local collecting = mailOpen or (mailClosedAt ~= nil and (NowSeconds() - mailClosedAt) <= MAIL_GRACE_SEC)
+	local changed = false
+	for itemID, rec in pairs(list) do
+		local bag = BagUnits(itemID)
+		if bag then
+			local gained = bag - (tonumber(rec.bag) or bag)
+			if collecting and gained > 0 then
+				rec.n = math.max(0, (tonumber(rec.n) or 0) - gained)
+				changed = true
+			end
+			rec.bag = bag
+			if (tonumber(rec.n) or 0) <= 0 then
+				list[itemID] = nil
+			end
+		end
+	end
+	if changed then
+		Changed("bought", nil)
+	end
+	return changed
+end
+
+---@param open boolean
+function CraftQueue.SetMailOpen(open)
+	mailOpen = open == true
+	mailClosedAt = not mailOpen and NowSeconds() or nil
 end
 
 ---@param text string
@@ -1252,6 +1429,41 @@ function CraftQueue.GetEnchantCandidates(recipeID)
 	return { equipped = equipped, bags = bags, all = all }
 end
 
+--- Takes one craft off the queue entry of a recipe, because the client confirmed it. The entry leaves at 0. A recipe that is
+--- no longer queued (the player removed it meanwhile) is logged and changes nothing: the count never goes negative.
+---@param recipeID number
+---@param way string
+---@param eventName string
+---@param started number|nil
+---@return boolean
+local function TakeOneOff(recipeID, way, eventName, started)
+	if not WritableKey("confirm") then
+		return false
+	end
+	local queue = CraftQueue.GetQueue()
+	for i = 1, #queue do
+		local entry = queue[i]
+		if entry.recipeID == recipeID then
+			entry.count = math.max(0, (tonumber(entry.count) or 0) - 1)
+			if entry.count <= 0 then
+				table.remove(queue, i)
+			end
+			Changed("craft", recipeID)
+			Agio.Log("info", LOG, eventName, "Craft result confirmed: one left the queue", {
+				recipeID = recipeID,
+				way = way,
+				pending = #pendingCrafts,
+			}, Duration(started))
+			return true
+		end
+	end
+	Agio.Log("warn", LOG, "confirm.not_queued", "Craft result for a recipe that is no longer in the queue", {
+		recipeID = recipeID,
+		way = way,
+	}, Duration(started))
+	return false
+end
+
 ---@param index number
 ---@param started number|nil
 ---@param eventName string
@@ -1261,31 +1473,106 @@ local function DecrementPending(index, started, eventName)
 	if not sent then
 		return false
 	end
-	if not WritableKey("confirm") then
-		return false
-	end
-	local queue = CraftQueue.GetQueue()
-	for i = 1, #queue do
-		local entry = queue[i]
-		if entry.recipeID == sent.recipeID then
-			entry.count = (tonumber(entry.count) or 0) - 1
-			if entry.count <= 0 then
-				table.remove(queue, i)
-			end
-			Changed("craft", sent.recipeID)
-			Agio.Log("info", LOG, eventName, "Craft result confirmed: one left the queue", {
-				recipeID = sent.recipeID,
-				way = sent.way,
-				pending = #pendingCrafts,
-			}, Duration(started))
+	return TakeOneOff(sent.recipeID, sent.way, eventName, started)
+end
+
+---@return boolean
+local function HasBatch()
+	for i = 1, #pendingCrafts do
+		if pendingCrafts[i].batch then
 			return true
 		end
 	end
-	Agio.Log("warn", LOG, "confirm.not_queued", "Craft result for a recipe that is no longer in the queue", {
-		recipeID = sent.recipeID,
-		way = sent.way,
-	}, Duration(started))
 	return false
+end
+
+--- One refresh of the queue aside after BUSY_CHECK_SEC. It only re-reads the state of Craft all, so the pending crafts that went
+--- stale (refused by the client, or a batch that went silent) are dropped and the button is enabled again. It never sends a craft.
+local function ScheduleBusyCheck()
+	local timer = GlobalAPI("C_Timer")
+	if type(timer) == "table" and type(timer.After) == "function" then
+		Agio.SafeCall(LOG, "busy.check", timer.After, BUSY_CHECK_SEC, function()
+			Changed("busy_check", nil)
+		end)
+	end
+end
+
+--- A cast of a craft-all batch starts. The client starts each craft of the series under its own castGUID. A cast that starts while
+--- the bound one is still bound means that the bound one finished and its result has not come yet: it is owed (ended), and the
+--- new cast takes the binding. The result of an owed cast then leaves the binding alone (see ConfirmBatchCraft).
+---@param p CraftQueuePending
+---@param castGUID string|nil
+local function BindBatchCast(p, castGUID)
+	if type(castGUID) == "string" and castGUID ~= "" and p.castGUID ~= castGUID then
+		if p.castGUID ~= nil then
+			p.ended = (p.ended or 0) + 1
+		end
+		p.castGUID = castGUID
+	end
+	p.castStarted = true
+	p.sentAt = NowSeconds()
+	ScheduleBusyCheck()
+end
+
+--- One confirmed craft of a batch: the queue entry gives one off, and the results still expected go down by one. A result that
+--- pairs with an owed cast leaves the bound cast alone. Otherwise it is the bound cast's own result: its binding is cleared, so the
+--- next cast binds again and the 2 s rule applies between casts. The batch leaves with its last result.
+---@param index number
+---@param started number|nil
+---@return boolean removedOne
+local function ConfirmBatchCraft(index, started)
+	local p = pendingCrafts[index]
+	if (p.ended or 0) > 0 then
+		p.ended = p.ended - 1
+	else
+		p.castGUID = nil
+		p.castStarted = false
+	end
+	p.sentAt = NowSeconds()
+	p.left = math.max(0, (p.left or 1) - 1)
+	local finished = p.left == 0
+	if finished then
+		table.remove(pendingCrafts, index)
+	else
+		ScheduleBusyCheck()
+	end
+	local taken = TakeOneOff(p.recipeID, p.way, "craft.batch.confirmed", started)
+	if finished then
+		Agio.Log("info", LOG, "craft.batch.done", "Craft all finished: its last result is confirmed", {
+			recipeID = p.recipeID,
+			pending = #pendingCrafts,
+		}, Duration(started))
+		Changed("craft_all_end", p.recipeID)
+	end
+	return taken
+end
+
+--- The current cast of a batch failed or was interrupted: its result never comes. The crafts of the series that did not start stay
+--- in the queue. Results still owed by casts that finished are kept (the batch waits for them, see PruneStalePendingCrafts).
+---@param index number
+---@param kind string "failed"|"interrupted"
+---@param castGUID string|nil
+local function CancelBatchCast(index, kind, castGUID)
+	local p = pendingCrafts[index]
+	p.left = p.ended or 0
+	p.castGUID = nil
+	p.castStarted = false
+	p.sentAt = NowSeconds()
+	local remove = p.left == 0
+	if remove then
+		table.remove(pendingCrafts, index)
+	else
+		p.dropped = true
+		ScheduleBusyCheck()
+	end
+	Agio.Log("info", LOG, "craft.batch.cancelled", "Craft all: the cast did not finish, the rest stays in the queue", {
+		recipeID = p.recipeID,
+		reason = kind,
+		owed = p.left,
+		castGUID = castGUID,
+		pending = #pendingCrafts,
+	})
+	Changed("craft_all_end", p.recipeID)
 end
 
 ---@return boolean
@@ -1352,44 +1639,68 @@ end
 --- while the player casts anything, and for PENDING_GRACE_SEC after it was sent. Any other is dropped: the client refused
 --- it, so no result will come for it, and a later result must not be taken for it. Never runs on a timer: it runs on the
 --- next click and before a craft result is taken (ConfirmCraft).
+--- A craft-all batch is kept while the player casts or for PENDING_GRACE_SEC after its last activity (a cast or a result); a
+--- dropped batch (its current cast failed or was interrupted) is kept for OWED_GRACE_SEC, the time its owed results have to
+--- come. A batch the client never continued is dropped, so it cannot keep Craft all busy.
 local function PruneStalePendingCrafts()
 	local now = NowSeconds()
 	local casting = IsPlayerCasting()
+	local droppedBatch = nil
 	for i = #pendingCrafts, 1, -1 do
 		local p = pendingCrafts[i]
 		if not p.isEnchant then
-			local fresh = (now - (p.sentAt or 0)) < PENDING_GRACE_SEC
-			if not (p.castStarted or casting or fresh) then
-				table.remove(pendingCrafts, i)
-				Agio.Log("info", LOG, "craft.stale", "Dropped a pending craft the client never started", {
-					recipeID = p.recipeID,
-					way = p.way,
-					pending = #pendingCrafts,
-				})
+			if p.batch then
+				local window = p.dropped and OWED_GRACE_SEC or PENDING_GRACE_SEC
+				if not (casting or (now - (p.sentAt or 0)) < window) then
+					table.remove(pendingCrafts, i)
+					droppedBatch = droppedBatch or p.recipeID
+					Agio.Log("info", LOG, "craft.batch.stale", "Dropped a craft-all batch the client did not continue", {
+						recipeID = p.recipeID,
+						way = p.way,
+						left = p.left,
+						pending = #pendingCrafts,
+					})
+				end
+			else
+				local fresh = (now - (p.sentAt or 0)) < PENDING_GRACE_SEC
+				if not (p.castStarted or casting or fresh) then
+					table.remove(pendingCrafts, i)
+					Agio.Log("info", LOG, "craft.stale", "Dropped a pending craft the client never started", {
+						recipeID = p.recipeID,
+						way = p.way,
+						pending = #pendingCrafts,
+					})
+				end
 			end
 		end
 	end
+	-- Emitted after the loop: a listener of the change reads the pending crafts again.
+	if droppedBatch then
+		Changed("craft_all_end", droppedBatch)
+	end
 end
 
---- The client confirmed a normal craft (TRADE_SKILL_ITEM_CRAFTED_RESULT): takes one off the oldest NON-enchant craft
---- that Craft Next sent. Never confirms a pending enchant. The stale pending crafts go first (PruneStalePendingCrafts), so a
---- craft the client refused is not the one a result is taken for. The result's payload is not read: no field of it is known
---- from the code base (see OnCraftResult).
+--- The client confirmed a normal craft: takes one off the oldest NON-enchant craft (of `recipeID`, when it is given)
+--- that Craft Next or Craft all sent (a batch gives one off per result). Never confirms a pending enchant. The stale pending crafts go first (PruneStalePendingCrafts), so a
+--- craft the client refused is not the one a result is taken for.
+---@param recipeID number|nil the recipe the client crafted
 ---@return boolean removedOne true when one item was taken off the queue
-function CraftQueue.ConfirmCraft()
+function CraftQueue.ConfirmCraft(recipeID)
 	PruneStalePendingCrafts()
 	for i = 1, #pendingCrafts do
-		if not pendingCrafts[i].isEnchant then
+		local p = pendingCrafts[i]
+		if not p.isEnchant and (recipeID == nil or p.recipeID == recipeID) then
+			if p.batch then
+				return ConfirmBatchCraft(i, Clock())
+			end
 			return DecrementPending(i, Clock(), "confirmed")
 		end
 	end
 	return false
 end
 
---- The handler of TRADE_SKILL_ITEM_CRAFTED_RESULT. Its payload is not known from the code base (no type or field of it is
---- documented), so the handler only logs the number and the Lua types of its arguments (debug, no values) and confirms as
---- ConfirmCraft does. The owner can read the shape in the game log and decide whether a field can be matched.
----@return boolean
+--- The handler of TRADE_SKILL_ITEM_CRAFTED_RESULT. It takes nothing off the queue: the cast of the recipe does (see
+--- OnSpellcastSucceeded), and counting both would take two. It logs the number and the Lua types of its arguments (debug, no values).
 function CraftQueue.OnCraftResult(...)
 	local n = select("#", ...)
 	local types = {}
@@ -1400,7 +1711,6 @@ function CraftQueue.OnCraftResult(...)
 		count = n,
 		types = table.concat(types, ","),
 	})
-	return CraftQueue.ConfirmCraft()
 end
 
 ---@return number|nil index
@@ -1484,35 +1794,81 @@ function CraftQueue.OnSpellcastStart(unit, castGUID, spellID)
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
 		if p.spellID == sid or p.recipeID == sid then
-			if not p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
-				p.castGUID = castGUID
-			end
-			if not p.castGUID or p.castGUID == castGUID then
-				p.castStarted = true
-				return true
+			if p.batch then
+				if not p.dropped then
+					BindBatchCast(p, castGUID)
+					return true
+				end
+			else
+				if not p.castGUID and type(castGUID) == "string" and castGUID ~= "" then
+					p.castGUID = castGUID
+				end
+				if not p.castGUID or p.castGUID == castGUID then
+					p.castStarted = true
+					return true
+				end
 			end
 		end
 	end
 	return false
 end
 
---- Confirms a pending enchant once when the player's spellcast succeeds.
+---@param value any
+---@return boolean secret true when the client hides the value (restricted content): it must never be compared
+local function IsSecret(value)
+	local isSecret = _G.issecretvalue
+	return type(isSecret) == "function" and isSecret(value) == true
+end
+
+---@param recipeID number
+---@return boolean
+local function IsQueued(recipeID)
+	local queue = CraftQueue.GetQueue()
+	for i = 1, #queue do
+		if queue[i].recipeID == recipeID then
+			return true
+		end
+	end
+	return false
+end
+
+-- The castGUID of the last finished cast that gave one off: the same cast never counts twice.
+local lastCountedCast = nil
+
+--- The player finished a cast: the recipe it crafted gives one off the queue. A pending enchant is confirmed first (by its
+--- castGUID), then the oldest pending craft of the recipe (Craft Next or Craft all). A queued recipe with nothing pending was
+--- crafted from the game's own window: it gives one off too (owner decision).
 ---@param unit string
 ---@param castGUID string|nil
 ---@param spellID number|nil
 ---@return boolean
 function CraftQueue.OnSpellcastSucceeded(unit, castGUID, spellID)
-	if unit ~= "player" then
+	if unit ~= "player" or IsSecret(castGUID) or IsSecret(spellID) then
+		return false
+	end
+	local guid = type(castGUID) == "string" and castGUID ~= "" and castGUID or nil
+	if guid and guid == lastCountedCast then
 		return false
 	end
 	PruneStalePendingEnchants(castGUID)
+	local counted, isPendingEnchant = false, false
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
 		if p.isEnchant and MatchesPending(p, castGUID, spellID) then
-			return DecrementPending(i, Clock(), "enchant.confirmed")
+			isPendingEnchant = true
+			counted = DecrementPending(i, Clock(), "enchant.confirmed")
+			break
 		end
 	end
-	return false
+	local recipeID = tonumber(spellID)
+	if not isPendingEnchant and recipeID then
+		counted = CraftQueue.ConfirmCraft(recipeID)
+			or (IsQueued(recipeID) and TakeOneOff(recipeID, "game", "craft.by_hand", Clock()))
+	end
+	if counted and guid then
+		lastCountedCast = guid
+	end
+	return counted
 end
 
 --- Removes a pending craft (enchant or normal) without touching the queue when its cast fails or is interrupted. A normal
@@ -1528,7 +1884,11 @@ function CraftQueue.OnSpellcastStopped(kind, unit, castGUID, spellID)
 	end
 	for i = 1, #pendingCrafts do
 		local p = pendingCrafts[i]
-		if MatchesPending(p, castGUID, spellID) then
+		if not (p.batch and p.dropped) and MatchesPending(p, castGUID, spellID) then
+			if p.batch then
+				CancelBatchCast(i, kind, castGUID)
+				return true
+			end
 			table.remove(pendingCrafts, i)
 			Agio.Log("info", LOG, p.isEnchant and "enchant.cancelled" or "craft.cancelled",
 				"Cast did not finish: removed from pending", {
@@ -1650,8 +2010,10 @@ end
 ---@param isEnchant boolean
 ---@param way string
 ---@param targetGUID string|nil
+---@param batchLeft number|nil the crafts of a craft-all batch (its results expected); nil for a single craft
 ---@return CraftQueuePending
-local function AddPending(recipeID, isEnchant, way, targetGUID)
+local function AddPending(recipeID, isEnchant, way, targetGUID, batchLeft)
+	local batch = batchLeft ~= nil
 	local entry = {
 		recipeID = recipeID,
 		isEnchant = isEnchant,
@@ -1662,6 +2024,10 @@ local function AddPending(recipeID, isEnchant, way, targetGUID)
 		targetGUID = targetGUID,
 		sentAt = NowSeconds(),
 		replaceAnswered = false,
+		batch = batch,
+		left = batch and batchLeft or 1,
+		ended = 0,
+		dropped = false,
 	}
 	pendingCrafts[#pendingCrafts + 1] = entry
 	return entry
@@ -1692,7 +2058,12 @@ local function NotifySent(queue, recipeID, way, started, customToast, unmet)
 	for i = 1, #queue do
 		total = total + (tonumber(queue[i].count) or 0)
 	end
-	local left = math.max(0, total - #pendingCrafts)
+	-- A craft-all batch holds as many of the queue as its results still expected.
+	local pendingLeft = 0
+	for i = 1, #pendingCrafts do
+		pendingLeft = pendingLeft + (pendingCrafts[i].left or 1)
+	end
+	local left = math.max(0, total - pendingLeft)
 	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
 		local msg = customToast
 		if not msg and not unmet then
@@ -1713,6 +2084,31 @@ local function NotifySent(queue, recipeID, way, started, customToast, unmet)
 		result = way == "cursor" and "waiting_cursor" or "sent",
 		unmet = unmet == true,
 	}, Duration(started))
+	-- The aside re-reads Craft all: a craft in flight makes it busy.
+	Changed("craft_sent", recipeID)
+	ScheduleBusyCheck()
+end
+
+--- Logs and toasts a craft-all batch that was sent. As NotifySent, no toast when a requirement is unmet.
+---@param recipeID number
+---@param n number
+---@param started number|nil
+---@param unmet boolean|nil
+local function NotifyBatchSent(recipeID, n, started, unmet)
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" and not unmet then
+		local msg = Text("queue_craft_all_sent", n, RecipeDisplayName(recipeID))
+		if msg and msg ~= "" then
+			Agio.Kit.Notify(msg, "info")
+		end
+	end
+	Agio.Log("info", LOG, "end", "Craft all sent to the client, waiting for its results", {
+		recipeID = recipeID,
+		count = n,
+		pending = #pendingCrafts,
+		unmet = unmet == true,
+	}, Duration(started))
+	Changed("craft_all_start", recipeID)
+	ScheduleBusyCheck()
 end
 
 --- Logs the requirements the client reports for a recipe, when one of them is not met: each one with its name, its type and
@@ -1776,6 +2172,14 @@ function CraftQueue.CraftNext(queue)
 	if not CharacterKey() then
 		Agio.Log("warn", LOG, "no_character", "Craft Next refused: no current character", { recipeID = recipeID })
 		return false, "no_character"
+	end
+	-- A craft-all batch owns the client until its last result: nothing else is sent meanwhile. Stale pending crafts go first.
+	if HasBatch() then
+		PruneStalePendingCrafts()
+		if HasBatch() then
+			Agio.Log("warn", LOG, "busy", "Craft Next refused: a craft-all batch is pending", { recipeID = recipeID })
+			return false, "busy"
+		end
 	end
 
 	local isEnchant = CraftQueue.IsEnchantRecipe(recipeID)
@@ -1863,6 +2267,96 @@ function CraftQueue.CraftNext(queue)
 	return false, "no_api"
 end
 
+--- Whether Craft all is busy: a craft is pending (a single, an enchant or a batch) or the player is casting. Prunes the stale
+--- pending crafts first, so a craft the client refused does not keep the button disabled. A read for the UI: no craft is sent.
+---@return boolean
+function CraftQueue.IsCraftAllBusy()
+	PruneStalePendingCrafts()
+	return #pendingCrafts > 0 or IsPlayerCasting()
+end
+
+--- The recipe Craft all makes and how many: the first entry of the queue, in order, that is not an enchant and whose count is above
+--- 0, with n = min(its count, the crafts its DIRECT materials in the bags allow). Returns nil, 0, reason when there is none:
+--- "empty" (no entry has a count) or "no_materials" (every queued recipe lacks materials in the bags). A read for the UI: it
+--- prunes the stale pending crafts and logs nothing per refresh.
+---@param queue table[]|nil
+---@return number|nil recipeID
+---@return number n
+---@return string|nil reason
+function CraftQueue.GetCraftAll(queue)
+	PruneStalePendingCrafts()
+	local model = Agio.MODULES and Agio.MODULES.AdvisorModel
+	local list = type(queue) == "table" and queue or {}
+	local anyCount = false
+	for i = 1, #list do
+		local entry = list[i]
+		local recipeID = tonumber(entry and entry.recipeID)
+		local count = math.floor(tonumber(entry and entry.count) or 0)
+		if recipeID and recipeID > 0 and count > 0 then
+			anyCount = true
+			-- The materials first (a bag read): the enchant check reads the client, so it is made only for a recipe that has some.
+			local direct = model and type(model.MaxCraftsDirect) == "function" and model.MaxCraftsDirect(recipeID, {}) or 0
+			local n = math.min(count, direct)
+			if n > 0 and not CraftQueue.IsEnchantRecipe(recipeID) then
+				return recipeID, n, nil
+			end
+		end
+	end
+	if anyCount then
+		return nil, 0, "no_materials"
+	end
+	return nil, 0, "empty"
+end
+
+--- Craft all: one click makes the most the bags allow of the first craftable recipe of the queue (see GetCraftAll), up to its
+--- queued count. It sends ONE craft call, `C_TradeSkillUI.CraftRecipe(recipeID, n)`; the queue entry then leaves one by one as the
+--- client confirms each craft (ConfirmCraft). Called from a hardware click only: never from a timer, an event or a hook.
+--- Returns true when the batch was sent, or false and a reason: "empty", "no_character", "busy" (a craft is pending or the player
+--- is casting), "no_materials", "no_api", "send_failed".
+---@param queue table[]
+---@return boolean, string|nil
+function CraftQueue.CraftAll(queue)
+	local started = Clock()
+	if type(queue) ~= "table" or #queue == 0 then
+		return false, "empty"
+	end
+	if not CharacterKey() then
+		Agio.Log("warn", LOG, "no_character", "Craft all refused: no current character", {})
+		return false, "no_character"
+	end
+	PruneStalePendingCrafts()
+	if #pendingCrafts > 0 or IsPlayerCasting() then
+		Agio.Log("warn", LOG, "busy", "Craft all refused: a craft is pending or the player is casting", { pending = #pendingCrafts })
+		return false, "busy"
+	end
+	local recipeID, n, reason = CraftQueue.GetCraftAll(queue)
+	if not recipeID then
+		Agio.Log("info", LOG, "no_materials", "Craft all: no queued recipe can be made from the bags", { reason = reason })
+		return false, reason
+	end
+	Agio.Log("info", LOG, "start", "Craft all requested", { recipeID = recipeID, count = n })
+
+	local unmet = LogRequirements(recipeID)
+	local ts = _G.C_TradeSkillUI
+	if not (ts and type(ts.CraftRecipe) == "function") then
+		Agio.Log("warn", LOG, "no_api", "C_TradeSkillUI.CraftRecipe is not available", { recipeID = recipeID })
+		return false, "no_api"
+	end
+	local pending = AddPending(recipeID, false, "batch", nil, n)
+	local sent = Agio.SafeCall(LOG, "craft.batch", ts.CraftRecipe, recipeID, n)
+	if not sent then
+		RemovePending(pending)
+		Agio.Log("error", LOG, "end", "Craft all not sent: the client refused the craft call", {
+			recipeID = recipeID,
+			way = "batch",
+			count = n,
+		}, Duration(started))
+		return false, "send_failed"
+	end
+	NotifyBatchSent(recipeID, n, started, unmet)
+	return true, nil
+end
+
 if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
 	Agio.Events.RegisterWoWEvent(CraftQueue.CRAFT_RESULT_EVENT, function(_, ...)
 		Agio.SafeCall(LOG, "event.craftResult", CraftQueue.OnCraftResult, ...)
@@ -1891,8 +2385,29 @@ if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
 	Agio.Events.RegisterWoWEvent(CraftQueue.BAG_UPDATE_EVENT, function()
 		Agio.SafeCall(LOG, "event.bagUpdate", CraftQueue.OnInventoryChanged)
 	end)
+	Agio.Events.RegisterWoWEvent("MAIL_SHOW", function()
+		-- The units before this visit are the base of what is collected in it.
+		Agio.SafeCall(LOG, "event.mailShow", CraftQueue.CollectBought)
+		CraftQueue.SetMailOpen(true)
+	end)
+	Agio.Events.RegisterWoWEvent("MAIL_CLOSED", function()
+		CraftQueue.SetMailOpen(false)
+	end)
 	Agio.Events.RegisterWoWEvent(CraftQueue.EQUIPMENT_CHANGED_EVENT, function()
 		Agio.SafeCall(LOG, "event.equipChanged", CraftQueue.OnInventoryChanged)
+	end)
+end
+
+if Agio.Events and type(Agio.Events.On) == "function" then
+	Agio.Events.On((Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.AH_BUY_COMPLETED) or "AH_BUY_COMPLETED", function(buy)
+		Agio.SafeCall(LOG, "event.bought", CraftQueue.OnAuctionBought, buy)
+	end)
+end
+if Agio.Inventory and type(Agio.Inventory.Subscribe) == "function" then
+	Agio.Inventory.Subscribe(function(payload)
+		if type(payload) == "table" and payload.source == "bags" then
+			Agio.SafeCall(LOG, "event.collected", CraftQueue.CollectBought)
+		end
 	end)
 end
 

@@ -241,8 +241,11 @@ window instead. The text of a toast is an i18n key with its es and en texts, as 
   icon rail), picked on the Appearance page of the configuration window. See `docs/spec/07-THEME-AND-PRESENTATION.md`.
 - Do not select recipes or open professions from addon code. Exception (owner decision, 2026-12-18), only from a hardware
   click on a button the player pressed: the profession picker of the profit advisor opens the profession the player picked
-  (`C_TradeSkillUI.OpenTradeSkill` with its skill line), and **Craft Next** sends one craft of the first queued recipe
-  (`C_TradeSkillUI.CraftRecipe(recipeID, 1)`). The craft is confirmed by the client's `TRADE_SKILL_ITEM_CRAFTED_RESULT`
+  (a secure button that casts the profession's spell, `UI/ProfessionMenu.lua`; `C_TradeSkillUI.OpenTradeSkill` is protected and
+  the client blocks it), and **Craft Next** sends one craft of the first queued recipe
+  (`C_TradeSkillUI.CraftRecipe(recipeID, 1)`). Owner decision, 2026-12-29: **Craft all** sends one
+  `C_TradeSkillUI.CraftRecipe(recipeID, n)` per hardware click, where n is the most the bags allow, up to the queued count.
+  The craft is confirmed by the client's `TRADE_SKILL_ITEM_CRAFTED_RESULT`
   event before the queue changes. The addon never selects a recipe in the game's window, and nothing else opens a
   profession or sends a craft: no timers, no events, no hooks.
 - Click model in the Auction House rows: primary click only selects (the blue row highlight on Buy; the blue row and the

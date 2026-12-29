@@ -19,6 +19,7 @@ local LABEL_GAP = 7 -- between "Recoger:" and its first button
 local SEGMENT_GAP = 8 -- prototype gap between the segment and the search box
 local SEGMENT_PAD = 11 -- prototype .sg button padding: 11 px on each side of its label
 local CELL_PAD = 10 -- prototype .t th / .t td padding
+local REFRESH_BTN = 28 -- the refresh icon beside the search box: the buy lists' refresh icon (QuickBuyList K.ICON_BTN)
 -- The rows of the Buzón column are apart by the variation's gap (the prototype's .ct gap).
 local function RowGap()
 	return Agio.Theme.Num("gap")
@@ -164,8 +165,13 @@ function Panel.Create(S)
 		placeholder = Agio.Strings.T("theme", "search_placeholder"),
 		tip = Agio.Strings.T("theme", "search_tip"),
 	})
+	-- The refresh of the inbox: an icon alone (the rule of the small icon controls). Its look, tooltip and click are MailPanel's.
+	N.refreshBtn = Agio.Kit.CreateIgnoreButton(N.left, REFRESH_BTN, "", nil, {
+		iconName = "refresh", iconSize = 14, restAlpha = 0.75,
+	})
 
-	--- Sizes the segment to its labels and sets the search box beside it, to the right edge of the column.
+	--- Sizes the segment to its labels and sets the search box beside it, to the right edge of the column. The refresh icon
+	--- sits at that edge and the search box shrinks to leave it room; the Historial view has no refresh (its data is local).
 	function N.LayoutTopRow()
 		local inW = math.max(56, math.ceil((Theme.MeasureText(N.viewInBtn._label, 0) or 0) + SEGMENT_PAD * 2))
 		local badgeW = math.max(18, math.ceil((Theme.MeasureText(N.viewHistBtn._badgeTxt, 0) or 0) + 14))
@@ -186,9 +192,17 @@ function Panel.Create(S)
 		N.segBox:ClearAllPoints()
 		N.segBox:SetSize(inW + histW + 2, CONTROL_H)
 		N.segBox:SetPoint("TOPLEFT", N.left, "TOPLEFT", 0, -TopSearch())
+		local refreshShown = N.boxView ~= "hist"
+		N.refreshBtn:SetShown(refreshShown)
+		N.refreshBtn:ClearAllPoints()
+		N.refreshBtn:SetPoint("TOPRIGHT", N.left, "TOPRIGHT", 0, -(TopSearch() + (CONTROL_H - REFRESH_BTN) / 2))
 		N.searchBox:ClearAllPoints()
 		N.searchBox:SetPoint("TOPLEFT", N.segBox, "TOPRIGHT", SEGMENT_GAP, 0)
-		N.searchBox:SetPoint("RIGHT", N.left, "RIGHT", 0, 0)
+		if refreshShown then
+			N.searchBox:SetPoint("RIGHT", N.refreshBtn, "LEFT", -BUTTON_GAP, 0)
+		else
+			N.searchBox:SetPoint("RIGHT", N.left, "RIGHT", 0, 0)
+		end
 		N.searchBox:SetHeight(CONTROL_H)
 	end
 
@@ -204,6 +218,7 @@ function Panel.Create(S)
 	function N.SetSegmentView(view)
 		Panel.SetSegmentActive(N.viewInBtn, view ~= "hist")
 		Panel.SetSegmentActive(N.viewHistBtn, view == "hist")
+		N.LayoutTopRow()
 	end
 
 	-- Inbox table: a panel with a 28 px header (ASUNTO, VALOR / ADJ.), the rows below and the slim scroll bar over the right edge.

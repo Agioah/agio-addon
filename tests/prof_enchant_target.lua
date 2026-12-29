@@ -407,9 +407,11 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(CQ.GetPendingCountForTests(), 1, "pending cursor cast")
 			_G.SpellIsTargeting = function() return false end
 			now = 53
-			AssertEq(CQ.OnSpellcastSucceeded("player", "MANUAL-CAST", 711), false, "manual cast must not confirm stale entry")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "MANUAL-CAST", 999), false, "another spell confirms nothing")
 			AssertEq(CQ.GetPendingCountForTests(), 0, "stale entry dropped")
 			AssertEq(q[1].count, 1, "queue untouched")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "MANUAL-CAST-2", 711), true, "the queued enchant cast outside Agio counts")
+			AssertEq(#q, 0, "it leaves the queue")
 		end)
 	end)
 

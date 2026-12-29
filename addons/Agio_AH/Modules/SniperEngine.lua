@@ -617,9 +617,10 @@ local function ProcessSearchResults()
 	local it = cand.item
 	local offers, isComm = Agio.AH.Query.GetSearchOffers(it.itemKey, it.isCommodity)
 	local complete = IsSearchAnswerComplete(it, isComm)
-	-- Every open window shows the price just read. An empty answer counts only when the client holds all of it.
-	if #offers > 0 or complete then
-		Agio.AH.Query.RecordSearchAnswer(it.itemKey, offers)
+	-- The price is stored by the query's central recorder, from the event. An empty answer is an absence only when the client
+	-- holds all of it.
+	if #offers == 0 and complete then
+		Agio.AH.Query.RecordSearchAbsent(it.itemKey)
 	end
 	local th = Thresholds()
 	local maxFactor = th.maxPct / 100

@@ -75,6 +75,8 @@ local function Api(prof)
 				name = F.RecipeNameOf(rec),
 				learned = rec.known == true,
 				learnedSkill = rec.skill,
+				-- A recipe without a product answers its own icon (a QA enchant); the others answer none here.
+				icon = F.RecipeIconOf(rec),
 				-- An unknown recipe (it has a source) answers its source type.
 				sourceType = rec.source and F.RecipeSourceType(rec) or nil,
 			}

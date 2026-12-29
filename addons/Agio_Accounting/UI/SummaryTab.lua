@@ -26,8 +26,7 @@ if Agio.Strings and Agio.Strings.Register then
 		kpi_sales_many = { es = "%d ventas", en = "%d sales" },
 		kpi_purchases_one = { es = "%d compra", en = "%d purchase" },
 		kpi_purchases_many = { es = "%d compras", en = "%d purchases" },
-		kpi_change_up = { es = "▲ %d%%", en = "▲ %d%%" },
-		kpi_change_down = { es = "▼ %d%%", en = "▼ %d%%" },
+		kpi_change_pct = { es = "%d%%", en = "%d%%" },
 		kpi_change_vs = { es = " vs. período anterior", en = " vs. previous period" },
 		kpi_no_previous = { es = "sin período anterior con datos", en = "no previous period with data" },
 		chart_title = { es = "Oro", en = "Gold" },
@@ -265,18 +264,47 @@ local function GoldAxisText(copper)
 	return string.format("%dg", math.floor(gold + 0.5))
 end
 
--- The change of the net result against the previous period, as the card's line.
+-- The change of the net result against the previous period, as the card's line: the text, and the direction ("up" or
+-- "down", nil without a previous period). The direction is an arrow icon (SetChangeArrow): the card's font has no arrow glyph.
 local function ChangeText(figures)
 	local net = figures.totals.net
 	local prev = figures.previous.net
 	if prev <= 0 then
-		return T("kpi_no_previous")
+		return T("kpi_no_previous"), nil
 	end
 	local pct = math.floor(((net - prev) / prev) * 100 + (net >= prev and 0.5 or -0.5))
 	local positive = pct >= 0
-	local amount = positive and T("kpi_change_up", pct) or T("kpi_change_down", -pct)
+	local amount = T("kpi_change_pct", math.abs(pct))
 	-- The percentage takes the sign's colour (the prototype's .g and .b), the rest of the line the card's text colour.
-	return Agio.Money.SignColor(positive) .. amount .. "|r" .. T("kpi_change_vs")
+	return Agio.Money.SignColor(positive) .. amount .. "|r" .. T("kpi_change_vs"), positive and "up" or "down"
+end
+
+local CHANGE_ARROW = 8 -- the arrow icon of the change line, in pixels
+local CHANGE_GAP = 4 -- from the arrow to the line
+local CHANGE_SUB_Y = -9 -- the line's offset from the figure's box (the same as Theme.Panels' KPI line)
+
+--- The arrow of a card's change line, before the line ("up", "down"), or none (dir nil: the line keeps its place). The line
+--- is anchored after the arrow. Both anchors are set here, from the card's figure, so no anchor is read back.
+---@param card table
+---@param dir string|nil
+local function SetChangeArrow(card, dir)
+	if not card.changeArrow then
+		card.changeArrow = card:CreateTexture(nil, "OVERLAY")
+		card.changeArrow:SetSize(CHANGE_ARROW, CHANGE_ARROW)
+	end
+	local arrow = card.changeArrow
+	local indent = dir and (CHANGE_ARROW + CHANGE_GAP) or 0
+	card.sub:ClearAllPoints()
+	card.sub:SetPoint("TOPLEFT", card.value, "BOTTOMLEFT", indent, CHANGE_SUB_Y)
+	card.sub:SetPoint("RIGHT", card, "RIGHT", -PAD_X, 0)
+	if dir then
+		Agio.Theme.Icons.Bind(arrow, dir == "up" and "up" or "down", dir == "up" and "good" or "bad")
+		arrow:ClearAllPoints()
+		arrow:SetPoint("TOPLEFT", card.value, "BOTTOMLEFT", 0, CHANGE_SUB_Y - 2)
+		arrow:Show()
+	else
+		arrow:Hide()
+	end
 end
 
 local function CountText(n, one, many)
@@ -531,7 +559,9 @@ function Summary.Create(host, ctx)
 		RefreshGoldCard()
 		SetUpperLabel(cards[2].label, "kpi_net")
 		SetCardMoney(cards[2], tot.net, true)
-		cards[2].sub:SetText(ChangeText(figures))
+		local change, dir = ChangeText(figures)
+		cards[2].sub:SetText(change)
+		SetChangeArrow(cards[2], dir)
 		SetUpperLabel(cards[3].label, "kpi_sales")
 		SetCardMoney(cards[3], tot.sales, false)
 		cards[3].sub:SetText(CountText(tot.nSales, "kpi_sales_one", "kpi_sales_many"))

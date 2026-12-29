@@ -755,6 +755,7 @@ local PROF = {
 	"Agio_Professions/Core/HubSettings.lua",
 	"Agio_Professions/Core/AdvisorModel.lua",
 	"Agio_Professions/Core/ProfessionCooldowns.lua",
+	"Agio_Professions/Core/ProfessionCache.lua",
 	"Agio_Professions/Core/CraftQueue.lua",
 	"Agio_Professions/Modules/CraftProfit.lua",
 	"Agio_Professions/UI/ProfessionsOverlay.lua",
@@ -763,6 +764,7 @@ local PROF = {
 	"Agio_Professions/UI/MaterialsTab.lua",
 	"Agio_Professions/UI/AltsTab.lua",
 	"Agio_Professions/UI/RecipesTable.lua",
+	"Agio_Professions/UI/ProfessionMenu.lua",
 	"Agio_Professions/UI/Advisor.lua",
 }
 

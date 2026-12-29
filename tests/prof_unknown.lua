@@ -275,6 +275,27 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Unknown recipes model: the search ignores case and accents, takes several terms with ; and reads the source", function()
+		local list = {
+			{ name = "Poción de maná", source = "Vendedor" },
+			{ name = "Elixir de agilidad", source = "Botín" },
+			{ name = "Barra de cobre" },
+		}
+		local function Names(query)
+			local out = {}
+			for _, r in ipairs(Model.FilterUnknownRows(list, query)) do
+				out[#out + 1] = r.name
+			end
+			return table.concat(out, ",")
+		end
+		AssertEq(Names("pocion"), "Poción de maná", "accents do not matter")
+		AssertEq(Names("MANA; agilidad"), "Poción de maná,Elixir de agilidad", "the terms separated by ;")
+		AssertEq(Names("botin"), "Elixir de agilidad", "the source is searched too")
+		AssertEq(Names("lingote"), "Barra de cobre", "the shared synonyms")
+		AssertEq(#Model.FilterUnknownRows(list, ""), 3, "no text, every row")
+		AssertEq(Names("espada"), "", "no match")
+	end)
+
 	Test("Unknown recipes model: a tradeable recipe without a known price stays listed, with no price", function()
 		WithEnv({ Recipe(810, "Sin precio", { skill = 100 }) }, { [810] = 8810 }, function()
 			local _, job = Drain()

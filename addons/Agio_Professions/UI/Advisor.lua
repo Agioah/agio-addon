@@ -9,7 +9,8 @@ local Advisor = {}
 Agio.UI.ProfitAdvisor = Advisor
 
 local DOCK_OFFSET_X = 66 -- clears the profession icon strip that sits on the right edge of the Blizzard window
-local BATCH = 6
+local BATCH = 6 -- rows built per frame at least; more are built while SLICE_MS lasts
+local SLICE_MS = 4
 local FRAME_NAME = "AgioProfitAdvisor"
 local LAYOUT_KEY = "profAdvisor"
 local PRICE_MODE_KEY = "profHubPriceMode"
@@ -79,8 +80,9 @@ local function Model()
 end
 
 ---@param itemID number|nil
+---@param fallbackIcon number|string|nil
 ---@return number|string
-local function ItemIcon(itemID)
+local function ItemIcon(itemID, fallbackIcon)
 	local id = tonumber(itemID)
 	if id and id > 0 then
 		if Agio.Client.Has("GetItemIconByID") then
@@ -95,12 +97,25 @@ local function ItemIcon(itemID)
 				return icon
 			end
 		end
+		return 134400
+	end
+	if (type(fallbackIcon) == "number" and fallbackIcon > 0) or (type(fallbackIcon) == "string" and fallbackIcon ~= "") then
+		return fallbackIcon
 	end
 	return 134400
 end
 
----@return string
-local function ProfessionName()
+--- True while the game's profession window shows its general page (every profession, none open). The page is part of the same
+--- window, and the profession seen before may still be open behind it.
+---@return boolean
+function Advisor.InOverview()
+	local window = _G.ProfessionsFrame --[[@as table]]
+	local page = type(window) == "table" and window.BookPage or nil
+	return type(page) == "table" and type(page.IsShown) == "function" and window:IsShown() == true and page:IsShown() == true
+end
+
+---@return string name of the profession the client has open, even behind the game's general page
+local function ClientProfessionName()
 	local api = _G.C_TradeSkillUI
 	if api and type(api.GetBaseProfessionInfo) == "function" then
 		local ok, info = Agio.SafeCall("prof.advisor", "baseInfo", api.GetBaseProfessionInfo)
@@ -109,6 +124,24 @@ local function ProfessionName()
 		end
 	end
 	return ""
+end
+
+---@return string name of the profession on screen, "" when there is none
+local function ProfessionName()
+	return Advisor.InOverview() and "" or ClientProfessionName()
+end
+
+local PICKER_SECTIONS = { recipes = true, missing = true }
+
+--- The section on screen needs an open profession and the game shows its general page.
+---@return boolean
+local function NoProfession()
+	return PICKER_SECTIONS[activeSection] == true and Advisor.InOverview()
+end
+
+---@return table
+local function Cache()
+	return Agio.MODULES.ProfessionCache
 end
 
 ---@param text string|nil
@@ -135,7 +168,9 @@ local function UpdateStatus()
 	end
 	local text
 	local tab = sectionTabs[activeSection]
-	if activeSection == "recipes" and buildDone < buildTotal then
+	if NoProfession() then
+		text = ""
+	elseif activeSection == "recipes" and buildDone < buildTotal then
 		text = T("adv_loading", buildDone, buildTotal)
 	elseif activeSection == "recipes" then
 		local qUnits = QueuedUnits()
@@ -327,7 +362,9 @@ local function ApplyProfessionPicker()
 			current = item.id
 		end
 	end
-	if current == nil and name ~= "" then
+	if Advisor.InOverview() then
+		current = T("adv_prof_choose")
+	elseif current == nil and name ~= "" then
 		table.insert(items, 1, { id = name, label = name, disabled = true })
 		current = name
 	end
@@ -339,18 +376,36 @@ local function ApplyProfessionPicker()
 	end
 end
 
----@param id number|string
-local function OnProfessionPicked(id)
-	local model = Model()
-	if not model or type(id) ~= "number" or not model.OpenProfession(id) then
-		Agio.Log("warn", "prof.advisor", "profession.switch.refused", "Profession switch refused: the client did not open it", {
-			skillLine = id,
-		})
-		Agio.Kit.Notify(T("adv_prof_switch_unavailable"), "warn")
-		ApplyProfessionPicker()
+--- Shows the list of the profession picker: secure rows, so the player's click opens the profession.
+---@param picker Frame
+local function ShowProfessionMenu(picker)
+	local menu = Agio.UI.ProfessionMenu
+	if menu.IsShown() then
+		menu.Hide()
 		return
 	end
-	Agio.Log("info", "prof.advisor", "profession.switch", "Profession switch requested", { skillLine = id })
+	local current, items, others = ProfessionName(), {}, 0
+	for _, item in ipairs(ProfessionItems()) do
+		local active = item.label == current
+		if active or item.spellID then
+			items[#items + 1] = { label = item.label, icon = item.icon, spellID = item.spellID, active = active, id = item.id }
+			others = others + (active and 0 or 1)
+		end
+	end
+	local shown = others > 0 and menu.Show(picker, items, function(item)
+		-- Behind the game's general page the last profession is still open: casting it again would only close it.
+		local api = _G.C_TradeSkillUI
+		if Advisor.InOverview() and ClientProfessionName() == item.label and type(api.CloseTradeSkill) == "function" then
+			api.CloseTradeSkill()
+		end
+		Agio.Log("info", "prof.advisor", "profession.switch", "Profession switch requested", { skillLine = item.id })
+	end)
+	if not shown then
+		Agio.Log("warn", "prof.advisor", "profession.switch.refused", "The profession menu cannot open: combat, or no other profession to open", {
+			others = others,
+		})
+		Agio.Kit.Notify(T("adv_prof_switch_unavailable"), "warn")
+	end
 end
 
 ---@return boolean
@@ -456,7 +511,16 @@ local lastCutPct = nil
 ---@param ids table
 ---@return string
 local function Signature(ids)
-	return tostring(#ids) .. ":" .. tostring(ids[1] or 0) .. ":" .. tostring(ids[#ids] or 0) .. ":" .. tostring(showAll) .. ":" .. tostring(priceMode)
+	return Cache().Signature(ids, showAll, priceMode)
+end
+local buildingSignature = nil -- of the rows being built now (buildOpen)
+
+--- True while a slice that started at `started` may build one more row.
+---@param built integer rows built in this slice
+---@param started number|nil
+---@return boolean
+local function SliceOpen(built, started)
+	return built < BATCH or (started ~= nil and _G.debugprofilestop() - started < SLICE_MS)
 end
 
 ---@param model table
@@ -495,16 +559,18 @@ end
 ---@param firstBuild boolean
 ---@param signature string
 ---@param t0 number
-local function BuildRows(token, model, ids, target, firstBuild, signature, t0)
+---@param profession string
+local function BuildRows(token, model, ids, target, firstBuild, signature, t0, profession)
 	local idx = 0
 	local rowOpts = RowOptions(model)
 	local function Step()
 		if token ~= buildToken or not frame or not frame:IsShown() then
 			return
 		end
-		local stop = math.min(idx + BATCH, #ids)
-		while idx < stop do
-			idx = idx + 1
+		local started = type(_G.debugprofilestop) == "function" and _G.debugprofilestop() or nil
+		local built = 0
+		while idx < #ids and SliceOpen(built, started) do
+			idx, built = idx + 1, built + 1
 			local row = model.BuildRow(ids[idx], rowOpts)
 			if row then
 				target[#target + 1] = row
@@ -529,6 +595,7 @@ local function BuildRows(token, model, ids, target, firstBuild, signature, t0)
 			buildOpen = false
 			RebuildQueueOutside(model, ids, rowOpts)
 			lastSignature = signature
+			Cache().SetView(profession, signature, rows)
 			lastCutPct = rowOpts.cutPct
 			lastBuiltAt = (_G.GetTime and _G.GetTime()) or 0
 			if recipesTable then
@@ -552,6 +619,16 @@ function Advisor.Refresh()
 	local model = Model()
 	local CP = Agio.MODULES and Agio.MODULES.CraftProfit
 	if not frame or not model or not CP then
+		return
+	end
+	Advisor.SyncOverview()
+	if Advisor.InOverview() then
+		-- No profession on screen: nothing to build. The rows of the last one stay for its return.
+		buildToken = buildToken + 1
+		buildOpen = false
+		ClearReprice()
+		ApplyLabels()
+		UpdateStatus()
 		return
 	end
 	local profession = ProfessionName()
@@ -578,48 +655,85 @@ function Advisor.Refresh()
 	local firstBuild = (#rows == 0) or (signature ~= lastSignature)
 	local target = {}
 	if firstBuild then
-		rows = target
+		-- A profession seen this session, or read in the background, shows its rows at once; they are built again silently.
+		local view = Cache().GetView(profession, signature)
+		rows = view or target
+		if view then
+			firstBuild, lastSignature = false, signature
+			Agio.Log("info", "prof.advisor", "refresh.view", "The kept rows of the profession are on screen", {
+				profession = profession, recipes = #view,
+			})
+		end
 		if recipesTable then
 			recipesTable.ResetScroll()
 			recipesTable.ClearExpanded()
 		end
 	end
 	buildDone, buildTotal = 0, #ids
-	buildOpen = true
+	buildOpen, buildingSignature = true, signature
 	ClearReprice()
 	Render()
 	local t0 = (_G.GetTime and _G.GetTime()) or 0
 	if CP.RequestOutputIndex("advisor", function()
 		if token == buildToken then
-			BuildRows(token, model, ids, target, firstBuild, signature, t0)
+			BuildRows(token, model, ids, target, firstBuild, signature, t0, profession)
 		end
 	end) then
-		BuildRows(token, model, ids, target, firstBuild, signature, t0)
+		BuildRows(token, model, ids, target, firstBuild, signature, t0, profession)
 	end
 end
 
+---@return boolean true while the client swaps the recipe list: a TRADE_SKILL_LIST_UPDATE follows when it is ready
+local function ListIsChanging()
+	local api = _G.C_TradeSkillUI
+	if type(api) ~= "table" or type(api.IsDataSourceChanging) ~= "function" then
+		return false
+	end
+	local ok, changing = Agio.SafeCall("prof.advisor", "listChanging", api.IsDataSourceChanging)
+	return ok and changing == true
+end
+
+local refreshSoon = false -- the queued refresh runs on the next frame
+local refreshTicket = 0
+
 ---@param force boolean|nil
-local function QueueRefresh(force)
-	if refreshQueued then
+---@param soon boolean|nil on the next frame (a change of profession) instead of grouping the changes of 0.6 s
+local function QueueRefresh(force, soon)
+	if refreshQueued and (refreshSoon or not soon) then
 		return
 	end
 	if not force then
-		local model = Model()
-		local now = (_G.GetTime and _G.GetTime()) or 0
-		if model and lastSignature and Signature(model.RecipeIDs(showAll)) == lastSignature and (now - lastBuiltAt) < 20
-			and model.PriceOptions().cutPct == lastCutPct then
+		if ListIsChanging() then
 			return
 		end
+		local model = Model()
+		local now = (_G.GetTime and _G.GetTime()) or 0
+		if model and not Advisor.InOverview() then
+			local current = Signature(model.RecipeIDs(showAll))
+			if buildOpen and current == buildingSignature then
+				return
+			end
+			if current == lastSignature and (now - lastBuiltAt) < 20 and model.PriceOptions().cutPct == lastCutPct then
+				return
+			end
+			soon = current ~= lastSignature
+		end
 	end
-	refreshQueued = true
+	refreshQueued, refreshSoon = true, soon == true
+	refreshTicket = refreshTicket + 1
+	local ticket = refreshTicket
 	local function Run()
-		refreshQueued = false
-		if frame and frame:IsShown() then
+		-- A sooner refresh replaced this one.
+		if ticket ~= refreshTicket then
+			return
+		end
+		refreshQueued, refreshSoon = false, false
+		if frame and frame:IsShown() and not ListIsChanging() then
 			Advisor.Refresh()
 		end
 	end
 	if _G.C_Timer and _G.C_Timer.After then
-		_G.C_Timer.After(0.6, Run)
+		_G.C_Timer.After(soon and 0 or 0.6, Run)
 	else
 		Run()
 	end
@@ -691,7 +805,9 @@ end
 ---@param parent Frame
 ---@return Frame
 local function CreateProfessionPicker(parent)
-	local picker = Agio.Theme.Choice.CreateMinimalPicker(parent, {}, nil, OnProfessionPicked, { tooltip = T("adv_prof_tip") })
+	local picker = Agio.Theme.Choice.CreateMinimalPicker(parent, {}, nil, nil, { tooltip = T("adv_prof_tip") })
+	-- Its list is the secure profession menu, not the shared one: opening a profession is protected.
+	picker:SetScript("OnClick", ShowProfessionMenu)
 	profPickers[#profPickers + 1] = picker
 	return picker
 end
@@ -714,6 +830,9 @@ end
 ---@return string
 local function SectionSubtitle(id)
 	id = NormalizeSection(id)
+	if PICKER_SECTIONS[id] and Advisor.InOverview() then
+		return " " -- the line stays: the profession picker sits on it
+	end
 	if id == "recipes" then
 		return " · " .. T(visibleRecipes == 1 and "adv_count_one" or "adv_count", visibleRecipes)
 	end
@@ -814,7 +933,7 @@ local function OnPricesChanged(keys)
 	end
 	local missingTab = activeSection == "missing" and sectionTabs.missing or nil
 	if keys == nil then
-		if missingTab and type(missingTab.Refresh) == "function" then
+		if missingTab and not Advisor.InOverview() and type(missingTab.Refresh) == "function" then
 			missingTab.Refresh()
 		end
 		QueueRefresh(true)
@@ -853,7 +972,41 @@ local function OnPricesChanged(keys)
 	end
 end
 
-local PICKER_SECTIONS = { recipes = true, missing = true }
+local overviewOn = false -- the sections are laid out for the general page (no side panel)
+
+--- The page of the game's general professions page: over the sections that need an open profession, a text asks to choose one.
+function Advisor.SyncOverview()
+	if not frame or not ui.overview then
+		return
+	end
+	local on = NoProfession()
+	ui.overview:SetShown(on)
+	for key, host in pairs(ui.hosts) do
+		host:SetShown(key == activeSection and not on)
+	end
+	if on then
+		ui.overviewTitle:SetText(T("adv_prof_choose"))
+		ui.overviewHint:SetText(T("adv_overview_hint"))
+	end
+	if ui.syncHeadButtons then
+		ui.syncHeadButtons(activeSection)
+	end
+	if on ~= overviewOn then
+		overviewOn = on
+		for _, section in ipairs(ui.sections) do
+			if PICKER_SECTIONS[section.id] then
+				-- false hides the side panel; nil shows it.
+				if on then
+					section.aside = false
+				else
+					section.aside = nil
+				end
+			end
+		end
+		frame:RelayoutShell()
+		UpdateHeader()
+	end
+end
 
 ---@param id string
 local function SyncHeaderPicker(id)
@@ -888,51 +1041,52 @@ local function Build()
 	local function TitleE() return SectionTitle("missing") end
 	local function SubE() return SectionSubtitle("missing") end
 	local asideBodyRef = nil
+	ui.sections = {
+		{
+			id = "recipes",
+			label = function() return T("tab_recipes") end,
+			short = function() return T("adv_short_recipes") end,
+			icon = "hammer",
+			title = TitleA,
+			subtitle = SubA,
+			count = function()
+				return not Advisor.InOverview() and visibleRecipes or nil
+			end,
+		},
+		{
+			id = "materials",
+			label = function() return T("tab_materials") end,
+			short = function() return T("tab_materials") end,
+			rail = function() return T("adv_rail_materials") end,
+			icon = "bag",
+			title = TitleC,
+			subtitle = SubC,
+			aside = false,
+		},
+		{
+			id = "missing",
+			label = function() return T("tab_missing") end,
+			short = function() return T("adv_short_missing") end,
+			icon = "search",
+			title = TitleE,
+			subtitle = SubE,
+		},
+		{
+			id = "alts",
+			label = function() return T("tab_alts") end,
+			short = function() return T("tab_alts") end,
+			icon = "users",
+			title = TitleD,
+			subtitle = SubD,
+		},
+	}
 	local f = Theme.Window.Create({
 		key = "advisor",
 		layoutKey = LAYOUT_KEY,
 		name = FRAME_NAME,
 		escape = false,
 		title = TitleText,
-		sections = {
-			{
-				id = "recipes",
-				label = function() return T("tab_recipes") end,
-				short = function() return T("adv_short_recipes") end,
-				icon = "hammer",
-				title = TitleA,
-				subtitle = SubA,
-				count = function()
-					return visibleRecipes
-				end,
-			},
-			{
-				id = "materials",
-				label = function() return T("tab_materials") end,
-				short = function() return T("tab_materials") end,
-				rail = function() return T("adv_rail_materials") end,
-				icon = "bag",
-				title = TitleC,
-				subtitle = SubC,
-				aside = false,
-			},
-			{
-				id = "missing",
-				label = function() return T("tab_missing") end,
-				short = function() return T("adv_short_missing") end,
-				icon = "search",
-				title = TitleE,
-				subtitle = SubE,
-			},
-			{
-				id = "alts",
-				label = function() return T("tab_alts") end,
-				short = function() return T("tab_alts") end,
-				icon = "users",
-				title = TitleD,
-				subtitle = SubD,
-			},
-		},
+		sections = ui.sections,
 		status = "",
 		aside = function(body)
 			asideBodyRef = body
@@ -957,6 +1111,7 @@ local function Build()
 		if recipesTable then
 			recipesTable.ClearUndoToast()
 		end
+		Agio.UI.ProfessionMenu.Hide()
 	end)
 	f.titlebar:HookScript("OnDragStop", function()
 		if f._persistLayout then
@@ -976,6 +1131,18 @@ local function Build()
 			ui.asideHosts[id] = asideHost
 		end
 	end
+
+	ui.overview = CreateFrame("Frame", nil, f.content)
+	ui.overview:SetAllPoints(f.content)
+	ui.overview:Hide()
+	Theme.Paint(ui.overview, "panel")
+	ui.overviewTitle = Theme.CreateText(ui.overview, "h2", "text")
+	ui.overviewTitle:SetPoint("BOTTOM", ui.overview, "CENTER", 0, 4)
+	ui.overviewHint = Theme.CreateText(ui.overview, "body", "muted")
+	ui.overviewHint:SetPoint("TOP", ui.overview, "CENTER", 0, -4)
+	ui.overviewHint:SetWidth(360)
+	ui.overviewHint:SetJustifyH("CENTER")
+	ui.overviewHint:SetWordWrap(true)
 
 	ui.profPicker = CreateProfessionPicker(f.header)
 	local metrics = Theme.Heading and Theme.Heading.Metrics and Theme.Heading.Metrics() or nil
@@ -1229,7 +1396,7 @@ local function Build()
 			end
 		end
 		if unkBtn then
-			if id == "missing" then
+			if id == "missing" and not Advisor.InOverview() then
 				unkBtn:SetParent(f.head)
 				unkBtn:ClearAllPoints()
 				unkBtn:SetPoint("RIGHT", f.head, "RIGHT", 0, 0)
@@ -1240,6 +1407,8 @@ local function Build()
 			end
 		end
 	end
+
+	ui.syncHeadButtons = SyncSectionHeadButtons
 
 	ShowSection = function(id)
 		local nextId = NormalizeSection(id)
@@ -1253,8 +1422,12 @@ local function Build()
 		for key, host in pairs(ui.asideHosts) do
 			host:SetShown(key == activeSection)
 		end
-		SyncSectionHeadButtons(activeSection)
+		Advisor.SyncOverview()
 		local tab = sectionTabs[activeSection]
+		if NoProfession() then
+			UpdateChrome()
+			return
+		end
 		if tab and type(tab.Refresh) == "function" then
 			tab:Refresh()
 		elseif activeSection == "recipes" then
@@ -1292,6 +1465,7 @@ local function Build()
 			head = tParts and tParts.head or nil,
 			rows = tParts and tParts.rows or nil,
 			queueCol = tParts and tParts.queueCol or nil,
+			craftAll = qParts and qParts.craftAll or nil,
 			craft = qParts and qParts.craft or nil,
 			matsBtn = qParts and qParts.matsBtn or nil,
 			clearBtn = qParts and qParts.clearBtn or nil,
@@ -1367,7 +1541,7 @@ function Advisor.OpenFromIcon()
 		Agio.Log("info", "prof.advisor", "icon.raise", "Profession icon: the open advisor comes to the front")
 		return true
 	end
-	if Model() and ProfessionName() ~= "" then
+	if Model() and (ProfessionName() ~= "" or Advisor.InOverview()) then
 		Advisor.Open()
 		if Advisor.IsShown() then
 			Agio.Log("info", "prof.advisor", "icon.open", "Profession icon: the advisor opened for the open profession")
@@ -1379,7 +1553,126 @@ function Advisor.OpenFromIcon()
 	return false
 end
 
+-- The opening by itself (preference profHubOpenWithProfession, off by default). `autoFor`: the profession it already answered since the
+-- game's window opened, so an advisor the player closed stays closed until another profession or a new opening. `autoWaiting`:
+-- the game's window opened and the client has not named its profession yet (the next TRADE_SKILL_LIST_UPDATE tries again).
+local autoFor, autoWaiting = nil, false
+
+local function AutoOpenOn()
+	return Agio.Config ~= nil and Agio.Config.Get("profHubOpenWithProfession") == true and Agio.Modules.Enabled("Agio_Professions")
+end
+
+--- Opens the advisor for the profession on screen, once per opening of it. Another player's linked profession never opens it.
+function Advisor.TryAutoOpen()
+	if not autoWaiting then
+		return
+	end
+	if not AutoOpenOn() then
+		autoWaiting = false
+		return
+	end
+	local window = _G.ProfessionsFrame
+	local name = ProfessionName()
+	if name == "" or not window or not window:IsShown() then
+		return
+	end
+	autoWaiting = false
+	if name == autoFor then
+		return
+	end
+	autoFor = name
+	local api = _G.C_TradeSkillUI
+	if api and type(api.IsTradeSkillLinked) == "function" then
+		local ok, linked = Agio.SafeCall("prof.advisor", "auto.linked", api.IsTradeSkillLinked)
+		if ok and linked == true then
+			Agio.Log("info", "prof.advisor", "auto.skipped", "The advisor does not open by itself: the profession is another player's link")
+			return
+		end
+	end
+	if Advisor.IsShown() then
+		return
+	end
+	Advisor.Open()
+	Agio.Log("info", "prof.advisor", "auto.open", "The advisor opened with the profession (preference on)", { opened = Advisor.IsShown() })
+end
+
+--- The game opened a profession: the advisor follows on the next frame, once the game's window is on screen.
+function Advisor.OnProfessionShown()
+	if not AutoOpenOn() then
+		return
+	end
+	autoWaiting = true
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, function()
+			Agio.SafeCall("prof.advisor", "auto.open", Advisor.TryAutoOpen)
+		end)
+	else
+		Advisor.TryAutoOpen()
+	end
+end
+
+--- The game closed its profession window: the next opening counts again.
+function Advisor.OnProfessionClosed()
+	autoFor, autoWaiting = nil, false
+end
+
+--- Runs on the next frame, when the game's window has settled on a page or a profession.
+---@param step string
+---@param fn fun()
+local function NextFrame(step, fn)
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, function()
+			Agio.SafeCall("prof.advisor", step, fn)
+		end)
+	else
+		Agio.SafeCall("prof.advisor", step, fn)
+	end
+end
+
+--- The game's general page came up: the open advisor asks to choose a profession, and with the preference on a new opening of
+--- the game's window opens it on that page.
+function Advisor.OnOverviewShown()
+	Cache().StartPreload()
+	if not Advisor.InOverview() then
+		return
+	end
+	if Advisor.IsShown() then
+		Advisor.Refresh()
+	elseif autoFor == nil and AutoOpenOn() then
+		autoFor = ""
+		Advisor.Open()
+		Agio.Log("info", "prof.advisor", "auto.open", "The advisor opened on the general page (preference on)", { opened = Advisor.IsShown() })
+	end
+end
+
+local pagesHooked = false
+--- Follows the game's window between its general page and a profession, and closes with it: on that page no trade skill may be
+--- open, so TRADE_SKILL_CLOSE does not say it.
+local function AttachPages()
+	local window = _G.ProfessionsFrame --[[@as table]]
+	local page = type(window) == "table" and window.BookPage or nil
+	if pagesHooked or type(page) ~= "table" or type(page.HookScript) ~= "function" then
+		return
+	end
+	pagesHooked = true
+	page:HookScript("OnShow", function()
+		NextFrame("overview.show", Advisor.OnOverviewShown)
+	end)
+	page:HookScript("OnHide", function()
+		NextFrame("overview.hide", function()
+			if Advisor.IsShown() and window:IsShown() then
+				QueueRefresh(true, true)
+			end
+		end)
+	end)
+	window:HookScript("OnHide", function()
+		Advisor.OnProfessionClosed()
+		Agio.SafeCall("prof.advisor", "window.hide", Advisor.Close)
+	end)
+end
+
 local function AttachProfessionIcon()
+	AttachPages()
 	if not Agio.NativeReturn or not _G.ProfessionsFrame then
 		return
 	end
@@ -1409,6 +1702,7 @@ function Advisor.ForgetSession()
 	presets = { rent = false, bags = false, fav = false, sell = false }
 	searchQuery = ""
 	rows = {}
+	Cache().Forget()
 	visibleRecipes = 0
 	lastSignature = nil
 	lastProfession = nil
@@ -1427,8 +1721,11 @@ function Advisor.ResetForTests()
 	Advisor.ForgetSession()
 	frame, ui, recipesTable = nil, {}, nil
 	profPickers, sectionTabs, filterButtons = {}, {}, {}
+	refreshSoon = false
 	refreshQueued, priceRefreshPending, bagRefreshPending, itemInfoPending = false, false, false, false
 	activeSection = "recipes"
+	overviewOn = false
+	Agio.UI.ProfessionMenu.ResetForTests()
 end
 
 function Advisor.ResetLayout()
@@ -1542,6 +1839,22 @@ function Advisor.SearchItemInAH(itemID, name, qty)
 	return true
 end
 
+--- Searches several materials at the Auction House at once (the material list's general search).
+---@param reagents table[] { itemID, itemKey, name, qty }
+---@param name string|nil what the search is for
+---@return boolean sent
+function Advisor.SearchReagentsInAH(reagents, name)
+	if not AHIsOpen() then
+		Agio.Log("warn", "prof.advisor", "reagents.refused", "Materials search refused: the Auction House is closed", { materials = #reagents })
+		Agio.Kit.Notify(T("adv_search_ah_closed"), "warn")
+		return false
+	end
+	Agio.Log("info", "prof.advisor", "reagents.search", "Materials search sent to the Auction House", { materials = #reagents })
+	Agio.Events.Emit("PROFESSION_REAGENTS_SEARCH", { recipeID = 0, name = name, reagents = reagents })
+	Agio.Kit.Notify(T("adv_search_started", #reagents), "info")
+	return true
+end
+
 ---@param text string|nil
 function Advisor.SetSearch(text)
 	searchQuery = NormalizeQuery(text)
@@ -1632,6 +1945,10 @@ local function OnItemInfoReady(success)
 	end
 end
 
+Cache().SetBusy(function()
+	return buildOpen
+end)
+
 local prewarmStarted = false
 local function StartPrewarm()
 	if prewarmStarted then
@@ -1658,13 +1975,17 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_SHOW", function()
 		AttachProfessionIcon()
 		if frame and frame:IsShown() then
-			Agio.SafeCall("prof.advisor", "event.show", function()
-				lastSignature = nil
-				QueueRefresh(true)
-			end)
+			Agio.SafeCall("prof.advisor", "event.show", QueueRefresh, true, true)
 		end
+		Agio.SafeCall("prof.advisor", "event.show.preload", Cache().StartPreload)
+		Agio.SafeCall("prof.advisor", "event.show.auto", Advisor.OnProfessionShown)
 	end)
 	Agio.Events.RegisterWoWEvent("TRADE_SKILL_CLOSE", function()
+		-- Closed behind the game's general page: the game's window stays, and so does the advisor.
+		if Advisor.InOverview() then
+			return
+		end
+		Advisor.OnProfessionClosed()
 		Agio.SafeCall("prof.advisor", "event.close", Advisor.Close)
 	end)
 	Agio.Events.RegisterWoWEvent("ADDON_LOADED", function(_, addonName)
@@ -1676,6 +1997,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		if frame and frame:IsShown() then
 			QueueRefresh()
 		end
+		Agio.SafeCall("prof.advisor", "event.list.auto", Advisor.TryAutoOpen)
 	end)
 	local function OnHouseChange()
 		Agio.SafeCall("prof.advisor", "event.house", function()
@@ -1765,6 +2087,7 @@ Agio.Modules.Register({
 		Agio.ConfigSchema.Field("profHubAHFeePct", Agio.Enums.ConfigKind.NUMBER, Agio.Enums.ConfigPage.PROFESSIONS, 0),
 		Agio.ConfigSchema.Field("profHubMinDataAgeDays", Agio.Enums.ConfigKind.NUMBER, Agio.Enums.ConfigPage.PROFESSIONS, 7),
 		Agio.ConfigSchema.Field("profHubPriceMode", Agio.Enums.ConfigKind.STRING, Agio.Enums.ConfigPage.PROFESSIONS, "min", { choices = { "market", "min" } }),
+		Agio.ConfigSchema.Field("profHubOpenWithProfession", Agio.Enums.ConfigKind.BOOLEAN, Agio.Enums.ConfigPage.PROFESSIONS, false),
 		Agio.ConfigSchema.Field("profColumns", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.PROFESSIONS,
 			Agio.GridColumns.DefaultVisible("prof"), { booleanMap = true }),
 		Agio.ConfigSchema.Field("profColumnOrder", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.PROFESSIONS,
@@ -1772,6 +2095,8 @@ Agio.Modules.Register({
 		Agio.ConfigSchema.Field("profColumnAlign", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.PROFESSIONS,
 			Agio.GridColumns.DefaultAlign("prof")),
 		Agio.ConfigSchema.Field("profQueue", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
+		Agio.ConfigSchema.Field("profBought", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
+		Agio.ConfigSchema.Field("profRecipes", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 		Agio.ConfigSchema.Field("profMatChecked", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 		Agio.ConfigSchema.Field("profFavorites", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 		Agio.ConfigSchema.Field("profIgnored", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),

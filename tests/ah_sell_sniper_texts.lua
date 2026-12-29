@@ -155,7 +155,7 @@ return function(Test, AssertEq, AssertTrue)
 		local saved = {
 			ahApi = _G.C_AuctionHouse, getTime = _G.GetTime, createFrame = _G.CreateFrame, log = Agio.Log,
 			register = Agio.Events.RegisterWoWEvent, notify = Agio.Kit.Notify, scan = Agio.AH.Post.ScanSellableBags,
-			offers = Agio.AH.Query.GetSearchOffers, answer = Agio.AH.Query.RecordSearchAnswer,
+			offers = Agio.AH.Query.GetSearchOffers, answer = Agio.AH.Query.RecordSearchAbsent,
 			vendor = Agio.PriceEngine.VendorVsAuction,
 		}
 		local env = { bags = {}, handlers = {}, logs = {}, toasts = {}, wire = {}, ready = true, clock = 100 }
@@ -177,7 +177,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		Agio.AH.Post.ScanSellableBags = function() return env.bags end
 		Agio.AH.Query.GetSearchOffers = function() return {}, false end
-		Agio.AH.Query.RecordSearchAnswer = function() end
+		Agio.AH.Query.RecordSearchAbsent = function() end
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Gate.ResetForTests()
 		Gate.SetStateForTests(true, false)
@@ -191,7 +191,7 @@ return function(Test, AssertEq, AssertTrue)
 		_G.C_AuctionHouse, _G.GetTime, _G.CreateFrame = saved.ahApi, saved.getTime, saved.createFrame
 		Agio.Log, Agio.Events.RegisterWoWEvent, Agio.Kit.Notify = saved.log, saved.register, saved.notify
 		Agio.AH.Post.ScanSellableBags, Agio.AH.Query.GetSearchOffers = saved.scan, saved.offers
-		Agio.AH.Query.RecordSearchAnswer, Agio.PriceEngine.VendorVsAuction = saved.answer, saved.vendor
+		Agio.AH.Query.RecordSearchAbsent, Agio.PriceEngine.VendorVsAuction = saved.answer, saved.vendor
 		AssertTrue(ok, tostring(err))
 	end
 

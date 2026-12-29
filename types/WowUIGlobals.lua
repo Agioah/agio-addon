@@ -438,6 +438,7 @@ function C_ClassColor.GetClassColor(classFilename) end
 
 ---@type table|nil
 C_Spell = nil
+C_SpellBook = nil
 
 ---@class ClientMailNamespace
 C_Mail = {}

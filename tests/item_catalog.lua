@@ -589,4 +589,151 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(parts[2].name, "Wool Cloth", "second matching name in order")
 		end)
 	end)
+	-- ---------------------------------------------------------------- sellable search (the buy lists)
+	-- The stored names of the sellable search: a copper group, a shared name (two ids), and a soulbound item.
+	local SELL_ITEMS = {
+		[100041] = { name = "Barra de cobre", bindType = 0, quality = 1 },
+		[100042] = { name = "Mena de cobre", bindType = 0, quality = 1 },
+		[100043] = { name = "Cobre puro", bindType = 0, quality = 2 },
+		[100044] = { name = "Hilo de cobre", bindType = 1, quality = 1 },
+		[100045] = { name = "Ajorcas de guardia amenazante", bindType = 0, quality = 3 },
+		[100046] = { name = "Mena de cobre", bindType = 0, quality = 1 },
+	}
+
+	local function SellScenario(fn)
+		Scenario({}, function()
+			local records = {}
+			for id, f in pairs(SELL_ITEMS) do
+				records[id] = Item(id, f)
+			end
+			Store(records)
+			Catalog.BuildIndex()
+			fn()
+		end)
+	end
+
+	local function Ids(hits)
+		local out = {}
+		for i = 1, #hits do
+			out[i] = hits[i].id
+		end
+		return table.concat(out, ",")
+	end
+
+	Test("ItemCatalog SearchSellable: lingote de cobre finds Barra de cobre through the synonym", function()
+		SellScenario(function()
+			local hits, total = Catalog.SearchSellable("lingote de cobre", { limit = 10 })
+			AssertEq(total, 1, "one sellable item matches")
+			AssertEq(hits[1].id, 100041, "the bar")
+			AssertEq(hits[1].name, "Barra de cobre", "the client's name")
+			AssertEq(hits[1].quality, 1, "the quality of the record")
+		end)
+	end)
+
+	Test("ItemCatalog SearchSellable: ranking is known first, then name start, word start, name, id; shared names all offered", function()
+		SellScenario(function()
+			local hits, total = Catalog.SearchSellable("cobre", { limit = 10 })
+			AssertEq(Ids(hits), "100043,100041,100042,100046", "starts, then word starts by name, then id; soulbound left out")
+			AssertEq(total, 4, "the true count after the exclusions")
+			local known = { [100046] = true }
+			hits = Catalog.SearchSellable("cobre", { limit = 10, isKnown = function(id) return known[id] == true end })
+			AssertEq(Ids(hits), "100046,100043,100041,100042", "a known item comes first")
+		end)
+	end)
+
+	Test("ItemCatalog SearchSellable: bind check drops a soulbound match unless it is known; exclude and limit keep the true total", function()
+		SellScenario(function()
+			local _, total = Catalog.SearchSellable("de cobre", { limit = 10 })
+			AssertEq(total, 3, "the soulbound Hilo de cobre is not offered")
+			local _, withKnown = Catalog.SearchSellable("de cobre", {
+				limit = 10, isKnown = function(id) return id == 100044 end,
+			})
+			AssertEq(withKnown, 4, "a known item is sellable by definition (no bind check)")
+			local _, excluded = Catalog.SearchSellable("cobre", { limit = 10, exclude = function(id) return id == 100041 end })
+			AssertEq(excluded, 3, "an excluded id leaves the total")
+			local short, all = Catalog.SearchSellable("cobre", { limit = 2 })
+			AssertEq(#short, 2, "the limit bounds the hits")
+			AssertEq(all, 4, "the total is still the true count")
+		end)
+	end)
+
+	Test("ItemCatalog SearchSellable: extra entries are candidates; a stored one is left to the stored pass; no record is read for a name not stored", function()
+		SellScenario(function()
+			local extra = {
+				{ id = 100071, name = "Lingote de cobre fino", folded = "lingote de cobre fino" },
+				{ id = 100043, name = "Cobre puro", folded = "cobre puro" },
+				{ id = 100072, name = nil, folded = nil },
+			}
+			local hits, total = Catalog.SearchSellable("cobre", {
+				limit = 10, extra = extra, isKnown = function(id) return id == 100071 end,
+			})
+			AssertEq(total, 5, "the stored Cobre puro is counted once, the unnamed entry is skipped")
+			AssertEq(hits[1].id, 100071, "a known extra ranks first")
+			AssertEq(hits[1].name, "Lingote de cobre fino", "an extra shows its own name")
+			AssertEq(hits[1].quality, nil, "an extra that is not stored has no quality")
+			local _, withSynonym = Catalog.SearchSellable("lingote de cobre", { limit = 10, extra = extra })
+			AssertEq(withSynonym, 1, "an extra with no market price and no record is not proven sellable")
+			local _, priced = Catalog.SearchSellable("lingote de cobre", {
+				limit = 10, extra = extra, isKnown = function(id) return id == 100071 end,
+			})
+			AssertEq(priced, 2, "with a price the extra matches the text; the stored bar matches through the synonym")
+		end)
+	end)
+
+	Test("ItemCatalog SearchSellable: only what the auction house takes: no bound, unknown bind or internal item", function()
+		Scenario({}, function()
+			local unknown = Item(100066, { name = "Espada sin datos" })
+			unknown.bindType = nil
+			local records = {
+				[100061] = Item(100061, { name = "Espada larga", bindType = 0 }),
+				[100062] = Item(100062, { name = "Espada equipable", bindType = 2 }),
+				[100063] = Item(100063, { name = "Espada ligada", bindType = 1 }),
+				[100064] = Item(100064, { name = "Espada de misión", bindType = 4 }),
+				[100065] = Item(100065, { name = "Espada de cuenta", bindType = 7 }),
+				[100066] = unknown,
+			}
+			local internal = { "Monster - Espada", "Monstruo - Espada", "[PH] Espada", "[UNUSED] Espada", "Espada (DNT)", "[DNT] Espada",
+				"[TMP] Espada", "UNUSED - Espada", "DEPRECATED Espada", "PLACEHOLDER_Espada" }
+			for i = 1, #internal do
+				records[100070 + i] = Item(100070 + i, { name = internal[i], bindType = 0 })
+			end
+			Store(records)
+			Catalog.BuildIndex()
+			local hits, total = Catalog.SearchSellable("espada", { limit = 50 })
+			AssertEq(Ids(hits), "100062,100061", "the two that can be sold")
+			AssertEq(total, 2, "and the count says the same")
+		end)
+	end)
+
+	Test("ItemCatalog SearchSellable: a text with no part, or a name with no match, finds nothing", function()
+		SellScenario(function()
+			local hits, total = Catalog.SearchSellable("  ; ", {})
+			AssertEq(#hits, 0, "no part, no hit")
+			AssertEq(total, 0, "no part, no count")
+			hits, total = Catalog.SearchSellable("zzz", {})
+			AssertEq(#hits, 0, "no match")
+			AssertEq(total, 0, "no match counted")
+		end)
+	end)
+
+	Test("ItemCatalog index: when the lowest id of a shared name is replaced, the next lowest takes the name", function()
+		Scenario({}, function()
+			Store({
+				[100051] = Item(100051, { name = "Dup Name" }),
+				[100052] = Item(100052, { name = "Dup Name" }),
+				[100053] = Item(100053, { name = "Dup Name" }),
+			})
+			AssertEq(Catalog.FindByName("dup name"), 100051, "the lowest id first")
+			Catalog.StoreForTests(100051, Item(100051, { name = "Other Name" }))
+			AssertEq(Catalog.FindByName("dup name"), 100052, "the next lowest id takes the name")
+			AssertEq(Catalog.FindByName("other name"), 100051, "the replaced id has its new name")
+			local _, total = Catalog.SearchSellable("dup name", { limit = 10 })
+			AssertEq(total, 2, "the two ids still sharing the name are found")
+			Catalog.StoreForTests(100052, Item(100052, { name = "Other Name" }))
+			AssertEq(Catalog.FindByName("dup name"), 100053, "and then the last one")
+			Catalog.StoreForTests(100053, Item(100053, { name = "Third Name" }))
+			AssertEq(Catalog.FindByName("dup name"), nil, "no id left with the name")
+			AssertEq(Catalog.FindByName("other name"), 100051, "the lowest of the new name stays the lowest")
+		end)
+	end)
 end

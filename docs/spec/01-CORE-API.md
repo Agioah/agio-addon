@@ -306,6 +306,24 @@ money, itemsValue, total, averageGoldPerHour }`.
     maximum (the minimum wins). The text changes only when the size or the limit changes. The badge is hidden when the drag
     ends (mouse up or drag stop) and when the window is hidden mid-drag, which also ends the drag.
 
+### Item catalog search and the shared matcher (`Agio.ItemMatch`, `Agio.ItemCatalog`)
+
+- `Agio.ItemMatch.Parse(query)`: `;` separates the parts, each folded (case and accents). A part that holds the whole word
+  `lingote` or `lingotes` also adds the same part with `barra` or `barras`, and the reverse. `ingot` or `ingots` also adds
+  `bar` or `bars`, one way only. The synonyms are extra parts, so they widen the search (a name matches when any part is in
+  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`.
+- `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
+  lowest id of the old name takes it, so a name shared by several items is still found.
+- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that contain the text, one id per name (the lowest), sorted
+  by name.
+- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches, including every id that shares
+  a name, and the entries of `opts.extra` (a browse index: names not stored yet; a stored one is left to the stored pass).
+  Ranked: `opts.isKnown(id)` first (an item with a market price), then a name that starts with a part, then a word of the
+  name that starts with one, then the name, then the id. Left out: `opts.exclude(id)`, and every item that is not
+  proven sellable (#195). The proof is a market price (isKnown), or a stored record whose bind type is known and which the
+  Auction House takes (the rule of `IsAuctionable`), with a name that is not one of the game's internal items ("Monster - ...",
+  "[PH]", "(DNT)", "DEPRECATED"...). An entry of `opts.extra` that is not stored needs the market price. `hits` holds at most `opts.limit` items; `total` is every match after the exclusions.
+
 ## Preferences (`Agio.ConfigSchema`, `Agio.Config`)
 
 - **Schema.** `Agio/Core/ConfigSchema.lua` declares every key of `AgioDB` once: kind, configuration page, default and bounds. The
@@ -433,6 +451,25 @@ faction house and the neutral house).
 - Window sections: Auction House (Comprar | Vender | Sniper | Mis Subastas); Accounting window (Visión general | Movimientos | Objetos, and Farm while the Agio_Farm addon is loaded); Mail (Buzón | Envío masivo | Contactos | Alts); Professions (Ganancia | Fabricación | Materiales | Cooldowns | Sin conocer); Deals (Componentes | Equipamiento | Otros). The configuration window has no tabs. Their navigation follows `uiNavigation` (bottom tabs, side bar or icon rail).
 - Not sections: the Buy list modes (Categorías | Más vendidos; Categories | Top sellers), the Mis Subastas filter (Todas | Activas | Vendidas; All | Active | Sold), the Dashboard period filter and the side list of configuration modules.
 - A bottom tab or footer button with `_twPinnedWidth` keeps that width: Blizzard's own select or resize never changes it (the tab refit runs after the select).
+
+## Attention blink (`Agio.Motion.SetAttention`, `Agio.Motion.HasAttention`)
+
+One blink that asks the player to look at a control until they act on it. `Motion.SetAttention(target, active, opts)` starts
+it (`active` true) or stops it; calling it again with the same state changes nothing. `Motion.HasAttention(target)` says
+whether it is on.
+
+- `opts.part` says what blinks. `"all"` (the default) pulses the whole control with the accent glow, as the "?" button does
+  while its tour is pending. `"text"` blinks only the label (`target._label`, or `opts.label`) and leaves the control
+  steady. The text keeps its colour: the theme repaints it on every restyle, so the blink changes only its alpha.
+- The blink runs between alpha 1 and 0.25 over 1.0 s, looping (`Motion.Pulse`). Stopping it restores the rest alpha.
+- With the animations off (the setting, or `Motion.SetSuppressed`) the target is steady at full alpha and nothing animates. A
+  change of the setting while it runs makes it steady at once.
+- The blink stops while the target is hidden and starts again when it is shown (the target's `OnShow` / `OnHide` hooks,
+  added once per target).
+- Users: the "?" button while its tour is pending; the Auction House "Mis subastas" entry after a sale (`part = "text"`, until
+  the tab opens or the window closes); the Mail refresh button while mail waits on the server.
+- Not users: the Auction House stale-offers blink (`Motion.Blink`) and the Sniper / scan breathing (`Motion.SetPulse`). They
+  keep their own effects.
 
 ## Guided tour (`Agio.Tour`, `UI/Tour.lua`)
 

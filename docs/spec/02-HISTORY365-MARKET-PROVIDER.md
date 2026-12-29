@@ -291,7 +291,7 @@ The houses are `horde` and `alliance` (the player's own faction house, the one o
   `Agio.HouseLatest.RouteReading` and never reach the player's price history or the latest prices of the core:
   - the browse of the Buy tab (`AuctionQueryService.GetBrowseItems`): the history addon is not loaded for that reading and
     the item is not marked as viewed;
-  - the cheapest price of a search answer (`AuctionQueryService.RecordSearchAnswer`);
+  - the cheapest price of a search answer (the central recorder of the query adapter, see "Search answers" below);
   - the full scan (`History.RecordScan`) and the live minimum (`History.RecordLiveMin`), which return before they write.
     Readings of the own house are also written to `Agio.HouseLatest` (the timed last value, every house), and they still go to
     the player's price history as before.
@@ -352,6 +352,29 @@ lowestStale, typical, salesPerDay, listings, asOfDay, fileDay, activeListings }`
   `qtyDay = day` when `totalQty` is present. Publishing prices only preserves `totalQty`, `listings` and `qtyDay`.
   The day of the last completed Full Scan of each series is stored alongside `passive` (`PriceLatest.FullScanDay`).
 - Every reading the history writer receives is published here, for every item, relevant or not (`PublishLatest`).
+
+### Search answers (the central recorder, `Agio.AH.Query`)
+
+Every price an item search answers is stored once, by one recorder of the query adapter, whichever window asked and whichever
+item is selected (owner decision, 2026-12-29, #201):
+
+- **Source.** The recorder listens to `COMMODITY_SEARCH_RESULTS_UPDATED` (the item id) and `ITEM_SEARCH_RESULTS_UPDATED` (the
+  item key). It reads the event's own item, never the selection of a window, and the search of the Sniper, of My Auctions, of
+  the Sell tab, of the Buy tab, of an undercut scan and of the reagent queue alike.
+- **Price.** The cheapest priced offer, read from the first row the client lists with a price: the results come sorted by
+  price, so no other row is read (`Query.CheapestUnitPrice` relies on the same order). An item search row with a stack keeps
+  its unit price (buyout divided by the quantity, the buyout itself for a non-stackable item). A stackable item search row is
+  the one the client lists first, which is not always the cheapest per unit: this is a known limit of the first-row rule.
+- **Writes.** A priced answer goes to `HouseLatest` for the open house (`RouteReading`, the own house included), and to the
+  player's price history (`History365.MarkViewed` and `RecordLiveMin`) only when the open house is the player's own. The live
+  price feed is published after the store. Once per answer: no window writes the same answer again.
+- **Absence is never the recorder's.** An answer with no priced offer stores nothing in the recorder. An absence (`"-:<time>"`)
+  is written only by the caller that knows the empty answer is the item's own: `Query.RecordSearchAbsent(itemKey)`. Today those
+  callers are the Buy tab (its selected item, and the offer check that found nobody), the Sell tab (its selected item), and the
+  Sniper (an empty answer the client holds in full). An undercut scan records nothing for an empty answer, as before, and the
+  reagent queue records no absence (it no longer reads the queue's item for an absence).
+- **Protected flows.** The recorder sends no query and changes no event order of the purchase coordinator: it only reads the
+  client's results and writes the stores.
 
 ### Last house readings (`AgioDB.houseLatest`, `Core/HouseLatest.lua`)
 
@@ -570,3 +593,8 @@ bounded cache), the same reads from table rows and from packed rows, and the pac
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
 faction's house, the item levels that are not read, the price API (demand not divided), the age of a desktop-app row in
 `GetPrice` with and without Agio Sync, and the choice between an Agio Sync row and a desktop-app row.
+`tests/latest_prices_after_close.lua` covers the rule of the search answers ("Search answers" above): for each source of an
+open-house price (browse, a refresh run, an item search of the selected item or of another one, a commodity search, My Auctions,
+the Sniper, a Full Scan), the reading made at T is still the price after the house closes: it beats an Agio Sync row older than T,
+loses to a newer one, and reads the same in `GetPrice`, `GetReference`, `GetHouseQuote` and `GetHousePrices`. It also covers the
+neutral house (never the own price), the empty answers that are not an absence, the item the answer names, and a save and a load.

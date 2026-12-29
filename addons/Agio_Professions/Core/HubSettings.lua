@@ -29,6 +29,7 @@ HubSettings.SECTIONS = {
 	{
 		titleKey = "settings_section_window",
 		rows = {
+			{ key = "profHubOpenWithProfession", kind = "toggle", default = false, labelKey = "settings_auto_open" },
 			{ kind = "action", action = "resetWindow", labelKey = "settings_reset_window", buttonKey = "reset" },
 		},
 	},

@@ -13,6 +13,7 @@ local ROW_H = 28
 local LINE_H = 22
 local GAP = 6
 local ACTION_W = 64
+local ACTION_PAD = 30 -- matches FitButton's default button padding (side padding + 1 px edge on both sides)
 local COST_W = 84
 local BUY_W = 78
 local HAVE_W = 78
@@ -23,15 +24,19 @@ local SOURCE_TOKEN = { Craft = "good", NPC = "warn", AH = "acc" }
 local ROW_H2 = 40
 -- The columns' right edges, from the row's right edge: each column is anchored to the row with its own fixed offset (no cell hangs
 -- on another cell, so a missing size on one cell cannot blank the rest). The header uses the same offsets.
-local ACTION_RIGHT = -GAP
-local COST_RIGHT = ACTION_RIGHT - ACTION_W - GAP
-local BUY_RIGHT = COST_RIGHT - COST_W - GAP
-local HAVE_RIGHT = BUY_RIGHT - BUY_W - GAP
-local NEED_RIGHT = HAVE_RIGHT - HAVE_W - GAP
-local SOURCE_RIGHT = NEED_RIGHT - NEED_W - GAP
+-- The action column width is measured at runtime so the Search button never overlaps the cost column.
+local function ColumnOffsets(actionW)
+	local actionRight = -GAP
+	local costRight = actionRight - actionW - GAP
+	local buyRight = costRight - COST_W - GAP
+	local haveRight = buyRight - BUY_W - GAP
+	local needRight = haveRight - HAVE_W - GAP
+	local sourceRight = needRight - NEED_W - GAP
+	local nameRight = sourceRight - SOURCE_W - GAP
+	return actionRight, costRight, buyRight, haveRight, needRight, sourceRight, nameRight
+end
 -- The name runs from the icon (4 px, 20 px wide, then GAP) to the source column.
 local NAME_LEFT = 4 + 20 + GAP
-local NAME_RIGHT = SOURCE_RIGHT - SOURCE_W - GAP
 -- The list box's inset from the header: the rows' viewport starts 1 px in and ends 8 px before the header's right edge.
 local VIEW_LEFT, VIEW_RIGHT = 1, -8
 
@@ -253,39 +258,30 @@ function MaterialsTab.Create(host, ctx)
 
 	-- The header's cells sit on the same offsets as the row's cells.
 	local hAction = Theme.CreateText(head, "colhead")
-	hAction:SetWidth(ACTION_W)
-	hAction:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + ACTION_RIGHT, 0)
 	local hCost = Theme.CreateText(head, "colhead")
 	hCost:SetWidth(COST_W)
 	hCost:SetJustifyH("RIGHT")
-	hCost:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + COST_RIGHT, 0)
 	hCost:SetText(T("mat_col_cost"))
 	local hBuy = Theme.CreateText(head, "colhead")
 	hBuy:SetWidth(BUY_W)
 	hBuy:SetJustifyH("RIGHT")
-	hBuy:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + BUY_RIGHT, 0)
 	hBuy:SetText(T("mat_col_buy"))
 	local hHave = Theme.CreateText(head, "colhead")
 	hHave:SetWidth(HAVE_W)
 	hHave:SetJustifyH("RIGHT")
-	hHave:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + HAVE_RIGHT, 0)
 	hHave:SetText(T("mat_col_have"))
 	local hNeed = Theme.CreateText(head, "colhead")
 	hNeed:SetWidth(NEED_W)
 	hNeed:SetJustifyH("RIGHT")
-	hNeed:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + NEED_RIGHT, 0)
 	hNeed:SetText(T("mat_col_need"))
 	local hSource = Theme.CreateText(head, "colhead")
 	hSource:SetWidth(SOURCE_W)
 	hSource:SetJustifyH("LEFT")
-	hSource:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + SOURCE_RIGHT, 0)
 	hSource:SetText(T("mat_col_source"))
 	local hMaterial = Theme.CreateText(head, "colhead")
-	hMaterial:SetPoint("LEFT", head, "LEFT", VIEW_LEFT + NAME_LEFT, 0)
-	hMaterial:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + NAME_RIGHT, 0)
 	hMaterial:SetJustifyH("LEFT")
 	hMaterial:SetText(T("hdr_material"))
-	-- A hidden line that measures the material names (the room of a name decides whether its row takes two lines).
+	-- Hidden lines that measure material names (row height) and the Search button label (reserved action column width).
 	local measureHolder = CreateFrame("Frame", nil, host)
 	measureHolder:SetSize(1, 1)
 	measureHolder:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
@@ -293,6 +289,71 @@ function MaterialsTab.Create(host, ctx)
 	local measureName = Theme.CreateText(measureHolder, "cell")
 	measureName:SetWordWrap(false)
 	measureName:SetPoint("TOPLEFT", measureHolder, "TOPLEFT", 0, 0)
+	local measureAction = Theme.CreateText(measureHolder, "button", "text")
+	measureAction:SetWordWrap(false)
+	measureAction:SetPoint("TOPLEFT", measureHolder, "TOPLEFT", 0, 0)
+
+	local actionW = ACTION_W
+	local function ApplyHeaderLayout(w)
+		local actionRight, costRight, buyRight, haveRight, needRight, sourceRight, nameRight = ColumnOffsets(w)
+		hAction:SetWidth(w)
+		hAction:ClearAllPoints()
+		hAction:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + actionRight, 0)
+		hCost:ClearAllPoints()
+		hCost:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + costRight, 0)
+		hBuy:ClearAllPoints()
+		hBuy:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + buyRight, 0)
+		hHave:ClearAllPoints()
+		hHave:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + haveRight, 0)
+		hNeed:ClearAllPoints()
+		hNeed:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + needRight, 0)
+		hSource:ClearAllPoints()
+		hSource:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + sourceRight, 0)
+		hMaterial:ClearAllPoints()
+		hMaterial:SetPoint("LEFT", head, "LEFT", VIEW_LEFT + NAME_LEFT, 0)
+		hMaterial:SetPoint("RIGHT", head, "RIGHT", VIEW_RIGHT + nameRight, 0)
+	end
+
+	---@param b ProfMaterialRow
+	---@param w number
+	local function ApplyRowLayout(b, w)
+		local actionRight, costRight, buyRight, haveRight, needRight, sourceRight, nameRight = ColumnOffsets(w)
+		b._actionSlot:SetSize(w, ROW_H)
+		b._actionSlot:ClearAllPoints()
+		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", actionRight, 0)
+		b._cost:ClearAllPoints()
+		b._cost:SetPoint("RIGHT", b, "RIGHT", costRight, 0)
+		b._buy:ClearAllPoints()
+		b._buy:SetPoint("RIGHT", b, "RIGHT", buyRight, 0)
+		b._have:ClearAllPoints()
+		b._have:SetPoint("RIGHT", b, "RIGHT", haveRight, 0)
+		b._need:ClearAllPoints()
+		b._need:SetPoint("RIGHT", b, "RIGHT", needRight, 0)
+		b._source:ClearAllPoints()
+		b._source:SetPoint("RIGHT", b, "RIGHT", sourceRight, 0)
+		b._name:ClearAllPoints()
+		b._name:SetPoint("LEFT", b, "LEFT", NAME_LEFT, 0)
+		b._name:SetPoint("RIGHT", b, "RIGHT", nameRight, 0)
+	end
+
+	---@param w number
+	local function ApplyLayout(w)
+		actionW = w
+		ApplyHeaderLayout(w)
+		for i = 1, #self.pool do
+			ApplyRowLayout(self.pool[i], w)
+		end
+	end
+
+	---@return number
+	local function MeasureActionWidth()
+		measureAction:SetText(T("mat_search"))
+		local textW = Theme.MeasureText(measureAction, 0) or 0
+		return math.max(ACTION_W, math.ceil(textW + ACTION_PAD))
+	end
+
+	ApplyHeaderLayout(MeasureActionWidth())
+	actionW = MeasureActionWidth()
 
 	local box = CreateFrame("Frame", nil, panel)
 	box:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
@@ -471,15 +532,7 @@ function MaterialsTab.Create(host, ctx)
 		b._cost:SetWidth(COST_W)
 		b._cost:SetJustifyH("RIGHT")
 		b._actionSlot = CreateFrame("Frame", nil, b)
-		b._actionSlot:SetSize(ACTION_W, ROW_H)
-		b._actionSlot:SetPoint("RIGHT", b, "RIGHT", ACTION_RIGHT, 0)
-		b._cost:SetPoint("RIGHT", b, "RIGHT", COST_RIGHT, 0)
-		b._buy:SetPoint("RIGHT", b, "RIGHT", BUY_RIGHT, 0)
-		b._have:SetPoint("RIGHT", b, "RIGHT", HAVE_RIGHT, 0)
-		b._need:SetPoint("RIGHT", b, "RIGHT", NEED_RIGHT, 0)
-		b._source:SetPoint("RIGHT", b, "RIGHT", SOURCE_RIGHT, 0)
-		b._name:SetPoint("LEFT", b, "LEFT", NAME_LEFT, 0)
-		b._name:SetPoint("RIGHT", b, "RIGHT", NAME_RIGHT, 0)
+		ApplyRowLayout(b, actionW)
 		b:SetScript("OnEnter", function(row)
 			local acc = Theme.Token("acc")
 			Theme.Color(row._bg, "fill", acc[1], acc[2], acc[3], 0.22)
@@ -511,6 +564,12 @@ function MaterialsTab.Create(host, ctx)
 				filtered[#filtered + 1] = row
 			end
 		end
+		local searchLabel = T("mat_search")
+		local nextActionW = MeasureActionWidth()
+		if nextActionW ~= actionW then
+			ApplyLayout(nextActionW)
+		end
+		local _, _, _, _, _, _, nameRight = ColumnOffsets(actionW)
 		self.total:SetText(T("mat_total_buy", Money(data.totalCost)))
 		local viewH = viewport:GetHeight() or 0
 		if viewH < ROW_H then
@@ -519,7 +578,7 @@ function MaterialsTab.Create(host, ctx)
 		local total = #filtered
 		-- Each row's height: two lines for a name that does not fit its room, measured once per draw.
 		local viewW = viewport:GetWidth() or 0
-		local room = viewW > 0 and (viewW + NAME_RIGHT - NAME_LEFT) or math.huge
+		local room = viewW > 0 and (viewW + nameRight - NAME_LEFT) or math.huge
 		local heights = {}
 		for i = 1, total do
 			heights[i] = RowHeightOf(measureName, filtered[i], room)
@@ -596,7 +655,7 @@ function MaterialsTab.Create(host, ctx)
 				b._have:SetText(tostring(have))
 				MutedCell(b._have)
 				if buy <= 0 then
-					b._buy:SetText(Colored(T("mat_complete"), "good"))
+					b._buy:SetText(Colored(T((row.mail or 0) > 0 and "mat_in_mail" or "mat_complete"), "good"))
 					b._cost:SetText("—")
 				else
 					b._buy:SetText(Colored("×" .. tostring(buy), "acc"))
@@ -614,10 +673,18 @@ function MaterialsTab.Create(host, ctx)
 				if row.source == "AH" and buy > 0 then
 					local act = b._action
 					if not act then
-						act = Theme.Button.Create(b._actionSlot, { text = T("mat_search"), width = ACTION_W, height = 20 })
+						act = Theme.Button.Create(b._actionSlot, { text = searchLabel, width = ACTION_W, height = 20 })
 						---@cast act AgioThemeCreateButton
 						act:SetPoint("RIGHT", b._actionSlot, "RIGHT", 0, 0)
 						b._action = act
+					elseif act.GetText and act.SetText and act:GetText() ~= searchLabel then
+						act:SetText(searchLabel)
+					end
+					if type(act.GetWidth) == "function" then
+						local actualW = math.ceil(act:GetWidth() or 0)
+						if actualW > actionW then
+							ApplyLayout(actualW)
+						end
 					end
 					act:SetScript("OnClick", function()
 						if ctx.SearchItem and itemID then
@@ -735,6 +802,18 @@ function MaterialsTab.Create(host, ctx)
 				OnItemInfoReady(true)
 			end)
 		end
+	end
+
+	if Theme.Text and type(Theme.Text.OnFontsChanged) == "function" then
+		Theme.Text.OnFontsChanged(function()
+			local nextW = MeasureActionWidth()
+			if nextW ~= actionW then
+				ApplyLayout(nextW)
+			end
+			if self.host and self.host.IsShown and self.host:IsShown() then
+				self.Render()
+			end
+		end)
 	end
 
 	-- The guided tour's zones (UI/Tours/Professions.lua): read live by the tour, never changed by it.

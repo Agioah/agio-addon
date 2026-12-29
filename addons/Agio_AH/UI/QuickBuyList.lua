@@ -132,13 +132,18 @@ K.FALLBACK_ICON = 134400
 if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("quickbuy", {
 		search_placeholder = { es = "Buscar o añadir (separa con ;)", en = "Search or add (separate with ;)" },
+		search_tip = {
+			es = "Busca por parte del nombre. Separa varias búsquedas con ;\n\nLos objetos que ya están en la lista seleccionada no salen en las sugerencias.",
+			en = "Search part of the name. Separate several searches with ;\n\nItems already in the selected list are not shown in the suggestions.",
+		},
 		tip_unresolved = { es = "Este texto no coincide con ningún objeto", en = "This text matches no item" },
 		confirm_delete = { es = "¿Borrar «%s» y todo lo que contiene?", en = "Delete «%s» and everything in it?" },
 		search_loading = { es = "Cargando el catálogo…", en = "Loading the catalogue…" },
 		search_none = { es = "Ningún objeto coincide.", en = "No item matches." },
+		search_not_in_list = { es = "No está en esta lista. Añádelo desde las sugerencias.", en = "Not in this list. Add it from the suggestions." },
 		empty_list = { es = "Esta lista está vacía. Escribe arriba el nombre de un objeto para añadirlo.", en = "This list is empty. Type an item name above to add it." },
 		empty_favorites = { es = "Aún no tienes favoritos. Pulsa la cinta de un objeto en la subasta, o escribe arriba su nombre.", en = "You have no favorites yet. Press the ribbon of an item in the auction house, or type its name above." },
-		group_empty = { es = "Vacío. Mueve objetos aquí desde su menú ⋯.", en = "Empty. Move items here from their ⋯ menu." },
+		group_empty = { es = "Vacío. Arrastra objetos aquí o usa «Mover a» en su menú.", en = "Empty. Drag items here or use «Move to» in their menu." },
 		suggest_header = { es = "Añadir a %s", en = "Add to %s" },
 		count_one = { es = "1 objeto", en = "1 item" },
 		count_many = { es = "%d objetos", en = "%d items" },
@@ -806,6 +811,31 @@ local function SuggestionBoxWidth()
 	return w > 0 and w or 280
 end
 
+--- The client's frame profiler in milliseconds (debugprofilestop), the unit of the Agio.Log durations. GetTime moves in
+--- seconds only between frames, so it cannot time a search inside one.
+local function Now()
+	if type(_G.debugprofilestop) == "function" then
+		return _G.debugprofilestop()
+	end
+	return ((_G.GetTime and _G.GetTime()) or 0) * 1000
+end
+
+-- The suggestion block: the window of the rows (sugOffset), the header text, the true total and the browse index wait.
+local sugOffset = 0 -- the first row shown is hits[sugOffset + 1] (session; reset when the text or the active list changes)
+local sugFor = nil -- { text, list } the offset belongs to
+local sugHeaderText = "" -- the header of the open suggestions, cut again by FitSuggestionHeader
+local sugTotal = 0 -- every match after the exclusions; hits holds at most K.SEARCH_LIMIT of them
+local sugPrewarm = false -- the browse index prewarm is asked for a search (one request until it is ready)
+local DrawSuggestions, OnSugWheel, RefreshSuggestionsIfShown, FillSuggestions
+
+--- True when two lists are the same one (the same table, or the same id).
+local function SameList(a, b)
+	if a == b then
+		return true
+	end
+	return type(a) == "table" and type(b) == "table" and a.id ~= nil and a.id == b.id
+end
+
 -- Cuts one suggestion's name to its room at the suggestion box width; the full name is kept so a later width or font
 -- change can cut it again without searching the catalogue again.
 local function FitSuggestionRow(row, width)
@@ -816,8 +846,17 @@ local function FitSuggestionRow(row, width)
 	Text.Fit(row._name, name, Room(width - 120))
 end
 
+--- The header of the suggestions cut to the room left of its counter, so the two never overlap (Text.Fit).
+local function FitSuggestionHeader()
+	local room = SuggestionBoxWidth() - 20
+	if ui.sugCount:IsShown() then
+		room = room - (ui.sugCount:GetStringWidth() or 0) - 8
+	end
+	Text.Fit(ui.sugHeader, sugHeaderText, Room(room))
+end
+
 -- Cuts the names of the open suggestions again when the box width or the text size changed; repeated reports of the
--- same width and text size do nothing.
+-- same width and text size do nothing. A change of size or text never searches the catalogue again.
 local function RefitSuggestions()
 	if not SuggestionsShown() then
 		return
@@ -827,7 +866,8 @@ local function RefitSuggestions()
 		return
 	end
 	sugFit.w, sugFit.font = w, suggestionFontVersion
-	for i = 1, #hits do
+	FitSuggestionHeader()
+	for i = 1, #ui.sugRows do
 		local row = ui.sugRows[i]
 		if row and row:IsShown() then
 			FitSuggestionRow(row, w)
@@ -835,61 +875,120 @@ local function RefitSuggestions()
 	end
 end
 
-local function FillSuggestions()
-	local active = ActiveList()
-	hits = {}
-	if searchText ~= "" and active then
-		local catalog = Agio.ItemCatalog
-		if catalog and type(catalog.SearchNames) == "function" then
-			local all = catalog.SearchNames(searchText, K.SEARCH_LIMIT) or {}
-			for i = 1, #all do
-				local hit = all[i]
-				if #hits >= K.SUGGEST_LIMIT then
-					break
-				end
-				if hit and hit.id and not Model().ListHasItem(active, hit.id) then
-					hits[#hits + 1] = hit
-				end
+--- The ids a list holds at its root and in its groups, as a set: one walk per search, where ListHasItem would scan the
+--- list for each candidate. The same places ListHasItem looks at.
+---@param list table
+---@return table<integer, boolean>
+local function ListIdSet(list)
+	local set = {}
+	local function Add(container)
+		if type(container) ~= "table" or type(container.items) ~= "table" then
+			return
+		end
+		for i = 1, #container.items do
+			local id = tonumber(container.items[i].id)
+			if id then
+				set[id] = true
 			end
 		end
 	end
+	Add(list)
+	if type(list.groups) == "table" then
+		for i = 1, #list.groups do
+			Add(list.groups[i])
+		end
+	end
+	return set
+end
+
+--- The suggestions of the search text for an active list: the sellable items of the catalogue (its stored names, and the
+--- browse index's names not stored yet) that are not in the list, ranked by ItemCatalog.SearchSellable. Returns the hits
+--- (at most K.SEARCH_LIMIT), the true total, and the browse index when it is built (nil: no market rank yet).
+---@param active table
+---@return table[] hits
+---@return integer total
+---@return table|nil index
+local function SearchSuggestions(active)
+	local catalog = Agio.ItemCatalog
+	if not (catalog and type(catalog.SearchSellable) == "function") then
+		return {}, 0, nil
+	end
+	local BI = Agio.MODULES.BrowseIndex
+	local index = BI and BI.Peek and BI.Peek() or nil
+	local inList = ListIdSet(active)
+	---@type fun(id: integer): boolean|nil
+	local known = nil
+	if index then
+		known = function(id)
+			return index.byId[id] ~= nil
+		end
+	end
+	local shown, total = catalog.SearchSellable(searchText, {
+		limit = K.SEARCH_LIMIT,
+		exclude = function(id) return inList[id] == true end,
+		isKnown = known,
+		extra = index and index.entries or nil,
+	})
+	return shown or {}, total or 0, index
+end
+
+--- One suggestion row of the box (its widgets are built once; the hit it shows is set by DrawSuggestions).
+---@param i integer
+---@return table row
+local function CreateSuggestionRow(i)
+	local row = CreateFrame("Button", nil, ui.sug)
+	---@cast row AgioQuickSugRow
+	row:SetHeight(K.SUG_ROW_H)
+	row:RegisterForClicks("LeftButtonUp")
+	row._plus = row:CreateTexture(nil, "ARTWORK")
+	row._plus:SetSize(12, 12)
+	row._plus:SetPoint("LEFT", row, "LEFT", 8, 0)
+	Agio.Theme.Icons.Bind(row._plus, "plus", "acc")
+	row._ico = row:CreateTexture(nil, "ARTWORK")
+	row._ico:SetSize(18, 18)
+	row._ico:SetPoint("LEFT", row._plus, "RIGHT", 6, 0)
+	row._ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	row._name = Text.Create(row, "cell")
+	row._name:SetPoint("LEFT", row._ico, "RIGHT", 6, 0)
+	row._name:SetJustifyH("LEFT")
+	row._name:SetWordWrap(false)
+	row._price = Text.Create(row, "text")
+	row._price:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+	row._price:SetJustifyH("RIGHT")
+	row._price:SetWordWrap(false)
+	row:SetScript("OnClick", function()
+		local hit = row._hit
+		if hit then
+			F.AddSuggestion(hit.id)
+		end
+	end)
+	row:EnableMouseWheel(true)
+	row:SetScript("OnMouseWheel", OnSugWheel)
+	ui.sugRows[i] = row
+	return row
+end
+
+--- Draws the open suggestions from sugOffset: the rows hits[sugOffset + 1 .. sugOffset + K.SUGGEST_LIMIT], the counter
+--- ("1–5 / 51", only when the total is over the rows shown) and the box height. Draws only: no search.
+---@param active table|nil the active list (its name is the header)
+DrawSuggestions = function(active)
+	local label = active and Model().LabelOf(active) or ""
 	local show = SuggestionsShown()
-	local activeLabel = active and Model().LabelOf(active) or ""
-	ui.sugHeader:SetText(T("suggest_header", activeLabel))
+	sugHeaderText = T("suggest_header", label)
 	ui.sug:SetShown(show)
 	for i = 1, #ui.sugRows do
 		ui.sugRows[i]:Hide()
 	end
 	if not show then
+		ui.sugCount:Hide()
 		ui.sug._height = 0
 		return
 	end
-	for i = 1, #hits do
-		local hit = hits[i]
-		local row = ui.sugRows[i]
-		if not row then
-			row = CreateFrame("Button", nil, ui.sug)
-			---@cast row AgioQuickSugRow
-			row:SetHeight(K.SUG_ROW_H)
-			row:RegisterForClicks("LeftButtonUp")
-			row._plus = row:CreateTexture(nil, "ARTWORK")
-			row._plus:SetSize(12, 12)
-			row._plus:SetPoint("LEFT", row, "LEFT", 8, 0)
-			Agio.Theme.Icons.Bind(row._plus, "plus", "acc")
-			row._ico = row:CreateTexture(nil, "ARTWORK")
-			row._ico:SetSize(18, 18)
-			row._ico:SetPoint("LEFT", row._plus, "RIGHT", 6, 0)
-			row._ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			row._name = Text.Create(row, "cell")
-			row._name:SetPoint("LEFT", row._ico, "RIGHT", 6, 0)
-			row._name:SetJustifyH("LEFT")
-			row._name:SetWordWrap(false)
-			row._price = Text.Create(row, "text")
-			row._price:SetPoint("RIGHT", row, "RIGHT", -8, 0)
-			row._price:SetJustifyH("RIGHT")
-			row._price:SetWordWrap(false)
-			ui.sugRows[i] = row
-		end
+	local first = sugOffset
+	local count = math.min(K.SUGGEST_LIMIT, #hits - first)
+	for i = 1, count do
+		local hit = hits[first + i]
+		local row = ui.sugRows[i] or CreateSuggestionRow(i)
 		row._hit = hit
 		local info = InfoOf(hit.id)
 		row._ico:SetTexture(info.icon)
@@ -899,16 +998,87 @@ local function FillSuggestions()
 		FitSuggestionRow(row, SuggestionBoxWidth())
 		local shown, known = PriceFigures(info.key)
 		row._price:SetText(known and shown > 0 and Agio.Money.FormatCompact(shown) or "")
-		row:SetScript("OnClick", function()
-			F.AddSuggestion(hit.id)
-		end)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", ui.sug, "TOPLEFT", 0, -(K.SUG_HEADER_H + (i - 1) * K.SUG_ROW_H))
 		row:SetPoint("RIGHT", ui.sug, "RIGHT", 0, 0)
 		row:Show()
 	end
+	if sugTotal > K.SUGGEST_LIMIT then
+		ui.sugCount:SetText(string.format("%d–%d / %d", first + 1, first + count, sugTotal))
+		ui.sugCount:Show()
+	else
+		ui.sugCount:Hide()
+	end
+	FitSuggestionHeader()
 	sugFit.w, sugFit.font = SuggestionBoxWidth(), suggestionFontVersion
-	ui.sug._height = K.SUG_PAD + K.SUG_HEADER_H + #hits * K.SUG_ROW_H + K.SUG_PAD
+	ui.sug._height = K.SUG_PAD + K.SUG_HEADER_H + count * K.SUG_ROW_H + K.SUG_PAD
+end
+
+--- Moves the window of the suggestions by `step` rows (clamped to the hits). Only the rows are drawn again.
+---@param step integer
+local function ScrollSuggestions(step)
+	if not SuggestionsShown() then
+		return
+	end
+	local maxOffset = math.max(0, #hits - K.SUGGEST_LIMIT)
+	local nextOffset = math.max(0, math.min(maxOffset, sugOffset + step))
+	if nextOffset == sugOffset then
+		return
+	end
+	sugOffset = nextOffset
+	DrawSuggestions(ActiveList())
+end
+
+-- One wheel notch moves one row; the box and its rows take the wheel, so the list under them does not scroll.
+OnSugWheel = function(_, delta)
+	ScrollSuggestions(delta > 0 and -1 or 1)
+end
+
+--- Asks for the browse index once while a search waits for it: its ready event draws the suggestions again.
+local function EnsureSuggestionIndex()
+	local BI = Agio.MODULES.BrowseIndex
+	if sugPrewarm or not (BI and BI.Peek and BI.StartPrewarm) or BI.Peek() ~= nil then
+		return
+	end
+	sugPrewarm = true
+	BI.StartPrewarm(function()
+		sugPrewarm = false
+		RefreshSuggestionsIfShown()
+	end)
+end
+
+--- Searches again and draws again the open suggestions (the browse index is ready, or its names arrived). Nothing when the
+--- window is hidden, rolled into its strip or has no search text.
+RefreshSuggestionsIfShown = function()
+	if not (frame and frame:IsShown()) or minimized or searchText == "" then
+		return
+	end
+	FillSuggestions()
+	F.Render()
+end
+
+--- Searches the suggestions of the search text and draws them. The offset (the window of the rows) is kept while the text
+--- and the active list stay; a new text or list starts at the first row.
+FillSuggestions = function()
+	local active = ActiveList()
+	local t0 = Now()
+	if not sugFor or sugFor.text ~= searchText or not SameList(sugFor.list, active) then
+		sugOffset = 0
+	end
+	sugFor = { text = searchText, list = active }
+	hits, sugTotal = {}, 0
+	local index = nil
+	if searchText ~= "" and active then
+		hits, sugTotal, index = SearchSuggestions(active)
+		Agio.Log("debug", K.LOG, "suggest", "Quick buy list suggestions searched", {
+			total = sugTotal, shown = math.min(K.SUGGEST_LIMIT, #hits), reachable = #hits, indexed = index ~= nil,
+		}, Now() - t0)
+	end
+	sugOffset = math.max(0, math.min(math.max(0, #hits - K.SUGGEST_LIMIT), sugOffset))
+	DrawSuggestions(active)
+	if searchText ~= "" and active and not index then
+		EnsureSuggestionIndex()
+	end
 end
 F.FillSuggestions = FillSuggestions
 
@@ -1498,6 +1668,8 @@ local function DrawRow(row, e, width)
 	HideRowParts(row)
 	row._entry = e
 	row._kind = e.kind
+	-- Only the empty group line wraps its name (pooled rows keep the setting of the last row they drew).
+	row._name:SetWordWrap(e.kind == "empty")
 	-- The favorite ribbon shows on the item rows of the Favoritos list only, filled (every row there is a favorite).
 	local onFavorites = e.kind == "item" and IsFavorites(ActiveList()) == true
 	Agio.UI.FavoriteRibbon.Update(row, onFavorites and Agio.UI.FavoriteRibbon.IsFavorite(e) or false, onFavorites)
@@ -1548,7 +1720,8 @@ local function DrawRow(row, e, width)
 		row._name:SetPoint("RIGHT", row, "RIGHT", -K.EDGE, 0)
 		Text.Apply(row._name, "dim", K.SIZE_DIM)
 		Text.SetItalic(row._name, false)
-		Text.Fit(row._name, tostring(e.text or ""), Room(width - K.EDGE * 2 - 24))
+		-- Wrapped, not cut: the whole text (with «Mover a») shows on up to two lines, and it follows the language.
+		Text.SetComposed(row._name, function() return T(e.textKey or "group_empty") end)
 		row._price:Hide()
 		row._pct:Hide()
 		row._more:SetShown(false)
@@ -1807,7 +1980,13 @@ local function UpdateEmpty()
 		if searching then
 			local ready = Agio.ItemCatalog and type(Agio.ItemCatalog.IsIndexReady) == "function"
 				and Agio.ItemCatalog.IsIndexReady()
-			text = (not ready and #searchText >= 2) and T("search_loading") or T("search_none")
+			if SuggestionsShown() then
+				text = T("search_not_in_list")
+			elseif not ready and #searchText >= 2 then
+				text = T("search_loading")
+			else
+				text = T("search_none")
+			end
 		elseif IsFavorites(active) then
 			text = T("empty_favorites")
 		else
@@ -1897,7 +2076,8 @@ local function BuildEntries()
 				out[#out + 1] = { kind = "section", node = g, secKind = "group", count = #g.items, h = K.SECTION_H }
 				if open then
 					if #rows == 0 and not searching then
-						out[#out + 1] = { kind = "empty", text = T("group_empty"), container = g, h = 22 }
+						-- Two lines at the narrowest window (the text is wrapped, not cut): the row is one item row high.
+						out[#out + 1] = { kind = "empty", textKey = "group_empty", container = g, h = K.ROW_H }
 					else
 						AppendRows(rows)
 					end
@@ -3492,7 +3672,7 @@ local function Build()
 		width = K.DEFAULT_W - 2 * K.MARGIN,
 		height = K.SEARCH_H,
 		placeholder = T("search_placeholder"),
-		tip = Agio.Strings.T("theme", "search_tip"),
+		tip = T("search_tip"),
 	})
 	ui.search:SetPoint("TOPLEFT", frame, "TOPLEFT", K.MARGIN, -(barH + K.SEARCH_TOP))
 	ui.search:HookScript("OnTextChanged", function(self, userInput)
@@ -3502,8 +3682,10 @@ local function Build()
 	end)
 	Theme.Fields.OnSearchSubmit(ui.search, function(self)
 		self:ClearFocus()
-		if #hits > 0 then
-			F.AddSuggestion(hits[1].id)
+		-- Enter adds the first row shown (the window of the suggestions), not the first hit of the search.
+		local visible = hits[sugOffset + 1]
+		if visible then
+			F.AddSuggestion(visible.id)
 		end
 	end)
 	ui.refreshBtn = Agio.Kit.CreateIgnoreButton(frame, K.ICON_BTN, T("tip_refresh"), OnRefreshClick, {
@@ -3517,7 +3699,14 @@ local function Build()
 	ui.sugHeader:SetPoint("TOPLEFT", ui.sug, "TOPLEFT", 10, -6)
 	ui.sugHeader:SetJustifyH("LEFT")
 	ui.sugHeader:SetText(T("suggest_header", ""))
+	ui.sugCount = Text.Create(ui.sug, "dim", K.SIZE_DIM)
+	ui.sugCount:SetPoint("TOPRIGHT", ui.sug, "TOPRIGHT", -10, -6)
+	ui.sugCount:SetJustifyH("RIGHT")
+	ui.sugCount:SetWordWrap(false)
+	ui.sugCount:Hide()
 	ui.sugRows = {}
+	ui.sug:EnableMouseWheel(true)
+	ui.sug:SetScript("OnMouseWheel", OnSugWheel)
 	ui.sug:Hide()
 	ui.sug._height = 0
 
@@ -3766,9 +3955,12 @@ local function Build()
 			-- A language change: the rows keep the names of the language they were built in, so they are built again.
 			Agio.Events.On("LANGUAGE_CHANGED", function()
 				if frame and frame:IsShown() then
+					DrawSuggestions(ActiveList())
 					F.Render()
 				end
 			end)
+			-- The browse index is ready, or its names arrived: a search that is open is searched again (the offset is kept).
+			Agio.Events.On("BROWSE_INDEX_CHANGED", RefreshSuggestionsIfShown)
 			Agio.Events.On("AH_THROTTLE_READY", function()
 				if refresh then
 					refresh.Pump()
@@ -3956,6 +4148,11 @@ function QuickBuyList.OpenEditText()
 	F.OpenEditText()
 end
 
+--- Offline tests: forgets that a browse index prewarm is waiting for a search (its callback may never run in a test).
+function QuickBuyList.ResetSuggestionsForTests()
+	sugPrewarm = false
+end
+
 --- Offline tests: the widgets of the window as drawn now. Builds the window when it is not built yet.
 ---@return table|nil
 function QuickBuyList.WindowForTests()
@@ -3989,13 +4186,17 @@ function QuickBuyList.WindowForTests()
 		refresh = ui.refreshBtn,
 		suggestions = ui.sug,
 		suggestionHeader = ui.sugHeader,
+		suggestionCount = ui.sugCount,
 		suggestionRows = ui.sugRows,
+		suggestionOffset = sugOffset,
+		suggestionTotal = sugTotal,
 		orderBar = ui.orderBar,
 		countLabel = ui.countLabel,
 		orderBtn = ui.orderBtn,
 		status = ui.status,
 		box = ui.box,
 		empty = ui.empty,
+		emptyText = ui.emptyText,
 		sections = drawnSections,
 		rows = rows,
 		entries = entries,

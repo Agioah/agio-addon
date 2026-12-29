@@ -8,8 +8,8 @@ _G.Agio = Agio
 --   full:    the session figures and the most valuable item on the left, the last looted items on the right. A tab in the
 --            gap between them hides and shows the item list (remembered). Start, pause and reset are the header icons.
 --   compact: the item list fills the window, and its first row is the most valuable item, pinned (its value at the right, the
---            loot alert animation plays on it). A footer strip at the bottom holds the gold per hour, the coins, the time and
---            the item count. The list rows under the pinned row skip it.
+--            loot alert animation plays on it). A footer strip at the bottom holds the gold per hour and the
+--            item count. The list rows under the pinned row skip it.
 -- The frame is movable by its body (drag anywhere that is not a button), resizable from the corner grip, and remembers its
 -- position, size, mode and list state under windowLayout.farmWidget. Its opacity is the farmWindowAlpha preference
 -- (live): it fades the whole widget (background, borders, panels, rules, icons), and every text keeps 5 percentage points
@@ -63,8 +63,6 @@ local FOOTER_H = 38
 local FOOTER_INSET = 0
 local FOOTER_GAP = 4
 local FOOTER_TEXT_PAD = 10
--- The narrowest room for the coins and the time; below it the footer shows only the gold per hour and the item count.
-local FOOTER_REST_MIN_W = 24
 local STAT_H = 18 -- one 13 px line (1.4 of the size): the rows of the .kv block are 26 px apart with KV_GAP
 -- The resize limits of each view (owner decision 2026-12-17): the full view resizes between 380 x 200 and 640 x 600, the
 -- compact view between 260 x 200 and 640 x 600. The frame takes the limits of the view it shows.
@@ -116,8 +114,7 @@ Agio.Strings.Register("farm_widget", {
 	unnamed = { es = "Objeto sin nombre", en = "Unnamed item" },
 	item_qty = { es = "x%d", en = "x%d" },
 	per_hour = { es = "%s / h", en = "%s / h" },
-	-- The footer strip: the coins and the time after the gold per hour (per_hour, on the accent), the item count at the right.
-	footer_rest = { es = "· %s · %s", en = "· %s · %s" },
+	-- The footer strip: the gold per hour (per_hour, on the accent) at the left, the item count at the right.
 	compact_items = { es = "%d obj.", en = "%d items" },
 	toast_paused = { es = "Sesión de Farm en pausa.", en = "Farm session paused." },
 	toast_reset = { es = "Sesión de Farm reiniciada.", en = "Farm session reset." },
@@ -336,7 +333,6 @@ end
 -- A FontString that keeps the full text it is fitted from (the fit shortens the shown text, never this one).
 ---@class FarmWidgetText: FontString
 ---@field _full string|nil
----@field _coins string|nil the coins of the footer strip (inspection)
 ---@field _rate string|nil the gold per hour of the footer strip (inspection)
 
 -- The icon button of the window: a Button with its glyph texture and the tooltip it shows on hover.
@@ -664,7 +660,7 @@ local function BuildRight(f)
 end
 
 -- The compact footer strip: the window's footer bar (the footer role: the side colour and a top rule), across the bottom. Its
--- texts: the gold per hour in the accent, the coins and the time after it, and the item count at the right, dim.
+-- texts: the gold per hour in the accent, and the item count at the right, dim.
 local function BuildFooter(f)
 	local footer = CreateFrame("Frame", nil, f)
 	Theme.Paint(footer, "footer")
@@ -676,10 +672,6 @@ local function BuildFooter(f)
 	rate:SetJustifyH("LEFT")
 	rate:SetWordWrap(false)
 	parts.footerRate = rate
-	local rest = Agio.Theme.CreateText(footer, "text", 12) ---@cast rest FarmWidgetText
-	rest:SetJustifyH("LEFT")
-	rest:SetWordWrap(false)
-	parts.footerRest = rest
 	local items = Agio.Theme.CreateText(footer, "muted", 12) ---@cast items FarmWidgetText
 	items:SetJustifyH("RIGHT")
 	items:SetWordWrap(false)
@@ -891,8 +883,8 @@ local function LayoutFull(w, h, showList)
 	SetIcon(parts.tab, showList and "chevron_right" or "chevron_left", Str(showList and "tip_list_hide" or "tip_list_show"))
 end
 
--- The footer strip's texts, fitted to the strip: the item count at the right; the gold per hour (accent) at the left, then the
--- coins and the time, cut with an ellipsis before they reach the item count.
+-- The footer strip's texts, fitted to the strip: the item count at the right; the gold per hour (accent) at the left,
+-- cut with an ellipsis before it reaches the item count.
 ---@param w number the window's width
 local function LayoutFooter(w)
 	local inner = w - FOOTER_INSET * 2 - FOOTER_TEXT_PAD * 2
@@ -903,16 +895,6 @@ local function LayoutFooter(w)
 	parts.footerRate:ClearAllPoints()
 	parts.footerRate:SetPoint("LEFT", parts.footer, "LEFT", FOOTER_TEXT_PAD, 0)
 	FitLine(parts.footerRate, leftW)
-	local rateW = parts.footerRate:GetStringWidth() or 0
-	parts.footerRest:ClearAllPoints()
-	parts.footerRest:SetPoint("LEFT", parts.footerRate, "RIGHT", FOOTER_GAP, 0)
-	-- The coins and the time take what is left; with too little room for a readable cut they are left out, never a bare "…".
-	local restW = leftW - rateW - FOOTER_GAP
-	if restW < FOOTER_REST_MIN_W then
-		parts.footerRest:SetText("")
-	else
-		FitLine(parts.footerRest, restW)
-	end
 end
 
 -- Compact mode: the item list fills the window above the footer bar. Its first row is the pinned row (the most valuable item)
@@ -1121,12 +1103,10 @@ function FarmWidget.Refresh(snap)
 		OnPriciestChanged(s.priciest)
 	end
 
-	-- The compact footer: the gold per hour (accent), then the coins and the time; the item count at the right. The layout fits
-	-- the texts to the strip. The coins are kept apart for the inspection.
+	-- The compact footer: the gold per hour (accent) and the item count at the right. The layout fits the texts to the strip. The
+	-- coins and the time are not here (#194): the full view has them, each with its label.
 	parts.footerRate._rate = Str("per_hour", Agio.Money.FormatCompact(s.goldPerHour))
 	parts.footerRate._full = parts.footerRate._rate
-	parts.footerRest._coins = Agio.Money.Format(s.money)
-	parts.footerRest._full = Str("footer_rest", parts.footerRest._coins, Agio.LocalTime.DurationText(s.elapsedSeconds))
 	parts.footerItems._full = Str("compact_items", tonumber(s.itemCount) or 0)
 
 	-- The layout decides how many rows the list holds; the rows past that count stay hidden. The compact list skips the pinned item.
@@ -1332,7 +1312,7 @@ function FarmWidget.TourZones(window)
 			figures[#figures + 1] = parts.stats[key].value
 		end
 	else
-		figures = { parts.footerRate, parts.footerRest, parts.footerItems }
+		figures = { parts.footerRate, parts.footerItems }
 	end
 	local priciest = { parts.priciestBox }
 	if not full then
@@ -1383,12 +1363,9 @@ function FarmWidget.StateForTests()
 		footerShown = parts.footer ~= nil and parts.footer:IsShown() == true,
 		footer = parts.footer,
 		footerRate = parts.footerRate,
-		footerRest = parts.footerRest,
 		footerItems = parts.footerItems,
-		-- The footer's texts: the full text of each figure, and the coins apart (the coins of the footer, in both views' money format).
+		-- The footer's texts: the full text of each figure.
 		footerRateText = parts.footerRate and parts.footerRate._full or nil,
-		footerRestText = parts.footerRest and parts.footerRest._full or nil,
-		footerCoins = parts.footerRest and parts.footerRest._coins or nil,
 		footerItemsText = parts.footerItems and parts.footerItems._full or nil,
 		-- The list: the rows shown, their items (the pinned item is never among the recent rows in compact), and the slot of each row
 		-- (slot 0 is the top of the list; the pinned row is slot 0 when it shows, so the recent rows start at slot 1).

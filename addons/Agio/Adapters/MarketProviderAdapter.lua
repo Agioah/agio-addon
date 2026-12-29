@@ -1828,6 +1828,55 @@ local function HousesFileRow(houseKey, itemKey)
 	}
 end
 
+-- The salesPerDay field of one item id in the Agio Sync houses file, read with PackedRow.Field so scanning a whole house
+-- never populates or thrashes PackedRow.Cached. Same scope checks as HousesFileRow (via HousesBookFor).
+---@param houseKey string
+---@param id integer|string
+---@return number|nil
+local function HousesFileSalesPerDay(houseKey, id)
+	local book = HousesBookFor(houseKey, "prices")
+	local house = book and book.houses[houseKey] or nil
+	if type(house) ~= "table" or type(house.data) ~= "table" then
+		return nil
+	end
+	local pos = HouseColumnIndex(house).salesPerDay
+	if not pos then
+		return nil
+	end
+	local raw = house.data[id] or house.data[tostring(id)]
+	if raw == nil then
+		return nil
+	end
+	local v = tonumber(PackedRow.Field(raw, pos))
+	---@cast book -nil -- house is read from book: a table here, so book is set
+	local noVal = tonumber(book.no_value) or 0
+	if v and v > noVal then
+		return v
+	end
+	return nil
+end
+
+--- Units sold per day of one item id in one house of the region, read without decoding the full row or touching
+--- PackedRow.Cached. Checks the same region/ruleset scope as GetHouseItemPrices. Falls back to WebPrices when it holds
+--- per-house sales data. Never falls back to regional desktop-app sales.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@param itemId integer|string
+---@return number|nil
+function Bridge.GetHouseSalesPerDay(houseKey, itemId)
+	local id = tonumber(itemId)
+	if not id or id <= 0 then
+		return nil
+	end
+	local sold = HousesFileSalesPerDay(houseKey, id)
+	if sold then
+		return sold
+	end
+	if Agio.WebPrices and type(Agio.WebPrices.ReadSalesPerDay) == "function" then
+		return Agio.WebPrices.ReadSalesPerDay(houseKey, id)
+	end
+	return nil
+end
+
 --- Prices of an item in one house of the region: { lowest, typical, longTerm, recent, salesPerDay, listings, asOfDay, asOfHour }.
 --- The own house is answered from the active pricebook row of the item; another house from the Agio Sync houses file, which
 --- loads Agio_Houses on demand. The desktop-app data answers for the faction houses when Agio Sync does not. A field without a value is nil; asOfDay is the UTC day key of the row, or of the house's

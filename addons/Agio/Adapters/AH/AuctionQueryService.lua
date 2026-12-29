@@ -891,36 +891,56 @@ function Query.SameItemKey(a, b)
 	return Api.KeyString(a) == Api.KeyString(b)
 end
 
---- Stores the cheapest unit price of an item search answer in the price history (latest wins). The views call it once
---- per answer of a search of the selected item (selecting it, R, a purchase reload). An answer with no priced offer
---- stores nothing.
----@param itemKey table
----@param offers TWOffer[]
----@param name string|nil
----@param quality number|nil
----@param icon number|nil
----@return number copper the price stored, 0 when none
-function Query.RecordSearchAnswer(itemKey, offers, name, quality, icon)
-	local keyStr = Api.KeyString(itemKey)
-	local copper = Query.CheapestUnitPrice(offers)
-	-- The open windows that use the item are told on the next frame, once the stores below hold the reading.
-	Agio.PriceFeed.Publish({ [keyStr] = math.max(0, copper) }, "search")
-	if copper <= 0 then
-		-- An empty answer is a fact about the open house: the item has no stock there now. It is kept as an absence in
-		-- its last known readings (HouseLatest); the player's price history is not touched.
-		local absentStored = false
-		if Agio.HouseLatest then
-			absentStored = Agio.HouseLatest.RouteAbsent(keyStr)
+--- The rows of an item search answer read for its cheapest price, at most this many (the first priced row is taken).
+local CHEAPEST_MAX_ROWS = 80
+
+--- The unit price of the cheapest priced offer of the client's answer to one item search: the first row the client lists with
+--- a price (the results come sorted by price, as CheapestUnitPrice relies on), so no other row is read. The unit rule is the one of
+--- GetSearchOffers. 0 when the answer holds no priced offer. A commodity answer is read by its item id, an item answer by its key.
+---@param itemKey table|nil  the item key of an item search answer
+---@param itemID number|nil  the item id of a commodity search answer (then itemKey is not read)
+---@return number copper
+local function CheapestOfAnswer(itemKey, itemID)
+	if itemID then
+		if not Api.CanReadCommodityResults() then
+			return 0
 		end
-		if absentStored then
-			Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), { keyStr }, "search")
+		local n = SafeNum(Api.GetNumCommoditySearchResults(itemID)) or 0
+		for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+			local r = Api.GetCommoditySearchResultInfo(itemID, i)
+			local unit = r and (SafeNum(r.unitPrice) or 0) or 0
+			if unit > 0 then
+				return unit
+			end
 		end
-		Agio.Log("debug", LOG, "search.price.skipped", "Search answer with no priced offer: no price stored",
-			{ key = keyStr, offers = type(offers) == "table" and #offers or 0, absentStored = absentStored })
 		return 0
 	end
-	-- The open house keeps the answer as its last known price (the player's own house too). Another house (the neutral
-	-- one) is never the player's history.
+	if type(itemKey) ~= "table" or not Api.CanReadItemResults() then
+		return 0
+	end
+	local n = SafeNum(Api.GetNumItemSearchResults(itemKey)) or 0
+	local maxStack = MaxStackFor(itemKey.itemID)
+	for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+		local r = Api.GetItemSearchResultInfo(itemKey, i)
+		-- Buyout only, as GetSearchOffers: a row with no buyout is not a price.
+		local buyout = r and (SafeNum(r.buyoutAmount) or SafeNum(r.buyoutPrice) or 0) or 0
+		if buyout > 0 then
+			if tonumber(maxStack) == 1 then
+				return buyout
+			end
+			local qty = SafeNum(r.quantity) or 1
+			return math.floor(buyout / math.max(1, qty))
+		end
+	end
+	return 0
+end
+
+--- Stores the price of one item answer for the open house: the last known reading of that house (HouseLatest, the player's own
+--- house included), and the player's price history for the player's own house only (a reading of the neutral house never enters
+--- it). The caller publishes the live price feed after this store, so a window that reads it finds the reading stored.
+---@param keyStr string  the normalized item key ("i:<id>" or "i:<id>:<suffix>")
+---@param copper number  the unit price (> 0)
+local function StorePrice(keyStr, copper)
 	local routed, stored = false, false
 	if Agio.HouseLatest then
 		routed, stored = Agio.HouseLatest.RouteReading(keyStr, copper)
@@ -929,18 +949,79 @@ function Query.RecordSearchAnswer(itemKey, offers, name, quality, icon)
 		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), { keyStr }, "search")
 	end
 	if routed then
-		return copper
+		return
 	end
 	if not Agio.History365 then
-		Agio.Log("warn", LOG, "search.price.skipped", "Price history unavailable: search answer price not stored",
-			{ key = keyStr, copper = copper })
-		return 0
+		Agio.Log("warn", LOG, "search.price.skipped", "Price history unavailable: search answer price not stored", {
+			key = keyStr, copper = copper,
+		})
+		return
 	end
 	Agio.History365.MarkViewed(keyStr)
 	Agio.History365.RecordLiveMin(keyStr, copper)
-	Agio.Log("debug", LOG, "search.price.stored", "Cheapest unit price of the search answer stored",
-		{ key = keyStr, copper = copper, offers = #offers })
+end
+
+--- The central recorder of the item search answers. It runs once per answer, from the event of the answer, whichever window asked
+--- for it and whichever item is selected: `keyStr` and `itemKey` (or `itemID` for a commodity) name the event's own item. An answer
+--- with no priced offer stores nothing here: an absence is recorded only by the caller that knows the empty answer is the item's
+--- own (RecordSearchAbsent).
+---@param keyStr string
+---@param itemKey table|nil
+---@param itemID number|nil
+---@return number copper the price stored, 0 when none
+local function RecordItemAnswer(keyStr, itemKey, itemID)
+	local copper = CheapestOfAnswer(itemKey, itemID)
+	if copper <= 0 then
+		Agio.Log("debug", LOG, "search.answer.unpriced", "Search answer with no priced offer: no price stored", { key = keyStr })
+		return 0
+	end
+	StorePrice(keyStr, copper)
+	-- The open windows that use the item are told once the stores hold the reading.
+	Agio.PriceFeed.Publish({ [keyStr] = copper }, "search")
+	Agio.Log("debug", LOG, "search.answer.stored", "Cheapest unit price of a search answer stored", {
+		key = keyStr, copper = copper, commodity = itemID ~= nil,
+	})
 	return copper
+end
+
+--- Records that the open house has no offer of an item. The caller knows that the empty answer is this item's own (its search was
+--- sent for it and the client holds the answer in full, or the offer check found nobody): the item is kept as an absence in the
+--- house's last readings (HouseLatest), and its live price is 0 for the open windows. The player's price history is not touched.
+---@param itemKey table|string  the client's item key, or its normalized string ("i:<id>")
+---@return boolean stored true when the absence was kept in the readings of the open house
+function Query.RecordSearchAbsent(itemKey)
+	local keyStr = type(itemKey) == "string" and itemKey or Api.KeyString(itemKey)
+	local stored = false
+	if Agio.HouseLatest then
+		stored = Agio.HouseLatest.RouteAbsent(keyStr)
+	end
+	if stored then
+		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), { keyStr }, "search")
+	end
+	Agio.PriceFeed.Publish({ [keyStr] = 0 }, "search")
+	Agio.Log("debug", LOG, "search.absent", "Search answer with no offer: absence recorded", { key = keyStr, stored = stored })
+	return stored
+end
+
+-- The item search answers of the client: a commodity answer names its item by id, an item answer by its key. Both are recorded
+-- here, from the event's own item, before any window reads them (the core loads before the views register theirs).
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("COMMODITY_SEARCH_RESULTS_UPDATED", function(_, itemID)
+		if Api.IsSecret(itemID) then
+			return
+		end
+		local id = math.floor(tonumber(itemID) or 0)
+		if id <= 0 then
+			return
+		end
+		RecordItemAnswer("i:" .. tostring(id), nil, id)
+	end)
+	Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_UPDATED", function(_, itemKey)
+		if type(itemKey) ~= "table" or Api.IsSecret(itemKey) or not tonumber(itemKey.itemID) then
+			return
+		end
+		RecordItemAnswer(Api.KeyString(itemKey), itemKey, nil)
+	end)
 end
 
 -- The last answer read for each item in this Auction House visit (key: Api.KeyString). Cleared when the house closes.

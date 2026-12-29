@@ -106,7 +106,7 @@ return function(Test, AssertEq, AssertTrue)
 		local saved = {
 			ahApi = _G.C_AuctionHouse, getTime = _G.GetTime, createFrame = _G.CreateFrame, log = Agio.Log,
 			register = Agio.Events.RegisterWoWEvent, notify = Agio.Kit.Notify, scan = Agio.AH.Post.ScanSellableBags,
-			offers = Agio.AH.Query.GetSearchOffers, answer = Agio.AH.Query.RecordSearchAnswer,
+			offers = Agio.AH.Query.GetSearchOffers, answer = Agio.AH.Query.RecordSearchAbsent,
 			vendor = Agio.PriceEngine.VendorVsAuction,
 		}
 		local env = { bags = {}, handlers = {}, logs = {}, toasts = {}, wire = {}, ready = true, clock = 100 }
@@ -130,7 +130,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.AH.Post.ScanSellableBags = function() return env.bags end
 		-- The answer of the search is empty but present: the listing of the item is loaded.
 		Agio.AH.Query.GetSearchOffers = function() return {}, false end
-		Agio.AH.Query.RecordSearchAnswer = function() end
+		Agio.AH.Query.RecordSearchAbsent = function() end
 		Agio.PriceEngine.VendorVsAuction = function() return nil end
 		Gate.ResetForTests()
 		Gate.SetStateForTests(true, false)
@@ -144,7 +144,7 @@ return function(Test, AssertEq, AssertTrue)
 		_G.C_AuctionHouse, _G.GetTime, _G.CreateFrame = saved.ahApi, saved.getTime, saved.createFrame
 		Agio.Log, Agio.Events.RegisterWoWEvent, Agio.Kit.Notify = saved.log, saved.register, saved.notify
 		Agio.AH.Post.ScanSellableBags, Agio.AH.Query.GetSearchOffers = saved.scan, saved.offers
-		Agio.AH.Query.RecordSearchAnswer, Agio.PriceEngine.VendorVsAuction = saved.answer, saved.vendor
+		Agio.AH.Query.RecordSearchAbsent, Agio.PriceEngine.VendorVsAuction = saved.answer, saved.vendor
 		AssertTrue(ok, tostring(err))
 	end
 
@@ -340,7 +340,7 @@ return function(Test, AssertEq, AssertTrue)
 			local otherId = selectedId == 201 and 202 or 201
 			local read, recorded = 0, 0
 			Agio.AH.Query.GetSearchOffers = function() read = read + 1; return {}, false end
-			Agio.AH.Query.RecordSearchAnswer = function() recorded = recorded + 1 end
+			Agio.AH.Query.RecordSearchAbsent = function() recorded = recorded + 1 end
 			-- The late answer of another item's search: an item key, then a commodity answer that names its item id.
 			env.handlers.ITEM_SEARCH_RESULTS_UPDATED("ITEM_SEARCH_RESULTS_UPDATED", { itemID = otherId, itemLevel = 0, itemSuffix = 0 })
 			env.handlers.COMMODITY_SEARCH_RESULTS_UPDATED("COMMODITY_SEARCH_RESULTS_UPDATED", otherId)
@@ -352,7 +352,7 @@ return function(Test, AssertEq, AssertTrue)
 			-- The answer of the selected item is read as before.
 			env.handlers.ITEM_SEARCH_RESULTS_UPDATED("ITEM_SEARCH_RESULTS_UPDATED", { itemID = selectedId, itemLevel = 0, itemSuffix = 0 })
 			AssertEq(read, 1, "the selected item's answer is read once")
-			AssertEq(recorded, 1, "and recorded once")
+			AssertEq(recorded, 1, "its empty answer is recorded as an absence once (the price is the central recorder's)")
 			-- An answer without its argument is taken as before (the events of the client that carry no key).
 			env.handlers.ITEM_SEARCH_RESULTS_UPDATED()
 			AssertEq(read, 2, "an answer without a key is read as before")

@@ -433,6 +433,7 @@ assert(loadfile("Agio_Professions/Data/EnchantTargets.lua"))()
 assert(loadfile("Agio_Professions/Modules/CraftProfit.lua"))()
 assert(loadfile("Agio_Professions/Core/AdvisorModel.lua"))()
 assert(loadfile("Agio_Professions/Core/ProfessionCooldowns.lua"))()
+assert(loadfile("Agio_Professions/Core/ProfessionCache.lua"))()
 assert(loadfile("Agio_Professions/Core/CraftQueue.lua"))()
 assert(loadfile("Agio_Professions/Core/CraftMath.lua"))()
 assert(loadfile("Agio_Professions/Core/HubNames.lua"))()
@@ -542,6 +543,7 @@ assert(loadfile("../tests/quick_buy_list_layout.lua"))()(Test, AssertEq, AssertT
 assert(loadfile("../tests/quick_buy_list_load.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_suggest_resize.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/font_glyphs.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_fixes.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
@@ -584,6 +586,7 @@ assert(loadfile("Agio_Professions/UI/MaterialsTab.lua"))()
 assert(loadfile("Agio_Professions/UI/AltsTab.lua"))()
 assert(loadfile("Agio_Professions/UI/UnknownTab.lua"))()
 assert(loadfile("Agio_Professions/UI/RecipesTable.lua"))()
+assert(loadfile("Agio_Professions/UI/ProfessionMenu.lua"))()
 assert(loadfile("Agio_Professions/UI/Advisor.lua"))()
 assert(loadfile("Agio_Professions/UI/ConfigProfessionsPage.lua"))()
 -- The arbitrage module (Agio_Deals, in its TOC order): the texts, the rules, the window placeholder and the entry.
@@ -643,6 +646,7 @@ assert(loadfile("../tests/bag_lock.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/skin_search_box.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/mail_count_summary.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/mail_search.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/mail_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/mail_history.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/mail_alt_boxes.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/mail_alts_rules.lua"))()(Test, AssertEq, AssertTrue)
@@ -680,9 +684,13 @@ assert(loadfile("../tests/advisor_ganancia.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_cut_auto.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_overlay.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_qa2.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/prof_cache.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_queue.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_enchant_target.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_queue_columns.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/prof_craft_all.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/materials_cost_action.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/enchant_recipe_icon.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/advisor_title_bar.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_characters.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/prof_tabs.lua"))()(Test, AssertEq, AssertTrue)
@@ -729,6 +737,7 @@ assert(loadfile("../tests/pricebook_history_reader.lua"))()(Test, AssertEq, Asse
 assert(loadfile("../tests/pricebook_registry.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/realm_files.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/latest_price.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/latest_prices_after_close.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_wanted.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_view_days_packed.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/history_request_button.lua"))()(Test, AssertEq, AssertTrue)
@@ -762,6 +771,8 @@ assert(loadfile("../tests/qa_tester.lua"))()(Test, AssertEq, AssertTrue)
 -- Motion of Agio (issue #237): the gate and the suppression, the windows, the sections, the chart reveal, the Configuration section
 -- and the QA tester without any animation. Loaded after the QA tester, which loads the QA module.
 assert(loadfile("../tests/motion_windows.lua"))()(Test, AssertEq, AssertTrue)
+-- The attention blink (Motion.SetAttention, issue #199): the whole control and the text part, the restart on show, the steady look.
+assert(loadfile("../tests/motion_attention.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/window_transparency.lua"))()(Test, AssertEq, AssertTrue)
 -- The look of the windows with the transparency on and off: the Welcome's style step, region by region (issue #238).
 assert(loadfile("../tests/window_transparency_look.lua"))()(Test, AssertEq, AssertTrue)
@@ -2218,7 +2229,7 @@ Test("Accounting: AH mail deposit reconciliation, outbid ah_refund, itemKey reve
 end)
 
 -- =========================================================================
--- 25. MailFSM: Open All (descending, COD skip, bags-full stop, unique block, COOLDOWN_50), take queue & Bulk Send
+-- 25. MailFSM: Open All (descending, COD skip, bags-full stop, unique block, end-of-pass notice), take queue & Bulk Send
 -- =========================================================================
 Test("MailFSM: Open All FSM + Bulk Send batches (<=12, bound/locked exclusion)", function()
 	local FSM = Agio.MODULES.MailFSM
@@ -2226,7 +2237,7 @@ Test("MailFSM: Open All FSM + Bulk Send batches (<=12, bound/locked exclusion)",
 	Agio.db.mailAltMemory = nil
 	Agio.db.mailAlts = nil
 
-	-- Mock inbox: 3 visible, 55 total (>50 triggers COOLDOWN_50 after draining eligible)
+	-- Mock inbox: 3 visible, 55 total (more on the server than the inbox shows: the end of the pass says so, and never refreshes)
 	-- #1: COD (must skip), #2: AH sale gold, #3: item mail
 	local inbox = {
 		{ sender = "Vendedor", subject = "COD", money = 0, cod = 5000, daysLeft = 29, hasItem = 1, inv = nil },
@@ -2295,11 +2306,7 @@ Test("MailFSM: Open All FSM + Bulk Send batches (<=12, bound/locked exclusion)",
 	}
 
 	-- Start Open All with bags full: the scan reaches #3 (an item mail with no bag room) first. It is skipped with no client
-	-- call, and the gold of #2 is taken. The refresh over 50 is off for this phase, so the pass ends right after the gold:
-	-- one bags-full stop, one toast, no inbox refresh.
-	local savedAutoRefresh = Agio.db and Agio.db.mailAutoRefreshOver50
-	Agio.db = Agio.db or {}
-	Agio.db.mailAutoRefreshOver50 = false
+	-- call, and the gold of #2 is taken. The bags-full stop ends the pass right after the gold: one toast, no inbox refresh.
 	local states = {}
 	FSM.SetCallback(function(st) states[#states + 1] = st.state end)
 	FSM.SetBagsFullCallback(function(info) toasts[#toasts + 1] = info end)
@@ -2309,7 +2316,6 @@ Test("MailFSM: Open All FSM + Bulk Send batches (<=12, bound/locked exclusion)",
 	AssertEq(#toasts, 0, "no toast while the gold is in flight")
 	FSM.OnWoWEvent("MAIL_INBOX_UPDATE") -- the sale mail left the inbox: the pass ends, no timer is needed
 	FSM.SetCallback(nil)
-	Agio.db.mailAutoRefreshOver50 = savedAutoRefresh
 	AssertEq(FSM.GetState().state, "IDLE", "Open All ends with the bags-full stop")
 	AssertEq(FSM.GetState().reason, "bags_full", "the stop reason is bags_full")
 	AssertEq(#takenOrder, 1, "no further client call for the mail that does not fit")
@@ -2334,14 +2340,23 @@ Test("MailFSM: Open All FSM + Bulk Send batches (<=12, bound/locked exclusion)",
 	takenOrder = {}
 
 	-- Start again with room: the item mail (the last one in the inbox) is looted first, then the gold of #2, then the
-	-- pass ends with only the COD mail left, which enters COOLDOWN_50 because totalItems > #inbox.
+	-- pass ends with only the COD mail left, while totalItems > #inbox. The pass does not refresh: it ends IDLE and the
+	-- player is told how many mails are left (more_left), and CheckInbox is not called.
+	local notices = {}
+	FSM.SetOpenAllNoticeCallback(function(info) notices[#notices + 1] = info end)
 	freeBagSlots = 4
 	FSM.StartOpenAll("all")
 	AssertEq(takenOrder[1], "item:3", "with room the item mail is looted first")
 	FSM.OnWoWEvent("MAIL_INBOX_UPDATE")
 	AssertEq(takenOrder[2], "item:2", "then the sale mail, at once, by AutoLootMailItem")
 	FSM.OnWoWEvent("MAIL_INBOX_UPDATE")
-	AssertEq(FSM.GetState().state, "COOLDOWN_50", "enters COOLDOWN_50 when only COD remains and totalItems > numItems")
+	FSM.SetOpenAllNoticeCallback(nil)
+	AssertEq(FSM.GetState().state, "IDLE", "the pass ends when only COD remains: no automatic refresh")
+	AssertEq(checkInboxCalls, 0, "the end of the pass never calls CheckInbox")
+	AssertEq(#notices, 1, "one end-of-pass notice")
+	AssertEq(notices[1].reason, "more_left", "the notice says mails are left on the server")
+	AssertEq(notices[1].visible, 1, "the inbox shows the one COD mail left")
+	AssertEq(notices[1].total, 53, "the server held 55 mails and two were taken: 53 remain")
 
 	-- Abort on MAIL_CLOSED
 	FSM.OnWoWEvent("MAIL_CLOSED")
@@ -4441,7 +4456,7 @@ Test("Professions page (live): only the preferences the advisor reads", function
 		end
 	end
 	table.sort(keys)
-	AssertEq(table.concat(keys, ","), "profHubAHFeePct,profHubMinDataAgeDays,profHubPriceMode", "AH cut, data age and advisor price mode (no price source)")
+	AssertEq(table.concat(keys, ","), "profHubAHFeePct,profHubMinDataAgeDays,profHubOpenWithProfession,profHubPriceMode", "AH cut, open with the profession, data age and advisor price mode (no price source)")
 	for _, key in ipairs(keys) do
 		AssertEq(Agio.Config.Get(key) ~= nil, true, key .. " has a default in Config")
 	end

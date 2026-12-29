@@ -105,11 +105,12 @@ Each row is one item and one direction.
 - **Live preferences:** while the window is open, a change of the directions updates the route picker (a direction that is
   switched off is replaced by the first one on) and a change of the sales filter applies at once. A change of the opening
   direction or section applies at the next open.
-- **Title bar:** the SYNC badge (accent while Agio Sync runs, warning when it is stopped), the ignore icon and, while an Auction
-  House is open, the refresh icon, left of the close button. The ignore icon is the toggle of the ignored view (see "Ignored
-  items"); its tooltip is "Ignorados" (en: "Ignored"), without a number.
+- **Title bar:** the SYNC badge only (accent while Agio Sync runs, warning when it is stopped), at the right, left of the close
+  button. The ignore icon is not in the title bar: it sits in the list header, and it is the toggle of the ignored view (see
+  "Ignored items"); its tooltip is "Ignorados" (en: "Ignored"), without a number.
 - **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch`, and `;` separates
-  several searches.
+  several searches. At its right, 6 px away and vertically centred on it, is the refresh icon of the open house (see "Refresh of
+  the open house"). The search box takes the rest of the row.
 - **Columns:** the item (its icon and name; the name is fixed and first), then the shown columns of the `deals` grid in their saved
   order (`dealsColumns`, `dealsColumnOrder`): `Buy`, `Sell`, `Net`, `Profit`, `Margin`, `Sales` and `Age`. Column widths are computed by
   the addon; a player cannot resize a column. The column chooser is the Columns section of the Deals page of the configuration window.
@@ -148,14 +149,33 @@ Each row is one item and one direction.
   estimated: every value is a price or a count the addon holds.
 - **Tooltip:** the item tooltip (`Kit.ShowItemTooltip`) plus one line that says where the sell price comes from: the lowest listed
   price or the typical price (no active listings).
-- **Refresh of the open house:** a refresh icon in the title bar, left of the close button, and is shown only while
-  a faction or the neutral Auction House is open and `Agio_AH` is loaded. A click starts a `PriceRefresh` run (owner `deals`) over
-  every item of the chosen route, in its three sections, with no cap: first those of the section on screen in their order, then
-  the others. It asks in batches of 50 through the auction gate, for the open house only: the Auction
-  House window's browse answer writes each price into
-  `HouseLatest` for the open house, and `HOUSE_PRICES_UPDATED` recomputes the rows. A second click stops it; a Full Scan, the
-  Sniper or another price refresh makes it wait or refuses it. It asks only for the prices of those items: the button
-  never starts, needs or asks for a Full Scan (owner decision, 2026-12-25). It never scans automatically and never blocks a purchase.
+- **Refresh of the open house** (owner decision, 2026-12-29, which replaces the whole-route rule of #80):
+  - **Place and look.** A refresh icon (the Buy list's refresh: 28 px, glyph 14 px, rest alpha 0.75) sits at the right of the
+    search box, 6 px away and vertically centred on it. It is always shown, in the three sections.
+  - **When it can run.** Its tooltip is "Actualizar los precios de esta lista en la casa de subastas abierta" (en: "Refresh this
+    list's prices from the open Auction House"). A second click while the run goes on stops it, and the icon shows the busy look.
+  - **When it cannot run,** it is dimmed and its tooltip gives the reason. A click then shows the reason as a toast:
+    - no Auction House open: "Abre la Casa de Subastas para actualizar sus precios." (en: "Open the Auction House to refresh its
+      prices.") (`refresh_no_ah`);
+    - `Agio_AH` not loaded: "El refresco necesita Agio Subasta cargado." (en: "The refresh needs Agio Auction House loaded.")
+      (`refresh_unavailable`);
+    - the open house is neither the source nor the destination of the route: "Esta ruta no usa la casa de subastas abierta."
+      (en: "This route does not use the open Auction House.") (`refresh_route_closed`). Nothing else reads the open house, so
+      the refresh would not change any row;
+    - the list on screen is empty: "No hay objetos en la lista para actualizar." (en: "There are no items in the list to refresh.")
+      (`refresh_no_items`).
+  - **What it asks for.** The items of the list on screen: the rows of the current section, with the current search, the sales
+    filter and the ignored view (`S.filteredRows`), in their order, with no cap. The list is taken once, at the start: rows that
+    change, leave or are ignored during the run do not cut it. A run of 120 rows asks 50, 50 and 20 items.
+  - **How it asks.** A `PriceRefresh` run (owner `deals`), in batches of 50 through the auction gate, for the open house only.
+    The answer of each batch is a browse answer: it writes the prices into `HouseLatest` for the open house (through the Buy
+    list's browse path, which the window does not repeat), and `HOUSE_PRICES_UPDATED` recomputes the rows. A Full Scan, the
+    Sniper or another price refresh makes it wait or refuses it. The button never starts, needs or asks for a Full Scan
+    (owner decision, 2026-12-25). It never scans automatically and never blocks a purchase.
+  - **Rows and ages follow live.** A price read by the refresh is stored with the time of its answer, and the rows follow it through
+    `HOUSE_PRICES_UPDATED`. The age of a row is the older of its two prices' ages (see "Age"): a row reads "now" once both of its
+    prices were read now. A row whose other price was not read keeps that price's age.
+  - The state follows the window's filters, the route, the Auction House (open and close, `AH_HOUSE_CHANGED`) and the run.
 - **Live updates:** `HOUSE_PRICES_UPDATED` updates the rows the window shows. The window decides which keys to recompute (`Model.UpdateKeys`).
 - **Escape:** the window is registered for Escape through `Theme.Window.RegisterEscClose` (the same deferred path as the Mail
   window): inside combat the registration waits for `PLAYER_REGEN_ENABLED`. The shell does not register it by itself (`escape = false`).
@@ -181,9 +201,14 @@ Logs carry item ids and counts, never names.
   `Theme.Window.SIZES`), the route picker in the subtitle (its tooltip, its menu with the header "Ruta", only the routes on, a
   route chosen in the menu rebuilds the rows and the count), the count text (always plural), the on-open preferences, the live
   updates, the sales filter, the age text, the arrow texture, the rows with prices at most 10 hours old, and the refresh button
-  (shown only with an Auction House open, the batches of every item of the route, the second click that stops it, and the footer status
-  with the progress while it runs), the footer status as the route alone, the first click that selects a row and the second
+  (beside the search box, always shown, dimmed with its reason when it cannot run, its tooltip per state, the list on screen
+  only in every section, the snapshot taken at the start, the second click that stops it, and the footer status with the progress
+  while it runs), the footer status as the route alone, the first click that selects a row and the second
   that opens it, the aside (its empty state, its detail, its search and ignore buttons), and the ESC registration in combat.
+- `tests/latest_prices_after_close.lua` (in `tests/run.lua` with the price tests): every source of an open-house price (browse,
+  item search, commodity search, refresh run, My Auctions, Sniper, Full Scan) read at T, then the house closed: the reading beats an
+  older Agio Sync row and loses to a newer one, in GetPrice, GetReference, GetHouseQuote and GetHousePrices; plus the neutral house,
+  the empty answers, the item named by the answer, and a save and load of the store.
 - `tests/deals_config_page.lua`: the Deals page of the configuration window (the direction switches, the last-direction rule,
   the open options, the sales filter).
 - `tests/grid_columns.lua`: the column chooser and the order shared with the other grids.

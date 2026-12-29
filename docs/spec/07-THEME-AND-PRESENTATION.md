@@ -358,3 +358,8 @@ window (strata `DIALOG`, see the stacking rule of section 6).
 
 The "?" button of the title bar (section 6.1) has the native button's size and family; its glyph is the `help` icon.
 
+**Attention blink.** `Agio.Motion.SetAttention` gives a control a blink that stays until the player acts (the rules are in
+`docs/spec/01-CORE-API.md`, "Attention blink"): the "?" button while its window's tour is pending, the Auction House's
+"Mis subastas" entry after a sale (its text only), and the Mail refresh button while mail waits on the server. With the
+animations off it is steady at full alpha.
+

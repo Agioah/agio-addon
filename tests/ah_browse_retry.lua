@@ -64,7 +64,7 @@ return function(Test, AssertEq, AssertTrue)
 	local realNotify, realModal = Agio.Kit.Notify, Agio.Kit.ShowModal
 	local realLog = Agio.Log
 	-- The provider's answer to "has sales data" (Agio.PriceEngine.HasSalesData): yes unless a test says otherwise.
-	local salesStub = { answer = true, real = nil }
+	local salesStub = { answer = true, byHouse = nil, real = nil }
 	-- The gate's safety deadline reads GetTime: the tests move this clock by hand (Advance), never the real time.
 	local realGetTime = _G.GetTime
 	local clock = 1000
@@ -133,8 +133,14 @@ return function(Test, AssertEq, AssertTrue)
 		beginCreateFrame = _G.CreateFrame
 		_G.CreateFrame = function(kind) return NewWidget(kind) end
 		salesStub.answer = true
+		salesStub.byHouse = nil
 		salesStub.real = Agio.PriceEngine.HasSalesData
-		Agio.PriceEngine.HasSalesData = function() return salesStub.answer end
+		Agio.PriceEngine.HasSalesData = function(_, houseKey)
+			if salesStub.byHouse then
+				return salesStub.byHouse[houseKey or "own"] == true
+			end
+			return salesStub.answer
+		end
 	end
 
 	local function End()
@@ -695,8 +701,8 @@ return function(Test, AssertEq, AssertTrue)
 	Test("U12 Timers: one watchdog per step in flight and no pacing timer; a sent step is answered and its watchdog cancelled", function()
 		Begin(true)
 		-- The answer's price goes to the stores and the open windows, which queue their own work: only the scan's timers count.
-		local savedRecord, recorded = Agio.AH.Query.RecordSearchAnswer, 0
-		Agio.AH.Query.RecordSearchAnswer = function() recorded = recorded + 1 end
+		local savedRecord, recorded = Agio.AH.Query.RecordSearchAbsent, 0
+		Agio.AH.Query.RecordSearchAbsent = function() recorded = recorded + 1 end
 		local root, scanBtn = BuildAuctions(Rows())
 		scanBtn:GetScript("OnClick")()
 		AssertEq(#client.watchdogs, 1, "a sent step arms exactly one watchdog")
@@ -704,9 +710,9 @@ return function(Test, AssertEq, AssertTrue)
 		handlers.ITEM_SEARCH_RESULTS_UPDATED()
 		AssertEq(client.watchdogs[1].cancelled, true, "the answer cancels the watchdog")
 		AssertEq(client.timers, 2, "the next step arms its watchdog, no pacing timer")
-		AssertEq(recorded, 1, "the price it read is recorded for every window")
+		AssertEq(recorded, 0, "a priced answer is no absence: its price is the central recorder's, written once from the event")
 		root:CancelParkedQuery("ah_closed")
-		Agio.AH.Query.RecordSearchAnswer = savedRecord
+		Agio.AH.Query.RecordSearchAbsent = savedRecord
 		End()
 	end)
 
@@ -1881,6 +1887,15 @@ return function(Test, AssertEq, AssertTrue)
 			local ok, err = pcall(function()
 				fx.Select(2589)
 				fx.ShowOffers()
+				-- The price of the answer is stored by the query's central recorder, from the client's event (the view does not write it).
+				-- This fixture answers the view through GetSearchOffers, so the client's results are given to the recorder itself.
+				local savedAH = _G.C_AuctionHouse
+				_G.C_AuctionHouse = {
+					GetNumCommoditySearchResults = function() return 1 end,
+					GetCommoditySearchResultInfo = function() return { unitPrice = 500 } end,
+				}
+				Agio.Events.FireWoWEventForTests("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+				_G.C_AuctionHouse = savedAH
 				AssertEq(#stored, 1, "one answer, one stored price")
 				AssertEq(stored[1].key, "i:2589", "keyed by the item")
 				AssertEq(stored[1].copper, 500, "the cheapest unit price of its offers")
@@ -2060,8 +2075,8 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(frame:find('Theme.Window.Create({', 1, true) ~= nil, "the shell is built by Theme.Window.Create")
 	end)
 
-	-- "Más vendidos" at the neutral house: the tab is not offered there (its ranking is the own house's). The view checks the
-	-- house when it is built and when it is shown; the house is stubbed through Agio.AH.GetOpenHouse (Agio.IsNeutralAH reads it).
+	-- "Más vendidos" at the neutral house: offered when the neutral house has sales data, hidden (topsellers.nodata) when
+	-- it does not. The house is stubbed through Agio.AH.GetOpenHouse and Agio.AH.GetOpenHouseKey.
 	local TOP_LABELS = { "Top sellers", "Más vendidos" }
 	local FAV_LABELS = { "Favorites", "Favoritos" }
 	local CATS_LABELS = { "Categories", "Categorías" }
@@ -2075,15 +2090,24 @@ return function(Test, AssertEq, AssertTrue)
 		return nil
 	end
 
+	local function OpenHouseKeyFor(house)
+		if house == "neutral" then return "neutral" end
+		if house == "faction" then
+			return Agio.AH and Agio.AH.PlayerHouseKey and Agio.AH.PlayerHouseKey() or nil
+		end
+		return nil
+	end
+
 	-- Builds the Buy view while `house` is the open house (nil: the Auction House is closed), then puts the house back.
 	local function BuildAtHouse(house)
 		local AH = Agio.AH
-		local realHouse = AH.GetOpenHouse
+		local realHouse, realKey = AH.GetOpenHouse, AH.GetOpenHouseKey
 		AH.GetOpenHouse = function() return house end
+		AH.GetOpenHouseKey = function() return OpenHouseKeyFor(house) end
 		local ok, root, buttons = pcall(Build, function()
 			return Agio.UI.BuyView.Create(NewWidget("Frame"), NewWidget("Frame"), function() end)
 		end)
-		AH.GetOpenHouse = realHouse
+		AH.GetOpenHouse, AH.GetOpenHouseKey = realHouse, realKey
 		if not ok then error(root, 0) end
 		return root, buttons
 	end
@@ -2091,10 +2115,11 @@ return function(Test, AssertEq, AssertTrue)
 	-- Shows the Buy view while `house` is the open house, as the window does when it opens.
 	local function ShowAtHouse(root, house)
 		local AH = Agio.AH
-		local realHouse = AH.GetOpenHouse
+		local realHouse, realKey = AH.GetOpenHouse, AH.GetOpenHouseKey
 		AH.GetOpenHouse = function() return house end
+		AH.GetOpenHouseKey = function() return OpenHouseKeyFor(house) end
 		local ok, err = pcall(function() root:GetScript("OnShow")(root) end)
-		AH.GetOpenHouse = realHouse
+		AH.GetOpenHouse, AH.GetOpenHouseKey = realHouse, realKey
 		if not ok then error(err, 0) end
 	end
 
@@ -2121,32 +2146,35 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.db.windowLayout.ah.buyListTab = value
 	end
 
-	Test("TS1 Neutral house: Top sellers is not offered (its tab hidden, Categorías is the default), nothing is queried", function()
+	Test("TS1 Neutral house without sales data: Top sellers is not offered (tab hidden, Categorías default), nothing queried", function()
 		Begin(true)
 		local restoreTab = SaveBuyTab()
 		Agio.db.windowLayout = Agio.db.windowLayout or {}
 		if Agio.db.windowLayout.ah then Agio.db.windowLayout.ah.buyListTab = nil end
+		salesStub.byHouse = { own = true, neutral = false }
 		local ok, err = pcall(function()
 			local _, buttons = BuildAtHouse("neutral")
 			local top, cats = TabNamed(buttons, TOP_LABELS), TabNamed(buttons, CATS_LABELS)
 			AssertTrue(top ~= nil and cats ~= nil, "the two mode tabs exist")
 			AssertEq(TabNamed(buttons, FAV_LABELS), nil, "there is no Favoritos tab")
-			AssertEq(top._shown, false, "Top sellers tab is hidden at the neutral house")
+			AssertEq(top._shown, false, "Top sellers tab is hidden at the neutral house without sales data")
 			AssertEq(cats._shown, true, "Categories tab is shown at the neutral house")
 			AssertEq(cats._active, true, "Categorías is the mode (the default)")
 			AssertEq(#client.sent, 0, "hiding the tab sends no auction query")
-			AssertEq(Count("topsellers.hidden"), 1, "the hide is logged once when the view is built at the neutral house")
-			AssertEq(Last("topsellers.hidden").data.switched, false, "no switch: the mode was Categorías")
+			AssertEq(Count("topsellers.nodata"), 1, "the hide is logged once as topsellers.nodata")
+			AssertEq(Last("topsellers.nodata").data.switched, false, "no switch: the mode was Categorías")
+			AssertEq(Last("topsellers.nodata").data.house, "neutral", "the line names the neutral house")
 		end)
 		restoreTab()
 		End()
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS2 Neutral house opens with Top sellers on: the view moves to Categorías without saving, logs one debug line, sends nothing", function()
+	Test("TS2 Neutral house without sales data opens with Top sellers on: moves to Categorías without saving, logs topsellers.nodata", function()
 		Begin(true)
 		local restoreTab = SaveBuyTab()
 		SetSavedBuyTab("top")
+		salesStub.byHouse = { own = true, neutral = false }
 		local ok, err = pcall(function()
 			local root, buttons = BuildAtHouse(nil)
 			root:Refresh()
@@ -2155,13 +2183,13 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(top._active, true, "the saved top tab starts as the mode")
 			local sentBefore = #client.sent
 			ShowAtHouse(root, "neutral")
-			AssertEq(top._shown, false, "Top sellers tab is hidden once the neutral house is shown")
+			AssertEq(top._shown, false, "Top sellers tab is hidden once the neutral house without data is shown")
 			AssertEq(top._active, false, "Top sellers is no longer the mode")
 			AssertEq(cats._active, true, "the mode switched to Categorías")
 			AssertEq(#client.sent, sentBefore, "the fallback to Categorías sends no auction query")
 			AssertEq(Agio.Config.GetLayout("ah").buyListTab, "top", "the fallback does not overwrite the saved tab")
-			AssertEq(Count("topsellers.hidden"), 1, "one debug line for the hide")
-			local line = Last("topsellers.hidden")
+			AssertEq(Count("topsellers.nodata"), 1, "one debug line for the hide")
+			local line = Last("topsellers.nodata")
 			AssertEq(line.level, "debug", "the hide is logged at debug")
 			AssertEq(line.data.house, "neutral", "the line names the neutral house")
 			AssertEq(line.data.switched, true, "the line says the mode was switched")
@@ -2171,39 +2199,43 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS3 Back at the own house: Top sellers is offered again, the switch is not undone and nothing more is logged", function()
+	Test("TS3 Neutral house with sales data offers Top sellers; back at the own house restores the saved tab after a data fallback", function()
 		Begin(true)
 		local restoreTab = SaveBuyTab()
 		SetSavedBuyTab("top")
+		salesStub.byHouse = { own = true, neutral = true }
 		local ok, err = pcall(function()
 			local root, buttons = BuildAtHouse("neutral")
 			local top, cats = TabNamed(buttons, TOP_LABELS), TabNamed(buttons, CATS_LABELS)
-			AssertEq(top._shown, false, "hidden at the neutral house")
+			AssertEq(top._shown, true, "Top sellers tab is shown at the neutral house when it has sales data")
+			AssertEq(Count("topsellers.nodata"), 0, "no hide logged when neutral has data")
+			salesStub.byHouse.neutral = false
+			ShowAtHouse(root, "neutral")
+			AssertEq(top._shown, false, "hidden once neutral has no sales data")
+			AssertEq(cats._active, true, "falls back to Categorías")
 			ShowAtHouse(root, "faction")
 			AssertEq(top._shown, true, "Top sellers tab is shown again at the own house")
-			AssertEq(cats._active, true, "the mode stays Categorías")
-			AssertEq(Count("topsellers.hidden"), 1, "showing the own house logs no hide")
-			ShowAtHouse(root, "faction")
-			AssertEq(top._shown, true, "a second show at the own house changes nothing")
+			AssertEq(top._active, true, "the saved tab comes back when sales data are present again")
 		end)
 		restoreTab()
 		End()
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS4 Categorías at the neutral house: the list is untouched (no switch, no query, the mode stays)", function()
+	Test("TS4 Categorías at the neutral house without sales data: the list is untouched (no switch, no query, mode stays)", function()
 		Begin(true)
 		local restoreTab = SaveBuyTab()
 		Agio.db.windowLayout = Agio.db.windowLayout or {}
 		if Agio.db.windowLayout.ah then Agio.db.windowLayout.ah.buyListTab = nil end
+		salesStub.byHouse = { own = true, neutral = false }
 		local ok, err = pcall(function()
 			local root, buttons = BuildAtHouse("neutral")
 			local cats = TabNamed(buttons, CATS_LABELS)
 			ShowAtHouse(root, "neutral")
 			AssertEq(cats._active, true, "Categorías stays the mode")
 			AssertEq(#client.sent, 0, "Categorías sends no auction query at the neutral house")
-			AssertEq(Count("topsellers.hidden"), 1, "the tab hide is logged once; the show at the same house logs nothing more")
-			AssertEq(Last("topsellers.hidden").data.switched, false, "Categorías was the mode: no switch")
+			AssertEq(Count("topsellers.nodata"), 1, "the tab hide is logged once; the show at the same house logs nothing more")
+			AssertEq(Last("topsellers.nodata").data.switched, false, "Categorías was the mode: no switch")
 		end)
 		restoreTab()
 		End()
@@ -2218,7 +2250,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(top._shown, true, "Top sellers tab is shown at the own house")
 			cats:GetScript("OnClick")()
 			AssertEq(cats._active, true, "Categories becomes the mode")
-			AssertEq(Count("topsellers.hidden"), 0, "no hide is logged at the own house")
+			AssertEq(Count("topsellers.nodata"), 0, "no hide is logged at the own house")
 		end)
 		End()
 		if not ok then error(err, 0) end
@@ -2312,10 +2344,69 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS6 The Top sellers ranking is not warmed when the neutral house opens (AHFrame guards the warm-up, PriceEngine is untouched)", function()
+	Test("TS6 Opening the AH warms the open house ranking (including neutral); login prewarm stays own-house only", function()
 		local frame = ReadSource("Agio_AH/UI/AHFrame.lua")
+		AssertTrue(frame:find("WarmTopSellers(RequestTopSellerRows, openHouse)", 1, true) ~= nil,
+			"opening the AH warms the open house ranking")
 		AssertTrue(frame:find("WarmTopSellers and not Agio.IsNeutralAH() then", 1, true) ~= nil,
-			"the warm-up is skipped at the neutral house")
-		AssertTrue(frame:find("WarmTopSellers(RequestTopSellerRows)", 1, true) ~= nil, "the own house still warms the ranking")
+			"login prewarm stays own-house only")
+	end)
+
+	Test("TS10 House change to neutral while warm-up runs: GetTopSellers is not called, own rows clear, loading shows, then rows fill", function()
+		Begin(true)
+		local restoreTab = SaveBuyTab()
+		SetSavedBuyTab("top")
+		local PE = Agio.PriceEngine
+		local AH = Agio.AH
+		local realGetTop, realOpen, realOpenKey = PE.GetTopSellers, AH.GetOpenHouse, AH.GetOpenHouseKey
+		local ownList = { { key = "i:2589", salesPerDay = 10, lowest = 100 } }
+		local neutralList = { { key = "i:2590", salesPerDay = 20, lowest = 200 } }
+		local neutralReady = false
+		local neutralCalls = 0
+		local onReadyCb = nil
+		Agio.PriceEngine.HasSalesData = function(cb, houseKey)
+			if houseKey == "neutral" then
+				if not neutralReady then
+					if cb then onReadyCb = cb end
+					return nil
+				end
+				return true
+			end
+			return true
+		end
+		PE.GetTopSellers = function(houseKey)
+			if houseKey == "neutral" then
+				neutralCalls = neutralCalls + 1
+				return neutralList
+			end
+			return ownList
+		end
+		local ok, err = pcall(function()
+			AH.GetOpenHouse = function() return "faction" end
+			AH.GetOpenHouseKey = function() return OpenHouseKeyFor("faction") end
+			local root, buttons = Build(function()
+				return Agio.UI.BuyView.Create(NewWidget("Frame"), NewWidget("Frame"), function() end)
+			end)
+			root:Refresh()
+			AssertEq(TabNamed(buttons, TOP_LABELS)._active, true, "starts on Top sellers at own house")
+			loading = {}
+			AH.GetOpenHouse = function() return "neutral" end
+			AH.GetOpenHouseKey = function() return "neutral" end
+			root:RefreshPricesAfterHouseChange()
+			AssertEq(neutralCalls, 0, "GetTopSellers(neutral) must not be called while warming up")
+			AssertEq(#root:GetBrowseItems(), 0, "own house rows are not left on screen as neutral rows")
+			AssertTrue(#loading > 0 and loading[#loading].active == true, "loading state is shown while waiting")
+			neutralReady = true
+			AssertTrue(type(onReadyCb) == "function", "RefreshTopSellersOffered registered its callback")
+			onReadyCb()
+			AssertTrue(neutralCalls >= 1, "GetTopSellers(neutral) runs once ranking is ready")
+			local items = root:GetBrowseItems()
+			AssertEq(#items, 1, "neutral row appears once warm-up ends")
+			AssertEq(items[1].id, 2590, "neutral item is shown")
+		end)
+		PE.GetTopSellers, AH.GetOpenHouse, AH.GetOpenHouseKey = realGetTop, realOpen, realOpenKey
+		restoreTab()
+		End()
+		if not ok then error(err, 0) end
 	end)
 end

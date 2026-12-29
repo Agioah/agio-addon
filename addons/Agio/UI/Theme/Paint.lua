@@ -447,16 +447,32 @@ local function StyleLabel(frame, opts, upper)
   end
 end
 
---- The sort mark of a column header.
----@param sort string|nil
----@return string
-local function SortMark(sort)
-  if sort == "desc" then
-    return " ▼"
-  elseif sort == "asc" then
-    return " ▲"
+--- The sort mark of a column header: an arrow icon after the label (the arrow glyphs are not in every bundled font, so the
+--- mark is drawn, never typed). The icon is hidden when the column is not sorted.
+---@param frame table the header cell
+---@param label table|nil its label (a FontString), the mark follows its text
+---@param sort string|nil "asc" or "desc"
+local function PaintSortMark(frame, label, sort)
+  local icon = frame._sortIcon
+  if sort ~= "asc" and sort ~= "desc" then
+    if icon then
+      icon:Hide()
+    end
+    return
   end
-  return ""
+  if not icon then
+    icon = frame:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(8, 8)
+    frame._sortIcon = icon
+  end
+  icon:ClearAllPoints()
+  if label and label.GetStringWidth then
+    icon:SetPoint("LEFT", label, "LEFT", (label:GetStringWidth() or 0) + 4, 0)
+  else
+    icon:SetPoint("LEFT", frame, "LEFT", 6, 0)
+  end
+  Theme.Icons.Bind(icon, sort == "asc" and "up" or "down", "muted")
+  icon:Show()
 end
 
 --- The 2 px accent line at the left of an active navigation item.
@@ -678,12 +694,11 @@ local function applyRole(frame, role, opts)
       Theme.Color(rule, "rule")
       rule:Show()
     end
-    if opts.text or opts.sort then
-      local label = opts.label or frame.label or frame._label
-      if type(label) == "table" and label.SetText then
-        label:SetText(tostring(opts.text or "") .. SortMark(opts.sort))
-      end
+    local label = opts.label or frame.label or frame._label
+    if opts.text ~= nil and type(label) == "table" and label.SetText then
+      label:SetText(tostring(opts.text))
     end
+    PaintSortMark(frame, label, opts.sort)
   elseif role == "table.row" then
     -- The prototype stripes only the even rows; an odd row shows the window behind it.
     if opts.selected then

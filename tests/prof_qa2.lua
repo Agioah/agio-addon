@@ -31,7 +31,9 @@ return function(Test, AssertEq, AssertTrue)
 	-- Runs body with the stand-ins installed. env.ids is the open profession's recipe list; env.queue holds the chunks
 	-- the timer was asked to run; env.reads counts the schematic reads per recipe.
 	local function WithStandIns(body)
-		local saved = { ts = _G.C_TradeSkillUI, timer = _G.C_Timer, item = _G.C_Item, log = Agio.Log }
+		local saved = { ts = _G.C_TradeSkillUI, timer = _G.C_Timer, item = _G.C_Item, log = Agio.Log, clock = _G.debugprofilestop }
+		_G.debugprofilestop = nil -- no frame clock: every slice reads exactly its least number of recipes
+		CP.ForgetOutputIndex()
 		local env = { queue = {}, reads = {}, logs = {}, itemCalls = 0, ids = {}, schematic = Schematic }
 		_G.C_TradeSkillUI = {
 			GetAllRecipeIDs = function()
@@ -58,6 +60,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local ok, err = pcall(body, env)
 		_G.C_TradeSkillUI, _G.C_Timer, _G.C_Item, Agio.Log = saved.ts, saved.timer, saved.item, saved.log
+		_G.debugprofilestop = saved.clock
 		if not ok then
 			error(err, 0)
 		end
@@ -184,16 +187,48 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(reuse[1].module, "prof.index", "reuse is logged under prof.index")
 			AssertEq(reuse[1].data.recipes, 12, "reuse logs the recipe count")
 
-			-- One recipe leaves the profession: the rest is kept, nothing is read again.
+			-- One recipe leaves the profession: the rest is known, so the answer is immediate.
 			env.ids = Range(7301, 11)
-			AssertEq(CP.RequestOutputIndex("advisor", nil), false, "a changed recipe set builds again")
-			while Frame(env) do
-			end
+			AssertEq(CP.RequestOutputIndex("advisor", nil), true, "a changed set of known recipes is ready at once")
+			AssertEq(#env.queue, 0, "and spends no frame")
 			AssertEq(TotalReads(env), reads, "the kept recipes are not read again")
 			local start = LogsOf(env, "start")[1]
 			AssertEq(start.data.recipes, 11, "the new build covers 11 recipes")
 			AssertEq(start.data.kept, 11, "all 11 remaining recipes are kept")
 			AssertEq(CP.RequestOutputIndex("advisor", nil), true, "after the rebuild the index is ready again")
+		end)
+	end)
+
+	Test("Output index: going back to a profession of this session reads nothing and is ready at once", function()
+		WithStandIns(function(env)
+			local first, second = Range(7501, 20), Range(7601, 20)
+			for _, ids in ipairs({ first, second }) do
+				env.ids = ids
+				CP.RequestOutputIndex("advisor", nil)
+				while Frame(env) do
+				end
+			end
+			local reads = TotalReads(env)
+			env.ids = first
+			AssertEq(CP.RequestOutputIndex("advisor", nil), true, "the first profession is ready at once")
+			AssertEq(TotalReads(env), reads, "with no schematic read")
+			AssertEq(CP.OutputFinder(second)(8602), 7602, "the finder of a list answers its own recipes")
+			AssertEq(CP.OutputFinder(second)(8502), nil, "and never those of another profession")
+		end)
+	end)
+
+	Test("Output index: a frame clock lets a slice read more recipes until its milliseconds are spent", function()
+		WithStandIns(function(env)
+			local ms = 0
+			_G.debugprofilestop = function() ms = ms + 0.25; return ms end
+			env.ids = Range(7701, 200)
+			CP.RequestOutputIndex("advisor", nil)
+			Frame(env)
+			local read = TotalReads(env)
+			AssertTrue(read > 8 and read < 200, "more than the least, not the whole profession: " .. read)
+			while Frame(env) do
+			end
+			AssertEq(TotalReads(env), 200, "and the rest in the next frames")
 		end)
 	end)
 

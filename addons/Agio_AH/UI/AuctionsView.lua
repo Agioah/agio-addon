@@ -1145,7 +1145,7 @@ function AuctionsView.Create(parent)
 				attempt = step.sendAttempt, commodity = commodity == true, offers = count, outcome = outcome,
 			})
 			if priced then
-				Agio.AH.Query.RecordSearchAnswer(step.entry.itemKey, offers)
+				-- The price is stored by the query's central recorder, from the event.
 				Step()
 				Render()
 				return

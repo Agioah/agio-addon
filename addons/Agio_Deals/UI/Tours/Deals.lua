@@ -11,13 +11,13 @@ local TOUR = "tour_deals"
 Agio.Strings.Register(TOUR, {
 	route_title = { es = "Ruta y precios", en = "Route and prices" },
 	route_text = {
-		es = "Compra en una casa y vende en la otra: elige la ruta y, con la subasta abierta, actualiza los precios.",
-		en = "Buy in one house and sell in the other: pick the route and, with the auction open, refresh the prices.",
+		es = "Compra en una casa y vende en la otra: elige la ruta para ver sus objetos y sus ganancias.",
+		en = "Buy in one house and sell in the other: pick the route to see its items and profits.",
 	},
 	sections_title = { es = "Tipos y búsqueda", en = "Types and search" },
 	sections_text = {
-		es = "Ve solo materiales, equipo o el resto, y busca por nombre para ir directo al objeto.",
-		en = "See only trade goods, gear or the rest, and search by name to go straight to an item.",
+		es = "Ve solo materiales, equipo o el resto; busca por nombre y actualiza sus precios con el botón de al lado.",
+		en = "See only trade goods, gear or the rest, search by name, and refresh the prices with the button beside it.",
 	},
 	columns_title = { es = "Lee las columnas", en = "Read the columns" },
 	columns_text = {
@@ -105,8 +105,8 @@ Agio.Tour.Register({
 	section = "_",
 	strings = TOUR,
 	steps = {
-		{ at = Zones("route", "refresh"), title = "route_title", text = "route_text" },
-		{ at = Zones("sections", "search"), title = "sections_title", text = "sections_text" },
+		{ at = Zones("route"), title = "route_title", text = "route_text" },
+		{ at = Zones("sections", "search", "refresh"), title = "sections_title", text = "sections_text" },
 		{ at = Zones("columns"), title = "columns_title", text = "columns_text" },
 		{ at = Zones("detail"), title = "detail_title", text = "detail_text", mouse = "left" },
 		{ at = IgnoreZones, title = "ignore_title", text = "ignore_text", mouse = "left" },

@@ -1,6 +1,6 @@
 -- Offline tests for the Professions craft queue (Agio_Professions/Core/CraftQueue.lua, SPEC D9, D23): Craft Next never blocks
 -- on a requirement the client reports as not met (it logs each one), sends one craft per click, and
--- takes it off the queue only when the client confirms the craft (TRADE_SKILL_ITEM_CRAFTED_RESULT). The per-character
+-- takes it off the queue only when the client confirms the craft (UNIT_SPELLCAST_SUCCEEDED of the recipe). The per-character
 -- queue lives in Agio.db.profQueue and is never written under a guessed character key.
 -- Registered in tests/run.lua after CraftQueue.lua is loaded.
 return function(Test, AssertEq, AssertTrue)
@@ -170,7 +170,7 @@ return function(Test, AssertEq, AssertTrue)
 				clock.now = 3
 				AssertEq(CQ.CraftNext(q), true, "302 is sent")
 				AssertEq(CQ.GetPendingCountForTests(), 1, "the refused craft is dropped: only 302 is pending")
-				AssertEq(CQ.OnCraftResult(302), true, "the result is taken for 302")
+				AssertEq(CQ.ConfirmCraft(302), true, "the result is taken for 302")
 				AssertEq(#q, 0, "302 leaves the queue, and nothing else is touched")
 			end)
 		end)
@@ -239,10 +239,10 @@ return function(Test, AssertEq, AssertTrue)
 				clock.now = 0.4
 				AssertEq(CQ.CraftNext(q), true, "the second click sends")
 				AssertEq(CQ.GetPendingCountForTests(), 2, "both crafts are fresh: neither is dropped")
-				AssertEq(CQ.OnCraftResult(306), true, "the first result takes one off")
+				AssertEq(CQ.ConfirmCraft(306), true, "the first result takes one off")
 				AssertEq(q[1].count, 1, "one left after the first result")
 				AssertEq(CQ.GetPendingCountForTests(), 1, "one craft still pending")
-				AssertEq(CQ.OnCraftResult(306), true, "the second result takes the last one off")
+				AssertEq(CQ.ConfirmCraft(306), true, "the second result takes the last one off")
 				AssertEq(#q, 0, "the recipe leaves the queue")
 			end)
 		end)
@@ -285,7 +285,102 @@ return function(Test, AssertEq, AssertTrue)
 		WithEnv(function()
 			local q = StoreQueue({ { recipeID = 123, count = 2 } })
 			AssertEq(CQ.ConfirmCraft(), false, "nothing was sent by Craft Next, so nothing is confirmed")
-			AssertEq(q[1].count, 2, "the queue is untouched by a craft made by hand")
+			AssertEq(q[1].count, 2, "the queue is untouched")
+		end)
+	end)
+
+	Test("CraftQueue: every finished cast of a queued recipe takes one off, sent by Agio or by the game's window, and never twice", function()
+		WithEnv(function()
+			MetClient()
+			local q = StoreQueue({ { recipeID = 401, count = 4 } })
+			AssertEq(CQ.CraftNext(q), true, "Craft Next sends one")
+			CQ.OnSpellcastStart("player", "Q-1", 401)
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-1", 401), true, "its cast finishes")
+			AssertEq(q[1].count, 3, "one less")
+			AssertEq(CQ.GetPendingCountForTests(), 0, "nothing is pending")
+			CQ.OnCraftResult({})
+			AssertEq(q[1].count, 3, "the craft result of the same craft does not count again")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-1", 401), false, "the same cast does not count again")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-2", 401), true, "a craft made in the game's window counts")
+			AssertEq(q[1].count, 2, "one less")
+			AssertEq(CQ.OnSpellcastSucceeded("party1", "Q-3", 401), false, "another player's cast does not count")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-4", 999), false, "a spell that is not queued changes nothing")
+			local savedSecret = _G.issecretvalue
+			_G.issecretvalue = function() return true end
+			local ok, counted = pcall(CQ.OnSpellcastSucceeded, "player", "Q-5", 401)
+			_G.issecretvalue = savedSecret
+			AssertTrue(ok and counted == false, "a hidden spell id is never compared")
+			AssertEq(q[1].count, 2, "the queue keeps its count")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-6", 401), true, "the third")
+			AssertEq(CQ.OnSpellcastSucceeded("player", "Q-7", 401), true, "the last")
+			AssertEq(#q, 0, "the recipe leaves the queue")
+		end)
+	end)
+
+	Test("CraftQueue: Craft all goes down with each cast of its series, whatever the client says of the results", function()
+		WithEnv(function()
+			MetClient()
+			local q = StoreQueue({ { recipeID = 402, count = 3 } })
+			local savedMax = Agio.MODULES.AdvisorModel.MaxCraftsDirect
+			Agio.MODULES.AdvisorModel.MaxCraftsDirect = function() return 3 end
+			local ok, err = pcall(function()
+				AssertEq(CQ.CraftAll(q), true, "the batch is sent")
+				for i = 1, 3 do
+					CQ.OnSpellcastStart("player", "B-" .. i, 402)
+					AssertEq(CQ.OnSpellcastSucceeded("player", "B-" .. i, 402), true, "cast " .. i .. " finishes")
+					AssertEq(q[1] and q[1].count or 0, 3 - i, "left after cast " .. i)
+				end
+				AssertEq(CQ.GetPendingCountForTests(), 0, "the batch is over")
+			end)
+			Agio.MODULES.AdvisorModel.MaxCraftsDirect = savedMax
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Materials: units bought at the Auction House stop being to buy, and collecting them from the mailbox never counts them twice", function()
+		WithEnv(function()
+			local savedBought, savedCount, savedTime = Agio.db.profBought, Agio.Inventory.GetCount, _G.time
+			local bags, now = 2, 1000000
+			Agio.db.profBought = nil
+			Agio.Inventory.GetCount = function() return bags end
+			_G.time = function() return now end
+			local ok, err = pcall(function()
+				local function Row()
+					local data = Agio.MODULES.AdvisorModel.GetQueueMaterials({ { recipeID = 9001, count = 1 } },
+						{ bagCount = function() return bags end },
+						function()
+							return { tree = { reagents = { { itemID = 4001, name = "Bar", qty = 10, unitCost = 5, bestSource = "ah" } } } }
+						end)
+					return data.rows[1]
+				end
+				AssertEq(Row().buy, 8, "eight are missing")
+				Agio.Events.Emit("AH_BUY_COMPLETED", { itemKey = "i:4001", name = "Bar", qty = 5, totalCopper = 25 })
+				AssertEq(CQ.GetBoughtInMail(4001), 5, "five wait in the mailbox")
+				AssertEq(Row().buy, 3, "three are left to buy")
+				AssertEq(Row().mail, 5, "the row says how many wait")
+				AssertEq(Row().cost, 15, "the cost is that of the three")
+				bags = 3
+				CQ.CollectBought()
+				AssertEq(CQ.GetBoughtInMail(4001), 5, "loot away from the mailbox collects nothing")
+				AssertEq(Row().buy, 2, "the looted one counts too")
+				CQ.SetMailOpen(true)
+				bags = 7
+				CQ.CollectBought()
+				AssertEq(CQ.GetBoughtInMail(4001), 1, "four were collected")
+				AssertEq(Row().buy, 2, "collecting changes nothing of what is left")
+				bags = 8
+				CQ.CollectBought()
+				CQ.SetMailOpen(false)
+				AssertEq(CQ.GetBoughtInMail(4001), 0, "all collected")
+				AssertEq(Row().buy, 2, "still two")
+				CQ.OnAuctionBought({ itemKey = "i:4001", qty = 5 })
+				AssertEq(Row().buy, 0, "covered")
+				now = now + 31 * 86400
+				AssertEq(CQ.GetBoughtInMail(4001), 0, "a purchase older than the mail's life no longer counts")
+			end)
+			Agio.db.profBought, Agio.Inventory.GetCount, _G.time = savedBought, savedCount, savedTime
+			CQ.SetMailOpen(false)
+			if not ok then error(err, 0) end
 		end)
 	end)
 
@@ -507,10 +602,11 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(#notifies, 1, "one toast when the craft is sent")
 				AssertEq(notifies[1].text, Agio.Strings.T("prof", "queue_craft_sent", "Synthetic Recipe", 1),
 					"the toast says the craft was sent, with one left")
-				AssertEq(changed, 0, "sending alone does not change the queue")
+				AssertEq(changed, 1, "sending emits one change, so Craft all turns busy; the queue itself is untouched")
+				AssertEq(q[1].count, 2, "still two in the queue before the client confirms")
 				AssertEq(CQ.ConfirmCraft(), true, "the client confirms the craft")
 				AssertEq(q[1].count, 1, "one left in the queue")
-				AssertEq(changed, 1, "the confirmed craft notifies the change")
+				AssertEq(changed, 2, "the confirmed craft notifies the change")
 				okCraft = CQ.CraftNext(q)
 				AssertTrue(okCraft, "the last craft is sent")
 				AssertEq(#notifies, 2, "a second toast")

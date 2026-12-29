@@ -313,7 +313,6 @@ local CORE_SNAPSHOT_KEYS = {
 	"tooltipShowDisenchant",
 	"tooltipLineOrder",
 	"mailThrottleSec",
-	"mailAutoRefreshOver50",
 	"inventorySources",
 	"priceDownload",
 	"dataRetention",

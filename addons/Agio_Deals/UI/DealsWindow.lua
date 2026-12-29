@@ -41,10 +41,15 @@ local ICON_OPTS = { iconSize = 10, restAlpha = 0.3 } -- the glyph is discreet, a
 local ICON_ACTIVE_ALPHA = 1 -- the header icon while the ignored view is on
 local ACTION_MARGIN = 2 -- room between a row's trailing control and the row's right edge
 local ACTION_W = ACTION_ICON + 2 * ACTION_MARGIN -- room the ignore icon takes at the right of a row
-local REFRESH_SIZE = 22 -- the refresh button of the title bar: the height of the title bar controls
+local REFRESH_BTN = 28 -- the refresh icon at the right of the search box: the size of the Buy list's refresh button
+local REFRESH_ICON = 14 -- its glyph
+local REFRESH_REST_ALPHA = 0.75 -- its glyph at rest, as the Buy list's
+local REFRESH_GAP = 6 -- between the search box and the refresh icon
+local SEARCH_CENTER = (REFRESH_BTN - SEARCH_H) / 2 -- the search box is centred on the refresh icon
+local REFRESH_BUSY_ALPHA = 0.5 -- the icon while a run goes on or waits
+local REFRESH_DIM_ALPHA = 0.35 -- the icon when a refresh cannot run now (its tooltip gives the reason)
 local BADGE_H = 16 -- the SYNC badge of the title bar
 local BADGE_PAD = 6 -- the badge text's side room
-local BADGE_GAP = 8 -- between the SYNC badge and the refresh button
 local ROW_RIGHT_INSET = 8 -- a row's right edge, from the right edge of the list box
 local HEADER_RIGHT_INSET = 6 -- the header bar's right edge, from the right edge of the list box
 local HEADER_ICON_X = -(ROW_RIGHT_INSET - HEADER_RIGHT_INSET) - ACTION_MARGIN -- the header icon sits over the rows' icons
@@ -134,7 +139,7 @@ end
 ---@field syncBadgeText FontString|nil
 ---@field syncRole string|nil the paint role of the badge ("badge.acc" or "badge.warn")
 ---@field searchBox EditBox|nil the item search over the list (Agio.ItemMatch)
----@field refreshBtn ArbToolButton|nil the refresh of the open house's prices (only while an Auction House is open)
+---@field refreshBtn ArbToolButton|nil the refresh of the list's prices, at the right of the search box (always shown; dimmed when it cannot run)
 ---@field selectedKey string|nil the key of the selected row (the aside shows its detail)
 ---@field aside table|nil the aside's parts (BuildAside, UpdateAside)
 ---@field refresh AHPriceRefreshRun|nil the price refresh run of Agio_AH (PriceRefresh.New), started and stopped by the window
@@ -174,7 +179,7 @@ local S = {
     syncBadgeText = nil,
     syncRole = nil,
     searchBox = nil, -- the item search over the list (Agio.ItemMatch)
-    refreshBtn = nil, -- the refresh of the open house's prices (only while an Auction House is open)
+    refreshBtn = nil, -- the refresh of the list's prices, at the right of the search box (always shown; dimmed when it cannot run)
     selectedKey = nil, -- the key of the selected row: the aside shows its detail
     aside = nil, -- the aside's parts (BuildAside)
     refresh = nil, -- the PriceRefresh run of this window (Agio_AH; nil without it)
@@ -497,6 +502,7 @@ end
 
 -- Forward declaration: the aside is built with the window (BuildAside) and filled by UpdateAside.
 local UpdateAside
+local UpdateRefreshState
 local LayoutAsideActions
 
 -- Filters and sorts the rows, then draws them. The list goes back to its top unless keepScroll (a refresh of the same list).
@@ -511,6 +517,8 @@ local function ApplyFilterAndSort(keepScroll)
     UpdateAside()
     if S.frame and S.frame.nav then S.frame.nav:Refresh() end
     if S.scrollBar and not keepScroll then S.scrollBar:SetOffset(0, true) end
+    -- The list on screen is what the refresh asks for: its state (dimmed when the list is empty) follows the filters.
+    UpdateRefreshState()
     RenderRows()
 end
 
@@ -683,37 +691,78 @@ local function OpenHouseKey()
     return AH.GetOpenHouseKey()
 end
 
-local function RefreshAvailable()
-    local PR = PriceRefreshModule()
-    return PR ~= nil and type(PR.New) == "function" and OpenHouseKey() ~= nil
+-- The open house is the source or the destination of the route (the refresh reads the open house's prices for the rows).
+local function RouteUsesOpenHouse()
+    local open = OpenHouseKey()
+    return S.activeDir ~= nil and open ~= nil and (open == S.activeDir.from or open == S.activeDir.to)
 end
 
-local function UpdateRefreshVisibility()
-    if S.refreshBtn then
-        S.refreshBtn:SetShown(RefreshAvailable())
+-- Why the refresh cannot run now: the key of its reason text (the tooltip and the toast), nil when it can. The rows are the list
+-- on screen (S.filteredRows), so an empty list is a reason too.
+local function RefreshBlockKey()
+    if not PriceRefreshModule() then
+        return "refresh_unavailable"
     end
+    if not OpenHouseKey() then
+        return "refresh_no_ah"
+    end
+    if not RouteUsesOpenHouse() then
+        return "refresh_route_closed"
+    end
+    if #S.filteredRows == 0 then
+        return "refresh_no_items"
+    end
+    return nil
 end
 
-local function SetRefreshBusy(busy)
-    if not S.refreshBtn then
+-- A run that goes on, or waits for the client, is running: its icon is the busy look and a click stops it.
+local function RefreshRunning()
+    local run = S.refresh
+    return run ~= nil and (run.IsRunning() or run.IsWaiting())
+end
+
+-- The refresh icon follows its state: the busy look while a run goes on, dimmed with the reason as its tooltip when it cannot run,
+-- and the plain tooltip when it can. Called on every change that can move the state (the list, the route, the house, the run).
+UpdateRefreshState = function()
+    local btn = S.refreshBtn
+    if not btn then
         return
     end
-    S.refreshBtn._refreshBusy = busy == true
-    S.refreshBtn:SetAlpha(busy and 0.5 or 1)
+    local running = RefreshRunning()
+    local blockKey = (not running) and RefreshBlockKey() or nil
+    btn._refreshBusy = running
+    btn._tooltip = Strings.T(blockKey or "refresh_tip")
+    if running then
+        btn:SetAlpha(REFRESH_BUSY_ALPHA)
+    elseif blockKey then
+        btn:SetAlpha(REFRESH_DIM_ALPHA)
+    else
+        btn:SetAlpha(1)
+    end
 end
 
 local function LayoutAll()
     if not S.frame or not S.content then return end
     local avail = S.lastAvail or Model.Availability()
 
+    -- The search row: the refresh icon at the right edge, the search box from the left edge up to the icon's gap, both on
+    -- one centre line (the row is as tall as the icon).
+    if S.refreshBtn then
+        S.refreshBtn:ClearAllPoints()
+        S.refreshBtn:SetPoint("TOPRIGHT", S.content, "TOPRIGHT", -PAD_X, -SEARCH_TOP)
+    end
     if S.searchBox then
         S.searchBox:ClearAllPoints()
-        S.searchBox:SetPoint("TOPLEFT", S.content, "TOPLEFT", PAD_X, -SEARCH_TOP)
-        S.searchBox:SetPoint("TOPRIGHT", S.content, "TOPRIGHT", -PAD_X, -SEARCH_TOP)
+        S.searchBox:SetPoint("TOPLEFT", S.content, "TOPLEFT", PAD_X, -(SEARCH_TOP + SEARCH_CENTER))
+        if S.refreshBtn then
+            S.searchBox:SetPoint("TOPRIGHT", S.refreshBtn, "TOPLEFT", -REFRESH_GAP, -SEARCH_CENTER)
+        else
+            S.searchBox:SetPoint("TOPRIGHT", S.content, "TOPRIGHT", -PAD_X, -(SEARCH_TOP + SEARCH_CENTER))
+        end
         S.searchBox:SetHeight(SEARCH_H)
     end
 
-    local listTop = SEARCH_TOP + SEARCH_H + LIST_GAP
+    local listTop = SEARCH_TOP + REFRESH_BTN + LIST_GAP
     if S.warnBanner then
         if UpdateBanner(avail) then
             S.warnBanner:ClearAllPoints()
@@ -744,7 +793,7 @@ local function LayoutAll()
     end
 
     UpdateSyncBadge(avail)
-    UpdateRefreshVisibility()
+    UpdateRefreshState()
     LayoutColumns()
     RenderRows()
     if S.aside then LayoutAsideActions() end
@@ -1311,13 +1360,11 @@ local function EnsureRefreshRun()
             return gate and type(gate.HasWaitingUser) == "function" and gate.HasWaitingUser() or false
         end,
         onProgress = function()
-            if S.refresh and S.refresh.IsRunning() then
-                SetRefreshBusy(true)
-            end
+            UpdateRefreshState()
             UpdateStatus()
         end,
         onStop = function(reason)
-            SetRefreshBusy(false)
+            UpdateRefreshState()
             UpdateStatus()
             Agio.Log("info", LOG, "refresh.stopped", "Arbitrage price refresh ended", { reason = reason })
         end,
@@ -1325,55 +1372,36 @@ local function EnsureRefreshRun()
     return S.refresh
 end
 
--- The rows the price refresh covers: every row of the chosen route, ignored ones included, in its three sections. The section on
--- screen comes first, in its sorted order; then the other sections in their order, each sorted the same way. No cap.
-local function RefreshRows()
-    local order = { S.kind }
-    for _, sec in ipairs(SECTIONS) do
-        if sec.id ~= S.kind then order[#order + 1] = sec.id end
-    end
-    local out = {}
-    for _, kind in ipairs(order) do
-        local part = Model.Filter(S.allRows, { kind = kind, showHidden = false, query = "" })
-        for _, row in ipairs(Model.Filter(S.allRows, { kind = kind, showHidden = true, query = "" })) do
-            part[#part + 1] = row
-        end
-        Model.Sort(part, S.sortBy, S.sortDesc, NameForSort)
-        for _, row in ipairs(part) do
-            out[#out + 1] = row
-        end
-    end
-    return out
-end
-
+-- The refresh of the list on screen: the rows the window shows now (S.filteredRows, the section, the search, the sales filter and
+-- the ignored view), in their order, with no cap. PR.Entries copies them at the start, so the rows that change or leave during the
+-- run do not cut it.
 local function StartDealsRefresh()
-    local PR = PriceRefreshModule()
-    if not PR then
-        Kit.Notify(Strings.T("refresh_unavailable"), "warn")
-        return
-    end
-    if not OpenHouseKey() then
-        Kit.Notify(Strings.T("refresh_no_ah"), "warn")
-        return
-    end
-    local run = EnsureRefreshRun()
-    if not run then
-        return
-    end
-    -- A second click stops the run, as the Buy tab's refresh does.
-    if run.IsRunning() or run.IsWaiting() then
+    local run = S.refresh
+    -- A second click stops a run that goes on or waits, whatever its state now.
+    if run and RefreshRunning() then
         run.Stop("second_click")
-        SetRefreshBusy(false)
+        UpdateRefreshState()
         return
     end
-    local list = PR.Entries(RefreshRows(), nil)
+    local blockKey = RefreshBlockKey()
+    if blockKey then
+        Agio.Log("debug", LOG, "refresh.blocked", "Arbitrage price refresh not started", { reason = blockKey })
+        Kit.Notify(Strings.T(blockKey), blockKey == "refresh_no_items" and "info" or "warn")
+        return
+    end
+    local PR = PriceRefreshModule()
+    run = EnsureRefreshRun()
+    if not PR or not run then
+        return
+    end
+    local list = PR.Entries(S.filteredRows, nil)
     if #list == 0 then
         Kit.Notify(Strings.T("refresh_no_items"), "info")
         return
     end
     local result, reason = run.StartWhenFree(list, "deals")
     if result == false then
-        SetRefreshBusy(false)
+        UpdateRefreshState()
         if reason == "empty" then
             Kit.Notify(Strings.T("refresh_no_items"), "info")
         elseif reason ~= nil then
@@ -1381,14 +1409,13 @@ local function StartDealsRefresh()
         end
         return
     end
-    SetRefreshBusy(true)
+    UpdateRefreshState()
     Agio.Log("info", LOG, "refresh.started", "Arbitrage price refresh started", {
         house = OpenHouseKey(), items = #list, state = result,
     })
 end
 
--- The title bar controls: the SYNC badge, then the refresh of the open house's prices (shown only while an Auction House is
--- open and Agio_AH is loaded), left of the close button.
+-- The title bar controls: the SYNC badge, at the right, left of the close button. The refresh icon is in the search row.
 local function BuildTitleExtra(extra)
     local badge = _G.CreateFrame("Frame", nil, extra)
     badge:SetPoint("RIGHT", extra, "RIGHT", 0, 0)
@@ -1400,12 +1427,6 @@ local function BuildTitleExtra(extra)
     label:SetText(Strings.T("menu_tag_sync"))
     S.syncBadgeText = label
     badge:SetWidth((Theme.MeasureText(label) or 0) + 2 * BADGE_PAD)
-
-    S.refreshBtn = Kit.CreateIgnoreButton(extra, REFRESH_SIZE, Strings.T("refresh_tip"), StartDealsRefresh, {
-        iconName = "refresh", iconSize = 16, restAlpha = 0.7,
-    })
-    S.refreshBtn:SetPoint("RIGHT", badge, "LEFT", -BADGE_GAP, 0)
-    UpdateRefreshVisibility()
 end
 
 -- The sections as the shell navigation reads them: the names and the counts follow the language and the rows (functions).
@@ -1491,6 +1512,12 @@ local function BuildWindow()
     S.searchBox:HookScript("OnTextChanged", function()
         ApplyFilterAndSort()
     end)
+
+    -- The refresh of the list's prices, at the right of the search box (the Buy list's refresh icon). Always shown: dimmed with its
+    -- reason when it cannot run (UpdateRefreshState).
+    S.refreshBtn = Kit.CreateIgnoreButton(frame.content, REFRESH_BTN, Strings.T("refresh_tip"), StartDealsRefresh, {
+        iconName = "refresh", iconSize = REFRESH_ICON, restAlpha = REFRESH_REST_ALPHA,
+    })
 
     S.warnBanner = _G.CreateFrame("Frame", nil, frame.content)
     S.warnText = Text.Create(S.warnBanner, "warn", 11)
@@ -1590,18 +1617,18 @@ end
 -- closes, because its searches no longer have an answer.
 if Agio.Events and Agio.Events.RegisterWoWEvent then
     Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", function()
-        UpdateRefreshVisibility()
+        UpdateRefreshState()
         if IsShown() then LayoutAll() end
     end)
     Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
         if S.refresh then S.refresh.Stop("ah_closed") end
-        UpdateRefreshVisibility()
+        UpdateRefreshState()
         if IsShown() then LayoutAll() end
     end)
 end
 if Agio.Events and Agio.Events.On then
     Agio.Events.On("AH_HOUSE_CHANGED", function()
-        UpdateRefreshVisibility()
+        UpdateRefreshState()
         if IsShown() then LayoutAll() end
     end)
 end
@@ -1647,7 +1674,7 @@ function M.Show()
     UpdateIgnoredControls()
     UpdateStatus()
     UpdateAside()
-    UpdateRefreshVisibility()
+    UpdateRefreshState()
     frame:Show()
     Agio.Log("info", LOG, "window.shown", "Arbitrage window shown", {
         direction = S.activeDir and S.activeDir.key or "none",

@@ -391,7 +391,7 @@ Test("Theme.Window: sizes match DECISIONS, header/subtitle/aside/footer/status/t
 		finder = { 640, 520, 520, 380, 960, 800 },
 		farm = { 460, 300, 380, 200, 640, 600 },
 		quicklist = { 340, 680, 300, 360, 460, 960 },
-		matlist = { 360, 460, 300, 280, 480, 800 },
+		matlist = { 220, 200, 210, 54, 360, 800 },
 		welcome = { 760, 620, 760, 620, 760, 620 },
 	}
 	for key, s in pairs(expected) do

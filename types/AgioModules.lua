@@ -13,7 +13,7 @@
 
 ---@class AgioDbWindowLayout
 ---@field profAdvisor table|nil the saved layout of the profit advisor window (Agio_Professions); nil when docked
----@field matlist table|nil the saved layout of the materials list window (Agio_Professions)
+---@field matlistCompact table|nil the saved layout of the materials list window (Agio_Professions)
 
 -- A panel of the accounting Dashboard that the host refreshes: the item table, the overview cards and the summary.
 -- The frame Agio.UI.ChartWidget.Create returns (Agio/UI/ChartWidget.lua): SetData gives it the points to draw.
