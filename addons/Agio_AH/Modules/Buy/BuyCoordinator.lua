@@ -404,14 +404,12 @@ local function ConfirmQuote(q, feedback)
 		Agio.Log("warn", LOG, "ask.stale", "The confirmation no longer matches a live quote: nothing bought", {
 			itemID = q.item and q.item.id, qty = q.qty,
 		})
-		-- The list on screen is out of date (R blinks) before the player is told the offer is gone.
-		Agio.AH.Buy.MarkListStale(Refusal.OFFER_GONE)
-		if presenter and presenter.ShowOfferGone then
-			presenter.ShowOfferGone()
-		end
-		-- The row's click ends here (nothing bought), so its attempt is never left open. Its reason is the offer gone one the
-		-- toast above names, so the Sniper row of that lot leaves its list too.
-		EndClick(onEnd, false, Refusal.OFFER_GONE)
+		-- The list on screen is out of date (R blinks) before the player is told the quote is stale.
+		Agio.AH.Buy.MarkListStale(Refusal.STALE_QUOTE)
+		ShowRefusal(Refusal.STALE_QUOTE)
+		-- The row's click ends here (nothing bought), so its attempt is never left open. STALE_QUOTE lets the Sniper
+		-- recheck the item live instead of dropping the row as permanently gone.
+		EndClick(onEnd, false, Refusal.STALE_QUOTE)
 		return
 	end
 	local itemID = q.offer.itemID or q.item.id

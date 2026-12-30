@@ -1332,6 +1332,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "La oferta ya no está disponible.",
 			en = "The offer is no longer available.",
 		},
+		stale_quote = {
+			es = "La cotización ya no es válida. Vuelve a consultar el objeto.",
+			en = "The quote is no longer valid. Check the item again.",
+		},
+		row_unconfirmed = {
+			es = "No se pudo confirmar si la oferta sigue en venta. Pulsa R.",
+			en = "Could not confirm whether the offer is still for sale. Press R.",
+		},
 		sniper_stopped_busy = {
 			es = "Sniper detenido: hay una operación en curso.",
 			en = "Sniper stopped: an operation is in progress.",

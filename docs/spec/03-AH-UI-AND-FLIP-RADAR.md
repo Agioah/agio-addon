@@ -1306,14 +1306,23 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
     is never answered (`browse.watchdog`) removes the rows of that category too, so no row stays that the live Auction House has
     not confirmed. A lot that is still for sale comes back in the next pass.
   - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
-    adds or reprices a row.
-  - A purchase refused because the lot is gone (`OFFER_GONE`) removes its row and shows exactly one toast with the existing
-    `offer_gone` text on every path (commodity, item, Sniper, Buy tab), never zero or two.
+    adds or reprices a row. For a commodity, a row is kept only when the complete live answer still holds an offer of another
+    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer for the item the
+    Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes rows that the answer confirmed.
+  - When a category browse is sent again (pause and resume, reopened Auction House, or retry), its extra-page count resets so
+    all pages of that browse are read.
+  - A purchase refused because the lot is gone (`OFFER_GONE`, confirmed by complete results) removes its row, marks the list
+    out of date, and shows exactly one toast with the existing `offer_gone` text on every path (commodity, item, Sniper, Buy
+    tab), never zero or two. When results are not complete and the live row cannot be confirmed (`ROW_UNCONFIRMED`), it marks
+    the list out of date, shows one `row_unconfirmed` toast, and the Sniper rechecks the item instead of treating it as gone.
+  - A stale quote (`STALE_QUOTE`, a confirmation whose live quote is no longer active) is not a gone offer: it marks the list
+    out of date, shows one `stale_quote` toast, and lets the Sniper search the item live again instead of dropping the row for
+    good.
   - A purchase refused by the server with a game error (`GAME_ERROR`) removes the item's rows from being shown as buyable and
     queues a live search of that item ahead of everything else. A lot already sold stays gone; a lot still for sale (for
     example a refusal for not enough money) comes back when the live answer confirms it.
-  - Closing the Auction House empties the list, whatever the state of the scan. A category or BiS list that leaves the scan
-    takes its rows with it.
+  - Closing the Auction House empties the list, whatever the state of the scan. A category, subcategory or BiS class that leaves
+    the scan takes its rows with it at once.
 - Sniper and Buy never read each other's answers, except to remove the sold lots of the Sniper list (above): `Agio.AH.Query.SearchOwner` records the module of the last search,
   normalized for both `itemKey` tables and item IDs. The Sniper only reads `sniper` answers; Buy ignores `sniper` ones.
 - **Offer limit (`sniperMaxCrowdLots`).** Every item counts, whatever its kind. The count is the offers of other players that

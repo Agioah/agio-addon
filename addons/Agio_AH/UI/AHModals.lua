@@ -26,7 +26,7 @@ local SHOWN = {
 	[Refusal.UNCONFIRMED] = true, [Refusal.GAME_ERROR] = true, [Refusal.FAILED] = true, [Refusal.NOT_ENOUGH_GOLD] = true,
 	[Refusal.PRICE_CHANGED] = true, [Refusal.QUANTITY_CHANGED] = true, [Refusal.UNAVAILABLE] = true,
 	[Refusal.API_MISSING] = true, [Refusal.INDEX_DESYNC] = true, [Refusal.DROPPED] = true, [Refusal.NO_QUOTE] = true,
-	[Refusal.BROWSING] = true, [PostRefusal.POST_FEWER_UNITS] = true,
+	[Refusal.STALE_QUOTE] = true, [Refusal.BROWSING] = true, [PostRefusal.POST_FEWER_UNITS] = true,
 }
 
 local function BV()
@@ -39,6 +39,9 @@ end
 ---@param ... any optional refusal arguments (e.g. Gate.GetBusyKind() or formatted gold amounts)
 function AHModals.ShowRefusal(reason, ...)
 	if reason == Refusal.OFFER_GONE then
+		return
+	end
+	if reason == Refusal.ROW_UNCONFIRMED then
 		return
 	end
 	local key = TEXT_KEY[reason or ""] or (SHOWN[reason or ""] and reason) or Refusal.CALL_FAILED

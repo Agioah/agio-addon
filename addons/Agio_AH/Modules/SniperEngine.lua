@@ -329,7 +329,7 @@ end
 -- Removes the rows that `drop` selects and logs how many went, per item, with the reason. Returns how
 -- many rows went; nothing is logged when none did.
 ---@param drop fun(row: table): boolean
----@param reason string no_answer | not_offered | other_view | house_closed | category_off | offer_gone | game_error
+---@param reason string no_answer | not_offered | other_view | house_closed | category_off | offer_gone | game_error | stale_quote | row_unconfirmed
 ---@return integer
 local function RetireRows(drop, reason)
 	local perItem, items = {}, {}
@@ -504,32 +504,6 @@ local function BuildCategoryQueue()
 	end
 end
 
--- Rebuilds the queue and retires the rows of every category it no longer holds: a deselected category, a BiS list that left
--- the scan, and the old name of a renamed BiS category (its rows would never be rechecked under that name). The queue names
--- its categories by row.category; with nothing selected it holds the one "Global" category. A threshold change keeps the rows.
-local function RebuildQueue()
-	local before = {}
-	for i = 1, #catQueue do
-		before[catQueue[i].name] = true
-	end
-	BuildCategoryQueue()
-	local after = {}
-	for i = 1, #catQueue do
-		after[catQueue[i].name] = true
-	end
-	local gone = {}
-	for name in pairs(before) do
-		if not after[name] then
-			gone[name] = true
-		end
-	end
-	if next(gone) ~= nil then
-		RetireRows(function(row)
-			return gone[row.category] == true
-		end, "category_off")
-	end
-end
-
 -- The classes of the BiS list (the shipped ones joined with Agio Sync's), or an empty list when neither has classes.
 local function BisClassList()
 	if not BisAvailable() then
@@ -567,6 +541,69 @@ local function CategoryItemIds(cat)
 		end
 	end
 	return cat.itemIds or {}
+end
+
+-- Rebuilds the queue and retires the rows of every category it no longer holds: a deselected category, a BiS list that left
+-- the scan, and the old name of a renamed BiS category (its rows would never be rechecked under that name). The queue names
+-- its categories by row.category; with nothing selected it holds the one "Global" category. A threshold change keeps the rows.
+local function RebuildQueue()
+	local before = {}
+	for i = 1, #catQueue do
+		before[catQueue[i].name] = true
+	end
+	BuildCategoryQueue()
+	local after = {}
+	for i = 1, #catQueue do
+		after[catQueue[i].name] = true
+	end
+	local gone = {}
+	for name in pairs(before) do
+		if not after[name] then
+			gone[name] = true
+		end
+	end
+	if next(gone) ~= nil then
+		RetireRows(function(row)
+			return gone[row.category] == true
+		end, "category_off")
+	end
+
+	-- A subcategory or BiS class that leaves the scan takes its rows with it at once, even while its parent stays queued.
+	for i = 1, #catQueue do
+		local q = catQueue[i]
+		if q.id == "bis_leveling" then
+			local allowed = {}
+			local ids = CategoryItemIds(q)
+			for j = 1, #ids do
+				allowed[ids[j]] = true
+			end
+			RetireRows(function(row)
+				return row.category == q.name and not allowed[row.itemID]
+			end, "category_off")
+		elseif type(q.subCategories) == "table" and #q.subCategories > 0 and type(q.filters) == "table" then
+			local filters = q.filters
+			local function MatchesFilters(row)
+				local cid, sid = row.classID, row.subClassID
+				if cid == nil and row.itemID and Agio.Client and Agio.Client.Has and Agio.Client.Has("GetItemInfoInstant") then
+					local _, _, _, _, _, c, s = Agio.Client.GetItemInfoInstant(row.itemID)
+					cid, sid = c, s
+				end
+				if cid == nil then
+					return true
+				end
+				for j = 1, #filters do
+					local f = filters[j]
+					if f.classID == cid and (f.subClassID == nil or sid == nil or f.subClassID == sid) then
+						return true
+					end
+				end
+				return false
+			end
+			RetireRows(function(row)
+				return row.category == q.name and not MatchesFilters(row)
+			end, "category_off")
+		end
+	end
 end
 
 local function ResolveMarket(item)
@@ -1143,16 +1180,16 @@ local function RetireRowsOfOtherView(answer)
 		if IsSearchAnswerComplete({ id = sample.itemID, itemKey = sample.itemKey }, isComm) then
 			local held
 			if isComm == true then
-				local best = nil
+				local prices = {}
 				for i = 1, #offers do
 					local o = offers[i]
 					local unit = tonumber(o.unitPrice) or tonumber(o.price) or 0
-					if unit > 0 and not o.isMine and (best == nil or unit < best) then
-						best = unit
+					if unit > 0 and not o.isMine then
+						prices[unit] = true
 					end
 				end
 				held = function(row)
-					return best ~= nil and best <= (row.unitPrice or 0)
+					return prices[row.unitPrice or 0] == true
 				end
 			else
 				local lots = {}
@@ -1199,6 +1236,20 @@ local function OnSearchResults(_, answer)
 			owner = owner,
 			answerItemID = type(answer) == "table" and answer.itemID or answer,
 		})
+		-- Any complete answer for the item the Sniper waits for ends the wait, whoever asked for it, so its watchdog never
+		-- removes rows that this answer confirmed. The other view's answer still never adds or reprices a row.
+		local waited = currentCandidate
+		if waited then
+			local _, isComm = Agio.AH.Query.GetSearchOffers(waited.item.itemKey, waited.item.isCommodity)
+			if IsSearchAnswerComplete(waited.item, isComm) then
+				queryToken = queryToken + 1
+				RetireRowsOfOtherView(answer)
+				FinishCandidate()
+				retryAt = 0
+				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_reviewed", candidateIdx, #candidates, #results))
+				return
+			end
+		end
 	elseif state == STATE_SEARCHING then
 		Agio.Log("debug", "ah.sniper", "search.answer.other", "Search answer of another item ignored while the Sniper waits", {
 			answerItemID = type(answer) == "table" and answer.itemID or answer,
@@ -1373,6 +1424,7 @@ local function Step()
 			WaitTurn()
 			return
 		end
+		moreBrowseRequests = 0
 		retryAt = 0
 		Watchdog(myToken, catName)
 		return
@@ -1959,7 +2011,9 @@ function SniperEngine.EndBuy(auction, ok, reason)
 		if removed > 0 then
 			EmitUpdate()
 		end
-	elseif auction and reason == Agio.Enums.PurchaseRefusal.GAME_ERROR then
+	elseif auction and (reason == Agio.Enums.PurchaseRefusal.GAME_ERROR
+		or reason == Agio.Enums.PurchaseRefusal.STALE_QUOTE
+		or reason == Agio.Enums.PurchaseRefusal.ROW_UNCONFIRMED) then
 		local keyStr = auction.itemKeyStr or (auction.itemID and ("i:" .. tostring(auction.itemID))) or nil
 		local itemKey = auction.itemKey or (auction.itemID and { itemID = auction.itemID, itemLevel = 0, itemSuffix = 0 }) or nil
 		local item = {
@@ -1968,7 +2022,8 @@ function SniperEngine.EndBuy(auction, ok, reason)
 			isCommodity = auction.isCommodity, maxStack = auction.maxStack,
 		}
 		if keyStr then
-			RetireItemRows(keyStr, "game_error")
+			local retireReason = reason or Agio.Enums.PurchaseRefusal.GAME_ERROR
+			RetireItemRows(keyStr, retireReason)
 			QueueRecheck(item, tonumber(auction.typical) or 0, auction.category)
 			EmitUpdate()
 		end

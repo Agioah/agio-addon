@@ -1088,14 +1088,16 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 end
 
 --- Reads the live auction row behind an offer at click time. Legacy first (`GetAuctionItemInfo("list", index)`), then
---- the 16001 search result, then a scan by auctionID. Returns nil when the row cannot be proven to still exist: a
---- purchase is never sent blind.
+--- the 16001 search result, then a scan by auctionID. Returns `row, true` when proven to still exist; returns `nil, true`
+--- when results are complete and the row is gone; returns `nil, false` when results are incomplete or unavailable and the
+--- row could not be confirmed. A purchase is never sent blind.
 ---@param offer table|nil
 ---@param itemKey any
 ---@return { auctionID: number|nil, itemID: number|nil, quantity: number|nil, buyoutAmount: number|nil }|nil row
+---@return boolean complete
 function Query.GetLiveAuctionRow(offer, itemKey)
 	if type(offer) ~= "table" then
-		return nil
+		return nil, false
 	end
 	local index = tonumber(offer.searchIndex)
 	local itemID = tonumber(offer.itemID)
@@ -1113,12 +1115,12 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 		-- The legacy index is a browse-list index: only trust it when the row proves it is the same item.
 		-- Without a matching item id we fall through to the search-result row.
 		if row and row.buyoutAmount and row.buyoutAmount > 0 and itemID and row.itemID == itemID then
-			return { auctionID = nil, itemID = row.itemID, quantity = row.quantity, buyoutAmount = row.buyoutAmount }
+			return { auctionID = nil, itemID = row.itemID, quantity = row.quantity, buyoutAmount = row.buyoutAmount }, true
 		end
 	end
 
 	if not Api.IsAvailable() then
-		return nil
+		return nil, false
 	end
 	local function ToLiveRow(r, rid)
 		return {
@@ -1136,7 +1138,7 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 			-- A rotated index returns another auction: never verify against it, fall through to the scan by
 			-- auctionID so a genuine row elsewhere is still found.
 			if rid == nil or rid == tonumber(offer.auctionID) then
-				return ToLiveRow(r, rid)
+				return ToLiveRow(r, rid), true
 			end
 		end
 	end
@@ -1145,11 +1147,14 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 		for i = 1, math.min(n, 80) do
 			local r = Api.GetItemSearchResultInfo(key, i)
 			if r and (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) == tonumber(offer.auctionID) then
-				return ToLiveRow(r, tonumber(r.auctionID))
+				return ToLiveRow(r, tonumber(r.auctionID)), true
 			end
 		end
 	end
-	return nil
+	local complete = type(key) == "table"
+		and type(Api.HasFullItemSearchResults) == "function"
+		and Api.HasFullItemSearchResults(key) == true
+	return nil, complete
 end
 
 -- ---------------------------------------------------------------------------

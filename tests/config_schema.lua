@@ -9,7 +9,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Enums: every enum value is its name and the lists match the specified members", function()
 		local expected = {
-			BuyMode = 3, BuyButtonState = 3, PurchaseRefusal = 21, RefreshState = 3,
+			BuyMode = 3, BuyButtonState = 3, PurchaseRefusal = 23, RefreshState = 3,
 			RowClickAction = 3, SaleStatus = 2, BuyValidation = 7,
 		}
 		for name, count in pairs(expected) do
