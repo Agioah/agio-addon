@@ -1518,9 +1518,16 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   reaches them, ordered among themselves (a row already seen never moves). The prices are read once per item and kept until one
   changes (`ListPrices.Stored`), only for a category the player opens: nothing is read ahead, and the price history of the items is
   not kept in memory (`PriceEngine.GetListPrices`).
-- **Text search.** With the Auction House open, the text search shows the game's results, then, after them, the items Agio
-  knows by that name that the answer does not hold, with their last known price; opening one says it has no quote. They join
-  once the game's answer holds every result. Browse mode keeps its index search (see "Browse mode: Ver subasta").
+- **Text search.** With the Auction House open, a single search keeps one `Query.Browse` call: a text whose only non-empty
+  part after splitting on `;` and `,` is sent without stray separators, and a full item name containing a comma that matches
+  the start of a known name in the index is kept as one search and sent as typed. When the text has several searches (`;` or
+  `,`), the matcher takes up to 500 matching items from `BrowseIndex` (wide match, sliced), groups them into batches of 50
+  item keys (`Query.REFRESH_KEYS_PER_REQUEST`), and asks the game for their live quotes through the gate with
+  `Query.SearchItemKeys` as pages of the same job (never one request per item, never a burst). Each live item appears once
+  with its live quote; items the answer does not hold join after the last batch (or when a batch gets no answer) with their
+  last known price, and an item with a live quote is never listed as having no quote. Any pending index search and batch job
+  ends on answer, refusal, timeout, another category, another text, or the Auction House closing. Browse mode keeps its index
+  search (see "Browse mode: Ver subasta").
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.
