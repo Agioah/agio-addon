@@ -62,9 +62,18 @@ return fn(...)
 	end
 end
 function M:RegisterEvent(event) self.__events[event] = true end
+-- As the client: a show that changes nothing on screen runs no OnShow, and a frame that comes on screen runs its own and then
+-- the one of every shown child.
+local function RunOnShow(frame)
+	if frame.__scripts.OnShow then frame.__scripts.OnShow(frame) end
+	for _, child in ipairs(frame.__children) do
+		if child.__shown then RunOnShow(child) end
+	end
+end
 function M:Show()
+	if self.__shown then return end
 	self.__shown = true
-	if self.__scripts.OnShow then self.__scripts.OnShow(self) end
+	if self:IsVisible() then RunOnShow(self) end
 end
 function M:Hide()
 	self.__shown = false

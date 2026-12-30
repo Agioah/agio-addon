@@ -1,6 +1,6 @@
 -- Configuration window: the Auction House page ("ah"), one column of sections: Comprar (the purchase preferences and the
--- layout reset), Vender (the sell duration), Listas prehechas (import and reset of the lists Agio delivers) and Columnas (the
--- offer columns grid).
+-- layout reset), Vender (the sell duration), Columnas (the offer columns grid) and Listas prehechas (loads the lists Agio
+-- delivers).
 -- The Sniper's settings are not here: its window sets them (AGENTS.md, the Sniper exception).
 -- Built by ConfigWindow through ConfigPages.AH.Create(ctx): `ctx` carries the window helpers (theme,
 -- texts, the page builder, the control syncers); `Create` returns the page builders by page key.
@@ -163,7 +163,7 @@ function Page.Create(ctx)
 	local pages = {}
 
 	-- The Auction House page is one column of sections: Comprar (the purchase confirmation, the safe-buy ceiling, the refresh key
-	-- and the layout reset), Vender (the default duration), Listas prehechas (the ready-made lists) and Columnas (the offer grid);
+	-- and the layout reset), Vender (the default duration), Columnas (the offer grid) and Listas prehechas (the ready-made lists);
 	-- the last two are built only while Agio_AH runs.
 	local function BuySection(b)
 		b.Section(CT("cfg_sec_ah_buy"), nil, "cfg_sec_ah_buy")
@@ -202,109 +202,6 @@ function Page.Create(ctx)
 			function(v) Agio.Config.Set("defaultSellDuration", v) end, { hint = CT("cfg_sell_duration_help"), kw = "cfg_kw_duration" })
 	end
 
-	-- =========================================================================
-	-- Ready-made lists (#260): actions on the player's shopping lists, not preferences. They apply at once, so they are outside
-	-- Save and Cancel, and no reset hook (PageReset) is registered: a reset of the page or of every setting never touches them.
-	-- =========================================================================
-	local Prebuilt = Agio.PrebuiltLists
-
-	-- The live rows of the section, by page (the page itself, or the search results) and row: a rebuilt page replaces its rows.
-	local listRowSyncs = {}
-
-	local function SyncListRows()
-		for _, sync in pairs(listRowSyncs) do sync() end
-	end
-
-	-- The name of a ready-made list as the shopping lists window shows it (the player may have renamed it), or the name it is
-	-- delivered with while the player does not have it.
-	local function ReadyListName(preset)
-		local list = Prebuilt.FindList(Agio.db, preset.key)
-		local BuyLists = Agio.MODULES and Agio.MODULES.BuyLists
-		if list and BuyLists then return BuyLists.LabelOf(list) end
-		return Agio.Strings.T("welcome", preset.nameKey)
-	end
-
-	-- An action changed the lists: every open window that shows them follows at once (these rows listen too).
-	local function ListsChanged(text, kind)
-		if Agio.Events and Agio.Events.Emit then Agio.Events.Emit("AH_LISTS_CHANGED") end
-		Agio.Kit.Notify(text, kind)
-	end
-
-	local function ImportMissingLists()
-		local created = Prebuilt.Import(Agio.db, Prebuilt.MissingKeys(Agio.db))
-		if created == 0 then
-			Agio.Kit.Notify(CT("cfg_lists_none_missing"), "info")
-			return
-		end
-		ListsChanged(CT("cfg_lists_imported_all", created), "success")
-	end
-
-	-- The button of a row: a missing list is imported; a list the player has is reset, once the player confirms what is lost.
-	local function ImportOrReset(preset)
-		if not Prebuilt.IsPresent(Agio.db, preset.key) then
-			Prebuilt.Import(Agio.db, { preset.key })
-			ListsChanged(CT("cfg_lists_imported", ReadyListName(preset)), "success")
-			return
-		end
-		ctx.Confirm(CT("cfg_lists_reset_title"), CT("cfg_lists_reset_msg", ReadyListName(preset)), CT("cfg_reset"), function()
-			Prebuilt.Reset(Agio.db, preset.key)
-			ListsChanged(CT("cfg_lists_reset_toast", ReadyListName(preset)), "success")
-		end)
-	end
-
-	-- A row with one button whose texts follow the lists. `spec`: { id, label, hintFn, buttonFn, onClick, nameFn?, dimFn? }.
-	local function ListRow(b, spec)
-		local rowOpts = { hintFn = spec.hintFn, kw = "cfg_kw_lists" }
-		b.Custom(function(api)
-			local button
-			local r = api.ControlRow(spec.label, function(row)
-				button = ctx.SmallButton(row, spec.buttonFn(), spec.onClick)
-				button._readyList = spec.id
-				return { button }
-			end, rowOpts)
-			local function Sync()
-				if spec.nameFn then r.txt:SetText(spec.nameFn()) end
-				button._label:SetText(spec.buttonFn())
-				button:Fit()
-				button:SetAlpha(spec.dimFn and spec.dimFn() and 0.45 or 1)
-				r.Refit()
-			end
-			listRowSyncs[api.LayoutKey .. ":" .. spec.id] = Sync
-			api.AddSync(Sync)
-		end, spec.label, nil, rowOpts)
-	end
-
-	-- Built only while Agio_AH runs: the shopping lists are its own.
-	local function ReadyListsSection(b)
-		if not Agio.Modules.Has("ah") then return end
-		b.Section(CT("cfg_sec_ah_lists"), nil, "cfg_sec_ah_lists")
-		ListRow(b, {
-			id = "all",
-			label = CT("cfg_lists_all"),
-			hintFn = function() return CT("cfg_lists_all_help") end,
-			buttonFn = function() return CT("cfg_lists_import_missing") end,
-			dimFn = function() return #Prebuilt.MissingKeys(Agio.db) == 0 end,
-			onClick = ImportMissingLists,
-		})
-		local catalog = Prebuilt.Catalog()
-		for i = 1, #catalog do
-			local preset = catalog[i]
-			local function Present() return Prebuilt.IsPresent(Agio.db, preset.key) end
-			ListRow(b, {
-				id = preset.key,
-				label = Agio.Strings.T("welcome", preset.nameKey),
-				nameFn = function() return ReadyListName(preset) end,
-				hintFn = function() return CT(Present() and "cfg_lists_present" or "cfg_lists_absent") end,
-				buttonFn = function() return CT(Present() and "cfg_reset" or "cfg_lists_import") end,
-				onClick = function() ImportOrReset(preset) end,
-			})
-		end
-	end
-
-	if Agio.Events and Agio.Events.On then
-		Agio.Events.On("AH_LISTS_CHANGED", SyncListRows)
-	end
-
 	-- Built only while Agio_AH runs: its OfferColumns module is the one source of the columns (no copy here). The page reset and
 	-- Reset every setting also reset the grid (its columns, order and Buy split are not schema fields): the page hook is
 	-- registered here, next to the grid it resets.
@@ -317,11 +214,168 @@ function Page.Create(ctx)
 		end, CT("cfg_cols_label_offers"), nil, { kw = "cfg_kw_columns" })
 	end
 
+	-- =========================================================================
+	-- Ready-made lists (#260): the cards of the lists step of the Welcome (UI/ListCards.lua) and one button that loads the ticked
+	-- lists. They act on the player's shopping lists, they are not preferences: they apply at once, so they are outside Save and
+	-- Cancel, and no reset hook (PageReset) is registered: a reset of the page or of every setting never touches them.
+	-- =========================================================================
+	local Prebuilt = Agio.PrebuiltLists
+	local LIST_COL_GAP = 10     -- between the two cards, side by side
+	local LIST_MIN_W = 300      -- a card narrower than this goes under the other
+	local LIST_FOOT_GAP = 8     -- between the cards and the line under them
+	local LIST_FOOT_X = 2       -- that line starts where the section's title does
+	local LIST_BUTTON_GAP = 16  -- between the help text and the button
+
+	-- The ticked lists, by key: one set for the page and the search results. It lasts while the page is open.
+	local tickedLists = {}
+	-- Redraws the ticks of the block of each page (the page itself, or the search results). A rebuilt page replaces its own.
+	local listSyncs = {}
+
+	local function SyncLists()
+		for _, sync in pairs(listSyncs) do sync() end
+	end
+
+	local function ClearTicks()
+		for key in pairs(tickedLists) do tickedLists[key] = nil end
+		SyncLists()
+	end
+
+	-- Loads the ticked lists: a missing one is imported, one that is there goes back to its original items. A list that is there
+	-- and is not in `named` (it came back while the question was open) is left as it is: the player was not told of its loss.
+	local function LoadLists(keys, named)
+		local missing, loaded = {}, 0
+		for _, key in ipairs(keys) do
+			if not Prebuilt.FindList(Agio.db, key) then
+				missing[#missing + 1] = key
+			elseif named[key] and Prebuilt.Reset(Agio.db, key) then
+				loaded = loaded + 1
+			end
+		end
+		loaded = loaded + Prebuilt.Import(Agio.db, missing)
+		ClearTicks()
+		if Agio.Events and Agio.Events.Emit then Agio.Events.Emit("AH_LISTS_CHANGED") end
+		Agio.Kit.Notify(CT("cfg_lists_loaded", loaded), "success")
+	end
+
+	-- The button: the lists that would lose the player's changes are named in one question before anything is loaded.
+	local function LoadTicked()
+		local keys, named, names = {}, {}, {}
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			if tickedLists[preset.key] then
+				keys[#keys + 1] = preset.key
+				local list = Prebuilt.FindList(Agio.db, preset.key)
+				if list then
+					named[preset.key] = true
+					-- The name the shopping lists window shows: the player may have renamed the list.
+					names[#names + 1] = Agio.MODULES.BuyLists.LabelOf(list)
+				end
+			end
+		end
+		if #keys == 0 then return end
+		if #names == 0 then
+			LoadLists(keys, named)
+			return
+		end
+		ctx.Confirm(CT("cfg_lists_reset_title"), CT("cfg_lists_reset_msg", table.concat(names, ", ")), CT("cfg_lists_load"), function()
+			LoadLists(keys, named)
+		end)
+	end
+
+	-- The section's block: the cards, side by side when each has room, and under them the help text and the button.
+	local function CreateListsBlock(page, api)
+		local Cards = Theme.Cards
+		local block = _G.CreateFrame("Frame", nil, page)
+		local cards = Agio.UI.ListCards.Create(block, {
+			isPicked = function(key) return tickedLists[key] == true end,
+			onPick = function(preset)
+				tickedLists[preset.key] = not tickedLists[preset.key] or nil
+				SyncLists()
+			end,
+		})
+		local help = Cards.Label(block, "small", "muted", CT("cfg_lists_help"))
+		local button = ctx.SmallButton(block, CT("cfg_lists_load"), LoadTicked)
+		-- The QA scenes and the tests find the controls by these marks: a label is not unique in the window.
+		button._readyLists = "load"
+		for _, item in ipairs(cards.singles) do item.card._readyLists = item.preset.key end
+		for _, role in ipairs(cards.roles) do role.chip._readyLists = role.preset.key end
+
+		local entry = api.Track(block, 1)
+		local laidW = nil
+		local function Layout()
+			local w = block:GetWidth() or 0
+			if w <= 0 then return end
+			laidW = w
+			local placed = {}
+			for _, item in ipairs(cards.singles) do
+				placed[#placed + 1] = { card = item.card, place = function(cardW) return cards:PlaceSingle(item, cardW) end }
+			end
+			if cards.dungeon then
+				placed[#placed + 1] = { card = cards.dungeon, place = function(cardW) return cards:PlaceDungeon(cardW) end }
+			end
+			local colW = math.floor((w - LIST_COL_GAP) / 2)
+			local cols = colW >= LIST_MIN_W and 2 or 1
+			if cols == 1 then colW = w end
+			local y = 0
+			for first = 1, #placed, cols do
+				local rowH = 0
+				for i = first, math.min(first + cols - 1, #placed) do
+					Cards.Slot(placed[i].card, block, (i - first) * (colW + LIST_COL_GAP), y)
+					rowH = math.max(rowH, placed[i].place(colW))
+				end
+				-- Two cards side by side end at the same height.
+				for i = first, math.min(first + cols - 1, #placed) do
+					Cards.SetHeight(placed[i].card, rowH)
+				end
+				y = y + rowH + Agio.UI.ListCards.ROW_GAP
+			end
+			y = y - Agio.UI.ListCards.ROW_GAP + LIST_FOOT_GAP
+			local buttonW, buttonH = button:GetWidth(), button:GetHeight()
+			help:SetWidth(math.max(80, w - LIST_FOOT_X - LIST_BUTTON_GAP - buttonW))
+			local helpH = Cards.Lines(help) * Cards.DESC_LINE_H
+			local footH = math.max(buttonH, helpH)
+			Cards.At(help, block, LIST_FOOT_X, y + (footH - helpH) / 2 + 1)
+			button:ClearAllPoints()
+			button:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, -math.floor(y + (footH - buttonH) / 2 + 0.5))
+			entry.h = math.ceil(y + footH)
+			ctx.LayoutPage(api.LayoutKey)
+		end
+		local function Sync()
+			cards:Refresh()
+			button:SetEnabled(next(tickedLists) ~= nil)
+			button:Restyle()
+		end
+		listSyncs[api.LayoutKey] = Sync
+		Sync()
+		-- The page gives the block its width, and the width sets its height.
+		ctx.LayoutPage(api.LayoutKey)
+		Layout()
+		block:SetScript("OnSizeChanged", function()
+			if block:GetWidth() ~= laidW then
+				Theme.Window.Resized(block, "config.lists", Layout)
+			end
+		end)
+		-- Nothing is ticked when the page opens.
+		block:SetScript("OnShow", ClearTicks)
+		-- The fonts, the language and the look change the width of the texts. A block that was replaced does nothing.
+		ConfigColumns.OnLookChange(function()
+			if listSyncs[api.LayoutKey] == Sync then Layout() end
+		end)
+	end
+
+	-- Built only while Agio_AH runs: the shopping lists are its own.
+	local function ReadyListsSection(b, page)
+		if not Agio.Modules.Has("ah") then return end
+		b.Section(CT("cfg_sec_ah_lists"), nil, "cfg_sec_ah_lists", true)
+		b.Custom(function(api)
+			CreateListsBlock(page, api)
+		end, CT("cfg_sec_ah_lists"), nil, { hint = CT("cfg_lists_help"), kw = "cfg_kw_lists" })
+	end
+
 	pages["ah"] = function(b, page)
 		BuySection(b)
 		SellSection(b)
-		ReadyListsSection(b)
 		ColumnsSection(b, page)
+		ReadyListsSection(b, page)
 	end
 
 	return { pages = pages, EmitOfferColsChanged = EmitOfferColsChanged }

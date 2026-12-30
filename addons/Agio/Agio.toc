@@ -107,6 +107,7 @@ UI\Theme\Shell.lua
 UI\Theme\LookPicker.lua
 UI\Theme\Components\Button.lua
 UI\Theme\Components\Choice.lua
+UI\Theme\Components\Cards.lua
 UI\Theme\Components\Panels.lua
 UI\Theme\Components\Fields.lua
 UI\Theme\Components\Table.lua
@@ -125,6 +126,7 @@ UI\GridHScroll.lua
 UI\ChartWidget.lua
 Core\InventoryValue.lua
 UI\DashboardFrame.lua
+UI\ListCards.lua
 UI\Config\ConfigStrings.lua
 UI\Config\ConfigTooltips.lua
 UI\Config\ConfigColumns.lua

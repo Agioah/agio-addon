@@ -1123,18 +1123,44 @@ return function(Test, AssertEq, AssertTrue)
 		QA.Close()
 	end)
 
-	Test("QA scenes: config_ready_lists shows present and missing ready-made lists over throwaway stores, and its reset asks first", function()
+	Test("QA scenes: config_ready_lists ticks one list and two roles over throwaway stores, and its second scene asks first", function()
 		local Prebuilt = Agio.PrebuiltLists
 		local lists, presets = Agio.db.shoppingLists, Agio.db.shoppingListPresets
+		-- The controls of the settings window by their mark (ConfigAH.lua), and the texts and buttons of its question.
+		local function Find(root, pred)
+			for _, child in ipairs({ root:GetChildren() }) do
+				if child.__shown ~= false then
+					if pred(child) then return child end
+					local found = Find(child, pred)
+					if found then return found end
+				end
+			end
+			return nil
+		end
+		local function Ticked()
+			local keys = {}
+			for _, preset in ipairs(Prebuilt.Catalog()) do
+				local c = Find(Agio.UI.ConfigWindow.GetFrame(), function(f) return f._readyLists == preset.key end)
+				if c._active == true or (c.check and c.check.mark:IsShown()) then keys[#keys + 1] = preset.key end
+			end
+			return table.concat(keys, ",")
+		end
+		local function Asking()
+			return Find(Agio.UI.ConfigWindow.GetFrame(), function(f) return f._agioConfirmOk == true end) ~= nil
+		end
 		-- The settings window comes from the configuration tests, which run before this file in the full run.
 		for _, id in ipairs({ "config_ready_lists", "config_ready_lists_reset" }) do
 			QA.RunTest(IndexOfScene(id))
 			AssertEq(QA.active.status, "shown", id .. " shows its window: " .. tostring(QA.active.message))
 			AssertEq(Agio.UI.ConfigWindow.GetPageKey(), "ah", "the Auction House page is on screen")
-			AssertEq(table.concat(Prebuilt.MissingKeys(Agio.db), ","), "dungeon_tank,dungeon_caster,dungeon_ranged,dungeon_melee",
-				"one list was deleted and three were never imported")
-			AssertTrue(Prebuilt.IsPresent(Agio.db, "dungeon_healer"), "the healer list is there, to reset")
+			AssertEq(Ticked(), "raid_consumes,dungeon_healer,dungeon_tank", id .. ": one list and two roles are ticked")
+			AssertEq(Asking(), id == "config_ready_lists_reset", id .. ": the question")
+			for _, preset in ipairs(Prebuilt.Catalog()) do
+				AssertEq(Prebuilt.IsPresent(Agio.db, preset.key), preset.key == "raid_consumes" or preset.key == "dungeon_healer",
+					id .. ": the lists that are there, " .. preset.key)
+			end
 			QA.Close()
+			AssertEq(Ticked(), "", id .. ": no tick is left")
 			AssertEq(Agio.db.shoppingLists, lists, "the player's lists are back")
 			AssertEq(Agio.db.shoppingListPresets, presets, "and what the player deleted")
 		end

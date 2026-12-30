@@ -366,7 +366,9 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("PrebuiltLists: Import brings a deleted list back complete and leaves every list that is there as it is", function()
 		local store, healer = ChangedStore()
-		AssertEq(Join(Prebuilt.MissingKeys(store)), "raid_consumes,dungeon_tank,dungeon_caster,dungeon_ranged,dungeon_melee", "the missing lists")
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			AssertEq(Prebuilt.IsPresent(store, preset.key), preset.key == "dungeon_healer", "is there: " .. preset.key)
+		end
 		local before = Ids(healer)
 		AssertEq(Prebuilt.Import(store, { "dungeon_tank", "dungeon_healer" }), 1, "only the missing list is created")
 		AssertEq(Ids(FindById(store, "preset:dungeon_tank")), Join(EXPECTED.dungeon_tank), "every item, the one removed before too")

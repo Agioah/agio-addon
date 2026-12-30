@@ -53,8 +53,8 @@ activeId, onSelect)`).
   (`Add`, `Remove`, `Text`, `DisplayName`, `Shown`), their registration at load (`Load`) and the fallback of a colour that is
   no longer registered (`Fallback`). It returns the new saved list; the configuration saves it.
 - `Components/`: `Button` (variants, icon, close, native, tab), `Fields` (EditBox, SearchBox, money input), `Choice`
-  (minimal picker), `Panels` (panel, popup, section header, scroll frame, KPI card), `Table`, `Toast`, `Tooltip`,
-  `Menu` and `Dialog`.
+  (minimal picker), `Cards` (the card of a choice: title, description, icon, tick box, and its layout), `Panels` (panel, popup,
+  section header, scroll frame, KPI card), `Table`, `Toast`, `Tooltip`, `Menu` and `Dialog`.
 
 `Agio.Skin`, `UI/Skin/` and the old skin bridges no longer exist. The former skins are archived at the git tag
 `archive/skins-compat`.
@@ -156,8 +156,9 @@ Window code never calls `SetColorTexture`, never fixes a font size, never compar
 `Theme.Navigation()` when a layout decision needs it. Guarded by `tests/theme_neutral.lua`.
 
 Components live in `UI/Theme/Components/`: buttons (default, primary, danger, good, ghost, small, icon button, close,
-native, tab), fields (EditBox, SearchBox with the shared placeholder and tooltip, g/s/c money input), panels (panel,
-inset, popup, section header, scroll frame, KPI card), table, toast, tooltip, minimal pickers, menu and dialog. Their
+native, tab), fields (EditBox, SearchBox with the shared placeholder and tooltip, g/s/c money input), cards (the card of a
+choice, with its icon and its tick box: the Welcome and the Ready-made lists of the settings), panels (panel, inset, popup,
+section header, scroll frame, KPI card), table, toast, tooltip, minimal pickers, menu and dialog. Their
 texts are i18n keys with es and en; their icons come from the icon registry. Window code uses these components and never
 builds Blizzard panel/button/search/scroll templates.
 

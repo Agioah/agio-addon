@@ -12,6 +12,11 @@ _G.Agio = Agio
 -- Texts: UI/WelcomeStrings.lua (namespace `welcome`).
 local Theme = Agio.Theme
 local Text = Theme.Text
+-- The cards of every step are the theme's component (UI/Theme/Components/Cards.lua).
+local Cards = Theme.Cards
+local At, Lines, Slot, CardHeight = Cards.At, Cards.Lines, Cards.Slot, Cards.SetHeight
+local NewCard, SetCardSelected, NewIcon = Cards.Create, Cards.SetSelected, Cards.AddIcon
+local NewCheck, SetCheck, PlaceCard = Cards.AddCheck, Cards.SetCheck, Cards.Place
 
 local Welcome = {}
 Agio.Welcome = Welcome
@@ -149,47 +154,9 @@ local function SetVisible(region, on)
 	end
 end
 
---- Snaps a position or a size to the whole pixel: a card on a half pixel is drawn with a blurred two-pixel edge, where the
---- prototype's edge is one crisp pixel.
-local function Snap(v)
-	return math.floor(v + 0.5)
-end
-
---- Positions a card at (x, y) of `parent`, on the whole pixel grid.
-local function Slot(card, parent, x, y)
-	card:ClearAllPoints()
-	card:SetPoint("TOPLEFT", parent, "TOPLEFT", Snap(x), -Snap(y))
-end
-
---- Sets the height of a card on the whole pixel grid.
-local function CardHeight(card, h)
-	card:SetHeight(Snap(h))
-end
-
---- Places a text at (x, y) of `parent` with width `w` (the prototype's block positions are set, not measured).
-local function At(fs, parent, x, y, w)
-	fs:ClearAllPoints()
-	fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
-	if w then
-		fs:SetWidth(w)
-	end
-end
-
---- The number of lines a wrapped text takes at its width (one when the client cannot tell).
-local function Lines(fs)
-	local n = fs.GetNumLines and fs:GetNumLines() or 1
-	if type(n) ~= "number" or n < 1 then
-		return 1
-	end
-	return n
-end
-
+--- A wrapped text of this window, with the text of `key`.
 local function NewLabel(parent, role, size, key)
-	local fs = Text.Create(parent, role, size)
-	fs:SetJustifyH("LEFT")
-	fs:SetWordWrap(true)
-	fs:SetText(key and T(key) or "")
-	return fs
+	return Cards.Label(parent, role, size, key and T(key) or nil)
 end
 
 -- ---------------------------------------------------------------------------
@@ -402,22 +369,8 @@ local NOTE_GAP = 26             -- .wnote: the 14 px gap and its 12 px margin
 local NOTE_TEXT_GAP = NOTE_GAP + 2 -- the note's text box sits 2 px lower than its line
 local NOTE_LINE_H = 15.4        -- one line of an 11 px note (1.4), when the client cannot measure it
 local COL_GAP = 10              -- .wgrid gap
-local ICON = 20
-local ICON_TOP = 13             -- 1 px border + 12 px padding
-local ICON_LINE_H = 24.2        -- the icon's line box
-local CARD_X = 15               -- 1 px border + 14 px padding
-local CARD_TOP = 13             -- 1 px border + 12 px padding
-local CARD_BOTTOM = 13
-local TITLE_H = 18.2            -- the 13 px title line
-local TITLE_LEAD = 4            -- the title's text box sits this far below its line top (the 13 px text in its 18.2 px line)
-local TEXT_GAP = 6              -- between the title and the description of a card
-local DESC_LINE_H = 16.8        -- one line of the 12 px description
-local DESC_LEAD = 1             -- the description's text box sits this far below its line top
-local TITLE_PAD_R = 28          -- .wn padding-right: the room of the check or the badge
-local BADGE_INSET = 11          -- .wbadge: 10 px from the padding box
-local BADGE_CHECK_INSET = 37     -- .wbadge beside a check box: 36 px from the padding box
-local CHECK_INSET = 13          -- .ck: 12 px from the padding box
-local CHECK_SIZE = 16
+local CARD_X, CARD_TOP, CARD_BOTTOM = Cards.PAD_X, Cards.PAD_TOP, Cards.PAD_BOTTOM
+local TITLE_H = Cards.TITLE_H
 local BADGE_H = 17.4            -- the 11 px badge line with its 1 px padding
 local BADGE_PAD_X = 14          -- 7 px on each side of the badge's text
 local PREVIEW_H = 68            -- .wprev of the auction house step (its padding and the two lines)
@@ -428,24 +381,6 @@ local SAFE_BOX_W, SAFE_BOX_H = 72, 30
 local STEP_BUTTON = 28
 local KICKER_TOP = 2            -- the kicker's text box sits 2 px lower than its line top
 local KICKER_BLEED = 4          -- how far the clip of the content reaches above the page: the kicker's text box is taller than its line
-
---- Places a text at (x, y) of `parent` with width `w` (the prototype's block positions are set, not measured).
-local function At(fs, parent, x, y, w)
-	fs:ClearAllPoints()
-	fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
-	if w then
-		fs:SetWidth(w)
-	end
-end
-
---- The number of lines a wrapped text takes at its width (one when the client cannot tell).
-local function Lines(fs)
-	local n = fs.GetNumLines and fs:GetNumLines() or 1
-	if type(n) ~= "number" or n < 1 then
-		return 1
-	end
-	return n
-end
 
 --- The height of a wrapped note, or its line count when the client cannot measure it.
 local function NoteHeight(fs)
@@ -469,66 +404,6 @@ end
 ---@class AgioWelcomeDot: Button
 ---@field fill Texture the rounded fill of a step dot (a circle, or the pill of the current step)
 
----@class AgioWelcomeCard: Button
----@field def table|nil the module or choice the card stands for
----@field title FontString
----@field body FontString
----@field money FontString|nil the memory estimate line of a price card
----@field badge Frame|nil the small badge at the top right (Recommended, the price verdict)
----@field icon Texture|nil
----@field check Frame|nil the check box of a selectable module or tooltip card
-
---- A card of the window: a plain frame (`onClick` nil) or a button. The prototype's .wcard: the panel fill with the panel
---- edge (1 px, the same on every side), the accent edge when selected.
-local function NewCard(parent, onClick)
-	local card = CreateFrame(onClick and "Button" or "Frame", nil, parent, "BackdropTemplate")
-	---@cast card AgioWelcomeCard
-	Theme.Paint(card, "panel")
-	card.title = NewLabel(card, "header", 12)
-	card.body = NewLabel(card, "small", "muted")
-	if onClick then
-		card:SetScript("OnClick", onClick)
-	end
-	return card
-end
-
---- Draws the accent edge of a selected card (the prototype's border), or the plain edge of an unselected one.
-local function SetCardSelected(card, selected)
-	Theme.Paint(card, "panel", { selected = selected })
-end
-
---- A card's icon, drawn by the skin from the Icons.lua entry `name` in the accent colour (the prototype's .wic), at the
---- card's top left. The accent is read again on every theme change, so it follows the variation and the accent.
-local function NewIcon(card, name)
-	card.icon = card:CreateTexture(nil, "ARTWORK")
-	card.icon:SetSize(ICON, ICON)
-	card.icon:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_X, -ICON_TOP)
-	Theme.Icons.Bind(card.icon, name, "acc")
-	return card.icon
-end
-
---- The check box of a selectable card, at its top right: a plain box when off, an accent box with a check when on (the
---- prototype's .ck).
-local function NewCheck(card)
-	---@class AgioWelcomeCheck: Frame
-	---@field mark Texture
-	local box = CreateFrame("Frame", nil, card)
-	box:SetSize(CHECK_SIZE, CHECK_SIZE)
-	box:SetPoint("TOPRIGHT", card, "TOPRIGHT", -CHECK_INSET, -CHECK_INSET)
-	box.mark = box:CreateTexture(nil, "OVERLAY")
-	box.mark:SetSize(12, 12)
-	box.mark:SetPoint("CENTER", box, "CENTER", 0, 0)
-	Theme.Icons.Bind(box.mark, "check", "on")
-	card.check = box
-	return box
-end
-
---- Draws the check box of a card for its state.
-local function SetCheck(card, on)
-	Theme.Paint(card.check, "check", { active = on })
-	card.check.mark:SetShown(on)
-end
-
 --- A small badge (the prototype's .badge.acc): a pill with its text, sized to the text by SizeBadge. `role` is the paint
 --- role (badge.acc, badge.good, badge.bad).
 ---@class AgioWelcomeBadge: Frame
@@ -549,39 +424,6 @@ end
 --- Sizes a badge to its text.
 local function SizeBadge(badge)
 	badge:SetWidth(badge.text:GetStringWidth() + BADGE_PAD_X)
-end
-
---- Lays out a card from the prototype's padding: the title (under the icon when the card has one), the description below it,
---- the memory line when `s.money` is on the card, the badge at the top right. `s` overrides the text x, the title's top, the
---- gap under the title and the bottom padding (the tooltip cards are tighter). Sets and returns the card's height.
----@param card AgioWelcomeCard
----@param w number
----@param s table|nil { x, top, gap, bottom }
----@return number height
-local function PlaceCard(card, w, s)
-	s = s or {}
-	local x = s.x or CARD_X
-	local top = s.top or (card.icon and ICON_LINE_H + ICON_TOP + TEXT_GAP or CARD_TOP)
-	At(card.title, card, x, top + TITLE_LEAD, w - 2 * x - TITLE_PAD_R)
-	-- A title that wraps takes one title line per line of its text: the description goes below all of them.
-	local titleH = TITLE_H * math.max(1, Lines(card.title))
-	local descTop = top + titleH + (s.gap or TEXT_GAP)
-	At(card.body, card, x, descTop + DESC_LEAD, w - 2 * x)
-	local bottom = descTop + Lines(card.body) * DESC_LINE_H
-	if card.money then
-		-- The memory line: the description's margin (2 px) and the card's gap (6 px) above it.
-		At(card.money, card, x, bottom + 8, w - 2 * x)
-		bottom = bottom + 8 + TITLE_H
-	end
-	if card.badge then
-		-- A card with a check box moves its badge left of the box (.ck ~ .wbadge: 36 px from the padding box).
-		local right = card.check and BADGE_CHECK_INSET or BADGE_INSET
-		card.badge:ClearAllPoints()
-		card.badge:SetPoint("TOPRIGHT", card, "TOPRIGHT", -right, -BADGE_INSET)
-	end
-	local h = bottom + (s.bottom or CARD_BOTTOM)
-	card:SetSize(Snap(w), Snap(h))
-	return h
 end
 
 -- ---------------------------------------------------------------------------
@@ -1263,23 +1105,17 @@ local function WireListItemEvents()
 	end)
 end
 
-local CHIP_H = 26               -- a role chip's height (the prototype's .chip)
-local CHIP_GAP = 6              -- between two chips, across and down
-local LIST_CARD_X = 13          -- the text x of a list card (1 px border + 12 px)
 local LABEL_LINE_H = 15.4       -- the 11 px label line of the prototype's .wl (1.4)
 local LABEL_GAP = 8             -- .wl margin-bottom
-local ROW_TOP, ROW_GAP_Y = 9, 6
 
 local function BuildLists(page)
 	local header = Header(page, "s_lists_kicker", "s_lists_title", "s_lists_sub")
 	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
-	local rows = {}   -- the cards of the single lists: { preset, card }
-	local roles = {}  -- the chips of the dungeon card: { preset, chip }
+	local cardGap = Agio.UI.ListCards.ROW_GAP
 	local maxItems = 0
 	for _, preset in ipairs(catalog) do
 		maxItems = math.max(maxItems, #preset.items)
 	end
-	listRoleChips = roles
 
 	-- The list the items panel shows: the one the player clicked last (a session choice, not a preference). At the start it
 	-- is the first list of the catalog. visibleCount and itemCols are the panel's own state: the items shown now and the
@@ -1295,54 +1131,17 @@ local function BuildLists(page)
 		ChooseDraft("list:" .. preset.key, Current().lists[preset.key])
 	end
 
-	local function DungeonPicked()
-		local n = 0
-		for _, role in ipairs(roles) do
-			if Current().lists[role.preset.key] == true then
-				n = n + 1
-			end
-		end
-		return n
-	end
-	local function DungeonCountText()
-		return string.format(T("s_lists_dungeon_picked"), DungeonPicked())
-	end
-
-	local dungeonCard, dungeonCount, dungeonHint = nil, nil, nil
-	for _, preset in ipairs(catalog) do
-		if preset.card == "dungeon" then
-			roles[#roles + 1] = { preset = preset }
-		else
-			local card = NewCard(page, function()
-				PickList(preset)
-			end)
-			Text.SetComposed(card.title, function()
-				return string.format("%s (%d)", T(preset.nameKey), #preset.items)
-			end)
-			card.body:SetText(T(preset.descKey))
-			NewCheck(card)
-			if preset.recommended then
-				card.badge = NewBadge(card, "s_lists_badge")
-			end
-			rows[#rows + 1] = { preset = preset, card = card }
-		end
-	end
-	if #roles > 0 then
-		dungeonCard = NewCard(page, nil)
-		dungeonCard.title:SetText(T("s_lists_dungeon_title"))
-		dungeonCard.body:SetText(T("s_lists_dungeon_desc"))
-		dungeonCount = NewLabel(dungeonCard, "dim", 11)
-		dungeonHint = NewLabel(dungeonCard, "dim", 11, "s_lists_roles_hint")
-		for _, role in ipairs(roles) do
-			role.chip = Theme.Button.Create(dungeonCard, {
-				text = T(role.preset.roleKey),
-				role = "chip",
-				height = CHIP_H,
-				minWidth = 0,
-				onClick = function()
-					PickList(role.preset)
-				end,
-			})
+	local cards = Agio.UI.ListCards.Create(page, {
+		isPicked = function(key)
+			return Current().lists[key] == true
+		end,
+		onPick = PickList,
+		counter = true,
+	})
+	listRoleChips = cards.roles
+	for _, item in ipairs(cards.singles) do
+		if item.preset.recommended then
+			item.card.badge = NewBadge(item.card, "s_lists_badge")
 		end
 	end
 
@@ -1413,52 +1212,23 @@ local function BuildLists(page)
 	-- The pointer to the rest of the lists, under the cards. It stays off until the page on the website exists.
 	local more = SHOW_MORE_LISTS_LINK and NewLabel(page, "dim", 11, "s_lists_more") or nil
 
-	--- Lays out the dungeon card under the list cards: the description, the count and the hint, then the chips in rows that
-	--- wrap when they do not fit the card at the largest text size. Returns its height.
-	local function PlaceDungeonCard(card)
-		Text.SetComposed(dungeonCount, DungeonCountText)
-		local h = PlaceCard(card, LeftWidth(), { x = LIST_CARD_X, top = ROW_TOP, gap = 2, bottom = 0 })
-		local innerW = LeftWidth() - 2 * LIST_CARD_X
-		local cy = h + 8
-		At(dungeonCount, card, LIST_CARD_X, cy, innerW)
-		cy = cy + Lines(dungeonCount) * LABEL_LINE_H + 2
-		At(dungeonHint, card, LIST_CARD_X, cy, innerW)
-		cy = cy + Lines(dungeonHint) * LABEL_LINE_H + 8
-		local x, rowY = LIST_CARD_X, cy
-		for _, role in ipairs(roles) do
-			local w = role.chip:GetWidth()
-			if x > LIST_CARD_X and x + w > LIST_CARD_X + innerW then
-				x = LIST_CARD_X
-				rowY = rowY + CHIP_H + CHIP_GAP
-			end
-			role.chip:ClearAllPoints()
-			role.chip:SetPoint("TOPLEFT", card, "TOPLEFT", x, -rowY)
-			x = x + w + CHIP_GAP
-		end
-		local total = rowY + CHIP_H + ROW_TOP
-		CardHeight(card, total)
-		return total
-	end
-
 	return {
 		layout = function()
 			local y = header.place()
 			local cy = y
-			for _, item in ipairs(rows) do
+			for _, item in ipairs(cards.singles) do
 				if item.card.badge then
 					SizeBadge(item.card.badge)
 				end
-				local h = PlaceCard(item.card, LeftWidth(), { x = LIST_CARD_X, top = ROW_TOP, gap = 2, bottom = ROW_TOP })
 				Slot(item.card, page, 0, cy)
-				CardHeight(item.card, h)
-				cy = cy + h + ROW_GAP_Y
+				cy = cy + cards:PlaceSingle(item, LeftWidth()) + cardGap
 			end
-			if dungeonCard then
-				Slot(dungeonCard, page, 0, cy)
-				cy = cy + PlaceDungeonCard(dungeonCard) + ROW_GAP_Y
+			if cards.dungeon then
+				Slot(cards.dungeon, page, 0, cy)
+				cy = cy + cards:PlaceDungeon(LeftWidth()) + cardGap
 			end
 			if more then
-				At(more, page, 0, cy - ROW_GAP_Y + NOTE_TEXT_GAP + GapShift(), LeftWidth())
+				At(more, page, 0, cy - cardGap + NOTE_TEXT_GAP + GapShift(), LeftWidth())
 			end
 
 			-- The panel runs from the cards' top down to the footer: the free height of the step.
@@ -1494,19 +1264,7 @@ local function BuildLists(page)
 			RefreshItemRows()
 		end,
 		refresh = function()
-			for _, item in ipairs(rows) do
-				local on = Current().lists[item.preset.key] == true
-				SetCardSelected(item.card, on)
-				SetCheck(item.card, on)
-			end
-			if dungeonCard then
-				SetCardSelected(dungeonCard, DungeonPicked() > 0)
-				Text.SetComposed(dungeonCount, DungeonCountText)
-				for _, role in ipairs(roles) do
-					role.chip._active = Current().lists[role.preset.key] == true
-					role.chip:Restyle()
-				end
-			end
+			cards:Refresh()
 			ShowFocusItems()
 			Text.SetComposed(panelTitle, PanelTitleText)
 			local ticked = focusKey ~= nil and Current().lists[focusKey] == true

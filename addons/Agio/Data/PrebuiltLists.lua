@@ -437,20 +437,6 @@ function PrebuiltLists.IsPresent(store, key)
 	return PrebuiltLists.FindList(store, key) ~= nil or PrebuiltLists.CreatedSelection(store)[key] == true
 end
 
---- The keys of the prebuilt lists the player does not have (never imported, or deleted), in the order of the catalog.
----@param store table|nil
----@return string[]
-function PrebuiltLists.MissingKeys(store)
-	local keys = {}
-	for i = 1, #CATALOG do
-		local key = CATALOG[i].key
-		if not PrebuiltLists.IsPresent(store, key) then
-			keys[#keys + 1] = key
-		end
-	end
-	return keys
-end
-
 --- Imports the given prebuilt lists, complete, on the player's request. A list the player has is left as it is: only Reset
 --- changes it.
 ---@param store table|nil

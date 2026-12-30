@@ -1,6 +1,7 @@
 -- Offline tests of the Ready-made lists section of the configuration's Auction House page (#260, Agio/UI/Config/ConfigAH.lua,
--- docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md, "Auction House page"): the rows and their state, Import, Import missing, Reset with
--- its confirmation, what is never touched, Save, Cancel and the two resets, the toasts, the windows that follow, both languages.
+-- docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md, "Auction House page"): its place and its cards, the ticks, Load selected (import,
+-- reset with one question, both), what is never touched, Save, Cancel and the two resets, the toast, the windows that follow, the
+-- layout, the search and both languages.
 -- The functions of Agio.PrebuiltLists behind it are tested in tests/prebuilt_lists.lua.
 -- Loaded by tests/run.lua with (Test, AssertEq, AssertTrue).
 return function(RunTest, AssertEq, AssertTrue)
@@ -77,28 +78,38 @@ return function(RunTest, AssertEq, AssertTrue)
 		end)
 	end
 
-	-- The row on screen whose name is `label`: { hint, button, text }; nil when there is none.
-	local function Row(cfg, label)
+	-- The control on screen with that mark: a list key (its card or its chip) or "load" (the button).
+	local function Control(cfg, mark)
 		for _, w in ipairs(Stub.Subtree(cfg)) do
-			if w.__text == label and w.__type == "FontString" and Stub.ShownUnder(w, cfg) then
-				local row, hint, button = w.__parent, nil, nil
-				for _, child in ipairs(row.__children) do
-					if child.__type == "Button" then
-						button = child
-					elseif child.__type == "FontString" and child ~= w then
-						hint = child
-					end
-				end
-				if button then
-					return { hint = hint and hint.__text, button = button, text = button._label:GetText() }
-				end
-			end
+			if w._readyLists == mark and Stub.ShownUnder(w, cfg) then return w end
 		end
 		return nil
 	end
 
-	local function NameOf(key)
-		return Agio.Strings.T("welcome", Prebuilt.ByKey(key).nameKey)
+	local function Ticked(cfg)
+		local keys = {}
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			local c = Control(cfg, preset.key)
+			if c._active == true or (c.check and c.check.mark:IsShown()) then keys[#keys + 1] = preset.key end
+		end
+		return table.concat(keys, ",")
+	end
+
+	local function Tick(cfg, ...)
+		for _, key in ipairs({ ... }) do Control(cfg, key):Click() end
+	end
+
+	-- The ready-made lists the player does not have, in catalogue order.
+	local function Missing(store)
+		local keys = {}
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			if not Prebuilt.IsPresent(store, preset.key) then keys[#keys + 1] = preset.key end
+		end
+		return keys
+	end
+
+	local function Load(cfg)
+		Control(cfg, "load"):Click()
 	end
 
 	local function ConfirmButton(cfg)
@@ -136,105 +147,160 @@ return function(RunTest, AssertEq, AssertTrue)
 		return table.concat(out, ";")
 	end
 
-	Test("Ready-made lists: one row per list with its state and its button, and the row that imports what is missing", function(cfg)
-		for _, preset in ipairs(Prebuilt.Catalog()) do
-			local row = Row(cfg, NameOf(preset.key))
-			AssertTrue(row ~= nil, "a row for " .. preset.key)
-			local there = preset.key == "dungeon_healer"
-			AssertEq(row.hint, there and "En tus listas de compra." or "No está en tus listas de compra.", "the state of " .. preset.key)
-			AssertEq(row.text, there and "Restablecer" or "Importar", "the button of " .. preset.key)
+	Test("Ready-made lists: the last section of the page, with the two cards of the Welcome, nothing ticked and the button off", function(cfg)
+		local order, seen = {}, {}
+		for _, w in ipairs(Stub.Subtree(cfg)) do
+			if w.__type == "FontString" and Stub.ShownUnder(w, cfg) then
+				for _, key in ipairs({ "cfg_sec_ah_buy", "cfg_sec_ah_sell", "cfg_cols_label_offers", "cfg_sec_ah_lists" }) do
+					if not seen[key] and (w.__text == CT(key) or w.__text == Agio.Theme.Text.Upper(CT(key))) then
+						seen[key] = true
+						order[#order + 1] = key
+					end
+				end
+			end
 		end
-		local all = Row(cfg, "Todas las listas prehechas")
-		AssertEq(all.text, "Importar las que faltan", "the button that imports every missing list")
-		AssertTrue(all.hint:find("no esperan a Guardar y Cancelar no los deshace", 1, true) ~= nil, "the help line says it is not part of Save and Cancel")
-		AssertEq(all.button:GetAlpha(), 1, "it is lit while a list is missing")
+		AssertEq(order[#order], "cfg_sec_ah_lists", "the section is after " .. table.concat(order, ", "))
+		AssertTrue(#order >= 3, "the other sections are there")
+		local raid = Control(cfg, "raid_consumes")
+		AssertEq(raid.title:GetText(), "Consumibles de raid (23)", "the card of the single list, with how many items it has")
+		AssertEq(raid.body:GetText(), "Frascos, elixires, pociones, comida y piedras de afilar.", "and its description")
+		AssertEq(raid.badge, nil, "no Recommended badge")
+		local chips = {}
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			if preset.card == "dungeon" then chips[#chips + 1] = Control(cfg, preset.key):GetText() end
+		end
+		AssertEq(table.concat(chips, ","), "Sanador,Tanque,DPS mágico,DPS a distancia,DPS cuerpo a cuerpo", "one chip per role")
+		local dungeon = Control(cfg, "dungeon_tank").__parent
+		AssertEq(dungeon.title:GetText(), "Mazmorras baratas", "on the card of the dungeon lists")
+		AssertEq(dungeon.body:GetText(), "Consumibles baratos para mazmorras, una lista por rol.", "with its description")
+		AssertEq(Ticked(cfg), "", "nothing is ticked, also for the list that is there")
+		AssertEq(Control(cfg, "load"):GetText(), "Cargar elegidas", "the button")
+		AssertEq(Control(cfg, "load"):IsEnabled(), false, "is off while nothing is ticked")
+		AssertTrue(Stub.VisibleTexts(cfg)["Las que ya tienes vuelven a sus objetos originales. No toca Favoritos ni tus listas."] ~= nil, "the help line")
 	end)
 
-	Test("Ready-made lists: Import brings a deleted list back, complete, at once and with one toast; Cancel keeps it", function(cfg)
+	Test("Ready-made lists: a click ticks a card or a chip and a second one unticks it; the button follows", function(cfg)
+		Tick(cfg, "raid_consumes", "dungeon_tank", "dungeon_melee")
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_tank,dungeon_melee", "three ticked")
+		AssertEq(Control(cfg, "load"):IsEnabled(), true, "the button is on")
+		Tick(cfg, "raid_consumes", "dungeon_melee")
+		AssertEq(Ticked(cfg), "dungeon_tank", "one left")
+		AssertEq(Control(cfg, "load"):IsEnabled(), true, "the button is still on")
+		Tick(cfg, "dungeon_tank")
+		AssertEq(Control(cfg, "load"):IsEnabled(), false, "and off again with none")
+		AssertEq(#toasts, 0, "a tick says nothing")
+		AssertEq(#Missing(Agio.db), 5, "and loads nothing")
+	end)
+
+	Test("Ready-made lists: missing lists are imported complete, at once, with one toast; Cancel does not undo it", function(cfg)
 		local before = Untouched(true)
 		local events = 0
 		Agio.Events.On("AH_LISTS_CHANGED", function() events = events + 1 end)
-		Row(cfg, NameOf("dungeon_tank")).button:Click()
+		Tick(cfg, "raid_consumes", "dungeon_tank")
+		Load(cfg)
+		AssertEq(ConfirmButton(cfg), nil, "an import asks nothing")
 		local tank = Prebuilt.FindList(Agio.db, "dungeon_tank")
 		AssertTrue(tank ~= nil, "the deleted list is back")
 		AssertEq(#tank.items, #Prebuilt.ByKey("dungeon_tank").items, "with every item")
+		AssertEq(#Prebuilt.FindList(Agio.db, "raid_consumes").items, 23, "and so is the one never imported")
+		AssertEq(table.concat(Missing(Agio.db), ","), "dungeon_caster,dungeon_ranged,dungeon_melee", "the lists not ticked stay out")
 		AssertEq(#toasts, 1, "one toast")
-		AssertEq(toasts[1].text, "Lista importada: Mazmorra: tanque", "the toast names the list")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 2", "with how many were loaded")
 		AssertEq(toasts[1].kind, "success", "as a success")
 		AssertEq(events, 1, "the open windows are told once")
-		AssertEq(ConfirmButton(cfg), nil, "an import asks nothing")
-		local row = Row(cfg, NameOf("dungeon_tank"))
-		AssertEq(row.text, "Restablecer", "the row now resets")
-		AssertEq(row.hint, "En tus listas de compra.", "and says the list is there")
+		AssertEq(Ticked(cfg), "", "the ticks are cleared")
+		AssertEq(Control(cfg, "load"):IsEnabled(), false, "and the button is off")
 		local cancels = Buttons(cfg, "Cancelar")
 		cancels[#cancels]:Click()
 		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "Cancel does not undo it")
 		AssertEq(Untouched(true), before, "Favorites, the player's list and the other ready-made list are the same")
 	end)
 
-	Test("Ready-made lists: Import missing imports only the missing lists, then it dims and says that none is missing", function(cfg)
+	Test("Ready-made lists: one question names every list that is there; its Cancel imports nothing and keeps the ticks", function(cfg)
+		Prebuilt.Import(Agio.db, { "raid_consumes" })
+		Model.RenameNode(Prebuilt.FindList(Agio.db, "dungeon_healer"), "Mi sanador")
 		local before = Untouched(true)
-		Row(cfg, "Todas las listas prehechas").button:Click()
-		AssertEq(#Prebuilt.MissingKeys(Agio.db), 0, "no list is missing")
-		AssertEq(Untouched(true), before, "the lists that were there are the same, the changed ready-made one too")
-		AssertEq(#toasts, 1, "one toast")
-		AssertEq(toasts[1].text, "Listas prehechas importadas: 5", "with how many were imported")
-		local all = Row(cfg, "Todas las listas prehechas")
-		AssertEq(all.button:GetAlpha(), 0.45, "the button is dimmed")
-		AssertEq(Row(cfg, NameOf("raid_consumes")).text, "Restablecer", "every row follows")
-		all.button:Click()
-		AssertEq(#toasts, 2, "a click with nothing to import answers once")
-		AssertEq(toasts[2].text, "Ya tienes todas las listas prehechas.", "and says why")
-		AssertEq(#Agio.db.shoppingLists, 8, "and adds no list")
-	end)
-
-	Test("Ready-made lists: Reset asks first and says what is lost; its Cancel changes nothing", function(cfg)
-		local before = Untouched(true)
-		Row(cfg, NameOf("dungeon_healer")).button:Click()
+		Tick(cfg, "raid_consumes", "dungeon_healer", "dungeon_tank")
+		Load(cfg)
 		AssertTrue(ConfirmButton(cfg) ~= nil, "it asks before anything")
-		AssertEq(Untouched(true), before, "nothing changed yet")
+		AssertEq(ConfirmButton(cfg):GetText(), "Cargar elegidas", "the button that goes on")
 		local texts = Stub.VisibleTexts(cfg)
-		AssertTrue(texts["La lista Mazmorra: sanador vuelve a sus objetos originales. Se pierden los objetos que añadiste o cambiaste en esta lista, y sus grupos. No se puede deshacer."] ~= nil,
-			"the message names the list and what is lost")
-		-- The first visible Cancel belongs to the confirmation, the last one to the footer.
+		AssertTrue(texts["Restablecer listas prehechas"] ~= nil, "the title")
+		AssertTrue(texts["Se perderán los cambios que hiciste en: Consumibles de raid, Mi sanador. Eso incluye los objetos que añadiste y los grupos. No se puede deshacer."] ~= nil,
+			"the question names the two lists that are there, by the player's name, and not the missing one")
+		-- The first visible Cancel belongs to the question, the last one to the footer.
 		Buttons(cfg, "Cancelar")[1]:Click()
 		AssertEq(ConfirmButton(cfg), nil, "the question closes")
 		AssertEq(Untouched(true), before, "the list keeps the player's changes")
-		AssertEq(#toasts, 0, "no toast for a cancelled reset")
+		AssertEq(Prebuilt.FindList(Agio.db, "dungeon_tank"), nil, "the missing list is not imported")
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_healer,dungeon_tank", "the ticks are kept")
+		AssertEq(Control(cfg, "load"):IsEnabled(), true, "and the button too")
+		AssertEq(#toasts, 0, "no toast")
 	end)
 
-	Test("Ready-made lists: a confirmed Reset puts the original items back and keeps the name, the place and the other lists", function(cfg)
+	Test("Ready-made lists: a confirmed load resets the ones that are there, imports the rest and touches nothing else", function(cfg)
 		local others = Untouched(false)
 		local list = Prebuilt.FindList(Agio.db, "dungeon_healer")
 		Model.RenameNode(list, "Mi sanador")
-		Agio.Events.Emit("AH_LISTS_CHANGED")
-		local row = Row(cfg, "Mi sanador")
-		AssertTrue(row ~= nil, "the row shows the name the player gave the list")
-		row.button:Click()
+		local events = 0
+		Agio.Events.On("AH_LISTS_CHANGED", function() events = events + 1 end)
+		Tick(cfg, "dungeon_healer", "dungeon_tank")
+		Load(cfg)
 		ConfirmButton(cfg):Click()
 		AssertEq(ItemsOf(list), table.concat(ORIGINAL, ","), "the original items, in their order")
 		AssertEq(#list.groups, 0, "the player's group is gone")
 		AssertEq(Agio.db.shoppingLists[3], list, "the list keeps its place")
 		AssertEq(Model.LabelOf(list), "Mi sanador", "and its name")
+		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "the missing one is imported with it")
+		AssertEq(#Missing(Agio.db), 4, "and no other")
 		AssertEq(Untouched(false), others, "Favorites and the player's list are the same")
-		AssertEq(Prebuilt.FindList(Agio.db, "dungeon_tank"), nil, "a deleted list does not come back with it")
 		AssertEq(#toasts, 1, "one toast")
-		AssertEq(toasts[1].text, "Lista restablecida: Mi sanador", "that names the list")
-		local cancels = Buttons(cfg, "Cancelar")
-		cancels[#cancels]:Click()
-		AssertEq(ItemsOf(list), table.concat(ORIGINAL, ","), "Cancel does not undo it")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 2", "that counts both")
+		AssertEq(events, 1, "the open windows are told once")
+		AssertEq(Ticked(cfg), "", "the ticks are cleared")
 	end)
 
-	Test("Ready-made lists: Reset this page and Reset all settings never touch the lists", function(cfg)
-		-- The section must be on the page, or this would only prove that nothing is there to reset.
-		AssertTrue(Row(cfg, NameOf("dungeon_healer")) ~= nil, "the section is on the page")
+	Test("Ready-made lists: a list that is on but not stored yet is created complete, with no question", function(cfg)
+		Agio.db.shoppingListPresets.enabled.dungeon_caster = true
+		AssertEq(Prebuilt.FindList(Agio.db, "dungeon_caster"), nil, "it is not stored")
+		Tick(cfg, "dungeon_caster")
+		Load(cfg)
+		AssertEq(ConfirmButton(cfg), nil, "nothing to lose, nothing asked")
+		AssertEq(#Prebuilt.FindList(Agio.db, "dungeon_caster").items, #Prebuilt.ByKey("dungeon_caster").items, "every item")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 1", "and it is counted")
+	end)
+
+	Test("Ready-made lists: a list the question did not name is never reset", function(cfg)
+		Tick(cfg, "dungeon_healer", "dungeon_tank")
+		Load(cfg)
+		-- While the question is open, the tank list comes back in the lists window, with an item of the player.
+		Prebuilt.Import(Agio.db, { "dungeon_tank" })
+		local tank = Prebuilt.FindList(Agio.db, "dungeon_tank")
+		Model.AddItem(tank, 2592)
+		local kept = ItemsOf(tank)
+		ConfirmButton(cfg):Click()
+		AssertEq(ItemsOf(tank), kept, "the tank list keeps what the player added")
+		AssertEq(ItemsOf(Prebuilt.FindList(Agio.db, "dungeon_healer")), table.concat(ORIGINAL, ","), "the named one is reset")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 1", "the toast counts what was loaded")
+	end)
+
+	Test("Ready-made lists: nothing is ticked when the page opens; Save, Cancel and the resets leave the ticks and the lists alone", function(cfg)
 		local before = Untouched(true)
+		Tick(cfg, "raid_consumes", "dungeon_healer")
 		Agio.Config.Set("safeBuyMaxPctMarket", 200)
+		Buttons(cfg, "Guardar")[1]:Click()
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_healer", "Save keeps the ticks")
+		Agio.Config.Set("safeBuyMaxPctMarket", 210)
+		local cancels = Buttons(cfg, "Cancelar")
+		cancels[#cancels]:Click()
+		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 200, "Cancel ran")
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_healer", "Cancel keeps them")
 		Buttons(cfg, CT("cfg_reset_page"))[1]:Click()
 		ConfirmButton(cfg):Click()
 		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 120, "the page reset ran")
-		AssertEq(Untouched(true), before, "the page reset leaves the lists alone")
-		AssertEq(#Prebuilt.MissingKeys(Agio.db), 5, "and imports none")
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_healer", "and keeps them")
+		AssertEq(Untouched(true), before, "it leaves the lists alone")
+		AssertEq(#Missing(Agio.db), 5, "and imports none")
 
 		Agio.Config.Set("safeBuyMaxPctMarket", 200)
 		Agio.UI.ConfigWindow.SelectPage("about")
@@ -243,10 +309,18 @@ return function(RunTest, AssertEq, AssertTrue)
 		ConfirmButton(cfg):Click()
 		AssertEq(Agio.Config.Get("safeBuyMaxPctMarket"), 120, "the reset of every setting ran")
 		AssertEq(Untouched(true), before, "the reset of every setting leaves the lists alone")
-		AssertEq(#Prebuilt.MissingKeys(Agio.db), 5, "and imports none")
+		AssertEq(#Missing(Agio.db), 5, "and imports none")
+		Agio.UI.ConfigWindow.SelectPage("ah")
+		AssertEq(Ticked(cfg), "", "the page opens with nothing ticked")
+		AssertEq(Control(cfg, "load"):IsEnabled(), false, "and the button off")
+		Tick(cfg, "dungeon_tank")
+		Agio.UI.ToggleConfig("test")
+		Agio.UI.OpenConfig("test")
+		AssertEq(Agio.UI.ConfigWindow.GetPageKey(), "ah", "the window opens again on the same page")
+		AssertEq(Ticked(cfg), "", "also with nothing ticked")
 	end)
 
-	Test("Ready-made lists: a list deleted in the lists window turns its row to Import, and an open lists window follows a reset", function(cfg)
+	Test("Ready-made lists: a change made in the lists window counts at once, and an open lists window follows a load", function(cfg)
 		local w = Quick.WindowForTests()
 		w.frame:Show()
 		Quick.SetActiveList("preset:dungeon_healer")
@@ -255,40 +329,93 @@ return function(RunTest, AssertEq, AssertTrue)
 			return tonumber(tostring(w.countLabel:GetText()):match("%d+"))
 		end
 		AssertEq(Counted(), 8, "the lists window counts the changed list (6 original, 1 added, 1 in the group)")
-		Row(cfg, NameOf("dungeon_healer")).button:Click()
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
 		ConfirmButton(cfg):Click()
 		AssertEq(Counted(), #ORIGINAL, "it shows the original items at once")
 		w.frame:Hide()
 
+		Tick(cfg, "dungeon_healer")
 		Model.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_healer"))
 		Agio.Events.Emit("AH_LISTS_CHANGED")
-		local row = Row(cfg, NameOf("dungeon_healer"))
-		AssertEq(row.text, "Importar", "the row imports again")
-		AssertEq(row.hint, "No está en tus listas de compra.", "and says that the list is missing")
+		AssertEq(Ticked(cfg), "dungeon_healer", "the tick is kept")
+		Load(cfg)
+		AssertEq(ConfirmButton(cfg), nil, "the list was deleted, so nothing is asked")
+		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_healer") ~= nil, "and it is imported")
 	end)
 
-	Test("Ready-made lists: every text of the section follows the language, and an import in English says so in English", function(cfg)
+	Test("Ready-made lists: the cards are side by side with the same height when each has 300 px, else one under the other", function(cfg)
+		local raid = Control(cfg, "raid_consumes")
+		local dungeon, block = Control(cfg, "dungeon_tank").__parent, raid.__parent
+		local button = Control(cfg, "load")
+		block:SetSize(780, 10)
+		AssertEq(select(4, raid:GetPoint()), 0, "the first card at the left")
+		AssertEq(select(4, dungeon:GetPoint()), 395, "the second one in its own half")
+		AssertEq(select(5, dungeon:GetPoint()), 0, "on the same line")
+		AssertEq(raid:GetWidth(), 385, "each one half the width, less the gap")
+		AssertEq(raid:GetHeight(), dungeon:GetHeight(), "with the same height")
+		local wide = -select(5, button:GetPoint()) + button:GetHeight()
+		AssertTrue(-select(5, button:GetPoint()) >= dungeon:GetHeight(), "the button is under the cards")
+		block:SetSize(610, 10)
+		AssertEq(raid:GetWidth(), 300, "still side by side at 300 px each")
+		block:SetSize(609, 10)
+		AssertEq(raid:GetWidth(), 609, "one column under that")
+		AssertEq(select(4, dungeon:GetPoint()), 0, "the second card at the left")
+		AssertEq(-select(5, dungeon:GetPoint()), raid:GetHeight() + 6, "under the first one")
+		AssertTrue(-select(5, button:GetPoint()) + button:GetHeight() > wide, "the button goes down with them")
+	end)
+
+	Test("Ready-made lists: the chips wrap inside their card, and are laid out again when the text size or the language changes", function(cfg)
+		local block = Control(cfg, "raid_consumes").__parent
+		local function Lines()
+			local dungeon = Control(cfg, "dungeon_tank").__parent
+			local rows, n = {}, 0
+			for _, preset in ipairs(Prebuilt.Catalog()) do
+				if preset.card == "dungeon" then
+					local chip = Control(cfg, preset.key)
+					local x, y = select(4, chip:GetPoint())
+					AssertTrue(x + chip:GetWidth() <= dungeon:GetWidth() - 13, preset.key .. " is inside the card")
+					if not rows[y] then rows[y] = true; n = n + 1 end
+				end
+			end
+			return n, dungeon:GetHeight()
+		end
+		block:SetSize(1400, 10)
+		local wideRows, wideH = Lines()
+		AssertEq(wideRows, 1, "one row of chips in a wide card")
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			if preset.card == "dungeon" then
+				local chip = Control(cfg, preset.key)
+				chip.GetWidth = function() return 200 end
+			end
+		end
+		Agio.Theme.RefreshFonts()
+		local rows, h = Lines()
+		AssertEq(rows, 2, "wider chips take a second row")
+		AssertEq(h, wideH + 32, "and the card grows by it")
+	end)
+
+	Test("Ready-made lists: every text of the section follows the language", function(cfg)
+		Tick(cfg, "dungeon_healer")
 		Agio.Config.Set("uiLanguage", "en")
 		local texts = Stub.VisibleTexts(cfg)
 		AssertTrue((texts["Ready-made lists"] or texts[Agio.Theme.Text.Upper("Ready-made lists")]) ~= nil, "the section title")
-		local all = Row(cfg, "All ready-made lists")
-		AssertEq(all.text, "Import missing", "the button for every list")
-		AssertTrue(all.hint:find("they do not wait for Save, and Cancel does not undo them", 1, true) ~= nil, "the help line")
-		local tank = Row(cfg, "Dungeon: tank")
-		AssertEq(tank.text, "Import", "the import button")
-		AssertEq(tank.hint, "Not in your shopping lists.", "the missing state")
-		local healer = Row(cfg, "Dungeon: healer")
-		AssertEq(healer.text, "Reset", "the reset button")
-		AssertEq(healer.hint, "In your shopping lists.", "the present state")
-		tank.button:Click()
-		AssertEq(toasts[#toasts].text, "List imported: Dungeon: tank", "the toast")
-		healer.button:Click()
-		AssertTrue(Stub.VisibleTexts(cfg)["The list Dungeon: healer goes back to its original items. The items you added or changed in this list are lost, and so are its groups. This cannot be undone."] ~= nil,
-			"the confirmation")
+		AssertEq(Control(cfg, "raid_consumes").title:GetText(), "Raid consumables (23)", "the card")
+		AssertEq(Control(cfg, "dungeon_tank"):GetText(), "Tank", "the chip")
+		AssertEq(Control(cfg, "load"):GetText(), "Load selected", "the button")
+		AssertTrue(texts["The ones you already have go back to their original items. Favorites and your lists are not touched."] ~= nil, "the help line")
+		AssertEq(Ticked(cfg), "dungeon_healer", "the tick is kept")
+		Load(cfg)
+		texts = Stub.VisibleTexts(cfg)
+		AssertTrue(texts["Reset ready-made lists"] ~= nil, "the title of the question")
+		AssertTrue(texts["The changes you made will be lost in: Dungeon: healer. That includes the items you added and the groups. This cannot be undone."] ~= nil,
+			"the question")
+		ConfirmButton(cfg):Click()
+		AssertEq(toasts[#toasts].text, "Ready-made lists loaded: 1", "the toast")
 	end)
 
 	Test("Ready-made lists: without Agio_AH the page has no such section", function(cfg)
-		AssertTrue(Row(cfg, "Todas las listas prehechas") ~= nil, "the section is there while the module runs")
+		AssertTrue(Control(cfg, "load") ~= nil, "the section is there while the module runs")
 		local realHas = Agio.Modules.Has
 		Agio.Modules.Has = function(key)
 			if key == "ah" then return false end
@@ -307,19 +434,38 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(table.concat(sections, ","), "Comprar,RESTABLECER,Vender", "only the sections that do not need the module")
 	end)
 
-	Test("Ready-made lists: the search finds the rows, and in the results they work and follow the lists too", function(cfg)
+	Test("Ready-made lists: the search finds the section by the name of every list, and in the results it works too", function(cfg)
 		local content = Agio.UI.ConfigWindow.GetFrame().content
-		content._searchBox:SetText("mazmorra")
-		local onText = content._searchBox:GetScript("OnTextChanged")
-		if onText then onText(content._searchBox, true) end
-		AssertTrue(#content:GetSearchResults() > 0, "the search finds the lists")
+		local function Search(text)
+			content._searchBox:SetText(text)
+			local onText = content._searchBox:GetScript("OnTextChanged")
+			if onText then onText(content._searchBox, true) end
+			for _, hit in ipairs(content:GetSearchResults()) do
+				if (hit.entry or hit).label == "Listas prehechas" then return true end
+			end
+			return false
+		end
+		for _, preset in ipairs(Prebuilt.Catalog()) do
+			local name = Agio.Strings.Entry("welcome", preset.nameKey)
+			AssertTrue(Search(name.es), "found by " .. name.es)
+			AssertTrue(Search(name.en), "found by " .. name.en)
+		end
+		AssertTrue(Search("mazmorras baratas"), "found by the title of the dungeon card")
 		content._seeAll:Click()
 		AssertEq(content:GetPageKey(), "__search", "the results are on screen")
-		local row = Row(cfg, NameOf("dungeon_tank"))
-		AssertEq(row.text, "Importar", "the row of the deleted list is a result")
-		row.button:Click()
-		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "its button imports")
-		AssertEq(Row(cfg, NameOf("dungeon_tank")).text, "Restablecer", "and the result follows at once")
+		Tick(cfg, "dungeon_tank")
+		AssertEq(Ticked(cfg), "dungeon_tank", "a tick shows in the results")
+		Load(cfg)
+		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "the button loads")
+		AssertEq(Ticked(cfg), "", "and clears the ticks")
+	end)
+
+	Test("Ready-made lists: the section has a zone that the window can show, as a section with a panel has", function(cfg)
+		local CW = Agio.UI.ConfigWindow
+		AssertEq(CW.RevealZone("ah", { section = "cfg_sec_ah_lists" }), true, "the window scrolls to it")
+		local zone = CW.GetZone("ah", { section = "cfg_sec_ah_lists" })
+		AssertEq(zone[#zone], Control(cfg, "raid_consumes").__parent, "its frames are the heading and the cards")
+		AssertEq(#zone, 2, "and no panel")
 	end)
 
 	Test("Settings confirmation: the box grows with a message that needs more lines, and is the usual size again for a short one", function(cfg)
@@ -330,16 +476,17 @@ return function(RunTest, AssertEq, AssertTrue)
 			if w.__type == "FontString" then w.GetStringHeight = function() return textHeight end end
 		end
 		local box = ok.__parent.__parent
-		Row(cfg, NameOf("dungeon_healer")).button:Click()
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
 		AssertEq(box:GetHeight(), 128, "one line fits the usual box")
 		Buttons(cfg, "Cancelar")[1]:Click()
 		textHeight = 100
-		Row(cfg, NameOf("dungeon_healer")).button:Click()
+		Load(cfg)
 		local tall = box:GetHeight()
 		AssertTrue(tall >= 128 + 100 - 64, "a tall message makes the box taller: " .. tostring(tall))
 		Buttons(cfg, "Cancelar")[1]:Click()
 		textHeight = 14
-		Row(cfg, NameOf("dungeon_healer")).button:Click()
+		Load(cfg)
 		AssertEq(box:GetHeight(), 128, "and the next short one has the usual box")
 	end)
 end

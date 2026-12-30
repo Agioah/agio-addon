@@ -1863,8 +1863,8 @@ for i = 1, #CONFIG_PAGE_KEYS do
 end
 
 -- The Ready-made lists section of the Auction House page (#260), over throwaway lists: the raid list and the healer list are
--- there, the tank list was deleted, and the others were never imported. With `ask`, the reset of the healer list is waiting for
--- its confirmation.
+-- there, the tank list was deleted, and the others were never imported. The raid list and two roles, healer and tank, are ticked.
+-- With `ask`, the button was pressed: the question names the two lists that are there.
 local function ReadyListsScreen(ctx, ask)
 	local CW = Agio.UI and Agio.UI.ConfigWindow
 	local Prebuilt = Agio.PrebuiltLists
@@ -1878,11 +1878,10 @@ local function ReadyListsScreen(ctx, ask)
 	ctx.swap(Agio.db, "shoppingListPresets", {})
 	Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_healer", "dungeon_tank" })
 	Agio.MODULES.BuyLists.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_tank"))
-	-- The rows follow the lists: they are read again for the sample now, and for the player's own lists at the end.
-	local function Follow()
+	-- A window that shows the lists follows a load made while the scene is open: it reads the player's own lists at the end.
+	ctx.onRestored(function()
 		Agio.Events.Emit("AH_LISTS_CHANGED")
-	end
-	ctx.onRestored(Follow)
+	end)
 	ctx.open("AgioConfigFrame", function()
 		Agio.UI.OpenConfig("qa")
 	end)
@@ -1890,18 +1889,33 @@ local function ReadyListsScreen(ctx, ask)
 		ctx.notice("n_no_page", "ah")
 		return
 	end
-	Follow()
 	CW.RevealZone("ah", { section = "cfg_sec_ah_lists" })
+	local frame = CW.GetFrame()
+	-- The cards, the chips and the button carry a mark (ConfigAH.lua): a label is not unique in the window.
+	local function Marked(mark)
+		return FindFrames(frame, function(f)
+			return f._readyLists == mark
+		end)[1]
+	end
+	local function SetTicks(on)
+		for _, key in ipairs({ "raid_consumes", "dungeon_healer", "dungeon_tank" }) do
+			local control = Marked(key)
+			local ticked = control and (control._active == true or (control.check ~= nil and control.check.mark:IsShown()))
+			if control and ticked ~= on then
+				Click(control)
+			end
+		end
+	end
+	SetTicks(true)
+	-- A settings window that the player already had open stays open: no tick of the scene is left on it.
+	ctx.onClose(function()
+		SetTicks(false)
+	end)
 	if not ask then
 		return
 	end
-	local frame = CW.GetFrame()
-	-- The row's button carries the key of its list (ConfigAH.lua): a label is not unique in the window.
-	local row = FindFrames(frame, function(f)
-		return f._readyList == "dungeon_healer"
-	end)[1]
-	Click(row)
-	-- The question closes by its own Cancel, so nothing is reset.
+	Click(Marked("load"))
+	-- The question closes by its own Cancel, so nothing is loaded.
 	ctx.onClose(function()
 		local box = FindFrames(frame, function(f)
 			return f._agioConfirmCancel == true

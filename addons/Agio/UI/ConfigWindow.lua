@@ -1298,6 +1298,7 @@ local function BuildConfigContent(parent)
 		local api = {}
 		local section = nil               -- the current section: { title, emitted }
 		local panel = nil                 -- the panel of the current section: its rows are drawn on it
+		local openBlocks = nil            -- the frames of the current section when it has no panel (Section, `open`)
 
 		-- A panel is the box of one section. Its marker is tracked before the section's rows (it has no height), and the box is
 		-- created with the section, so it is drawn under the controls that the rows build afterwards.
@@ -1312,6 +1313,7 @@ local function BuildConfigContent(parent)
 		local function Track(f, h)
 			local entry = { frame = f, h = h, panel = panel }
 			tracked[#tracked + 1] = entry
+			if openBlocks then openBlocks[#openBlocks + 1] = f end
 			return entry
 		end
 
@@ -1545,14 +1547,15 @@ local function BuildConfigContent(parent)
 		---@param title string
 		---@param bare boolean|nil true for a block that carries its own title: no heading above its panel
 		---@param titleKey string|nil the key of the section's title (the guided tour finds the section by it)
-		function api.Section(title, bare, titleKey)
+		---@param open boolean|nil true for a block that draws its own cards: they stand on the page, with no panel around them
+		function api.Section(title, bare, titleKey, open)
 			if index then
 				section = { title = title, emitted = true }
 				return
 			end
 			if filter then
 				section = { title = title, emitted = false }
-				panel = NewPanel()
+				panel = not open and NewPanel() or nil
 				return
 			end
 			-- A section starts a new block: a gap above it (not above the first one).
@@ -1564,10 +1567,11 @@ local function BuildConfigContent(parent)
 			if not bare then
 				heading = EmitSectionHeader(title)
 			end
-			panel = NewPanel()
+			panel = not open and NewPanel() or nil
+			openBlocks = open and {} or nil
 			if reg then
 				reg.sections[#reg.sections + 1] = title
-				reg.groups[titleKey or title] = { heading = heading, panel = panel }
+				reg.groups[titleKey or title] = { heading = heading, panel = panel, blocks = openBlocks }
 			end
 		end
 
@@ -3132,11 +3136,13 @@ local function BuildConfigContent(parent)
 		return not searchView and activeModule == pageKey and IsModuleEnabled(MODULE_BY_KEY[pageKey]) and registry[pageKey] ~= nil
 	end
 
-	-- The record of a section (its heading and its panel) of a page on screen, by its title key; nil when there is none.
+	-- The record of a section (its heading and its panel, or its blocks when it has none) of a page on screen, by its title key;
+	-- nil when there is none.
 	local function GroupOf(pageKey, titleKey)
 		if not PageOnScreen(pageKey) then return nil end
 		local group = registry[pageKey].groups[titleKey]
-		if not group or not group.panel or not group.panel:IsShown() then return nil end
+		local body = group and (group.panel or (group.blocks and group.blocks[1]))
+		if not body or not body:IsShown() then return nil end
 		return group
 	end
 
@@ -3168,6 +3174,7 @@ local function BuildConfigContent(parent)
 			local frames = {}
 			if group.heading then frames[#frames + 1] = group.heading.frame end
 			frames[#frames + 1] = group.panel
+			for _, block in ipairs(group.blocks or {}) do frames[#frames + 1] = block end
 			return frames
 		end
 		local rows = RowsOf(pageKey, zone.rows or {})
