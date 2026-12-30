@@ -750,11 +750,11 @@ return function(RunTest, AssertEq, AssertTrue)
 			end
 			AssertTrue(scrollFrame ~= nil and scrollBar ~= nil, "settings scroll frame exists")
 			scrollFrame:SetSize(700, 120)
-			-- Rebuild/relayout at scroll 0.
-			Agio.UI.ConfigWindow.SelectPage("ui")
-			for i = #requested, 1, -1 do requested[i] = nil end
+			-- Rebuild/relayout at scroll 0 with a list that has never been rendered yet.
 			scrollBar:SetOffset(0, false)
 			Agio.UI.ConfigWindow.SelectPage("ah")
+			for i = #requested, 1, -1 do requested[i] = nil end
+			Control(cfg, "dungeon_ranged"):Click()
 			AssertEq(#requested, 0, "no items requested while section is below the fold at scroll 0")
 			AssertTrue((scrollBar:GetMaxOffset() or 0) > 0, "scroll range is positive")
 			-- Now scroll to the bottom so Ready-made lists enters view.
