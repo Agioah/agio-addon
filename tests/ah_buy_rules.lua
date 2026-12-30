@@ -3672,6 +3672,41 @@ return function(Test, AssertEq, AssertTrue)
 		}
 	end
 
+	-- Fakes stepped browse answers (GetBrowseItems and Begin/Step/End) and queues zero-second C_Timer.After callbacks.
+	-- BuyView captures StepBrowseAnswer and EndBrowseAnswer when the query is sent, so callers install this before OnEnterPressed.
+	local function WithBrowseAnswer(fn)
+		local Q = Agio.AH.Query
+		local current = {}
+		local prevGet, prevBegin, prevStep, prevEnd = Q.GetBrowseItems, Q.BeginBrowseAnswer, Q.StepBrowseAnswer, Q.EndBrowseAnswer
+		local prevTimer = _G.C_Timer
+		local queued = {}
+		_G.C_Timer = {
+			After = function(sec, cb)
+				if sec == 0 then
+					queued[#queued + 1] = cb
+				end
+			end,
+		}
+		Q.GetBrowseItems = function() return current end
+		Q.BeginBrowseAnswer = function() return { raw = {}, items = current, full = true } end
+		Q.StepBrowseAnswer = function() return true end
+		Q.EndBrowseAnswer = function(s) return s.items end
+		local function Answer(handler, entries)
+			current = entries
+			handler()
+			local runs = 0
+			while #queued > 0 and runs < 400 do
+				local cb = table.remove(queued, 1)
+				cb()
+				runs = runs + 1
+			end
+		end
+		local ok, err = pcall(fn, Answer)
+		Q.GetBrowseItems, Q.BeginBrowseAnswer, Q.StepBrowseAnswer, Q.EndBrowseAnswer = prevGet, prevBegin, prevStep, prevEnd
+		_G.C_Timer = prevTimer
+		if not ok then error(err, 0) end
+	end
+
 	Test("Favorites fixed list: one account list with the star in a fixed list; no scope keys are read or written", Undoable(function()
 		SaveFavoritesState()
 		local ShoppingLists = Agio.MODULES.ShoppingLists
@@ -3791,28 +3826,27 @@ return function(Test, AssertEq, AssertTrue)
 				break
 			end
 		end
-		local search = edits[1]
-		search:SetText("abc")
-		search:GetScript("OnEnterPressed")(search)
-		Agio.AH.Query.GetBrowseItems = function()
-			return { LiveEntry(2589, 100) }
-		end
-		local made = Capture(function()
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+		WithBrowseAnswer(function(Answer)
+			local search = edits[1]
+			search:SetText("abc")
+			search:GetScript("OnEnterPressed")(search)
+			local made = Capture(function()
+				Answer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, { LiveEntry(2589, 100) })
+			end)
+			local row = FavoriteRow(made, 2589)
+			AssertTrue(row, "the category row shows its star")
+			local calls = CountClientRequests(function()
+				row._favBtn:GetScript("OnClick")()
+			end)
+			AssertEq(calls, 0, "the star made no request to the client")
+			AssertEq(Lists.IsFavorite(2589), true, "the star added the item to the Favorites list")
+			AssertEq(RowIds(root), "2589", "the star keeps the category rows")
+			AssertTrue(handlers.AH_LISTS_CHANGED ~= nil, "the Buy view listens for buy list changes")
+			handlers.AH_LISTS_CHANGED()
+			AssertEq(RowIds(root), "2589", "a list change keeps the rows")
+			local row2 = FavoriteRow(made, 2589) or row
+			AssertTrue(row2, "the row is still there")
 		end)
-		local row = FavoriteRow(made, 2589)
-		AssertTrue(row, "the category row shows its star")
-		local calls = CountClientRequests(function()
-			row._favBtn:GetScript("OnClick")()
-		end)
-		AssertEq(calls, 0, "the star made no request to the client")
-		AssertEq(Lists.IsFavorite(2589), true, "the star added the item to the Favorites list")
-		AssertEq(RowIds(root), "2589", "the star keeps the category rows")
-		AssertTrue(handlers.AH_LISTS_CHANGED ~= nil, "the Buy view listens for buy list changes")
-		handlers.AH_LISTS_CHANGED()
-		AssertEq(RowIds(root), "2589", "a list change keeps the rows")
-		local row2 = FavoriteRow(made, 2589) or row
-		AssertTrue(row2, "the row is still there")
 	end))
 	Test("Top sellers: the rows are the ranking; a browse-results event or a star click never replaces them", Undoable(function()
 		SaveFavoritesState()
@@ -3853,34 +3887,30 @@ return function(Test, AssertEq, AssertTrue)
 			return true
 		end
 		WithCharacter("Alpha", function()
-			local root, handlers, _, buttons, edits = BuildFavoritesView()
-			ModeButton(buttons, "Categorías", "Categories"):GetScript("OnClick")()
-			AssertEq(RowIds(root), "", "Categories starts with no rows")
-			local search = edits[1]
-			search:SetText("abc")
-			search:GetScript("OnEnterPressed")(search)
-			AssertEq(#sent, 1, "the text search sends one browse query")
-			Agio.AH.Query.GetBrowseItems = function()
-				return { LiveEntry(2589, 100) }
-			end
-			local made = Capture(function()
+			WithBrowseAnswer(function(Answer)
+				local root, handlers, _, buttons, edits = BuildFavoritesView()
+				ModeButton(buttons, "Categorías", "Categories"):GetScript("OnClick")()
+				AssertEq(RowIds(root), "", "Categories starts with no rows")
+				local search = edits[1]
+				search:SetText("abc")
+				search:GetScript("OnEnterPressed")(search)
+				AssertEq(#sent, 1, "the text search sends one browse query")
+				local made = Capture(function()
+					Answer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, { LiveEntry(2589, 100) })
+				end)
+				AssertEq(RowIds(root), "2589", "the answer to the query fills the list")
+				Answer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, { LiveEntry(4001, 5) })
+				AssertEq(RowIds(root), "2589", "a later browse event, not asked by this view, leaves the rows")
+				local row = FavoriteRow(made, 2589)
+				AssertTrue(row, "the category row shows its star")
+				local calls = CountClientRequests(function()
+					row._favBtn:GetScript("OnClick")()
+				end)
+				AssertEq(calls, 0, "the star made no request to the client")
+				AssertEq(RowIds(root), "2589", "a star click keeps the rows")
 				handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+				AssertEq(RowIds(root), "2589", "still unchanged after the star")
 			end)
-			AssertEq(RowIds(root), "2589", "the answer to the query fills the list")
-			Agio.AH.Query.GetBrowseItems = function()
-				return { LiveEntry(4001, 5) }
-			end
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
-			AssertEq(RowIds(root), "2589", "a later browse event, not asked by this view, leaves the rows")
-			local row = FavoriteRow(made, 2589)
-			AssertTrue(row, "the category row shows its star")
-			local calls = CountClientRequests(function()
-				row._favBtn:GetScript("OnClick")()
-			end)
-			AssertEq(calls, 0, "the star made no request to the client")
-			AssertEq(RowIds(root), "2589", "a star click keeps the rows")
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
-			AssertEq(RowIds(root), "2589", "still unchanged after the star")
 		end)
 	end))
 
@@ -3888,16 +3918,15 @@ return function(Test, AssertEq, AssertTrue)
 		SaveFavoritesState()
 		StubLiveFavorites()
 		WithCharacter("Alpha", function()
-			local root, handlers, _, buttons, edits = BuildFavoritesView()
-			ModeButton(buttons, "Categorías", "Categories"):GetScript("OnClick")()
-			local search = edits[1]
-			search:SetText("abc")
-			search:GetScript("OnEnterPressed")(search)
-			Agio.AH.Query.GetBrowseItems = function()
-				return { LiveEntry(2590, 100, 0), LiveEntry(2591, 90, 35) }
-			end
-			handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
-			AssertEq(RowIds(root), "2590,2591", "the category answer lists its items")
+			WithBrowseAnswer(function(Answer)
+				local root, handlers, _, buttons, edits = BuildFavoritesView()
+				ModeButton(buttons, "Categorías", "Categories"):GetScript("OnClick")()
+				local search = edits[1]
+				search:SetText("abc")
+				search:GetScript("OnEnterPressed")(search)
+				Answer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, { LiveEntry(2590, 100, 0), LiveEntry(2591, 90, 35) })
+				AssertEq(RowIds(root), "2590,2591", "the category answer lists its items")
+			end)
 		end)
 	end))
 
@@ -3946,26 +3975,29 @@ return function(Test, AssertEq, AssertTrue)
 		OnUndo(function() Agio.Kit.Notify = prevNotify end)
 		local root, handlers, _, buttons, edits = BuildFavoritesView()
 		ModeButton(buttons, "Categorías", "Categories"):GetScript("OnClick")()
-		local search = edits[1]
-		search:SetText("abc")
-		search:GetScript("OnEnterPressed")(search)
-		Agio.AH.Query.GetBrowseItems = function() return { LiveEntry(2589, 100) } end
-		local made = Capture(function() handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED() end)
-		local row = FavoriteRow(made, 2589)
-		AssertTrue(row, "the category row shows its star")
-		local calls = CountClientRequests(function()
-			row._favBtn:GetScript("OnClick")()
+		WithBrowseAnswer(function(Answer)
+			local search = edits[1]
+			search:SetText("abc")
+			search:GetScript("OnEnterPressed")(search)
+			local made = Capture(function()
+				Answer(handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED, { LiveEntry(2589, 100) })
+			end)
+			local row = FavoriteRow(made, 2589)
+			AssertTrue(row, "the category row shows its star")
+			local calls = CountClientRequests(function()
+				row._favBtn:GetScript("OnClick")()
+			end)
+			AssertEq(calls, 0, "the star made no request to the client")
+			AssertEq(Lists.IsFavorite(2589), true, "the star added the item to Favorites")
+			AssertTrue(toasts[#toasts] and toasts[#toasts].text == Agio.Strings.T("ah", "favorite_added", "Live 2589"), "added toast")
+			AssertEq(RowIds(root), "2589", "the star keeps the category rows")
+			-- The second click on the refreshed row removes it from Favorites and toasts.
+			local made2 = Capture(function() root:Refresh() end)
+			local row2 = FavoriteRow(made2, 2589) or row
+			row2._favBtn:GetScript("OnClick")()
+			AssertEq(Lists.IsFavorite(2589), false, "the second click removes it")
+			AssertTrue(toasts[#toasts] and toasts[#toasts].text == Agio.Strings.T("ah", "favorite_removed", "Live 2589"), "removed toast")
 		end)
-		AssertEq(calls, 0, "the star made no request to the client")
-		AssertEq(Lists.IsFavorite(2589), true, "the star added the item to Favorites")
-		AssertTrue(toasts[#toasts] and toasts[#toasts].text == Agio.Strings.T("ah", "favorite_added", "Live 2589"), "added toast")
-		AssertEq(RowIds(root), "2589", "the star keeps the category rows")
-		-- The second click on the refreshed row removes it from Favorites and toasts.
-		local made2 = Capture(function() root:Refresh() end)
-		local row2 = FavoriteRow(made2, 2589) or row
-		row2._favBtn:GetScript("OnClick")()
-		AssertEq(Lists.IsFavorite(2589), false, "the second click removes it")
-		AssertTrue(toasts[#toasts] and toasts[#toasts].text == Agio.Strings.T("ah", "favorite_removed", "Live 2589"), "removed toast")
 	end))
 	Test("Favorites: a list star never calls the client, and the star and the Favoritos list read the fixed list", function()
 		local view = ReadSource("Agio_AH/UI/BuyView.lua")
@@ -4125,7 +4157,7 @@ return function(Test, AssertEq, AssertTrue)
 		local reset = buyView:match("function root:ResetItemSort%(%)(.-)\n\tend")
 		AssertTrue(reset ~= nil, "ResetItemSort is read")
 		AssertEq(reset:find('itemOrder = ""', 1, true), nil, "closing the Auction House keeps the saved order")
-		AssertTrue(view:find("ItemListSort.SortByOrder(browseItems, itemOrder, ItemOrderValue)", 1, true) ~= nil,
+		AssertTrue(view:find("ItemListSort.SortByOrder(part, itemOrder, function(item) return valueOf[item] end)", 1, true) ~= nil,
 			"the Buy list is sorted by the order menu")
 		AssertTrue(nav:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the header menu lists the shared orders")
 		AssertTrue(nav:find('Agio.Strings.T("ahorder", "order_header")', 1, true) ~= nil, "the header menu has the shared header")

@@ -1,17 +1,7 @@
--- KnownBrowse: the rows of a Buy category that Agio already knows (BrowseIndex) are listed at once, and the answer of the
--- category browse is merged into them in place, spread over frames. No frame and no auction query here: the window passes
--- in what it reads and what it repaints (the deps of NewJob), so the offline tests run the merge without a frame.
---
--- The merge keeps the order of the list (no reorder in the Manual order), the rows the player sees (scroll, selection, the
--- hovered row) and adds the items the list did not have after the known ones. A known item absent from a FULL answer has no
--- auctions: it shows 0 ("seen with no offers", issue #220). Absent from a partial answer, it keeps its last known price.
---
--- Hiding (issue #231): a FULL answer ends the category. Its rows with no offers (and the rows the answer reports with a total
--- quantity of 0) leave the list in one step at the end; the scroll drops by the hidden rows above the view, and the selected
--- item and its open panel stay as they are. The client gives browse results in pages: a PARTIAL answer asks for the next page
--- (deps.requestMore), one page at a time, up to MAX_EXTRA_PAGES, and each page is merged as it comes. A page that does not come
--- within PAGE_WAIT_SEC, a refused request, the cap or a cancel ends the category with its rows kept: a partial answer proves
--- nothing, so nothing is hidden.
+-- KnownBrowse: the page job of a Buy category. The client answers a browse in pages. Each answer is converted in steps
+-- (deps.step), its new items (not seen before, with a total quantity above 0) get their market value over frames, and they
+-- reach the list in one call per answer (deps.page). A partial category asks its next page when the player scrolls (More);
+-- a full answer ends the category. No frame and no client call here: the window passes them in through deps.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.MODULES = Agio.MODULES or {}
@@ -19,18 +9,15 @@ Agio.MODULES = Agio.MODULES or {}
 local KnownBrowse = {}
 Agio.MODULES.KnownBrowse = KnownBrowse
 
---- Entries of the answer converted per frame, and milliseconds a frame may spend on them (the PREWARM pattern of BrowseIndex).
+--- Entries of the answer converted per frame, and milliseconds a frame may spend on them (also the marking budget).
 KnownBrowse.CONVERT_ENTRIES = 150
 KnownBrowse.CONVERT_MS = 4
---- Known rows merged per frame, and the milliseconds a frame may spend on them.
-KnownBrowse.MERGE_ROWS = 24
-KnownBrowse.MERGE_MS = 4
---- Items the list did not have that are added per frame.
-KnownBrowse.APPEND_ROWS = 60
---- Pages asked after the first one of a category, one at a time, and the most a category takes (issue #231).
-KnownBrowse.MAX_EXTRA_PAGES = 5
---- Seconds a requested page may take before the category ends with the rows it has (the Sniper's watchdog is 6 s too).
+--- Empty partial pages in a row before the category ends.
+KnownBrowse.MAX_EMPTY_PAGES = 5
+--- Seconds a requested page may take before the category stops waiting for it (the Sniper's watchdog is 6 s too).
 KnownBrowse.PAGE_WAIT_SEC = 6.0
+--- Seconds before the next page may be asked after a page that did not come or was refused.
+KnownBrowse.MORE_WAIT_SEC = 5
 --- A page the client's throttle refuses is asked again after PAGE_RETRY_SEC seconds, at most PAGE_RETRIES times.
 KnownBrowse.PAGE_RETRY_SEC = 0.5
 KnownBrowse.PAGE_RETRIES = 4
@@ -49,10 +36,13 @@ end
 --- category's filters, and none is in this one. A late answer of the category the player left is ignored this way; an answer
 --- of this category always has an item inside it. Nothing is known about an item the index has no class for: it counts for nothing.
 ---@param raw table[] the client's browse results (entries with itemKey.itemID)
----@param index table BrowseIndex index (byId, with classID and subClassID)
+---@param index table|nil BrowseIndex index (byId, with classID and subClassID); nil means nothing is known
 ---@param filters table[] the category's filters
 ---@return boolean stale
 function KnownBrowse.IsStale(raw, index, filters)
+	if index == nil then
+		return false
+	end
 	local BI = Agio.MODULES.BrowseIndex
 	local matched, other = 0, 0
 	for i = 1, #raw do
@@ -69,79 +59,6 @@ function KnownBrowse.IsStale(raw, index, filters)
 	return other > 0 and matched == 0
 end
 
---- Merges the answer of one item into its known row, in place. `fresh` is the answer's row of the item (nil when the answer
---- does not hold it); `full` says whether the answer holds every result. Returns "updated", "no_offers" or "kept".
----@param row table a row of the list (the object the list draws)
----@param fresh table|nil the answer's row of the same item
----@param full boolean
----@return string status
-function KnownBrowse.MergeRow(row, fresh, full)
-	if fresh then
-		row.minPrice = tonumber(fresh.minPrice) or 0
-		row.totalQuantity = tonumber(fresh.totalQuantity) or 0
-		row.itemKey = fresh.itemKey or row.itemKey
-		row.isCommodity = fresh.isCommodity
-		return "updated"
-	end
-	if full then
-		row.minPrice = 0
-		row.totalQuantity = 0
-		return "no_offers"
-	end
-	return "kept"
-end
-
---- A merge job. `deps` (all supplied by the window):
----   list: the lazy list { hits = entries, rows = rows } the job merges into (rows[i] is the row of hits[i], or nil until built)
----   staleReason() -> string|nil, why the list on screen is no longer this job's (a newer list, a hidden window); nil while it is
----   step(session, maxEntries, maxMs) -> done, converts the answer (Query.StepBrowseAnswer)
----   finish(session) -> items, ends the conversion (Query.EndBrowseAnswer)
----   materialize(i): builds the rows up to hits[i]
----   markMarket(row)
----   isVisible(i) -> boolean, whether the row at index i is in the window's view
----   sorted() -> boolean, whether an order other than Manual is active (the list is then drawn once, at the end)
----   displayRows() -> rows, the rows in the order the window draws them (read before a hide; optional, the list's rows by default)
----   scroll() -> integer, setScroll(offset): the window's scroll offset (optional)
----   requestMore() -> ok, reason: asks the client for the next page of the category (the gate and the throttle are the
----     window's); reason is the refusal (Enums.PurchaseRefusal) or another string; ok sets the page as on its way
----   after(seconds, fn): runs fn later (optional: without it a page never times out and a refused page is not retried)
----   noOffers(keys): records the known items a full answer does not hold (Query.RecordBrowseAbsent)
----   repaint(): draws the list
----   done(summary): the merge ended (a full answer, or a partial one that will not get more pages)
----   schedule(fn): runs fn in a later frame
----   now() -> milliseconds (optional; the client clock by default)
----@param deps table
----@return table job
-function KnownBrowse.NewJob(deps)
-	return {
-		deps = deps,
-		phase = "idle",
-		frames = 0,
-		finished = false,
-		cancelled = false,
-		pos = 0,
-		appendPos = 0,
-		updated = 0,
-		noOffers = 0,
-		kept = 0,
-		added = 0,
-		hidden = 0,
-		absent = {},
-		drop = {},
-		pages = 0,
-		requests = 0,
-		retries = 0,
-		awaitPage = false,
-		pageToken = 0,
-		t0 = nil,
-	}
-end
-
-local function Now(job)
-	local now = job.deps.now or NowMs
-	return now()
-end
-
 --- The budget check every browse slice uses (the builds and the counts of BrowseIndex too): true once budgetMs have passed
 --- since t0, a NowMs reading taken when the slice began.
 ---@param t0 number
@@ -151,296 +68,240 @@ function KnownBrowse.OverBudget(t0, budgetMs)
 	return NowMs() - t0 >= budgetMs
 end
 
+local function Now(job)
+	local now = job.deps.now or NowMs
+	return now()
+end
+
 local function Throttled(reason)
 	local refusal = Agio.Enums and Agio.Enums.PurchaseRefusal
 	return refusal ~= nil and reason == refusal.THROTTLED
 end
 
---- Removes the rows of a full answer that have no offers, in one step, from the list (hits and rows together, so rows[i] stays
---- the row of hits[i]). The scroll drops by the hidden rows above the view. Returns how many rows left.
-local function Hide(job)
-	local d = job.deps
-	local hits, rows = job.list.hits, job.list.rows
-	local drop = job.drop
-	local n = #hits
-	local order = d.displayRows and d.displayRows() or rows
-	local offset = d.scroll and d.scroll() or 0
-	local hiddenAbove = 0
-	for i = 1, math.min(offset, #order) do
-		local r = order[i]
-		if r and drop[r] then
-			hiddenAbove = hiddenAbove + 1
-		end
-	end
-	local w, hidden = 0, 0
-	for i = 1, n do
-		local r = rows[i]
-		if r and drop[r] then
-			hidden = hidden + 1
-		else
-			w = w + 1
-			hits[w] = hits[i]
-			rows[w] = r
-		end
-	end
-	for i = w + 1, math.max(n, #rows) do
-		hits[i] = nil
-		rows[i] = nil
-	end
-	if d.setScroll then
-		d.setScroll(math.max(0, offset - hiddenAbove))
-	end
-	return hidden
-end
-
---- Ends a job: a full answer hides its rows with no offers and records the absent items; the window draws the list once and
---- is told the summary. A category that ends with a partial answer keeps every row.
----@param job table
----@param reason string "complete" | "cap" | "page_timeout" | "refused:<reason>" | "unavailable"
-local function Finish(job, reason)
-	job.finished = true
-	job.phase = "done"
-	job.awaitPage = false
-	job.pageToken = job.pageToken + 1
-	local d = job.deps
-	if job.full then
-		if #job.absent > 0 and d.noOffers then
-			d.noOffers(job.absent)
-		end
-		job.hidden = Hide(job)
-	end
-	local durationMs = math.floor(Now(job) - job.t0 + 0.5)
-	local remaining = #job.list.hits
-	local summary = {
-		updated = job.updated,
-		noOffers = job.noOffers,
-		kept = job.kept,
-		added = job.added,
-		hidden = job.hidden,
-		remaining = remaining,
-		frames = job.frames,
-		pages = job.pages,
-		pageRequests = job.requests,
-		reason = reason,
-		durationMs = durationMs,
-		full = job.full,
-	}
-	Agio.Log("info", LOG, "browse.known.merged", "Category answer merged into the known rows", {
-		updated = job.updated, noOffers = job.noOffers, kept = job.kept, added = job.added, hidden = job.hidden,
-		remaining = remaining, pages = job.pages, pageRequests = job.requests, frames = job.frames,
-		full = job.full == true, reason = reason,
-	}, durationMs)
-	if reason ~= "complete" then
-		Agio.Log("warn", LOG, "browse.known.pages_stopped", "Category paging stopped before a full answer: the rows are kept", {
-			reason = reason, pages = job.pages, pageRequests = job.requests, remaining = remaining,
-		})
-	end
-	if d.done then
-		d.done(summary)
-	end
-end
-
---- Stops a job: no later frame or page touches the list. A job that already ended is left alone.
+--- Stops a job: no later frame, timer or page touches it. A job already cancelled is left alone.
 ---@param job table
 ---@param reason string why it stopped, for the log
 function KnownBrowse.Cancel(job, reason)
-	if job.finished or job.cancelled then
+	if job.cancelled then
 		return
 	end
 	job.cancelled = true
-	job.awaitPage = false
-	job.pageToken = job.pageToken + 1
+	job.token = job.token + 1
+	local from = job.phase
 	job.phase = "cancelled"
-	Agio.Log("info", LOG, "browse.known.cancelled", "Category merge cancelled", {
-		reason = reason or "unknown", frames = job.frames, updated = job.updated, added = job.added,
-		pages = job.pages, pageRequests = job.requests,
+	Agio.Log("info", LOG, "browse.category.cancelled", "Category paging cancelled", {
+		reason = reason or "unknown", from = from, pages = job.pages, total = job.count,
 	})
 end
 
-local Step
-local RequestPage
-
---- Asks the client for the next page of a partial category, or ends the category when the cap is reached.
-local function NextPage(job)
-	if job.requests >= KnownBrowse.MAX_EXTRA_PAGES then
-		return Finish(job, "cap")
-	end
-	job.requests = job.requests + 1
-	job.pageToken = job.pageToken + 1
-	job.retries = 0
-	RequestPage(job, job.pageToken)
-end
-
---- Sends one page request through the window. A throttled refusal is asked again a few times; any other refusal ends the
---- category with its rows. Once sent, the page has PAGE_WAIT_SEC: a page that does not come ends the category with its rows.
-RequestPage = function(job, token)
-	if job.finished or job.cancelled or token ~= job.pageToken then
-		return
-	end
-	local d = job.deps
-	local stale = d.staleReason and d.staleReason() or nil
-	if stale then
-		return KnownBrowse.Cancel(job, stale)
-	end
-	if not d.requestMore then
-		return Finish(job, "unavailable")
-	end
-	local ok, why = d.requestMore()
-	if ok then
-		job.retries = 0
-		job.awaitPage = true
-		if d.after then
-			d.after(KnownBrowse.PAGE_WAIT_SEC, function()
-				if job.pageToken == token and job.awaitPage and not job.finished and not job.cancelled then
-					Finish(job, "page_timeout")
-				end
-			end)
+--- Ends a page request without a page: the category is ready, and it asks again only after MORE_WAIT_SEC.
+local function Settle(job)
+	job.phase = "ready"
+	job.cooling = true
+	job.coolId = job.coolId + 1
+	local id = job.coolId
+	job.deps.after(KnownBrowse.MORE_WAIT_SEC, function()
+		if job.coolId == id and not job.cancelled then
+			job.cooling = false
 		end
-		return
-	end
-	if Throttled(why) and d.after and job.retries < KnownBrowse.PAGE_RETRIES then
-		job.retries = job.retries + 1
-		d.after(KnownBrowse.PAGE_RETRY_SEC, function()
-			RequestPage(job, token)
-		end)
-		return
-	end
-	Finish(job, "refused:" .. tostring(why))
+	end)
 end
 
---- Converts the answer and merges it, a budget per frame. Each frame repaints the list at most once, and only when a row in view
---- changed (and never while a sort is active: the sorted list is drawn once, at the end).
-Step = function(job)
-	if job.finished or job.cancelled then
+local Send
+
+--- Sends the page request of a token. A throttled refusal is asked again (PAGE_RETRY_SEC, PAGE_RETRIES times); any other
+--- refusal ends the wait. A sent page has PAGE_WAIT_SEC to come.
+---@return boolean asked the request is sent, or will be sent again
+Send = function(job, token)
+	if job.token ~= token or job.cancelled then
+		return false
+	end
+	local ok, why = job.deps.requestMore(job)
+	if ok then
+		job.deps.after(KnownBrowse.PAGE_WAIT_SEC, function()
+			if job.token == token and job.phase == "waiting" and not job.cancelled then
+				Agio.Log("warn", LOG, "browse.category.page_timeout", "No page came for the category: it stops waiting", {
+					pages = job.pages, total = job.count, waitSec = KnownBrowse.PAGE_WAIT_SEC,
+				})
+				Settle(job)
+			end
+		end)
+		return true
+	end
+	if Throttled(why) and job.retries < KnownBrowse.PAGE_RETRIES then
+		job.retries = job.retries + 1
+		job.deps.after(KnownBrowse.PAGE_RETRY_SEC, function()
+			Send(job, token)
+		end)
+		return true
+	end
+	Agio.Log("warn", LOG, "browse.category.page_refused", "The client refused the next page of the category", {
+		reason = tostring(why), retries = job.retries, pages = job.pages, total = job.count,
+	})
+	Settle(job)
+	return false
+end
+
+--- Asks the client for the next page of a partial category. Only when the category is ready and not cooling down.
+---@param job table
+---@return boolean asked
+function KnownBrowse.More(job)
+	if job.cancelled or job.phase ~= "ready" or job.cooling then
+		return false
+	end
+	job.phase = "waiting"
+	job.token = job.token + 1
+	job.retries = 0
+	return Send(job, job.token)
+end
+
+--- Takes the converted answer: its new items (not seen, with a total quantity above 0) wait for their market value.
+local function Collect(job)
+	local items = job.deps.finish(job.session)
+	local pending = {}
+	for i = 1, #items do
+		local item = items[i]
+		local id = item and item.id
+		if id ~= nil and not job.seen[id] and (tonumber(item.totalQuantity) or 0) > 0 then
+			job.seen[id] = true
+			pending[#pending + 1] = item
+		end
+	end
+	job.pending, job.markAt = pending, 0
+end
+
+--- The answer is merged: its new items reach the window in one page() call. A full answer ends the category; a partial one
+--- waits for the next scroll, or asks the next page itself after an empty page (MAX_EMPTY_PAGES in a row end it).
+local function Complete(job)
+	local added = job.pending
+	local n = #added
+	local before = job.consumed
+	job.consumed = #job.session.raw
+	job.pending, job.session = nil, nil
+	job.pages = job.pages + 1
+	job.count = job.count + n
+	if job.full then
+		job.phase = "done"
+		job.emptyRun = 0
+	elseif n > 0 then
+		job.phase = "ready"
+		job.emptyRun = 0
+	elseif job.consumed <= job.catchUp and job.consumed > before then
+		-- Entries read before a Restart: an empty page here says nothing about the category, as long as the client gives more.
+		job.phase = "ready"
+	else
+		job.emptyRun = job.emptyRun + 1
+		job.phase = job.emptyRun >= KnownBrowse.MAX_EMPTY_PAGES and "done" or "ready"
+	end
+	local durationMs = math.floor(Now(job) - job.t0 + 0.5)
+	Agio.Log("info", LOG, "browse.category.page", "Category page merged", {
+		page = job.pages, added = n, total = job.count, full = job.full, frames = job.frames,
+	}, durationMs)
+	job.deps.page(added, { full = job.full, page = job.pages, count = job.count })
+	if job.phase == "ready" and not job.full and n == 0 then
+		KnownBrowse.More(job)
+	end
+end
+
+--- One frame of an answer: converts a slice of it, then marks its new items within the CONVERT_MS budget, then completes.
+local function Frame(job, token)
+	if job.token ~= token or job.cancelled then
 		return
 	end
-	local d = job.deps
-	local reason = d.staleReason()
+	local reason = job.deps.staleReason()
 	if reason then
-		KnownBrowse.Cancel(job, reason)
-		return
+		return KnownBrowse.Cancel(job, reason)
 	end
 	job.frames = job.frames + 1
-	local t0 = Now(job)
-	local visibleChanged = false
-	local hits = job.list.hits
-
-	if job.phase == "convert" then
-		if d.step(job.session, KnownBrowse.CONVERT_ENTRIES, KnownBrowse.CONVERT_MS) then
-			job.items = d.finish(job.session)
-			job.byId, job.itemsCount = {}, #job.items
-			for i = 1, #job.items do
-				local item = job.items[i]
-				if job.byId[item.id] == nil then
-					job.byId[item.id] = item
-				end
-			end
-			job.phase = "merge"
+	if job.stage == "convert" then
+		if job.deps.step(job.session, KnownBrowse.CONVERT_ENTRIES, KnownBrowse.CONVERT_MS) then
+			Collect(job)
+			job.stage = "mark"
 		end
-	elseif job.phase == "merge" then
-		local merged = 0
-		while job.pos < #hits do
-			local i = job.pos + 1
-			d.materialize(i)
-			local row = job.list.rows[i]
-			if row then
-				local fresh = job.byId[hits[i].id]
-				local status = KnownBrowse.MergeRow(row, fresh, job.full)
-				if status == "updated" then
-					job.updated = job.updated + 1
-				elseif status == "no_offers" then
-					job.noOffers = job.noOffers + 1
-					job.absent[#job.absent + 1] = row.key
-				else
-					job.kept = job.kept + 1
-				end
-				if job.full and (tonumber(row.totalQuantity) or 0) <= 0 then
-					job.drop[row] = true
-				end
-				job.seen = job.seen or {}
-				job.seen[hits[i].id] = true
-				if d.isVisible(i) then
-					visibleChanged = true
-				end
-			end
-			job.pos = i
-			merged = merged + 1
-			if merged >= KnownBrowse.MERGE_ROWS or Now(job) - t0 >= KnownBrowse.MERGE_MS then
+	else
+		local t0 = Now(job)
+		local pending = job.pending
+		while job.markAt < #pending do
+			job.markAt = job.markAt + 1
+			job.deps.markMarket(pending[job.markAt])
+			if Now(job) - t0 >= KnownBrowse.CONVERT_MS then
 				break
 			end
 		end
-		if job.pos >= #hits then
-			job.phase = "append"
-		end
-	elseif job.phase == "append" then
-		local seen = job.seen or {}
-		local added = 0
-		while job.appendPos < job.itemsCount do
-			local item = job.items[job.appendPos + 1]
-			job.appendPos = job.appendPos + 1
-			-- A full answer adds no item with a total quantity of 0: it has nothing to show.
-			local empty = job.full and (tonumber(item and item.totalQuantity) or 0) <= 0
-			if item and not seen[item.id] and not empty then
-				d.markMarket(item)
-				hits[#hits + 1] = { id = item.id, key = item.key, name = item.name }
-				job.list.rows[#job.list.rows + 1] = item
-				seen[item.id] = true
-				job.added = job.added + 1
-				added = added + 1
-				if d.isVisible(#hits) then
-					visibleChanged = true
-				end
-			end
-			if added >= KnownBrowse.APPEND_ROWS or Now(job) - t0 >= KnownBrowse.MERGE_MS then
-				break
-			end
-		end
-		job.seen = seen
-		if job.appendPos >= job.itemsCount then
-			job.phase = "finish"
+		if job.markAt >= #pending then
+			return Complete(job)
 		end
 	end
-
-	if job.phase == "finish" then
-		if job.full then
-			Finish(job, "complete")
-			return
-		end
-		-- A partial answer: its rows are drawn, then the next page is asked (one at a time).
-		d.repaint()
-		NextPage(job)
-		return
-	end
-	if visibleChanged and not d.sorted() then
-		d.repaint()
-	end
-	d.schedule(function()
-		Step(job)
+	job.deps.schedule(function()
+		Frame(job, token)
 	end)
 end
 
---- Starts the merge of an answer into the known list. `list` is the lazy list the rows are merged into (the rows the window
---- shows). `session` is the answer read by Query.BeginBrowseAnswer; the job converts it in steps (deps.step), then merges it.
---- A later answer (the next page of the same category) merges again into the same job.
+--- Takes the answer of the category's request (the first one, or the next page). Only while the job waits for one.
 ---@param job table
----@param list table { hits, rows }
----@param session table from Query.BeginBrowseAnswer
----@param full boolean the answer holds every result (Api.HasFullBrowseResults)
-function KnownBrowse.Answer(job, list, session, full)
-	if job.finished or job.cancelled then
-		return
+---@param session table|nil from Query.BeginBrowseAnswer(job.consumed)
+---@param full boolean the client holds every result (Api.HasFullBrowseResults)
+---@return boolean accepted false unless the job waits for an answer
+function KnownBrowse.Answer(job, session, full)
+	if job.cancelled or job.phase ~= "waiting" or session == nil then
+		return false
 	end
-	job.list = list
+	job.phase = "converting"
+	job.token = job.token + 1
 	job.session = session
 	job.full = full == true
-	job.phase = "convert"
-	job.pos = 0
-	job.appendPos = 0
-	job.awaitPage = false
-	job.pageToken = job.pageToken + 1
-	job.pages = job.pages + 1
-	job.t0 = job.t0 or Now(job)
+	job.stage = "convert"
+	job.pending, job.markAt = nil, 0
+	job.frames = 0
+	job.t0 = Now(job)
+	local token = job.token
 	job.deps.schedule(function()
-		Step(job)
+		Frame(job, token)
 	end)
+	return true
+end
+
+--- The client's results were replaced by another query: the next answer is read from the start (seen rows are skipped).
+---@param job table
+function KnownBrowse.Restart(job)
+	job.catchUp = math.max(job.catchUp, job.consumed)
+	job.consumed = 0
+end
+
+---@param job table
+---@return boolean busy the answer is being converted
+function KnownBrowse.IsBusy(job)
+	return job.phase == "converting"
+end
+
+---@param job table
+---@return boolean waiting a page is awaited
+function KnownBrowse.IsWaiting(job)
+	return job.phase == "waiting"
+end
+
+---@param job table
+---@return boolean more the category may have another page
+function KnownBrowse.HasMore(job)
+	return not job.cancelled and job.phase ~= "done"
+end
+
+--- A page job. `deps` (all supplied by the window):
+---   staleReason() -> string|nil, why the list on screen is no longer this job's (a newer list, a hidden window)
+---   step(session, maxEntries, maxMs) -> done, converts the answer (Query.StepBrowseAnswer)
+---   finish(session) -> items, ends the conversion (Query.EndBrowseAnswer)
+---   markMarket(item), reads the market value of an item
+---   requestMore(job) -> ok, reason: asks the client for the next page (the gate and the throttle are the window's)
+---   after(seconds, fn): runs fn later (the page wait, the retries and the cooldown)
+---   schedule(fn): runs fn in a later frame
+---   page(items, info): the new items of one answer, info = { full, page, count }; called once per answer
+---   now() -> milliseconds (optional; the client clock by default)
+---@param deps table
+---@return table job
+function KnownBrowse.NewJob(deps)
+	return {
+		deps = deps, phase = "waiting", consumed = 0, pages = 0, seen = {}, count = 0, catchUp = 0,
+		token = 0, coolId = 0, cooling = false, cancelled = false, emptyRun = 0, retries = 0,
+		frames = 0, full = false, stage = nil, pending = nil, markAt = 0, session = nil, t0 = 0,
+	}
 end

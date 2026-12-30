@@ -247,6 +247,125 @@ function OfferGrid.CreateListEmpty(box)
 	return empty
 end
 
+-- The loading rows of a list: an icon square, a name bar (its share of the row, by turns) and a price bar.
+local SKELETON = { ICON = 18, PAD = 8, BAR_H = 8, PRICE_W = 44, NAMES = { 0.48, 0.34, 0.56, 0.4, 0.3 }, LOW = 0.35, DUR = 1.2 }
+
+-- Seconds of the fade of a row that got another item because the list was ordered again.
+OfferGrid.ORDER_FADE_SEC = 0.18
+
+--- The quick fade of a list that is ordered again: only the rows on screen whose item changed place fade in, the others stay
+--- still. The list calls Drawn at the end of each draw. A draw with another `view` (a scroll, another list or order) fades nothing:
+--- the player asked for it.
+---@return table fade  Drawn(view, drawn)
+function OfferGrid.NewOrderFade()
+	local fade = { view = nil, keys = {}, faded = 0 }
+
+	---@param view string  what the list shows: its order, its scroll and its source
+	---@param drawn { row: table, key: any, still: boolean|nil }[]  the rows on screen, from the top; `still` never fades
+	function fade.Drawn(view, drawn)
+		local before = fade.keys
+		local keys = {}
+		local same = fade.view == view and #before == #drawn
+		fade.faded = 0
+		for i = 1, #drawn do
+			local row, key = drawn[i].row, drawn[i].key
+			keys[i] = key
+			if row._orderFade then
+				-- A draw in the middle of a fade ends it: a row never stays half seen.
+				row._orderFade = nil
+				Agio.Motion.CancelProgress(row)
+				if not drawn[i].still then
+					row:SetAlpha(1)
+				end
+			end
+			if same and before[i] ~= key and not drawn[i].still then
+				row._orderFade = true
+				fade.faded = fade.faded + 1
+				-- The alpha of the row alone: an animation group ends by resetting the alpha of its textures (the stripes were lost).
+				Agio.Motion.Reveal(row, OfferGrid.ORDER_FADE_SEC)
+			end
+		end
+		fade.view, fade.keys = view, keys
+	end
+
+	return fade
+end
+
+--- The loading state of a list box: rows with no text that breathe while the list is prepared (steady with the animations off).
+--- Set(true, rowH) shows as many rows as the box holds; Set(false) hides them.
+---@param box Frame
+---@return table skeleton its frame and its Set
+function OfferGrid.CreateListSkeleton(box)
+	local Theme = Agio.Theme
+	local frame = _G.CreateFrame("Frame", nil, box)
+	frame:SetAllPoints(box)
+	frame:Hide()
+	local rows = {}
+	local skeleton = { frame = frame, rows = rows, shown = false }
+
+	local function Block(alpha)
+		local tex = frame:CreateTexture(nil, "ARTWORK")
+		tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+		Theme.Color(tex, "muted", alpha)
+		return tex
+	end
+
+	local function Layout(rowH)
+		local width = frame:GetWidth() or 0
+		local count = math.max(1, math.ceil((frame:GetHeight() or 0) / rowH))
+		for i = 1, math.max(count, #rows) do
+			local row = rows[i]
+			if not row and i <= count then
+				row = { icon = Block(0.30), name = Block(0.30), price = Block(0.20) }
+				rows[i] = row
+			end
+			local shown = i <= count
+			local y = -((i - 1) * rowH + rowH / 2)
+			row.icon:SetSize(SKELETON.ICON, SKELETON.ICON)
+			row.icon:ClearAllPoints()
+			row.icon:SetPoint("LEFT", frame, "TOPLEFT", SKELETON.PAD, y)
+			row.name:SetSize(math.max(24, width * SKELETON.NAMES[(i - 1) % #SKELETON.NAMES + 1]), SKELETON.BAR_H)
+			row.name:ClearAllPoints()
+			row.name:SetPoint("LEFT", row.icon, "RIGHT", SKELETON.PAD, 0)
+			row.price:SetSize(SKELETON.PRICE_W, SKELETON.BAR_H)
+			row.price:ClearAllPoints()
+			row.price:SetPoint("RIGHT", frame, "TOPRIGHT", -2 * SKELETON.PAD, y)
+			row.icon:SetShown(shown)
+			row.name:SetShown(shown)
+			row.price:SetShown(shown)
+		end
+	end
+
+	---@param shown boolean
+	---@param rowH number|nil
+	function skeleton:Set(shown, rowH)
+		if shown then
+			Layout(rowH or 30)
+		end
+		if shown == self.shown then
+			return
+		end
+		self.shown = shown
+		if shown then
+			frame:Show()
+			Agio.Motion.Pulse(frame, SKELETON.LOW, 1, SKELETON.DUR)
+		else
+			Agio.Motion.Stop(frame)
+			frame:Hide()
+		end
+	end
+
+	-- The tokens of the skin are read when a block is painted: a new skin paints them again.
+	Theme.OnChange(function()
+		for i = 1, #rows do
+			Theme.Color(rows[i].icon, "muted", 0.30)
+			Theme.Color(rows[i].name, "muted", 0.30)
+			Theme.Color(rows[i].price, "muted", 0.20)
+		end
+	end)
+	return skeleton
+end
+
 -- Advisor bar palette: emerald for a normal Goblin batch, red when a warning applies.
 local ADVISOR_BAR_OK = { bg = { 0.047, 0.824, 0.616, 0.13 }, edge = { 0.047, 0.824, 0.616, 0.85 } }
 local ADVISOR_BAR_WARN = { bg = { 1.0, 0.302, 0.302, 0.13 }, edge = { 1.0, 0.302, 0.302, 0.85 } }

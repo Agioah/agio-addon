@@ -836,7 +836,7 @@ return function(Test, AssertEq, AssertTrue)
 		local fh = assert(_G.io and _G.io.open and _G.io.open("Agio_AH/UI/SellView.lua", "rb") or nil, "SellView.lua is readable")
 		local src = fh:read("*a")
 		fh:close()
-		AssertTrue(src:find("return Agio.MODULES.SellPlanner.OpeningPrice(it.offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))", 1, true) ~= nil,
+		AssertTrue(src:find("return Agio.MODULES.SellPlanner.OpeningPrice(offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))", 1, true) ~= nil,
 			"the default price is the lowest price for sale, then the remembered lowest, then the market price, then the list's own price")
 		AssertTrue(src:find("refCopper = Agio.PriceEngine and Agio.PriceEngine.GetReference", 1, true) == nil,
 			"the default price never reads the market reference directly")

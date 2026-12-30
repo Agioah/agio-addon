@@ -1456,13 +1456,19 @@ function Kit.ShowModal(opts)
 		f._cancel._label:SetText(tostring(opts.cancelText or KitText("modal_cancel")))
 	end
 	-- An answer clears the active record before the frame hides, so the hide hook does not treat it as a dismissal.
+	-- The confirmation runs before the frame hides, as in Blizzard's own dialogs: a purchase sent after the clicked button is
+	-- hidden is blocked by the client (#233). A second click finds the answer given and does nothing. The frame stays when
+	-- the confirmation showed another modal on it.
 	f._ok:SetScript("OnClick", function()
-		if modalActiveOpts == opts then
-			modalActiveOpts = nil
+		if modalActiveOpts ~= opts then
+			return
 		end
-		f:Hide()
+		modalActiveOpts = nil
 		if type(opts.onConfirm) == "function" then
-			opts.onConfirm()
+			Agio.SafeCall("kit", "modal.confirm", opts.onConfirm)
+		end
+		if modalActiveOpts == nil then
+			f:Hide()
 		end
 	end)
 	f._cancel:SetScript("OnClick", function()

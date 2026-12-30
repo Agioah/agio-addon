@@ -14,22 +14,6 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 	-- The merge rules and the stale answers (no frame)
 	-- ---------------------------------------------------------------------------
-	Test("Known merge: an answer row updates the row, a full answer without it shows 0, a partial one keeps the price", function()
-		local row = { id = 920001, key = "i:920001", minPrice = 500, totalQuantity = 1 }
-		AssertEq(KB.MergeRow(row, { minPrice = 300, totalQuantity = 4, itemKey = { itemID = 920001 } }, true), "updated",
-			"an item of the answer is updated")
-		AssertEq(row.minPrice, 300, "the new price is shown")
-		AssertEq(row.totalQuantity, 4, "and the new quantity")
-		local absent = { id = 920002, key = "i:920002", minPrice = 700, totalQuantity = 2 }
-		AssertEq(KB.MergeRow(absent, nil, true), "no_offers", "absent from a full answer: it has no auctions")
-		AssertEq(absent.minPrice, 0, "it shows 0, not nil (issue #220)")
-		AssertEq(absent.totalQuantity, 0, "and no stock")
-		local partial = { id = 920003, key = "i:920003", minPrice = 900, totalQuantity = 2 }
-		AssertEq(KB.MergeRow(partial, nil, false), "kept", "absent from a partial answer: the last known price stays")
-		AssertEq(partial.minPrice, 900, "the price is kept")
-		AssertEq(partial.totalQuantity, 2, "and the quantity too")
-	end)
-
 	Test("Known merge: an answer of another category is stale, an answer with one item of this category is not", function()
 		local index = BI.Build({ "i:920001", "i:920002", "i:920003" }, function(id)
 			if id == 920001 then return "Alfa", 7, 5 end
@@ -44,197 +28,6 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(KB.IsStale({ { itemKey = { itemID = 920003 } } }, index, seven), false,
 			"an item with no known class is not evidence against the answer")
 	end)
-
-	-- ---------------------------------------------------------------------------
-	-- The merge job over frames (fake deps: the list, the conversion, the repaint and the frames)
-	-- ---------------------------------------------------------------------------
-	local savedMerge, savedConvert, savedAppend = KB.MERGE_ROWS, KB.CONVERT_ENTRIES, KB.APPEND_ROWS
-
-	-- Runs fn with the given frame budgets; the budgets are put back even when fn fails.
-	local function WithBudgets(merge, convert, append, fn)
-		KB.MERGE_ROWS, KB.CONVERT_ENTRIES, KB.APPEND_ROWS = merge, convert, append
-		local ok, err = pcall(fn)
-		KB.MERGE_ROWS, KB.CONVERT_ENTRIES, KB.APPEND_ROWS = savedMerge, savedConvert, savedAppend
-		if not ok then
-			error(err, 0)
-		end
-	end
-
-	-- A fake window: `known` ids are listed (lazy hits, rows built by materialize), `prices` are their last known prices. The
-	-- conversion takes the answer's items as they are (Query.StepBrowseAnswer without the client).
-	local function FakeWindow(known, prices)
-		local hits = {}
-		for i = 1, #known do
-			hits[i] = { id = known[i], key = "i:" .. tostring(known[i]), name = "Prueba " .. tostring(known[i]) }
-		end
-		local w = {
-			list = { hits = hits, rows = {} }, prices = prices or {}, queue = {}, repaints = 0, marked = 0,
-			noOffersCalls = 0, sorted = false, visFrom = 1, visTo = 3, current = true, clock = 0,
-				doneCalls = 0, requests = 0, scrollOffset = 0, timers = {},
-		}
-		w.deps = {
-			list = w.list,
-			staleReason = function() return (not w.current) and "list_replaced" or nil end,
-			step = function(session, maxEntries)
-				local n = 0
-				while session.pos < #session.raw and n < maxEntries do
-					session.pos = session.pos + 1
-					n = n + 1
-					session.items[#session.items + 1] = session.raw[session.pos]
-				end
-				return session.pos >= #session.raw
-			end,
-			finish = function(session) return session.items end,
-			materialize = function(i)
-				for k = #w.list.rows + 1, math.min(i, #w.list.hits) do
-					local h = w.list.hits[k]
-					w.list.rows[k] = { id = h.id, key = h.key, name = h.name, minPrice = w.prices[h.id] or 0, totalQuantity = 0 }
-				end
-			end,
-			markMarket = function(item)
-				w.marked = w.marked + 1
-				item.marketPrice = 100
-			end,
-			isVisible = function(i) return i >= w.visFrom and i <= w.visTo end,
-			sorted = function() return w.sorted end,
-			noOffers = function(keys)
-				w.noOffersCalls = w.noOffersCalls + 1
-				w.noOffersKeys = keys
-			end,
-			repaint = function() w.repaints = w.repaints + 1 end,
-			done = function(summary) w.summary = summary w.doneCalls = w.doneCalls + 1 end,
-			schedule = function(fn) w.queue[#w.queue + 1] = fn end,
-			now = function() return w.clock end,
-				-- Paging (issue #231): a page is counted when the gate lets it go; the fake client never delivers one.
-				displayRows = function() return w.display and w.display() or w.list.rows end,
-				scroll = function() return w.scrollOffset end,
-				setScroll = function(v) w.scrollOffset = v end,
-				requestMore = function()
-					if w.refuse then
-						return false, w.refuse
-					end
-					w.requests = w.requests + 1
-					return true
-				end,
-				after = function(sec, fn) w.timers[#w.timers + 1] = { sec = sec, fn = fn } end,
-		}
-		return w
-	end
-
-	-- Runs the queued frames until the job asks for no more; returns how many frames ran.
-	local function RunFrames(w, limit)
-		local frames = 0
-		while #w.queue > 0 and frames < (limit or 200) do
-			local fn = table.remove(w.queue, 1)
-			fn()
-			frames = frames + 1
-		end
-		return frames
-	end
-
-	local function Session(items)
-		return { raw = items, pos = 0, items = {} }
-	end
-
-	local function Item(id, minPrice, qty)
-		return {
-			id = id, key = "i:" .. tostring(id), itemKey = { itemID = id }, minPrice = minPrice,
-			totalQuantity = qty or 1, name = "Respuesta " .. tostring(id),
-		}
-	end
-
-	Test("Known merge: the answer merges in place over frames, keeps the order and the row objects, adds the new items last", function()
-		WithBudgets(1, 2, 1, function()
-			local w = FakeWindow({ 920001, 920002, 920003 }, { [920001] = 500, [920002] = 700, [920003] = 900 })
-			w.deps.materialize(3)
-			local before = { w.list.rows[1], w.list.rows[2], w.list.rows[3] }
-			local job = KB.NewJob(w.deps)
-			KB.Answer(job, w.list, Session({ Item(920001, 300, 4), Item(920009, 800, 1) }), true)
-			local frames = RunFrames(w)
-			AssertTrue(frames >= 5, "the merge is spread over frames, not done in one (" .. frames .. " frames)")
-			AssertEq(#w.list.hits, 2, "the two rows with no offers left the list (issue #231): the answered item and the new one")
-			AssertTrue(rawequal(w.list.rows[1], before[1]), "the row of the answered item is the same object")
-			AssertTrue(w.list.rows[2] ~= before[2], "the row of an item without offers is gone")
-			AssertEq(w.list.rows[3], nil, "and so is the last known item, with no offers")
-			AssertEq(w.list.rows[1].minPrice, 300, "the answered item shows its new price")
-			AssertEq(w.list.rows[1].totalQuantity, 4, "and its new quantity")
-			AssertEq(w.list.rows[2].id, 920009, "the item the list did not have is now the second row")
-			AssertEq(#w.list.rows, 2, "the rows and the hits stay paired")
-			AssertEq(w.list.rows[2].minPrice, 800, "with its price")
-			AssertEq(w.summary.hidden, 2, "the two rows with no offers left in one step")
-			AssertEq(w.summary.updated, 1, "one row updated")
-			AssertEq(w.summary.noOffers, 2, "two rows with no offers")
-			AssertEq(w.summary.added, 1, "one row added")
-			AssertEq(w.noOffersCalls, 1, "the absences are recorded once")
-			AssertEq(#w.noOffersKeys, 2, "for the two items the full answer does not hold")
-			AssertEq(w.marked, 1, "only the added row needs its market value")
-		end)
-	end)
-
-	Test("Known merge: a partial answer keeps the last known price of the items it does not hold", function()
-		WithBudgets(2, 5, 60, function()
-			local w = FakeWindow({ 920001, 920002 }, { [920001] = 500, [920002] = 700 })
-			w.deps.materialize(2)
-			KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920001, 250, 2) }), false)
-			RunFrames(w)
-			AssertEq(w.requests, 1, "the next page is asked: the category waits for it")
-			w.timers[1].fn() -- the page never comes: the category ends with the rows it has
-			AssertEq(w.list.rows[1].minPrice, 250, "the answered item is updated")
-			AssertEq(w.list.rows[2].minPrice, 700, "the item the partial answer does not hold keeps its price")
-			AssertEq(w.noOffersCalls, 0, "and nothing is recorded as absent")
-			AssertEq(w.summary.kept, 1, "one row kept")
-		end)
-	end)
-
-	Test("Known merge: the list is repainted only in the frame of a row in view; a sorted list is not repainted frame by frame", function()
-		WithBudgets(1, 5, 60, function()
-			local w = FakeWindow({ 920001, 920002, 920003, 920004 }, { [920004] = 400 })
-			w.visFrom, w.visTo = 1, 1
-			w.deps.materialize(4)
-			KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920004, 350, 1) }), true)
-			RunFrames(w)
-			AssertEq(w.repaints, 1, "only the frame that merged the row in view repaints")
-			AssertEq(w.list.rows[1].minPrice, 350, "the row out of view is merged all the same: it is the one left, the others had no offers")
-			local sorted = FakeWindow({ 920001, 920002 }, {})
-			sorted.sorted = true
-			sorted.deps.materialize(2)
-			KB.Answer(KB.NewJob(sorted.deps), sorted.list, Session({ Item(920001, 90, 1), Item(920002, 60, 1) }), true)
-			RunFrames(sorted)
-			AssertEq(sorted.repaints, 0, "a sorted list is drawn once, at the end, not frame by frame")
-			AssertEq(sorted.summary.updated, 2, "its rows are still merged")
-		end)
-	end)
-
-	Test("Known merge: a list that is no longer on screen cancels the merge; no later frame touches it", function()
-		WithBudgets(1, 5, 60, function()
-			local w = FakeWindow({ 920001, 920002, 920003 }, { [920001] = 500 })
-			w.deps.materialize(3)
-			local job = KB.NewJob(w.deps)
-			KB.Answer(job, w.list, Session({ Item(920001, 300, 1), Item(920002, 200, 1) }), true)
-			w.current = false
-			RunFrames(w)
-			AssertEq(job.cancelled, true, "the job stops when its list is no longer on screen")
-			AssertEq(w.summary, nil, "and it does not end as merged")
-			AssertEq(w.list.rows[2].minPrice, 0, "no later row is merged")
-		end)
-	end)
-
-	Test("Known merge: a cancelled job drops the frame that was queued for it", function()
-		WithBudgets(1, 5, 60, function()
-			local w = FakeWindow({ 920001 }, { [920001] = 500 })
-			w.deps.materialize(1)
-			local job = KB.NewJob(w.deps)
-			KB.Answer(job, w.list, Session({ Item(920001, 300, 1) }), true)
-			KB.Cancel(job, "query_changed")
-			AssertEq(RunFrames(w), 1, "the queued frame runs once and stops")
-			AssertEq(w.list.rows[1].minPrice, 500, "the price of the cancelled merge is never shown")
-			AssertEq(w.summary, nil, "and the merge never ends")
-		end)
-	end)
-
-	-- ---------------------------------------------------------------------------
-	-- The client answer read in steps and the absences (the adapter, with a fake client)
-	-- ---------------------------------------------------------------------------
 	local realGetBrowse, realHasFull = Api.GetBrowseResults, Api.HasFullBrowseResults
 	local realPublish = Agio.PriceFeed.Publish
 
@@ -242,180 +35,6 @@ return function(Test, AssertEq, AssertTrue)
 		Api.GetBrowseResults, Api.HasFullBrowseResults = realGetBrowse, realHasFull
 		Agio.PriceFeed.Publish = realPublish
 	end
-
-	-- The item ids of the list, in order (issue #231 tests).
-		local function Ids(list)
-			local out = {}
-			for i = 1, #list.hits do
-				out[#out + 1] = tostring(list.hits[i].id)
-			end
-			return table.concat(out, ",")
-		end
-
-		Test("Known merge: hide on full: the rows with no offers and the ones with a total of 0 leave in one step, rows[i] stays the row of hits[i]", function()
-			WithBudgets(2, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003, 920004, 920005 }, { [920001] = 500 })
-				w.deps.materialize(5)
-				local first = w.list.rows[1]
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920001, 300, 2), Item(920003, 400, 0), Item(920009, 800, 1) }), true)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920001,920009", "the rows with no offers and the zero-total one left; the new item comes last")
-				AssertEq(#w.list.rows, #w.list.hits, "the rows and the hits stay paired")
-				for i = 1, #w.list.hits do
-					AssertEq(w.list.rows[i].id, w.list.hits[i].id, "row " .. i .. " is the row of hit " .. i)
-				end
-				AssertTrue(rawequal(w.list.rows[1], first), "a row that stays is the same object")
-				AssertEq(w.summary.hidden, 4, "four rows left: 920002, 920003 (total 0), 920004 and 920005")
-				AssertEq(w.summary.remaining, 2, "two rows remain")
-				AssertEq(w.summary.reason, "complete", "a full answer ends the category")
-				AssertEq(w.noOffersCalls, 1, "the absences are recorded once, as before")
-				AssertEq(#w.noOffersKeys, 3, "for the three items with no offers")
-				AssertEq(w.doneCalls, 1, "the end is reported once")
-			end)
-		end)
-
-		Test("Known merge: keep on partial: a partial answer hides nothing; a refused page keeps every row", function()
-			WithBudgets(5, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003 }, { [920001] = 500, [920002] = 700, [920003] = 900 })
-				w.deps.materialize(3)
-				w.refuse = "busy"
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920001, 250, 2) }), false)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920001,920002,920003", "a partial answer hides nothing")
-				AssertEq(w.noOffersCalls, 0, "and records nothing as absent")
-				AssertEq(w.requests, 0, "the refused page is not counted as sent")
-				AssertEq(w.summary.reason, "refused:busy", "the category ends with the rows it has")
-				AssertEq(w.summary.hidden, 0, "nothing hidden")
-			end)
-		end)
-
-		Test("Known merge: paging: a partial answer asks the next page at once; the full page merges again and hides; a late wait does nothing", function()
-			WithBudgets(5, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003 }, {})
-				w.deps.materialize(3)
-				local job = KB.NewJob(w.deps)
-				KB.Answer(job, w.list, Session({ Item(920001, 250, 2) }), false)
-				RunFrames(w)
-				AssertEq(w.requests, 1, "the first page is merged and the next one is asked")
-				AssertEq(#w.timers, 1, "the awaited page has its wait")
-				AssertEq(w.timers[1].sec, KB.PAGE_WAIT_SEC, "of PAGE_WAIT_SEC")
-				AssertEq(Ids(w.list), "920001,920002,920003", "the rows stay while the next page is awaited")
-				KB.Answer(job, w.list, Session({ Item(920001, 250, 2), Item(920003, 400, 1), Item(920009, 800, 1) }), true)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920001,920003,920009", "the full answer hides the item with no offers")
-				AssertEq(w.summary.pages, 2, "two answers merged")
-				AssertEq(w.summary.pageRequests, 1, "one page asked")
-				AssertEq(w.summary.reason, "complete", "the category ends complete")
-				AssertEq(w.requests, 1, "no further page is asked")
-				w.timers[1].fn()
-				AssertEq(w.doneCalls, 1, "the wait that runs after its answer ends nothing")
-			end)
-		end)
-
-		Test("Known merge: paging cap: after MAX_EXTRA_PAGES pages the category ends with its rows kept, nothing hidden", function()
-			WithBudgets(5, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002 }, {})
-				w.deps.materialize(2)
-				local job = KB.NewJob(w.deps)
-				KB.Answer(job, w.list, Session({ Item(920001, 250, 1) }), false)
-				RunFrames(w)
-				for _ = 1, KB.MAX_EXTRA_PAGES do
-					KB.Answer(job, w.list, Session({ Item(920001, 250, 1) }), false)
-					RunFrames(w)
-				end
-				AssertEq(w.requests, KB.MAX_EXTRA_PAGES, "one page asked per partial answer, up to the cap")
-				AssertEq(w.summary.reason, "cap", "the cap ends the category")
-				AssertEq(w.summary.pageRequests, KB.MAX_EXTRA_PAGES, "the summary counts the pages asked")
-				AssertEq(Ids(w.list), "920001,920002", "the rows are kept: a partial answer proves nothing")
-				AssertEq(w.summary.hidden, 0, "nothing hidden")
-			end)
-		end)
-
-		Test("Known merge: paging timeout: a page that does not come ends the category with its rows kept", function()
-			WithBudgets(5, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002 }, {})
-				w.deps.materialize(2)
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920001, 250, 1) }), false)
-				RunFrames(w)
-				AssertEq(w.doneCalls, 0, "the category waits for its page")
-				w.timers[1].fn()
-				AssertEq(w.summary.reason, "page_timeout", "the wait ends the category")
-				AssertEq(Ids(w.list), "920001,920002", "its rows are kept")
-				AssertEq(w.summary.hidden, 0, "nothing hidden")
-			end)
-		end)
-
-		Test("Known merge: paging cancel: a cancel while a page is awaited stops it at once; no page is asked and no end is reported", function()
-			WithBudgets(5, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002 }, {})
-				w.deps.materialize(2)
-				local job = KB.NewJob(w.deps)
-				KB.Answer(job, w.list, Session({ Item(920001, 250, 1) }), false)
-				RunFrames(w)
-				AssertEq(w.requests, 1, "the page is awaited")
-				KB.Cancel(job, "query_changed")
-				KB.Answer(job, w.list, Session({ Item(920001, 250, 1), Item(920002, 100, 1) }), true)
-				RunFrames(w)
-				w.timers[1].fn()
-				AssertEq(w.requests, 1, "no further page is asked")
-				AssertEq(w.doneCalls, 0, "the cancelled category reports no end")
-				AssertEq(Ids(w.list), "920001,920002", "and the late answer hides nothing")
-			end)
-		end)
-
-		Test("Known merge: hide and scroll: the scroll drops by the hidden rows above the view; the row that stays at the top keeps its place", function()
-			WithBudgets(9, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003, 920004, 920005, 920006 }, {})
-				w.deps.materialize(6)
-				w.scrollOffset = 5 -- the view starts at row 6 (920006)
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920004, 300, 1), Item(920006, 200, 1) }), true)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920004,920006", "four rows with no offers left")
-				AssertEq(w.scrollOffset, 1, "the four hidden rows above the view: 5 - 4")
-				AssertEq(w.list.rows[w.scrollOffset + 1].id, 920006, "the first visible row is still 920006")
-			end)
-		end)
-
-		Test("Known merge: hide and scroll: a hidden row above the view moves the scroll up, never below zero", function()
-			WithBudgets(9, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003 }, {})
-				w.deps.materialize(3)
-				w.scrollOffset = 1
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920002, 300, 1) }), true)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920002", "the rows with no offers left")
-				AssertEq(w.scrollOffset, 0, "the hidden row above the view: the scroll is 0 and stays there")
-			end)
-		end)
-
-		Test("Known merge: hide all: when every row has no offers the list is empty and the end says nothing remains", function()
-			WithBudgets(9, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002 }, {})
-				w.deps.materialize(2)
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({}), true)
-				RunFrames(w)
-				AssertEq(#w.list.hits, 0, "no row is left")
-				AssertEq(#w.list.rows, 0, "in the rows either")
-				AssertEq(w.summary.remaining, 0, "the summary says nothing remains")
-				AssertEq(w.summary.hidden, 2, "two rows hidden")
-			end)
-		end)
-
-		Test("Known merge: hide with a sort: the scroll is read on the displayed order, and the rows stay paired with their hits", function()
-			WithBudgets(9, 9, 60, function()
-				local w = FakeWindow({ 920001, 920002, 920003 }, {})
-				w.deps.materialize(3)
-				w.sorted = true
-				w.display = function() return { w.list.rows[3], w.list.rows[2], w.list.rows[1] } end
-				w.scrollOffset = 2 -- displayed: 920003 and 920002 are above the view
-				KB.Answer(KB.NewJob(w.deps), w.list, Session({ Item(920001, 90, 1), Item(920003, 60, 1) }), true)
-				RunFrames(w)
-				AssertEq(Ids(w.list), "920001,920003", "the survivors keep the manual order of the list")
-				AssertEq(w.scrollOffset, 1, "the row 920002 above the view left: the scroll drops by one")
-				AssertEq(w.repaints, 0, "a sorted list is drawn once, at the end")
-				AssertEq(w.doneCalls, 1, "the end is reported once")
-			end)
-		end)
 
 		Test("Browse answer in steps: the same rows and one price event as GetBrowseItems", function()
 		local raw = {
@@ -474,6 +93,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 	local realCategories = Query.GetCategories
 	local realReference = Agio.PriceEngine.GetReference
+	local realListPrices = Agio.PriceEngine.GetListPrices
 	local realKeys = Agio.PriceEngine.GetKnownItemKeys
 	local realReadKnown = BI.ReadKnown
 	local realCreateFrame, realTimer, realGetTime = _G.CreateFrame, _G.C_Timer, _G.GetTime
@@ -635,6 +255,12 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			return nil
 		end
+		Agio.PriceEngine.GetListPrices = function(key, opts)
+			local lowest, _, lowTag = Agio.PriceEngine.GetReference(key, opts)
+			local market, _, marketTag = Agio.PriceEngine.GetReference(key, { market = true, house = opts and opts.house })
+			return lowTag == "lowest" and lowest or nil, marketTag == "typical" and market or nil
+		end
+		Agio.MODULES.ListPrices.Forget()
 		keysNow = KEYS_ALL
 		Agio.PriceEngine.GetKnownItemKeys = function() return keysNow end
 		BI.ReadKnown = function(id)
@@ -659,6 +285,8 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.Kit.Notify, Agio.Log = realNotify, realLog
 		Query.GetCategories = realCategories
 		Agio.PriceEngine.GetReference = realReference
+		Agio.PriceEngine.GetListPrices = realListPrices
+		Agio.MODULES.ListPrices.Forget()
 		Agio.PriceEngine.GetKnownItemKeys = realKeys
 		BI.ReadKnown = realReadKnown
 		RestoreAdapter()
@@ -751,373 +379,392 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end
 
-	Test("Known rows: a picked category lists its known items at once with their last price, and the query still goes out", function()
+	-- A list of the open house (owner decision 2026-12-29): loading rows, then only what the house answers, a page at a time.
+	local function Pick(root, id)
+		root:PickCategoryForTests(id or "b:7")
+	end
+
+	-- Runs the frames of an answer: not the waits of the pages (PAGE_WAIT_SEC, MORE_WAIT_SEC, the first page's).
+	local function Frames()
+		local left = {}
+		local runs = 0
+		while #client.afters > 0 and runs < 400 do
+			local a = table.remove(client.afters, 1)
+			if a.sec < 1 then
+				a.fn()
+				runs = runs + 1
+			else
+				left[#left + 1] = a
+			end
+		end
+		client.afters = left
+	end
+
+	-- Runs the waits now queued, once.
+	local function Waits()
+		local due = client.afters
+		client.afters = {}
+		for i = 1, #due do
+			due[i].fn()
+		end
+		Frames()
+	end
+
+	-- `count` items for sale from id `first`, the cheapest first.
+	local function Stock(first, count)
+		local out = {}
+		for i = 1, count do
+			out[i] = Entry(first + i - 1, 100 + i, 1)
+		end
+		return out
+	end
+
+	Test("Category of the open house: loading rows until the house answers, then only what is for sale", function()
 		InWindow(function()
 			PRICES = { ["i:920001"] = 1234, ["i:920002"] = 560 }
-			-- The browse open builds the index in frames; the tree's draw never builds it. Built here at once, as the open would.
-			local root = BuildBuy()
-			AssertEq(BI.IsBuilt(), false, "the tree's first draw does not build the index")
+			local root, handlers = BuildBuy()
 			BI.Get()
-			AssertEq(BI.IsBuilt(), true, "the index is built before the click")
-			local sentBefore = #client.sent
-			root:PickCategoryForTests("b:7")
-			AssertEq(#client.sent - sentBefore, 1, "one browse query goes out at the click")
-			AssertEq(client.sent[#client.sent].kind, "browse", "it is a browse query")
-			AssertEq(IdsOf(root), "920001,920002,920003", "the known items of the category are listed by name")
-			AssertEq(RowOf(root, 920001).minPrice, 1234, "the row shows its last known price, before any answer")
-			AssertEq(RowOf(root, 920003).minPrice, 0, "an item with no known price shows 0 until its answer")
-			AssertEq(LastLoading().text, Agio.Strings.T("ah", "updating_offers"), "while waiting, the non-blocking updating mark shows")
-			AssertEq(#Events("browse.known.listed"), 1, "the listing is logged")
+			Pick(root)
+			AssertEq(#client.sent, 1, "one browse query goes out at the click")
+			AssertEq(IdsOf(root), "", "no item Agio knows is listed before the answer")
+			AssertEq(root:IsListLoadingForTests(), true, "the loading rows show")
+			AssertEq(root:BrowseLoadStateForTests().empty, nil, "and no message")
+			Answer(handlers, { Entry(920001, 900, 3), Entry(920002, 0, 0), Entry(920009, 800, 1) })
+			Frames()
+			AssertEq(root:IsListLoadingForTests(), false, "the loading rows leave with the answer")
+			AssertEq(#root:GetBrowseItems(), 2, "an entry with no stock is not listed")
+			AssertEq(RowOf(root, 920001).minPrice, 900, "the price is the house's")
+			AssertEq(RowOf(root, 920003), nil, "a known item the house does not sell is not listed")
+			AssertEq(LastLoading().active, false, "the footer's label ends")
+			AssertEq(client.more, 0, "a full answer asks no page")
 		end)
 	end)
 
-	Test("Known rows: the answer merges in place; the row objects, the order and the selection are kept", function()
+	Test("Category of the open house: nothing for sale says so; no answer says so and the click asks again", function()
 		InWindow(function()
-			PRICES = { ["i:920001"] = 1234 }
 			local root, handlers = BuildBuy()
-			root:PickCategoryForTests("b:7")
-			RunAfters()
-			local before = root:GetBrowseItems()
-			local first, second = before[1], before[2]
-			root:SelectItemForTests(first)
-			Answer(handlers, { Entry(920001, 900, 3), Entry(920009, 800, 1) })
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920009", "the rows with no offers leave in one step (issue #231), the new item comes last")
-			AssertTrue(rawequal(root:GetBrowseItems()[1], first), "the row of the answered item is the same object")
-			AssertTrue(root:GetBrowseItems()[2].id == 920009 and second.id == 920002, "the next row is the new item: the one after it had no offers")
-			AssertEq(RowOf(root, 920001).minPrice, 900, "the answered item shows its new price")
-			AssertEq(RowOf(root, 920002), nil, "an item without offers in a full answer leaves the list")
-			AssertEq(RowOf(root, 920009).minPrice, 800, "the added item shows its price")
-			AssertTrue(root:GetSelectedItem() == first, "the selection is kept")
-			AssertEq(LastLoading().active, false, "the updating mark ends with the merge")
-			AssertEq(#Events("browse.known.merged"), 1, "the merge is logged once")
+			Pick(root)
+			Answer(handlers, {})
+			Frames()
+			AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_category_none"), "nothing for sale")
+			Pick(root, "b:2")
+			AssertEq(root:IsCategoryListedForTests("b:2"), true, "its answer is on its way")
+			Waits()
+			AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_no_answer"), "the wait ends with a message")
+			AssertEq(root:IsListLoadingForTests(), false, "and with no loading rows")
+			AssertEq(root:IsCategoryListedForTests("b:2"), false, "a click asks again")
+			Answer(handlers, { Entry(930001, 40, 2) })
+			Frames()
+			AssertEq(IdsOf(root), "930001", "an answer that comes late is still taken")
 		end)
 	end)
 
-	Test("Known rows: a partial answer keeps the last known price of the items it does not hold", function()
+	Test("Category of the open house: the next page is asked near the end of the rows, and its rows never move the ones seen", function()
 		InWindow(function()
-			PRICES = { ["i:920001"] = 1234, ["i:920002"] = 560 }
+			PRICES = {}
+			Agio.PriceFeed.ClearLive("test")
 			local root, handlers = BuildBuy()
-			root:PickCategoryForTests("b:7")
-			RunAfters()
-			Answer(handlers, { Entry(920001, 900, 3) }, false)
-			RunAfters()
-			AssertEq(RowOf(root, 920001).minPrice, 900, "the answered item is updated")
-			AssertEq(RowOf(root, 920002).minPrice, 560, "an item the partial answer does not hold keeps its last known price")
-			AssertEq(Events("browse.known.merged")[1].data.full, false, "the log says the answer was partial")
-		end)
-	end)
-
-	Test("Known rows: a selected item with no offers leaves the list; its selection and panel stay, and the hidden rows are logged", function()
-			InWindow(function()
-				PRICES = { ["i:920001"] = 1234, ["i:920002"] = 560 }
-				local root, handlers = BuildBuy()
-				root:PickCategoryForTests("b:7")
-				RunAfters()
-				local selected = RowOf(root, 920002)
-				root:SelectItemForTests(selected)
-				Answer(handlers, { Entry(920001, 900, 3), Entry(920003, 400, 1) })
-				RunAfters()
-				AssertEq(IdsOf(root), "920001,920003", "the row of the selected item left: it has no offers")
-				AssertTrue(root:GetSelectedItem() == selected, "the selected item stays selected, its panel is not closed")
-				AssertEq(Events("browse.known.merged")[1].data.hidden, 1, "the log counts the hidden row")
-			end)
-		end)
-
-		Test("Known rows: a full answer that leaves no row shows the category's empty state", function()
-			InWindow(function()
-				PRICES = { ["i:920001"] = 1234 }
-				local root, handlers = BuildBuy()
-				root:PickCategoryForTests("b:7")
-				RunAfters()
-				Answer(handlers, {})
-				RunAfters()
-				AssertEq(#(root:GetBrowseItems() or {}), 0, "every row left: nothing is for sale in the category")
-				AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_category_none"),
-					"the list shows the category's empty state")
-			end)
-		end)
-
-		Test("Known rows: a partial answer asks the next page once it is merged; the full page then hides the rows with no offers", function()
-			InWindow(function()
-				PRICES = { ["i:920001"] = 1234 }
-				local root, handlers = BuildBuy()
-				root:PickCategoryForTests("b:7")
-				RunFramesOnly()
-				Answer(handlers, { Entry(920001, 900, 3) }, false)
-				RunFramesOnly()
-				AssertEq(client.more, 1, "the next page is asked once the first is merged")
-				AssertEq(IdsOf(root), "920001,920002,920003", "the rows stay while the page is awaited")
-				Api.GetBrowseResults = function() return { Entry(920001, 900, 3), Entry(920003, 400, 1) } end
+			root:SetItemOrderForTests("price")
+			local ok, err = pcall(function()
+				Pick(root)
+				local first = Stock(950001, 60)
+				Answer(handlers, first, false)
+				Frames()
+				AssertEq(#root:GetBrowseItems(), 60, "the first page is listed")
+				AssertEq(client.more, 0, "no page is asked while the player is at the top")
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 1, "one page is asked near the end, once")
+				local both = Stock(950001, 60)
+				both[61], both[62] = Entry(950101, 7, 1), Entry(950102, 5, 1)
+				Api.GetBrowseResults = function() return both end
 				Api.HasFullBrowseResults = function() return true end
 				handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED()
-				RunFramesOnly()
-				AssertEq(IdsOf(root), "920001,920003", "the full page hides the item with no offers")
-				AssertEq(client.more, 1, "no further page is asked")
-				AssertEq(Events("browse.known.merged")[1].data.pages, 2, "the log counts the two answers")
+				Frames()
+				local rows = root:GetBrowseItems()
+				AssertEq(#rows, 62, "the new page joins")
+				AssertEq(rows[1].id, 950001, "the first row stays first, although the new page is cheaper")
+				AssertEq(rows[61].id .. "," .. rows[62].id, "950102,950101", "the new page is ordered in itself")
+				wheel(nil, -1)
+				AssertEq(client.more, 1, "a full answer asks nothing more")
 			end)
+			Agio.PriceFeed.ClearLive("test")
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
 		end)
+	end)
 
-		Test("Known rows: a tab change stops the paging at once; no page is asked and the rows stay", function()
-			InWindow(function()
-				PRICES = { ["i:920001"] = 1234 }
-				local root, handlers = BuildBuy()
-				root:PickCategoryForTests("b:7")
-				RunFramesOnly()
-				Answer(handlers, { Entry(920001, 900, 3) }, false)
-				RunFramesOnly()
-				AssertEq(client.more, 1, "the page is awaited")
-				root:CancelParkedQuery("tab_changed")
-				RunAfters()
-				AssertEq(#Events("browse.known.cancelled"), 1, "the merge is cancelled with the tab")
-				AssertEq(#Events("browse.known.merged"), 0, "and it reports no end")
-				AssertEq(IdsOf(root), "920001,920002,920003", "the rows stay")
+	Test("Category of the open house: when another query took the client's results, the list's own query is sent again", function()
+		InWindow(function()
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			Pick(root)
+			Answer(handlers, Stock(950001, 60), false)
+			Frames()
+			Query.Browse("other", nil, nil, "sniper")
+			local sent = #client.sent
+			local wheel = root:BrowseLoadStateForTests().wheel
+			for _ = 1, 45 do
+				wheel(nil, -1)
+			end
+			AssertEq(client.more, 0, "no page of the other query is asked")
+			AssertEq(#client.sent, sent + 1, "the category is asked again")
+			Answer(handlers, Stock(950001, 61), true)
+			Frames()
+			AssertEq(#root:GetBrowseItems(), 61, "the rows already seen are not repeated")
+		end)
+	end)
+
+	Test("Category of the open house: no page or browse query is sent while a purchase holds the gate", function()
+		InWindow(function()
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local before = IdsOf(root)
+				local sent = #client.sent
+				Gate.BeginPurchaseHold("confirm")
+				AssertEq(Gate.IsPurchaseHeld(), true, "the purchase holds the gate")
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no RequestMoreBrowseResults is sent during a purchase hold")
+				AssertEq(#client.sent, sent, "no browse query is sent during a purchase hold")
+				AssertEq(IdsOf(root), before, "the rows stay the same")
 			end)
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			if not ok then error(err, 0) end
 		end)
+	end)
 
-		Test("Known rows: a category change cancels the merge; the late answer of the previous category never touches the new list", function()
+	Test("Category of the open house: after the purchase hold ends and its wait runs, the next page is asked once and joins after the rows seen", function()
+		InWindow(function()
+			PRICES = {}
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			root:SetItemOrderForTests("price")
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local sent = #client.sent
+				Gate.BeginPurchaseHold("confirm")
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no page is asked while the purchase holds the gate")
+				AssertEq(#client.sent, sent, "no browse query is sent while the purchase holds the gate")
+				Gate.EndPurchaseHold("result")
+				AssertEq(Gate.IsPurchaseHeld(), false, "the purchase hold ended")
+				Waits()
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 1, "the next page is asked once after the hold ends and waits run")
+				AssertEq(#client.sent, sent, "no extra browse query is sent")
+				local both = Stock(950001, 60)
+				both[61], both[62] = Entry(950101, 7, 1), Entry(950102, 5, 1)
+				Api.GetBrowseResults = function() return both end
+				Api.HasFullBrowseResults = function() return true end
+				handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED()
+				Frames()
+				local rows = root:GetBrowseItems()
+				AssertEq(#rows, 62, "the new page joins after the rows seen")
+				AssertEq(rows[1].id, 950001, "the first row already seen stays first")
+				AssertEq(rows[61].id .. "," .. rows[62].id, "950102,950101", "the new page goes after the rows on screen")
+			end)
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Category of the open house: when another query moved the ledger during a purchase hold, the list re-queries once it ends without duplicates or moving seen rows", function()
+		InWindow(function()
+			PRICES = {}
+			Agio.PriceFeed.ClearLive("test")
+			local root, handlers = BuildBuy()
+			root:SetItemOrderForTests("price")
+			local realLedger = Query.BrowseLedger
+			local ok, err = pcall(function()
+				Pick(root)
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				local seenBefore = IdsOf(root)
+				local sent = #client.sent
+				local ledgerBump = 0
+				Query.BrowseLedger = function()
+					local l = realLedger()
+					l.sent = l.sent + ledgerBump
+					return l
+				end
+				Gate.BeginPurchaseHold("confirm")
+				-- Another query replaced the client's results while the purchase held the gate.
+				ledgerBump = 1
+				local wheel = root:BrowseLoadStateForTests().wheel
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no page of the other query is asked during the hold")
+				AssertEq(#client.sent, sent, "no browse query is sent while the purchase holds the gate")
+				AssertEq(IdsOf(root), seenBefore, "the rows stay the same during the hold")
+				Gate.EndPurchaseHold("result")
+				Waits()
+				for _ = 1, 45 do
+					wheel(nil, -1)
+				end
+				AssertEq(client.more, 0, "no RequestMoreBrowseResults is sent for the replaced results")
+				AssertEq(#client.sent, sent + 1, "the list's own query is sent once after the hold ends")
+				local both = Stock(950001, 60)
+				both[61], both[62] = Entry(950101, 7, 1), Entry(950102, 5, 1)
+				Answer(handlers, both, true)
+				Frames()
+				local rows = root:GetBrowseItems()
+				AssertEq(#rows, 62, "no item is listed twice")
+				local seen = {}
+				for i = 1, #rows do
+					AssertEq(seen[rows[i].id], nil, "item " .. tostring(rows[i].id) .. " is not duplicated")
+					seen[rows[i].id] = true
+				end
+				for i = 1, 60 do
+					AssertEq(rows[i].id, 950000 + i, "seen row " .. i .. " did not move")
+				end
+				AssertEq(rows[61].id .. "," .. rows[62].id, "950102,950101", "new rows follow the seen rows")
+			end)
+			Query.BrowseLedger = realLedger
+			Gate.EndPurchaseHold("test")
+			Agio.PriceFeed.ClearLive("test")
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Category of the open house: the answer of another query, or of the category before, is not listed", function()
 		InWindow(function()
 			local root, handlers = BuildBuy()
-			root:PickCategoryForTests("b:7")
-			RunAfters()
-			root:PickCategoryForTests("b:2")
-			AssertEq(IdsOf(root), "930001", "the new category lists its own known item at once")
-			AssertEq(LastLoading().text, Agio.Strings.T("ah", "updating_offers"), "the new category waits behind the updating mark")
+			BI.Get()
+			Pick(root)
+			Pick(root, "b:2")
 			Answer(handlers, { Entry(920001, 111, 1), Entry(920002, 222, 1) })
-			RunAfters()
-			AssertEq(IdsOf(root), "930001", "the answer of the previous category does not change the new list")
-			AssertEq(RowOf(root, 930001).minPrice, 0, "and its row is not touched by it")
-			local cancelled = Events("browse.known.cancelled")
-			AssertEq(#cancelled >= 1 and cancelled[1].data.reason, "query_changed", "the previous merge is cancelled, with its reason")
+			Frames()
+			AssertEq(IdsOf(root), "", "the late answer of the category before is ignored")
+			AssertEq(root:IsListLoadingForTests(), true, "the list keeps waiting for its own")
 			Answer(handlers, { Entry(930001, 40, 2) })
-			RunAfters()
-			AssertEq(RowOf(root, 930001).minPrice, 40, "the new category's own answer is merged")
+			Frames()
+			AssertEq(IdsOf(root), "930001", "its own answer is listed")
 		end)
 	end)
 
-	Test("Known rows: hiding the tab cancels the merge; an answer that comes after leaves the list as it is", function()
+	Test("Category of the open house: another order of the house asks again while pages are missing, not once it is whole", function()
 		InWindow(function()
-			PRICES = { ["i:920001"] = 1234 }
 			local root, handlers = BuildBuy()
-			root:PickCategoryForTests("b:7")
-			RunAfters()
+			root:SetItemOrderForTests("name")
+			local ok, err = pcall(function()
+				Pick(root)
+				local byName = client.sent[1].query.sorts[1].sortOrder
+				AssertEq(byName, Api.SortOrderName(), "the house gives the pages by name")
+				Answer(handlers, Stock(950001, 60), false)
+				Frames()
+				root:SetItemOrderForTests("price")
+				AssertEq(#client.sent, 2, "by price the house is asked again")
+				AssertEq(client.sent[2].query.sorts[1].sortOrder, Api.SortOrderPrice(), "in that order")
+				AssertEq(root:IsListLoadingForTests(), true, "with loading rows")
+				Answer(handlers, Stock(950001, 60), true)
+				Frames()
+				root:SetItemOrderForTests("name")
+				AssertEq(#client.sent, 2, "a whole list is ordered in place")
+				AssertEq(#root:GetBrowseItems(), 60, "with all its rows")
+			end)
+			root:SetItemOrderForTests("")
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Category of the open house: a tab change keeps the rows and their pages; closing the house drops them", function()
+		InWindow(function()
+			local root, handlers = BuildBuy()
+			Pick(root)
+			Answer(handlers, Stock(950001, 60), false)
+			Frames()
 			root:CancelParkedQuery("tab_changed")
-			Answer(handlers, { Entry(920001, 900, 3) })
-			RunAfters()
-			AssertEq(RowOf(root, 920001).minPrice, 1234, "the list keeps its last known price")
-			AssertTrue(#Events("browse.known.cancelled") >= 1, "the cancel is logged")
+			AssertEq(#root:GetBrowseItems(), 60, "the rows stay")
+			AssertEq(root:IsCategoryListedForTests("b:7"), true, "and the list goes on")
+			Agio.Events.Emit("AH_CLOSED")
+			AssertEq(#root:GetBrowseItems(), 0, "a closed house has nothing for sale")
+			AssertEq(root:IsCategoryListedForTests("b:7"), false, "the next opening asks again")
 		end)
 	end)
 
-	Test("Known rows: a typed search takes the list as it always did; the category merge is cancelled", function()
+	Test("Text search of the open house: the house's items, then the known ones nobody sells, with their last price", function()
+		InWindow(function()
+			NAMES[920005] = { "Alfa menor", 7, 5 }
+			keysNow = { "i:920001", "i:920002", "i:920005" }
+			PRICES = { ["i:920005"] = 77 }
+			local ok, err = pcall(function()
+				local root, handlers = BuildBuy()
+				root:SearchText("alfa")
+				AssertEq(root:IsListLoadingForTests(), true, "loading rows while it searches")
+				Answer(handlers, { Entry(920001, 900, 3) })
+				Frames()
+				AssertEq(IdsOf(root), "920001,920005", "the item without a quote comes after the ones for sale")
+				AssertEq(RowOf(root, 920005).minPrice, 77, "with its last known price")
+				AssertEq(RowOf(root, 920001).minPrice, 900, "and the one for sale keeps the house's")
+				root:SearchText("nada")
+				Answer(handlers, {})
+				Frames()
+				AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_search_none"), "nothing with that name")
+			end)
+			NAMES[920005] = nil
+			if not ok then error(err, 0) end
+		end)
+	end)
+
+	Test("Categories: the first opening of the session has none picked and asks for one; the last one stays for the session", function()
+		InWindow(function()
+			Agio.UI.BuyView.KeepCategoryForTests(nil)
+			local root = BuildBuy()
+			BI.Get()
+			root:Refresh()
+			AssertEq(IdsOf(root), "", "nothing is listed")
+			AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_pick_category"), "the list asks for a category")
+			AssertEq(#client.sent, 0, "and no query goes out")
+			AssertEq(root:IsListLoadingForTests(), false, "no loading rows")
+			root:PickCategoryForTests("b:7")
+			AssertEq(Agio.Config.GetLayout("ah").buyCategoryId, nil, "the category is not saved for the next session")
+			root:ApplyBrowseMode(true)
+			AssertEq(IdsOf(root), "920001,920002,920003", "the category picked last is listed again in the same session")
+			Agio.UI.BuyView.KeepCategoryForTests(nil)
+		end)
+	end)
+
+	Test("Categories: a click on the category on screen reads nothing again; another one, a text or a lost query does", function()
 		InWindow(function()
 			local root, handlers = BuildBuy()
+			BI.Get()
+			AssertEq(root:IsCategoryListedForTests("b:7"), false, "nothing is listed yet")
 			root:PickCategoryForTests("b:7")
+			AssertEq(root:IsCategoryListedForTests("b:7"), true, "its answer is on its way: a second click waits for it")
+			AssertEq(root:IsCategoryListedForTests("b:2"), false, "another category is read")
+			Answer(handlers, { Entry(920001, 100, 3) })
 			RunAfters()
-			root:SearchText("abc")
-			AssertEq(#client.sent, 2, "the typed search sends its own browse query")
-			Answer(handlers, { Entry(920009, 800, 1) })
-			RunAfters()
-			AssertEq(IdsOf(root), "920009", "the answer replaces the list, as before")
+			AssertEq(root:IsCategoryListedForTests("b:7"), true, "and once listed it is not read again")
+			root:PickCategoryForTests("b:2")
+			AssertEq(root:IsCategoryListedForTests("b:7"), false, "after another category it is read again")
+			Agio.Events.Emit("AH_CLOSED")
+			AssertEq(root:IsCategoryListedForTests("b:2"), false, "a query that lost its answer can be asked again")
 		end)
 	end)
 
 	-- Issue #154: the normal Buy list of a category follows the index it reads. A category picked while the index knew less (or
 	-- nothing) lists what a scan gives later, with no query; the rows, the selection and the list's place stay as they are.
-	Test("Known rows #154: a category picked while the index is empty lists the items a scan gives later, with no new query", function()
-		InWindow(function()
-			keysNow = {}
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			AssertEq(IdsOf(root), "", "the index knows nothing yet: no row")
-			Answer(handlers, {}, true)
-			RunAfters()
-			keysNow = KEYS_ALL
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the items the scan gave are listed")
-			AssertEq(#client.sent, 1, "only the category query went out: none for the new items")
-		end)
-	end)
-
-	Test("Known rows #154: a category picked when the index was complete lists its items at once", function()
-		InWindow(function()
-			local root = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the known items are listed at once")
-		end)
-	end)
-
-	Test("Known rows #154: an item selected with its category highlighted keeps its row and its selection when the index gains items", function()
-		InWindow(function()
-			keysNow = { "i:920001" }
-			local root = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			local row = RowOf(root, 920001)
-			root:SelectItemForTests(row)
-			keysNow = KEYS_ALL
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the gained items are listed after the selected one")
-			AssertEq(RowOf(root, 920001), row, "the selected row is the same object")
-			AssertEq(root:GetSelectedItemId(), 920001, "the selection is kept")
-		end)
-	end)
-
-	Test("Known rows #154: the rows of a house answer stay, with their prices, when the index gains items after it", function()
-		InWindow(function()
-			keysNow = {}
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			Answer(handlers, { Entry(920001, 999, 2) }, true)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001", "the house row is listed")
-			keysNow = KEYS_ALL
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the known items join it, after it")
-			AssertEq(RowOf(root, 920001).minPrice, 999, "the house row keeps its price")
-			AssertEq(#client.sent, 1, "no query is sent for them")
-		end)
-	end)
-
-	Test("Known rows #154: the items a category gains while its house answer is awaited join the list when the answer comes", function()
-		InWindow(function()
-			keysNow = {}
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			keysNow = KEYS_ALL
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			RunAfters()
-			AssertEq(IdsOf(root), "", "the answer is still awaited: the list waits for it, no row is drawn over it")
-			Answer(handlers, { Entry(920001, 999, 2) }, true)
-			RunAfters()
-			AssertEq(IdsOf(root), "920001,920002,920003", "the answer's row and the items the index gained are listed")
-			AssertEq(RowOf(root, 920001).minPrice, 999, "the answer's price is kept")
-			AssertEq(#client.sent, 1, "no query is sent for the gained items")
-		end)
-	end)
-
-	Test("Known rows #154: a category that gains no items is not merged and its list is not drawn again", function()
-		InWindow(function()
-			keysNow = { "i:920001", "i:920002" }
-			local root = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			local row = RowOf(root, 920001)
-			local merged, changes = #Events("browse.index.merged"), indexChanges
-			keysNow = { "i:920001", "i:920002", "i:930001" }
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			RunAfters()
-			AssertEq(#Events("browse.index.joined") > 0, true, "the index did learn the item of the other category")
-			AssertEq(IdsOf(root), "920001,920002", "the list is unchanged")
-			AssertEq(RowOf(root, 920001), row, "the row object is the same")
-			AssertEq(#Events("browse.index.merged"), merged, "no merge is logged")
-			AssertEq(indexChanges, changes + 1, "the list is told of the index change, and nothing more")
-		end)
-	end)
-
-	Test("Known rows #154: a category with no row once the house answered shows the short message, and the loading state while it waits", function()
-		InWindow(function()
-			keysNow = {}
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			AssertEq(root:BrowseLoadStateForTests().empty, nil, "while the answer is awaited the list shows no message (the loading label)")
-			Answer(handlers, {}, true)
-			RunAfters()
-			AssertEq(root:BrowseLoadStateForTests().empty, Agio.Strings.T("ahnav", "empty_category_none"), "then the category says nothing is for sale")
-		end)
-	end)
-
-	Test("Known rows #154: a search that only updates the prices of known items starts no join and does not tell the list", function()
-		InWindow(function()
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			RunAfters()
-			local row = RowOf(root, 920002)
-			local changes, joins, merged, listed = indexChanges, #Events("browse.index.joined"), #Events("browse.index.merged"), #Events("browse.known.listed")
-			Answer(handlers, { Entry(920002, 500, 2) })
-			-- The price event a search answer sends (HouseLatest): the known item's price changed, no key is new.
-			Agio.Events.Emit(Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED)
-			-- A join is due JOIN_DELAY_SEC (5) after an index event: the frames run one by one, and no such timer may be armed.
-			local armed = 0
-			local runs = 0
-			while #client.afters > 0 and runs < 400 do
-				local a = table.remove(client.afters, 1)
-				if a.sec == 5 then
-					armed = armed + 1
-				end
-				a.fn()
-				runs = runs + 1
-			end
-			AssertEq(armed, 0, "a price update with no new key arms no join")
-			AssertEq(RowOf(root, 920002).minPrice, 500, "the answer's price is merged into the known row")
-			AssertEq(indexChanges, changes, "the index did not change, so the list was not told")
-			AssertEq(#Events("browse.index.joined"), joins, "no join pass ran")
-			AssertEq(#Events("browse.index.merged"), merged, "no index merge ran")
-			AssertEq(#Events("browse.known.listed"), listed, "the list was not listed again")
-			AssertEq(RowOf(root, 920002), row, "the row object is kept")
-		end)
-	end)
-
-	Test("Known rows: a category the client alone resolves lists nothing offline: the loading label and the answer, as before", function()
-		InWindow(function()
-			local root = BuildBuy()
-			root:PickCategoryForTests("inv")
-			AssertEq(IdsOf(root), "", "no row is listed offline")
-			AssertEq(LastLoading().text, Agio.Strings.T("ah", "loading_search"), "the loading label shows, as it always did")
-			AssertEq(#client.sent, 1, "the query goes out")
-			AssertEq(#Events("browse.known.listed"), 0, "nothing is logged as listed")
-		end)
-	end)
-
-	Test("Known rows: the index is never built on the click; the rows come when it is ready, then the answer merges", function()
-		InWindow(function()
-			PRICES = { ["i:920002"] = 560 }
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			AssertEq(BI.IsBuilt(), false, "the index is still not built: the click never builds it")
-			AssertEq(IdsOf(root), "", "no row is listed on the click")
-			AssertEq(LastLoading().text, Agio.Strings.T("ah", "loading_search"), "the loading label shows meanwhile")
-			AssertEq(#client.sent, 1, "the query goes out at once")
-			RunAfters()
-			AssertEq(BI.IsBuilt(), true, "the index is built on the frames after the click")
-			AssertEq(IdsOf(root), "920001,920002,920003", "then the known rows are listed")
-			AssertEq(RowOf(root, 920002).minPrice, 560, "with their last known price")
-			AssertEq(LastLoading().text, Agio.Strings.T("ah", "updating_offers"), "and the updating mark replaces the loading label")
-			Answer(handlers, { Entry(920002, 500, 2) })
-			RunAfters()
-			AssertEq(RowOf(root, 920002).minPrice, 500, "the answer is merged into them")
-		end)
-	end)
-
-	Test("Known rows: an answer that comes before the index is ready: nothing is listed over it", function()
-		InWindow(function()
-			local root, handlers = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			Answer(handlers, { Entry(920009, 800, 1) })
-			RunAfters()
-			AssertEq(IdsOf(root), "920009", "the answer shows its own rows")
-			AssertEq(BI.IsBuilt(), true, "the index was still built, in the background")
-		end)
-	end)
-
 	-- ---------------------------------------------------------------------------
 		-- The category tree of the browse mode (issue #266): the client's tree while a house is open, kept for the browse mode
 		-- (AgioDB.ahCategoryCopy); the live tree of the session, then the copy of the same language, then the index's tree.
@@ -1311,6 +958,8 @@ return function(Test, AssertEq, AssertTrue)
 				end
 				BI.Get()
 				local root = BuildBuy()
+				AssertEq(root:CategoryRowsForTests()[1].count, nil, "with the house open the tree shows no number")
+				root:ApplyBrowseMode(true)
 				root:CategoryRowsForTests()
 				RunAfters()
 				local rows = root:CategoryRowsForTests()
@@ -1344,22 +993,12 @@ return function(Test, AssertEq, AssertTrue)
 		Test("Category tree: a stored selection that the shown tree does not have selects nothing, without an error", function()
 			InTreeSession({}, function()
 				Query.GetCategories = function() return Tree() end
-				Agio.Config.SaveLayout("ah", { buyCategoryId = "b:7" })
+				Agio.UI.BuyView.KeepCategoryForTests("b:7")
 				local root = BuildBuy()
 				root:ApplyBrowseMode(true)
 				AssertEq(IdsOf(root), "", "b:7 is not in the client's tree: nothing is selected or listed, and no error is raised")
-				Agio.Config.SaveLayout("ah", { buyCategoryId = "" })
+				Agio.UI.BuyView.KeepCategoryForTests(nil)
 			end)
 		end)
 
-		Test("Known rows: the player moved on before the index was ready: only the newest category is listed", function()
-		InWindow(function()
-			local root = BuildBuy()
-			BI.Invalidate("test")
-			root:PickCategoryForTests("b:7", true)
-			root:PickCategoryForTests("b:2", true)
-			RunAfters()
-			AssertEq(IdsOf(root), "930001", "the old category is not listed over the new one")
-		end)
-	end)
 end

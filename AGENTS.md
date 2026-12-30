@@ -116,6 +116,21 @@ It loads only in a development build (`Agio.DEV_MODE`). It may load its own synt
 throwaway stores that are swapped back when the test closes; it never writes them to the real stores. Its automatic
 capture run (`Core/Capture.lua`, started by the one "Capture all" click) writes `uiLanguage` for each capture and restores it at the end (the exception to the configuration rule). Guarded by `tests/qa_tester.lua`.
 
+## Strict rule: game memory (locked by the owner)
+
+The client keeps in memory everything an addon loads. Agio stays under **100 MB** in the game, with every module on and the
+Auction House open. An agent **tells the owner before writing** a change that may use much memory, with the number it expects
+or measured, and waits for the answer. That is any change that:
+
+- reads, decodes or builds something for a whole category or the whole catalogue, or reads ahead what is not on screen;
+- keeps data per item without a limit (a cache has a maximum, or it is dropped when its window closes);
+- adds work or data at login that a player who never opens that window would pay for;
+- adds more than 5 MB to what the game keeps.
+
+The default is to load in parts, when the player reaches them, with the loading animation meanwhile. A faster list is not a
+reason to keep more. A pull request that touches lists, prices or history says its memory before and after. Guarded by
+`tests/memory_budget.lua`, whose limits are raised only by the owner.
+
 ## Strict rule: configuration lives only in the configuration module
 
 **No configuration of any kind lives in any window other than the configuration module**: the configuration window,

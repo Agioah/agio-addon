@@ -799,6 +799,61 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	-- Runs `fn(targetRows)`; targetRows() lists the rows whose bar has the target's accent colour.
+	local function WithRowPaint(env, fn)
+		local Theme = Agio.Theme
+		local realColor = Theme.Color
+		local colors = {}
+		Theme.Color = function(texture, role, r, g, b, a)
+			colors[texture] = { r, g, b }
+			return realColor(texture, role, r, g, b, a)
+		end
+		local ok, err = pcall(fn, function()
+			local acc = Theme.Token("acc")
+			local marked = {}
+			for index = 1, #env.ah.Auctions(ITEM) do
+				local row = RowOf(env, index)
+				local color = row and row:IsShown() and colors[row._bar]
+				if color and color[1] == acc[1] and color[2] == acc[2] and color[3] == acc[3] then
+					marked[#marked + 1] = index
+				end
+			end
+			return table.concat(marked, ",")
+		end)
+		Theme.Color = realColor
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	Test("Buy end to end: the middle click marks every auction at the clicked price, and a click on any of them clears the batch", function()
+		for _, mode in ipairs(MODES) do
+			for clicked = 4, 6 do
+				local label = mode.name .. ", clicked row " .. clicked
+				WithClient({ goblin = mode.goblin, sizes = { [ITEM] = 1 } }, function(env)
+					env.ah.AddAuction(ITEM, 801, 1, 100, false)
+					env.ah.AddAuction(ITEM, 802, 1, 300, false)
+					env.ah.AddAuction(ITEM, 803, 1, 500, false)
+					env.ah.AddAuction(ITEM, 804, 1, 1000, false)
+					env.ah.AddAuction(ITEM, 805, 1, 1000, false)
+					env.ah.AddAuction(ITEM, 806, 1, 1000, false)
+					env.ah.AddAuction(ITEM, 807, 1, 2000, false)
+					WithRowPaint(env, function(targetRows)
+						OpenView(env, ITEM)
+						MiddleClick(env, clicked)
+						AssertEq(targetRows(), "4,5,6", label .. ": the three auctions at that price are the target")
+						AssertEq(#env.ah.bids, 0, label .. ": nothing is bought")
+						Buy_(env, 6)
+						AssertEq(BidIds(env), "801", label .. ": the last of them buys the cheapest green auction")
+						AssertEq(targetRows(), "3,4,5", label .. ": the mark follows the auctions when the bought row leaves")
+						MiddleClick(env, 5)
+						AssertEq(targetRows(), "", label .. ": a second click on any of them clears it")
+					end)
+				end)
+			end
+		end
+	end)
+
 	Test("Buy end to end: a Comprar inside a single-auction batch buys the cheapest green auction, from the last green row and from the target", function()
 		for _, mode in ipairs(MODES) do
 			for _, from in ipairs({ "the last green row", "the target" }) do

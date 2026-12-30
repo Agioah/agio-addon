@@ -1,15 +1,17 @@
 -- OfferCheck: the check of a selected item whose search of the Buy tab gets no answer. The client sends no answer for an item
--- that has no auctions, so a search that stays silent is checked once: OfferCheck.WAIT_SEC after the search was really sent
--- (a parked search counts from its send), one price query of that single item goes out (deps.send, Query.SearchItemKeys through
--- the gate). Its browse answer decides:
---   * it names the item: the item has offers. The item is searched once more (deps.onFound).
+-- that has no auctions, and its price query may still name an item whose last auction is gone (#234). So every search ends:
+-- NOTICE_SEC after it was really sent (a parked search counts from its send) the view says there is no quote yet
+-- (deps.onWaiting), and WAIT_SEC after it one price query of that single item goes out (deps.send, Query.SearchItemKeys
+-- through the gate). Its browse answer decides:
+--   * it names the item: the item is searched once more (deps.onFound). That search is the last one: it sends no price query,
+--     and when it gets no answer within TIMEOUT_SEC either, the wait ends (deps.onSilent).
 --   * it is empty and complete, while the check is the request in flight and this answer is the check's own (attributed to its
 --     query through deps.browse): the item has no offers (deps.onNobody). A player's empty search is not the check's answer.
 --   * no answer within TIMEOUT_SEC: nothing is known, nothing is recorded (deps.onSilent).
 -- A refused send (throttle, a purchase in flight) is tried again every RETRY_SEC until the timeout. A search answer of the item,
--- a new selection (Begin), the view hidden or the Auction House closing (Cancel) ends the check. The check runs once per
--- selection. Its answer is taken by Answer, which the view calls before the browse answer goes anywhere else (Categories, the
--- price refresh). No frame and no client API here: the view supplies them through the dependencies of OfferCheck.New.
+-- a new selection (Begin), the view hidden or the Auction House closing (Cancel) ends the check. Every search of the player is
+-- checked, also a second one of the same item. The check's answer is taken by Answer, which the view calls before the browse
+-- answer goes anywhere else (Categories, the price refresh). No frame and no client API here: the view supplies them through the dependencies of OfferCheck.New.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.MODULES = Agio.MODULES or {}
@@ -17,10 +19,13 @@ Agio.MODULES = Agio.MODULES or {}
 local OfferCheck = {}
 Agio.MODULES.OfferCheck = OfferCheck
 
+--- Seconds between a search being sent and the note that there is no quote yet (a normal answer takes about 0.3 s).
+OfferCheck.NOTICE_SEC = 0.5
 --- Seconds between a search being sent and its check (the answer of a search that never comes).
-OfferCheck.WAIT_SEC = 3
---- Seconds the check may wait for its answer, counted from the start of the check (refused tries included).
-OfferCheck.TIMEOUT_SEC = 6
+OfferCheck.WAIT_SEC = 1
+--- Seconds the check may wait for its answer, counted from the start of the check (refused tries included). The last search of
+--- an item the check found may wait as long, counted from its send.
+OfferCheck.TIMEOUT_SEC = 4
 --- Seconds between two tries of a check the gate refused (throttled or busy).
 OfferCheck.RETRY_SEC = 0.25
 
@@ -40,6 +45,7 @@ local LOG = "ah.offer_check"
 ---   browse() -> ledger|nil            the ledger of the browse queries (Query.BrowseLedger), read right after the query is sent
 ---                                     and when an answer arrives: an empty answer is the check's only when attributed to it
 ---   active() -> boolean               the check may go on: the view is shown and the Auction House is open
+---   onWaiting(itemKey)                optional: the search has no answer after NOTICE_SEC; its check or its answer follows
 ---   onNobody(itemKey)                 the check answered without the item: the item has no offers
 ---   onFound(itemKey)                  the check answered with the item: the item is searched once more
 ---   onSilent(itemKey)                 the check got no answer in time
@@ -57,8 +63,8 @@ function OfferCheck.New(deps)
 	local check = {}
 	-- The selection the checks belong to: a new selection (Begin) makes every timer of an earlier one do nothing.
 	local selection = 0
-	-- The selection that already ran its check (a check runs once per selection).
-	local checkedSelection = nil
+	-- The key of the item the check found: its next search is the last one (it is not checked again, so the wait always ends).
+	local lastSearchKey = nil
 	-- The search waiting for its check: { key, itemKey, selection }. Nil when no search waits.
 	local watch = nil
 	-- The check in flight: { key, itemKey, startedAt, deadline, sent }. Nil when none is running.
@@ -86,6 +92,7 @@ function OfferCheck.New(deps)
 		if outcome == OfferCheck.NOBODY then
 			Agio.SafeCall(LOG, "check.nobody", deps.onNobody, c.itemKey)
 		elseif outcome == OfferCheck.FOUND then
+			lastSearchKey = c.key
 			Agio.SafeCall(LOG, "check.found", deps.onFound, c.itemKey)
 		else
 			Agio.SafeCall(LOG, "check.silent", deps.onSilent, c.itemKey)
@@ -141,30 +148,56 @@ function OfferCheck.New(deps)
 		Finish(OfferCheck.SILENT, refusal or "call_failed")
 	end
 
-	--- A new selection: every check and watch of the earlier one is dropped. The next search may be checked once.
+	--- A new selection: every check and watch of the earlier one is dropped.
 	function check.Begin()
 		selection = selection + 1
-		checkedSelection = nil
+		lastSearchKey = nil
 		ClearAll()
 	end
 
-	--- A search of the item was really sent (a parked search at its send). It is checked after WAIT_SEC when it stays silent.
+	--- A search of the item was really sent (a parked search at its send). It is checked after WAIT_SEC when it stays silent;
+	--- the last search of an item the check found ends as silent after TIMEOUT_SEC instead.
 	---@param itemKey table
 	function check.Sent(itemKey)
-		if type(itemKey) ~= "table" or checkedSelection == selection then
+		if type(itemKey) ~= "table" then
 			return
 		end
 		local mine = { key = deps.keyOf(itemKey), itemKey = itemKey, selection = selection }
+		local last = lastSearchKey == mine.key
+		lastSearchKey = nil
 		watch = mine
+		if deps.onWaiting then
+			deps.after(OfferCheck.NOTICE_SEC, function()
+				if watch == mine and deps.active() then
+					Agio.SafeCall(LOG, "check.waiting", deps.onWaiting, itemKey)
+				end
+			end)
+		end
+		if last then
+			deps.after(OfferCheck.TIMEOUT_SEC, function()
+				if watch ~= mine then
+					return
+				end
+				watch = nil
+				if not deps.active() then
+					return
+				end
+				Agio.Log("warn", LOG, "check.last_silent", "The search of an item the house names got no answer: the wait ends", {
+					key = mine.key, waitedSec = OfferCheck.TIMEOUT_SEC,
+				})
+				Agio.SafeCall(LOG, "check.silent", deps.onSilent, itemKey)
+			end)
+			return
+		end
 		deps.after(OfferCheck.WAIT_SEC, function()
 			if watch ~= mine or selection ~= mine.selection then
 				return
 			end
 			watch = nil
-			if not deps.active() or checkedSelection == selection then
+			-- A check of an earlier search of this selection still runs: its outcome answers this search too.
+			if not deps.active() or inFlight then
 				return
 			end
-			checkedSelection = selection
 			local c = { key = mine.key, itemKey = itemKey, startedAt = deps.now(), sent = false,
 				deadline = deps.now() + OfferCheck.TIMEOUT_SEC }
 			inFlight = c

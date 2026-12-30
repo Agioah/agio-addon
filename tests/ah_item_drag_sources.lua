@@ -116,8 +116,10 @@ return function(Test, AssertEq, AssertTrue)
 			"a taken answer ends the handler")
 		AssertTrue(body:find("taken = refresh.Answer(fresh)", 1, true) ~= nil,
 			"without Dispatch the view's own run still answers first")
-		local categories = body:find("browseItems = fresh", 1, true)
-		AssertTrue(categories ~= nil and dispatch < categories, "Dispatch runs before the results become the Categories list")
+		local takePageCond = body:find("not N.PriceRefreshRunning()", 1, true)
+		local takePage = body:find("N.TakePage()", 1, true)
+		AssertTrue(takePageCond ~= nil and takePage ~= nil and takePageCond < takePage,
+			"N.TakePage() runs only when no price refresh is running")
 		local mark = body:find("MarkMarket(fresh[i])", 1, true)
 		AssertTrue(mark ~= nil and dispatch < mark, "Dispatch runs before the market marks of the Categories list")
 	end)
