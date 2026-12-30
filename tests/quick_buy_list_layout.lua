@@ -2345,7 +2345,9 @@ return function(Test, AssertEq, AssertTrue)
 			ah._agioResizeKey = "ah"
 
 			-- No saved layout: pair (1232 + 4 + 340 = 1576) fits in 1920 -> centred at (1920 - 1576) / 2 = 172.
-			Agio.Config.SaveLayout("ah", nil)
+			if Agio.db and Agio.db.windowLayout then
+				Agio.db.windowLayout.ah = nil
+			end
 			Quick.Show()
 			local pt = ah._points[1]
 			AssertEq(pt.point, "TOPLEFT", "AH repositioned to centre the pair")
@@ -2375,7 +2377,9 @@ return function(Test, AssertEq, AssertTrue)
 			-- Shifted slightly right so left has more room than right.
 			ah._l, ah._r, ah._t = 100, 1332, 720
 			ah._agioResizeKey = "ah"
-			Agio.Config.SaveLayout("ah", nil)
+			if Agio.db and Agio.db.windowLayout then
+				Agio.db.windowLayout.ah = nil
+			end
 			Quick.Show()
 			AssertEq(Win().dockSide, "left", "docks on the side with more room when pair does not fit")
 			CloseWindow()
