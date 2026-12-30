@@ -8,7 +8,7 @@ The version is the `## Version` line of the TOC files, the same in every module:
 1. In a pull request to `dev`: change the version in every TOC and in `addons/Agio/Core/Init.lua`, and write its section in
    [CHANGELOG.md](CHANGELOG.md). `mise run test:scripts` fails when one of them is missing.
 2. Test the version in the game (`mise run deploy:release`).
-3. Open a pull request from `dev` to `prod` and merge it with a merge commit.
+3. The owner opens a pull request from `dev` to `prod` and merges it with a merge commit.
 4. `release.yml` starts by itself:
    - it runs every check, builds the ZIP and signs where it was built (GitHub attestation);
    - it waits for the owner's approval in the `production` environment;
