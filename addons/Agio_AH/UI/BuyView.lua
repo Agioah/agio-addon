@@ -1968,7 +1968,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return
 		end
 		if reason == Refusal.ABORTED or reason == Refusal.GAME_ERROR or reason == Refusal.UNCONFIRMED or reason == Refusal.OFFER_GONE
-			or reason == Refusal.INDEX_DESYNC then
+			or reason == Refusal.STALE_QUOTE or reason == Refusal.ROW_UNCONFIRMED or reason == Refusal.INDEX_DESYNC then
 			Agio.Log("info", "ah.buy", "batch.reload", "The auction changed: the list of the batch is read again", { reason = reason })
 			purchaseReload.Request(Agio.ItemKey.ToID(selectedItem.itemKey))
 		end
