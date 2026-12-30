@@ -1938,3 +1938,289 @@ end)
 Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
+
+-- ---------------------------------------------------------------------------
+-- Auction House offer scenes (#262, #221, #219, #241)
+-- ---------------------------------------------------------------------------
+
+local function FindPriceWarning(root)
+	return FindFrames(root, function(f)
+		return f._tex ~= nil and f._tipTitle ~= nil and f:IsShown() == true
+	end)[1]
+end
+
+local function FindOrderButton(root)
+	return FindFrames(root, function(f)
+		return f._chev ~= nil and f._label ~= nil and f:IsShown() == true and f:GetScript("OnClick") ~= nil
+	end)[1]
+end
+
+local function BaitOffersBuy(sample)
+	local base = Fixtures.Offers(sample)
+	local out = {}
+	for i = 1, #base do
+		local o = base[i]
+		local copy = {}
+		for k, v in pairs(o) do
+			copy[k] = v
+		end
+		if i == 1 then
+			copy.unitPrice = 3800
+			copy.price = 3800
+		end
+		out[i] = copy
+	end
+	return out
+end
+
+local function BaitOffersSell(itemKey)
+	local prices = { 3800, 12200, 12700, 13600, 14300 }
+	local qtys = { 20, 5, 12, 400, 20 }
+	local sellers = { 1, 1, 2, 3, 1 }
+	local out = {}
+	for i = 1, #prices do
+		out[i] = {
+			id = "qa_sell_bait_" .. tostring(i),
+			itemID = itemKey.itemID,
+			itemKey = itemKey,
+			unitPrice = prices[i],
+			price = prices[i],
+			qty = qtys[i],
+			ownerCount = sellers[i],
+			isCommodity = true,
+			hasBuyout = true,
+		}
+	end
+	return out
+end
+
+local function BuyWithOffers(ctx, offers, withFlip, showTip)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local sample = Fixtures.SELECTED
+	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
+	item.isCommodity = true
+	item.offers = offers
+	view:SelectItemForTests(item)
+	if withFlip then
+		local offerRows = OfferRows(ahWindow)
+		if offerRows[7] then
+			Click(offerRows[7], "MiddleButton")
+		elseif offerRows[2] then
+			Click(offerRows[2], "MiddleButton")
+		end
+	end
+	if showTip then
+		local warn = FindPriceWarning(ahWindow)
+		local onEnter = warn and warn:GetScript("OnEnter") or nil
+		if onEnter then
+			onEnter(warn)
+		end
+		ctx.onClose(function()
+			if _G.GameTooltip and _G.GameTooltip.Hide then
+				_G.GameTooltip:Hide()
+			end
+		end)
+	end
+end
+
+Add("ah_sort_buy", "t_ah_sort_buy", function(ctx)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local oldOrder, oldDir = layout.itemOrder, layout.itemOrderDir
+	view:SetItemOrderForTests("price")
+	view:SetItemOrderForTests("price")
+	local btn = FindOrderButton(view)
+	Click(btn)
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { itemOrder = oldOrder, itemOrderDir = oldDir })
+		end
+	end)
+end)
+
+Add("ah_sort_sell", "t_ah_sort_sell", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	local view = AHView("sell")
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local oldOrder, oldDir = layout.sellOrder, layout.sellOrderDir
+	local btn = FindOrderButton(view)
+	Click(btn)
+	local menu = Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Active and Agio.Theme.Menu.Active() or nil
+	local function ClickMenuLabel(target)
+		if not menu or not menu._rows then
+			return
+		end
+		for i = 1, #menu._rows do
+			local r = menu._rows[i]
+			if r and r:IsShown() and r._label and r._label:GetText() == target then
+				Click(r)
+				return
+			end
+		end
+	end
+	local priceLabel = Agio.Strings.T("ahorder", "order_price")
+	ClickMenuLabel(priceLabel)
+	Click(btn)
+	ClickMenuLabel(priceLabel)
+	Click(btn)
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { sellOrder = oldOrder, sellOrderDir = oldDir })
+		end
+	end)
+end)
+
+Add("ah_buy_too_low", "t_ah_buy_too_low", function(ctx)
+	BuyWithOffers(ctx, BaitOffersBuy(Fixtures.SELECTED), false, true)
+end)
+
+Add("ah_buy_too_low_flip", "t_ah_buy_too_low_flip", function(ctx)
+	BuyWithOffers(ctx, BaitOffersBuy(Fixtures.SELECTED), true, false)
+end)
+
+Add("ah_sell_step", "t_ah_sell_step", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	local view = AHView("sell")
+	if not view then
+		return
+	end
+	local sample = Fixtures.SELECTED
+	local bags = view:GetBagItems()
+	local target = nil
+	for i = 1, #bags do
+		if bags[i].id == sample.id then
+			target = bags[i]
+			break
+		end
+	end
+	if not target then
+		target = bags[1]
+	end
+	if not target then
+		ctx.notice("n_no_view")
+		return
+	end
+	local baitOffers = BaitOffersSell(target.itemKey or { itemID = target.id, itemLevel = 0, itemSuffix = 0 })
+	local Query = Agio.AH and Agio.AH.Query
+	if Query and Query.RememberOffers and target.itemKey then
+		Query.RememberOffers(target.itemKey, baitOffers, true)
+	end
+	target.offers = baitOffers
+	target.offersAwaited = nil
+	view:SelectItemForTests(target)
+	local warn = FindPriceWarning(ahWindow)
+	local onEnter = warn and warn:GetScript("OnEnter") or nil
+	if onEnter then
+		onEnter(warn)
+	end
+	ctx.onClose(function()
+		if _G.GameTooltip and _G.GameTooltip.Hide then
+			_G.GameTooltip:Hide()
+		end
+	end)
+end)
+
+Add("ah_buy_refresh_busy", "t_ah_buy_refresh_busy", function(ctx)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	if Agio.AH and Agio.AH.Gate then
+		ctx.swap(Agio.AH.Gate, "WaitReason", function()
+			return "throttled"
+		end)
+	end
+	view:SetRefreshBusyForTests(true)
+	ctx.onClose(function()
+		view:SetRefreshBusyForTests(false)
+	end)
+end)
+
+local function BuySubtitleScene(ctx, itemId, infoTuple, tipLines, extraFields)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local origGetItemInfo = Agio.Client.GetItemInfo
+	local origHas = Agio.Client.Has
+	local origTip = rawget(_G, "C_TooltipInfo")
+	local origFmt = rawget(_G, "CONTAINER_SLOTS")
+	ctx.swap(Agio.Client, "Has", function(name)
+		if name == "GetItemInfo" then return true end
+		return origHas(name)
+	end)
+	ctx.swap(Agio.Client, "GetItemInfo", function(id)
+		if id == itemId then
+			return unpack(infoTuple, 1, 14)
+		end
+		return origGetItemInfo(id)
+	end)
+	if tipLines then
+		_G.CONTAINER_SLOTS = "%d Slot %s"
+		_G.C_TooltipInfo = {
+			GetItemByID = function(id)
+				if id == itemId then return { lines = tipLines } end
+				return origTip and origTip.GetItemByID and origTip.GetItemByID(id) or nil
+			end,
+		}
+		ctx.onClose(function()
+			_G.C_TooltipInfo = origTip
+			_G.CONTAINER_SLOTS = origFmt
+		end)
+	end
+	local item = {
+		id = itemId,
+		key = "i:" .. tostring(itemId),
+		itemKey = { itemID = itemId, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 },
+		name = infoTuple[1],
+		quality = infoTuple[3],
+		icon = infoTuple[10],
+		maxStack = 1,
+		isCommodity = false,
+		offers = {
+			{ id = "qa_sub_1", itemID = itemId, qty = 1, ownerCount = 2, price = 164600, unitPrice = 164600, isCommodity = false, hasBuyout = true },
+			{ id = "qa_sub_2", itemID = itemId, qty = 1, ownerCount = 1, price = 172000, unitPrice = 172000, isCommodity = false, hasBuyout = true },
+			{ id = "qa_sub_3", itemID = itemId, qty = 1, ownerCount = 4, price = 174400, unitPrice = 174400, isCommodity = false, hasBuyout = true },
+		},
+	}
+	if extraFields then
+		for k, v in pairs(extraFields) do
+			item[k] = v
+		end
+	end
+	view:SelectItemForTests(item)
+end
+
+Add("ah_buy_header_gear", "t_ah_buy_header_gear", function(ctx)
+	BuySubtitleScene(ctx, 14136, { "Capa de seda de araña", "link", 3, 57, 52, "Armor", "Cloth", 1, "INVTYPE_CLOAK", 133768, 12000, 4, 1, 2 })
+end)
+
+Add("ah_buy_header_bag", "t_ah_buy_header_bag", function(ctx)
+	BuySubtitleScene(
+		ctx,
+		14156,
+		{ "Bolsa de tela lunar", "link", 1, 50, 0, "Container", "Bolsa", 1, "INVTYPE_BAG", 133658, 10000, 1, 0, 2 },
+		{ { leftText = "Bolsa de tela lunar" }, { leftText = "14 Slot Bolsa" } },
+		{ slots = 14 }
+	)
+end)

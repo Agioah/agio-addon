@@ -285,6 +285,7 @@ end
 ---@field SetOffersStale fun(self: AHBuyView, stale: boolean)
 ---@field IsOffersStale fun(self: AHBuyView): boolean
 ---@field OffersRefreshButtonForTests fun(self: AHBuyView): AgioBuyOffersRefreshButton
+---@field SetRefreshBusyForTests fun(self: AHBuyView, isBusy: boolean)
 
 --- An offer row of the Buy view's offer grid (pooled).
 ---@class AHBuyOfferRow: Button
@@ -739,6 +740,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	---@return AgioBuyOffersRefreshButton
 	function root:OffersRefreshButtonForTests()
 		return flip.refreshButton
+	end
+	---@param isBusy boolean
+	function root:SetRefreshBusyForTests(isBusy)
+		flip.SetBusy(isBusy, true)
 	end
 
 	-- The quantity is typed in the single "Quantity" field above.
