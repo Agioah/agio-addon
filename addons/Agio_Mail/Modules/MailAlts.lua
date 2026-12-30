@@ -1204,17 +1204,6 @@ function Alts.AddChoices(alt, query, opts)
 	local st = opts and type(opts.rules) == "table" and { rules = opts.rules } or EnsureState()
 	local rules = st.rules or {}
 	local ItemMatch = Agio.ItemMatch
-	local useWide = ItemMatch ~= nil and ItemMatch.ParseWide ~= nil and ItemMatch.MatchesWide ~= nil
-	local wideParts = useWide and ItemMatch.ParseWide(q) or nil
-	local function MatchChoice(text)
-		if not ItemMatch then
-			return true
-		end
-		if useWide and wideParts then
-			return ItemMatch.MatchesWide(text, wideParts, false)
-		end
-		return ItemMatch.Matches(text, q)
-	end
 	local function Has(kind, v)
 		return Alts.HasRuleAny(rules, kind, v)
 	end
@@ -1227,12 +1216,12 @@ function Alts.AddChoices(alt, query, opts)
 		seenCats[cat] = true
 		cats[#cats + 1] = { kind = "cat", v = cat, name = cat }
 	end
-	-- Categories matching the query text first.
-	for i = 1, #Alts.CATEGORIES do
-		local cat = Alts.CATEGORIES[i]
-		if MatchChoice(cat) then
-			AddCat(cat)
-		end
+	-- Categories matching the query text first (wide two-pass filter).
+	local matchedCats = ItemMatch.FilterWide(Alts.CATEGORIES, q, function(cat, parts, allowFuzzy)
+		return ItemMatch.MatchesWide(cat, parts, allowFuzzy)
+	end)
+	for i = 1, #matchedCats do
+		AddCat(matchedCats[i])
 	end
 	local items = {}
 	local seenItems = {}
@@ -1247,17 +1236,24 @@ function Alts.AddChoices(alt, query, opts)
 		items[#items + 1] = { kind = "item", v = tonumber(id) or id, name = name or Alts.ItemName(id) }
 		AddCat(Alts.CategoryOf(it))
 	end
-	-- Bag items the player has are the most useful suggestions.
+	-- Bag items the player has are the most useful suggestions (wide two-pass filter).
 	local bags = type(opts) == "table" and type(opts.bag) == "table" and opts.bag or {}
-	for i = 1, #bags do
-		local it = bags[i]
-		if type(it) == "table" then
-			local id = it.itemID or it.id
-			local name = it.name or (id ~= nil and Alts.ItemName(id) or "")
-			if id ~= nil and MatchChoice(name) then
-				AddItem(it, id, name)
-			end
+	local matchedBags = ItemMatch.FilterWide(bags, q, function(it, parts, allowFuzzy)
+		if type(it) ~= "table" then
+			return false
 		end
+		local id = it.itemID or it.id
+		if id == nil then
+			return false
+		end
+		local name = it.name or Alts.ItemName(id)
+		return ItemMatch.MatchesWide(name, parts, allowFuzzy)
+	end)
+	for i = 1, #matchedBags do
+		local it = matchedBags[i]
+		local id = it.itemID or it.id
+		local name = it.name or Alts.ItemName(id)
+		AddItem(it, id, name)
 	end
 	local out = {}
 	for i = 1, #cats do

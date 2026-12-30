@@ -324,9 +324,12 @@ money, itemsValue, total, averageGoldPerHour }`.
   ordered by match; matches that needed a typing correction come last.
 - `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
   lowest id of the old name takes it, so a name shared by several items is still found.
-- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that contain the text, one id per name (the lowest), sorted
-  by name.
-- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches, including every id that shares
+- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that match the text under the **strict** matcher
+  (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`), one id per name (the lowest), sorted by name. Kept strict because
+  `AuctionApi.ResolveItemID` uses it to resolve a name to an item ID and feed actions.
+- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches under the **wide** matcher
+  without typing correction (keeps synchronous 20k-item scans under 5 ms/frame in plain Lua 5.1; folded wide keys are cached
+  lazily and dropped on index reset), including every id that shares
   a name, and the entries of `opts.extra` (a browse index: names not stored yet; a stored one is left to the stored pass).
   Ranked: `opts.isKnown(id)` first (an item with a market price), then a name that starts with a part, then a word of the
   name that starts with one, then the name, then the id. Left out: `opts.exclude(id)`, and every item that is not

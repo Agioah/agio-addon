@@ -561,68 +561,49 @@ function ItemMatch.ClassifyWideFolded(hay, parsed, allowFuzzy)
 end
 
 --- Fast boolean check on an already-normalised (NormalizeWide) string.
+--- Delegates to ClassifyWideFolded so the word-matching loop lives in one place.
 ---@param hay string
 ---@param parsed AgioWideQuery
 ---@param allowFuzzy boolean|nil
 ---@return boolean
 function ItemMatch.MatchesWideFolded(hay, parsed, allowFuzzy)
-  if #parsed == 0 then
-    return true
-  end
-  if hay == "" then
-    return false
-  end
-  for pi = 1, #parsed do
-    local words = parsed[pi].words
-    local ok = true
-    local needFuzzy = false
-    for wi = 1, #words do
-      local we = words[wi]
-      local found = sfind(hay, we.w, 1, true) ~= nil
-      if not found and we.variants then
-        local variants = we.variants
-        for vi = 1, #variants do
-          if sfind(hay, variants[vi], 1, true) ~= nil then
-            found = true
-            break
-          end
-        end
-      end
-      if not found then
-        if allowFuzzy and we.fuzzy then
-          needFuzzy = true
-        else
-          ok = false
-          break
-        end
-      end
+  return ItemMatch.ClassifyWideFolded(hay, parsed, allowFuzzy) ~= nil
+end
+
+--- Two-pass wide filter for listing search boxes: runs the normal wide pass first and falls back to fuzzy matching
+--- only when nothing matched (and `opts.allowFuzzy ~= false` and the query has a 5+ letter word).
+---@generic T
+---@param list T[]
+---@param query string|nil
+---@param matchFn fun(item: T, parts: AgioWideQuery, allowFuzzy: boolean): boolean
+---@param opts? { plural?: boolean, fuzzy?: boolean, allowFuzzy?: boolean }
+---@return T[]
+function ItemMatch.FilterWide(list, query, matchFn, opts)
+  local parts = ItemMatch.ParseWide(query, opts)
+  if #parts == 0 then
+    local all = {}
+    for i = 1, #list do
+      all[i] = list[i]
     end
-    if ok and needFuzzy then
-      for wi = 1, #words do
-        local we = words[wi]
-        local found = sfind(hay, we.w, 1, true) ~= nil
-        if not found and we.variants then
-          local variants = we.variants
-          for vi = 1, #variants do
-            if sfind(hay, variants[vi], 1, true) ~= nil then
-              found = true
-              break
-            end
-          end
-        end
-        if not found then
-          if not (we.fuzzy and FuzzyMatchWord(hay, we.w, we.isAscii)) then
-            ok = false
-            break
-          end
-        end
-      end
-    end
-    if ok then
-      return true
+    return all
+  end
+  local out = {}
+  for i = 1, #list do
+    local item = list[i]
+    if matchFn(item, parts, false) then
+      out[#out + 1] = item
     end
   end
-  return false
+  local allowFuzzy = not (opts and opts.allowFuzzy == false)
+  if #out == 0 and allowFuzzy and parts.hasFuzzy then
+    for i = 1, #list do
+      local item = list[i]
+      if matchFn(item, parts, true) then
+        out[#out + 1] = item
+      end
+    end
+  end
+  return out
 end
 
 --- Wide match check accepting raw text and a query string or parsed wide query.

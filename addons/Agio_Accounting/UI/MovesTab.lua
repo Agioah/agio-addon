@@ -269,31 +269,18 @@ function Moves.Create(host, ctx)
 
 	-- The rows the category and the search keep, in the order of the period (newest first).
 	local function Filtered()
-		local out = {}
 		local rows = view._figures and view._figures.rows or {}
-		local matcher = Agio.ItemMatch
-		local parts = matcher.ParseWide and matcher.ParseWide(view._query) or matcher.Parse(view._query)
-		local useWide = matcher.MatchesWide ~= nil and parts.hasFuzzy ~= nil
-		local function RunPass(allowFuzzy)
-			for i = 1, #rows do
-				local r = rows[i]
-				local catOk = view._chip == "all" or r.cat == view._chip
-				local nameOk
-				if useWide then
-					nameOk = matcher.MatchesWide(r.name, parts, allowFuzzy)
-				else
-					nameOk = matcher.Matches(r.name, parts)
-				end
-				if catOk and nameOk then
-					out[#out + 1] = r
-				end
+		local scoped = {}
+		for i = 1, #rows do
+			local r = rows[i]
+			if view._chip == "all" or r.cat == view._chip then
+				scoped[#scoped + 1] = r
 			end
 		end
-		RunPass(false)
-		if #out == 0 and useWide and parts.hasFuzzy then
-			RunPass(true)
-		end
-		return out
+		local matcher = Agio.ItemMatch
+		return matcher.FilterWide(scoped, view._query, function(r, parts, allowFuzzy)
+			return matcher.MatchesWide(r.name, parts, allowFuzzy)
+		end)
 	end
 
 	-- The aside shows the selected movement's item. Without a selection it shows the first movement with an item.

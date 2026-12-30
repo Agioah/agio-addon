@@ -1185,32 +1185,26 @@ function RecipesTable.Create(listPanel, frame, deps)
 		local rows = deps.GetRows and deps.GetRows() or {}
 		local query = deps.GetSearchQuery and deps.GetSearchQuery() or ""
 		local matcher = Agio.ItemMatch
-		local useWide = matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
-		local parts = useWide and matcher.ParseWide(query) or matcher.Parse(query)
-		local favs, rest = {}, {}
-		local function RunPass(allowFuzzy)
-			for i = 1, #rows do
-				local r = rows[i]
-				local ign = IsIgnored(r.recipeID)
-				local keep = showIgnored and ign or (not showIgnored and not ign)
-				local matchOk
-				if useWide then
-					matchOk = matcher.MatchesWide(r.name, parts, allowFuzzy)
-				else
-					matchOk = matcher.Matches(r.name, parts)
-				end
-				if keep and matchOk and PassesPresets(r) then
-					if not showIgnored and IsFavorite(r.recipeID) then
-						favs[#favs + 1] = r
-					else
-						rest[#rest + 1] = r
-					end
-				end
+		local scoped = {}
+		for i = 1, #rows do
+			local r = rows[i]
+			local ign = IsIgnored(r.recipeID)
+			local keep = showIgnored and ign or (not showIgnored and not ign)
+			if keep and PassesPresets(r) then
+				scoped[#scoped + 1] = r
 			end
 		end
-		RunPass(false)
-		if #favs == 0 and #rest == 0 and useWide and parts.hasFuzzy then
-			RunPass(true)
+		local matched = matcher.FilterWide(scoped, query, function(r, parts, allowFuzzy)
+			return matcher.MatchesWide(r.name, parts, allowFuzzy)
+		end)
+		local favs, rest = {}, {}
+		for i = 1, #matched do
+			local r = matched[i]
+			if not showIgnored and IsFavorite(r.recipeID) then
+				favs[#favs + 1] = r
+			else
+				rest[#rest + 1] = r
+			end
 		end
 		local function Append(r)
 			visibleRecipes = visibleRecipes + 1

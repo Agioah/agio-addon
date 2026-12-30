@@ -2104,13 +2104,6 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		-- Browse mode hides the box on this tab, so a text left in it filters nothing.
 		local q = browseMode and "" or GetSearchText()
-		local matcher = (q ~= "" and Agio.ItemMatch) and Agio.ItemMatch or nil
-		local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
-		local terms = matcher and (useWide and matcher.ParseWide(q) or (matcher.Parse and matcher.Parse(q))) or nil
-		if not matcher or not terms or #terms == 0 then
-			matcher, terms, useWide = nil, nil, false
-		end
-		topRows = {}
 		local visible = Agio.MODULES.TopSellers.Visible(ranking, IsTopSellerHidden)
 		local built = {}
 		for i = 1, #visible do
@@ -2127,37 +2120,24 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end
 			end
 		end
-		local function FilterTop(allowFuzzy)
-			for i = 1, #built do
-				local item = built[i]
-				local ok
-				if not matcher then
-					ok = true
-				elseif useWide then
-					ok = matcher.MatchesWide(item.name or "", terms, allowFuzzy)
-				else
-					ok = matcher.Matches(item.name or "", terms)
-				end
-				if ok then
-					topRows[#topRows + 1] = item
-				end
-			end
-		end
-		FilterTop(false)
-		if #topRows == 0 and useWide and terms and terms.hasFuzzy then
-			FilterTop(true)
-		end
-		hiddenTopRows = {}
+		local matcher = Agio.ItemMatch
+		topRows = matcher.FilterWide(built, q, function(item, parts, allowFuzzy)
+			return matcher.MatchesWide(item.name or "", parts, allowFuzzy)
+		end)
+		local hiddenBuilt = {}
 		local hidden = Agio.Config.GetHiddenTopSellers()
 		for i = 1, #hidden do
 			local row = BuildItemById(hidden[i].itemID, hidden[i].name, 0)
 			if browseMode then
 				row = NamedRow(row)
 			end
-			if row and (not matcher or matcher.Matches(row.name or "", terms)) then
-				hiddenTopRows[#hiddenTopRows + 1] = row
+			if row then
+				hiddenBuilt[#hiddenBuilt + 1] = row
 			end
 		end
+		hiddenTopRows = matcher.FilterWide(hiddenBuilt, q, function(row, parts, allowFuzzy)
+			return matcher.MatchesWide(row.name or "", parts, allowFuzzy)
+		end)
 		if navMode == "topsellers" then
 			N.browseLazy = nil
 			browseItems = topRows

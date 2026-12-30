@@ -416,64 +416,66 @@ local function PoolAddLoaded(id)
 	return false
 end
 
---- A query that is one plain part: no ";" and no synonym alternative (Agio.ItemMatch.Parse gives one part). Only such a
---- query narrows the matches of a shorter query it starts with. A synonym widens the match: "lingot" matches no name,
---- but "lingote" also searches "barra", so the names of "Barra" are not among the matches of "lingot".
-local function IsPlainQuery(key, parts)
-	return type(key) == "string" and parts ~= nil and #parts == 1 and not key:find(";", 1, true)
+--- True only when every item matching `nextParts` (without fuzzy) is guaranteed to have matched `prevParts`.
+--- Rejects multi-part queries, variants/synonyms, and cases where a connecting word is dropped ("x d" -> "x de").
+---@param prevParts AgioWideQuery|nil
+---@param nextParts AgioWideQuery
+---@param key string
+---@return boolean
+local function IsStricterWide(prevParts, nextParts, key)
+	if not prevParts or #prevParts ~= 1 or #nextParts ~= 1 or key:find(";", 1, true) then
+		return false
+	end
+	local prevWords = prevParts[1].words
+	local nextWords = nextParts[1].words
+	for i = 1, #prevWords do
+		if prevWords[i].variants then
+			return false
+		end
+	end
+	for j = 1, #nextWords do
+		if nextWords[j].variants then
+			return false
+		end
+	end
+	for i = 1, #prevWords do
+		local pw = prevWords[i].w
+		local covered = false
+		for j = 1, #nextWords do
+			if nextWords[j].w:find(pw, 1, true) ~= nil then
+				covered = true
+				break
+			end
+		end
+		if not covered then
+			return false
+		end
+	end
+	return true
 end
 
---- The pool items whose name matches the query through Agio.ItemMatch (parts split on ";"). A plain query that extends
---- the previous plain query only narrows the previous matches. Owned items always stay; of the rest, names that start with a
---- query part come first and at most MAX_CANDIDATES are kept, so a short query stays cheap on every keystroke.
+--- The pool items whose name matches the query through Agio.ItemMatch. Narrowing reuses previous results only when
+--- IsStricterWide proves the new parsed query is at least as strict as the previous non-fuzzy query.
 local function Matches(key)
 	if state.poolDirty or not state.pool then
 		BuildPool()
 	end
 	local matcher = Agio.ItemMatch
-	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.ClassifyWideFolded ~= nil
-	local wideParts = useWide and matcher.ParseWide(key) or nil
-	local parts = (not useWide and matcher) and matcher.Parse(key) or nil
-	if (wideParts and #wideParts == 0) or (parts and #parts == 0) then
+	local wideParts = matcher.ParseWide(key)
+	if #wideParts == 0 then
 		return {}
-	end
-	local plain
-	if useWide and wideParts then
-		plain = #wideParts == 1 and not key:find(";", 1, true)
-		if plain then
-			for wi = 1, #wideParts[1].words do
-				if wideParts[1].words[wi].variants then
-					plain = false
-					break
-				end
-			end
-		end
-	else
-		plain = IsPlainQuery(key, parts)
 	end
 	local source = state.pool or {}
 	local lastMatches = state.lastMatches
-	if plain and state.lastPlain and state.lastKey and lastMatches and not state.lastCapped
-		and type(state.lastKey) == "string" and key:sub(1, #state.lastKey) == state.lastKey then
+	if not state.lastUsedFuzzy and lastMatches and not state.lastCapped
+		and IsStricterWide(state.lastParts, wideParts, key) then
 		source = lastMatches
 	end
 	state.lastScanned = #source
 	local keep, prefix, inner = {}, {}, {}
 	local function ScanPass(allowFuzzy)
 		for _, p in ipairs(source) do
-			local cls = nil
-			if useWide and wideParts then
-				cls = matcher.ClassifyWideFolded(p.folded, wideParts, allowFuzzy)
-			elseif parts then
-				for pi = 1, #parts do
-					local pos = string.find(p.folded, parts[pi], 1, true)
-					if pos and (not cls or pos < cls) then
-						cls = pos
-					end
-				end
-			else
-				cls = string.find(p.folded, key, 1, true)
-			end
+			local cls = matcher.ClassifyWideFolded(p.folded, wideParts, allowFuzzy)
 			if cls then
 				if state.owned[p.id] then
 					keep[#keep + 1] = p
@@ -487,13 +489,10 @@ local function Matches(key)
 	end
 	ScanPass(false)
 	local usedFuzzy = false
-	if #keep == 0 and #prefix == 0 and #inner == 0 and useWide and wideParts and wideParts.hasFuzzy then
+	if #keep == 0 and #prefix == 0 and #inner == 0 and wideParts.hasFuzzy then
 		usedFuzzy = true
 		source = state.pool or {}
 		ScanPass(true)
-	end
-	if usedFuzzy then
-		plain = false
 	end
 	local capped = false
 	for _, list in ipairs({ prefix, inner }) do
@@ -505,7 +504,7 @@ local function Matches(key)
 			keep[#keep + 1] = list[i]
 		end
 	end
-	state.lastKey, state.lastMatches, state.lastCapped, state.lastPlain = key, keep, capped, plain
+	state.lastKey, state.lastParts, state.lastMatches, state.lastCapped, state.lastUsedFuzzy = key, wideParts, keep, capped, usedFuzzy
 	return keep
 end
 

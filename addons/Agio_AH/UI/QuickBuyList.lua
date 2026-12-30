@@ -2049,38 +2049,31 @@ local function BuildEntries()
 	end
 	local searching = searchText ~= ""
 	local matcher = Agio.ItemMatch
-	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
-	local parts = matcher and (useWide and matcher.ParseWide(searchText) or matcher.Parse(searchText)) or {}
-	local function NameMatches(name)
-		if not searching then
-			return true
-		end
-		if matcher then
-			if useWide then
-				return matcher.MatchesWide(name or "", parts, false)
-			end
-			return matcher.Matches(name or "", parts)
-		end
-		return Fold(name):find(Fold(searchText), 1, true) ~= nil
-	end
 	local function Collect(container)
-		local rows = {}
+		local candidates = {}
 		for i = 1, #(container.items or {}) do
 			local rec = container.items[i]
 			if rec.id then
 				if not (BrowseOn() and not Listed(rec.id)) then
 					local info = InfoOf(rec.id)
-					if NameMatches(info.name) then
-						local e = { kind = "item", id = rec.id, record = rec, container = container, name = info.name, h = K.ROW_H }
-						maxPrice = math.max(maxPrice, StampItem(e))
-						rows[#rows + 1] = e
-					end
+					candidates[#candidates + 1] = { rec = rec, name = info.name or "", isItem = true }
 				end
 			else
-				local term = tostring(rec.term or "")
-				if NameMatches(term) then
-					rows[#rows + 1] = { kind = "term", record = rec, container = container, name = term, h = K.ROW_H }
-				end
+				candidates[#candidates + 1] = { rec = rec, name = tostring(rec.term or ""), isItem = false }
+			end
+		end
+		local matched = searching and matcher.FilterWide(candidates, searchText, function(c, parts, allowFuzzy)
+			return matcher.MatchesWide(c.name, parts, allowFuzzy)
+		end) or candidates
+		local rows = {}
+		for i = 1, #matched do
+			local c = matched[i]
+			if c.isItem then
+				local e = { kind = "item", id = c.rec.id, record = c.rec, container = container, name = c.name, h = K.ROW_H }
+				maxPrice = math.max(maxPrice, StampItem(e))
+				rows[#rows + 1] = e
+			else
+				rows[#rows + 1] = { kind = "term", record = c.rec, container = container, name = c.name, h = K.ROW_H }
 			end
 		end
 		return OrderEntries(rows, order)

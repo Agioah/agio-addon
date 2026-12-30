@@ -199,29 +199,11 @@ function Items.Create(host, ctx)
 
 	-- The rows the search keeps, in the table's order (the gain, highest first).
 	local function Filtered()
-		local out = {}
 		local items = view._figures and view._figures.items or {}
 		local matcher = Agio.ItemMatch
-		local parts = matcher.ParseWide and matcher.ParseWide(view._query) or matcher.Parse(view._query)
-		local useWide = matcher.MatchesWide ~= nil and parts.hasFuzzy ~= nil
-		local function RunPass(allowFuzzy)
-			for i = 1, #items do
-				local ok
-				if useWide then
-					ok = matcher.MatchesWide(items[i].name, parts, allowFuzzy)
-				else
-					ok = matcher.Matches(items[i].name, parts)
-				end
-				if ok then
-					out[#out + 1] = items[i]
-				end
-			end
-		end
-		RunPass(false)
-		if #out == 0 and useWide and parts.hasFuzzy then
-			RunPass(true)
-		end
-		return out
+		return matcher.FilterWide(items, view._query, function(it, parts, allowFuzzy)
+			return matcher.MatchesWide(it.name, parts, allowFuzzy)
+		end)
 	end
 
 	-- The aside shows the selected item. Without a selection it shows the first row of the table.
