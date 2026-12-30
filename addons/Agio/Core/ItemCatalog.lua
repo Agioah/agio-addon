@@ -73,6 +73,8 @@ local seedSet = {}                  -- id -> true: waiting in seedQueue
 local nameIndex = nil              -- folded name -> lowest id
 ---@type table<string, integer[]>|nil
 local nameMore = nil               -- folded name -> the other ids sharing it, ascending; only for the names really shared
+---@type table<string, string>|nil
+local wideKeyCache = nil           -- folded name -> NormalizeWide key (built lazily by SearchSellable, dropped on ResetIndex)
 local indexState = nil              -- nil, "building" or "ready"
 local indexEpoch = 0                -- every reset of the index increments it; an index job of an old epoch stops
 
@@ -183,6 +185,7 @@ end
 local function ResetIndex()
 	nameIndex = nil
 	nameMore = nil
+	wideKeyCache = nil
 	indexState = nil
 	indexEpoch = indexEpoch + 1
 end
@@ -989,9 +992,9 @@ function ItemCatalog.IsIndexReady()
 	return indexState == "ready"
 end
 
---- The stored items whose name contains `text` (case and accents folded), sorted by name, at most `limit` of them. Only
---- the stored items are searched: the items the player has, and the ones asked for before. Empty while the name index
---- is not ready or the text is empty.
+--- The stored items whose name contains `text` (strict Agio.ItemMatch: case/accents folded, continuous substring,
+--- `;` separates terms, ingot/bar synonyms). Kept strict because AuctionApi.ResolveItemID uses it to resolve names
+--- to item IDs and feed actions.
 ---@param text string
 ---@param limit integer|nil default 20
 ---@return { id: integer, name: string, quality: integer|nil, icon: integer|nil }[]
@@ -1001,8 +1004,8 @@ function ItemCatalog.SearchNames(text, limit)
 		return {}
 	end
 	local matcher = Agio.ItemMatch
-	local parts = matcher and matcher.Parse(text) or nil
-	if parts and #parts == 0 then
+	local parts = matcher.Parse(text)
+	if #parts == 0 then
 		return {}
 	end
 	ItemCatalog.BuildIndex()
@@ -1011,8 +1014,7 @@ function ItemCatalog.SearchNames(text, limit)
 	end
 	local hits = {}
 	for folded, id in pairs(nameIndex) do
-		local ok = parts and matcher.Matches(folded, parts) or folded:find(key, 1, true) ~= nil
-		if ok then
+		if matcher.Matches(folded, parts) then
 			hits[#hits + 1] = { key = folded, id = id }
 		end
 	end
@@ -1033,34 +1035,6 @@ function ItemCatalog.SearchNames(text, limit)
 		}
 	end
 	return out
-end
-
--- How well a folded name matches the parts: 1 when the name starts with a part, 2 when a word of it starts with one, 3 when
--- a part is inside a word, nil when no part is in the name. One pass of plain finds, no pattern and no allocation.
----@param key string folded name
----@param parts string[]
----@return integer|nil class
-local function Classify(key, parts)
-	local found, class = false, 3
-	for i = 1, #parts do
-		local part = parts[i]
-		local at = string.find(key, part, 1, true)
-		while at do
-			found = true
-			if at == 1 then
-				return 1
-			end
-			if class > 2 and string.byte(key, at - 1) == 32 then
-				class = 2
-				break
-			end
-			at = string.find(key, part, at + 1, true)
-		end
-	end
-	if not found then
-		return nil
-	end
-	return class
 end
 
 --- True when a candidate (rank, key, id) comes before the entry `other` of the shortlist.
@@ -1100,12 +1074,24 @@ function ItemCatalog.SearchSellable(text, opts)
 	local limit = math.max(1, math.floor(tonumber(opts.limit) or 20))
 	local isKnown, exclude, extra = opts.isKnown, opts.exclude, opts.extra
 	local matcher = Agio.ItemMatch
-	local parts = matcher and matcher.Parse(text) or {}
+	local parts = matcher.ParseWide(text)
 	if #parts == 0 then
 		return {}, 0
 	end
 	ItemCatalog.BuildIndex()
 	local index = indexState == "ready" and nameIndex or nil
+	if not wideKeyCache then
+		wideKeyCache = {}
+	end
+	local wcache = wideKeyCache
+	local function WideKey(folded)
+		local wk = wcache[folded]
+		if wk == nil then
+			wk = matcher.NormalizeWide(folded)
+			wcache[folded] = wk
+		end
+		return wk
+	end
 	local items = Db().items
 	local top, total = {}, 0
 
@@ -1127,7 +1113,7 @@ function ItemCatalog.SearchSellable(text, opts)
 			end
 		end
 		total = total + 1
-		local rank = (known and 0 or 3) + class
+		local rank = (known and 0 or 4) + class
 		local n = #top
 		if n >= limit and not Precedes(rank, key, id, top[n]) then
 			return
@@ -1147,9 +1133,10 @@ function ItemCatalog.SearchSellable(text, opts)
 		end
 	end
 
+	-- Synchronous wide pass without fuzzy correction: keeps 20k-item scans under 5 ms/frame in plain Lua 5.1.
 	if index then
 		for key, lowest in pairs(index) do
-			local class = Classify(key, parts)
+			local class = matcher.ClassifyWideFolded(WideKey(key), parts, false)
 			if class then
 				Consider(lowest, class, key, nil)
 				local more = nameMore and nameMore[key]
@@ -1166,8 +1153,9 @@ function ItemCatalog.SearchSellable(text, opts)
 			local entry = extra[i]
 			local id = entry.id
 			if id and entry.name then
-				local key = entry.folded or entry.searchKey or Fold(entry.name)
-				local class = key and key ~= "" and Classify(key, parts) or nil
+				local key = entry.searchKey or entry.folded or Fold(entry.name)
+				local wk = entry.searchKey or (key and key ~= "" and WideKey(key)) or nil
+				local class = (wk and wk ~= "") and matcher.ClassifyWideFolded(wk, parts, false) or nil
 				if class and not (index and items[id] ~= nil) then
 					Consider(id, class, key, entry)
 				end

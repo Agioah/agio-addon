@@ -308,15 +308,28 @@ money, itemsValue, total, averageGoldPerHour }`.
 
 ### Item catalog search and the shared matcher (`Agio.ItemMatch`, `Agio.ItemCatalog`)
 
-- `Agio.ItemMatch.Parse(query)`: `;` separates the parts, each folded (case and accents). A part that holds the whole word
+- **Strict match (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`, `Agio.ItemMatch.Normalize`).** `;` separates the parts,
+  each folded (case and Latin accents). A part matches as a plain continuous substring. A part that holds the whole word
   `lingote` or `lingotes` also adds the same part with `barra` or `barras`, and the reverse. `ingot` or `ingots` also adds
   `bar` or `bars`, one way only. The synonyms are extra parts, so they widen the search (a name matches when any part is in
-  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`.
+  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`. Kept for saved
+  mail rules and every action that takes or sends mail.
+- **Wide match (`Agio.ItemMatch.ParseWide`, `Agio.ItemMatch.MatchesWide`, `Agio.ItemMatch.ClassifyWide`,
+  `Agio.ItemMatch.NormalizeWide`).** Used by search boxes that only list things (including the Farm sound picker). `;`
+  separates searches (a comma does not). Each part matches when every word is in the target name, in any order, at the
+  start or inside a word. Extra spaces, apostrophes, hyphens and connecting words in the ten languages are ignored when
+  other words remain in the part; Cyrillic capital letters are folded. Singular and plural forms are matched (`plural`
+  option). One wrong, missing or extra letter in words of five or more letters is accepted only when nothing else matched
+  (`fuzzy` option). Each option can be turned off on its own. Exact and "starts with" results come first where the list is
+  ordered by match; matches that needed a typing correction come last.
 - `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
   lowest id of the old name takes it, so a name shared by several items is still found.
-- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that contain the text, one id per name (the lowest), sorted
-  by name.
-- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches, including every id that shares
+- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that match the text under the **strict** matcher
+  (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`), one id per name (the lowest), sorted by name. Kept strict because
+  `AuctionApi.ResolveItemID` uses it to resolve a name to an item ID and feed actions.
+- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches under the **wide** matcher
+  without typing correction (keeps synchronous 20k-item scans under 5 ms/frame in plain Lua 5.1; folded wide keys are cached
+  lazily and dropped on index reset), including every id that shares
   a name, and the entries of `opts.extra` (a browse index: names not stored yet; a stored one is left to the stored pass).
   Ranked: `opts.isKnown(id)` first (an item with a market price), then a name that starts with a part, then a word of the
   name that starts with one, then the name, then the id. Left out: `opts.exclude(id)`, and every item that is not

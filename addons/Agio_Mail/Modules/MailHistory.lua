@@ -334,38 +334,26 @@ end
 ---@return table[]
 function History.Filter(list, query)
 	local ItemMatch = Agio.ItemMatch
-	local parts = ItemMatch and ItemMatch.Parse(query or "") or {}
-	if #parts == 0 then
-		local out = {}
-		for i = 1, #list do
-			out[i] = list[i]
-		end
-		return out
-	end
-	local out = {}
 	local Catalog = Agio.ItemCatalog
-	for i = 1, #list do
-		local e = list[i]
-		local hit = ItemMatch.Matches(e.from, parts) or ItemMatch.Matches(e.subj, parts) or ItemMatch.Matches(e.text or "", parts)
-		if not hit then
-			for j = 1, #(e.items or {}) do
-				local it = e.items[j]
-				local name = it.name
-				if (not name or name == "") and it.id and Catalog and Catalog.Peek then
-					local rec = Catalog.Peek(it.id)
-					name = rec and rec.name or nil
-				end
-				if name and ItemMatch.Matches(name, parts) then
-					hit = true
-					break
-				end
+	return ItemMatch.FilterWide(list, query or "", function(e, parts, allowFuzzy)
+		if ItemMatch.MatchesWide(e.from, parts, allowFuzzy)
+			or ItemMatch.MatchesWide(e.subj, parts, allowFuzzy)
+			or ItemMatch.MatchesWide(e.text or "", parts, allowFuzzy) then
+			return true
+		end
+		for j = 1, #(e.items or {}) do
+			local it = e.items[j]
+			local name = it.name
+			if (not name or name == "") and it.id and Catalog and Catalog.Peek then
+				local rec = Catalog.Peek(it.id)
+				name = rec and rec.name or nil
+			end
+			if name and ItemMatch.MatchesWide(name, parts, allowFuzzy) then
+				return true
 			end
 		end
-		if hit then
-			out[#out + 1] = e
-		end
-	end
-	return out
+		return false
+	end)
 end
 
 --- Relative age of an entry: { kind = "days" | "hours" | "now", n = number }.

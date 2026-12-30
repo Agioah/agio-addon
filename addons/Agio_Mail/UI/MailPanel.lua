@@ -1213,16 +1213,17 @@ local function BuildFrame()
 	-- The Buzón search for one mail: a word matches its sender, its subject or the name of an attached item (case and
 	-- accents ignored; words separated by ";" are alternatives). It filters the view only: a search takes nothing.
 	---@param m table a mail of the inbox summary
-	---@param parts string[] the parsed search (Agio.ItemMatch.Parse)
+	---@param parts AgioWideQuery the parsed wide search
+	---@param allowFuzzy boolean|nil
 	---@return boolean
-	local function MailMatchesSearch(m, parts)
+	local function MailMatchesSearch(m, parts, allowFuzzy)
 		local ItemMatch = Agio.ItemMatch
-		if ItemMatch.Matches(m.sender, parts) or ItemMatch.Matches(m.subject, parts) then
+		if ItemMatch.MatchesWide(m.sender, parts, allowFuzzy) or ItemMatch.MatchesWide(m.subject, parts, allowFuzzy) then
 			return true
 		end
 		if Int(m.hasItem) > 0 and MailFSM then
 			for _, name in ipairs(MailFSM.AttachmentNames(m.index)) do
-				if ItemMatch.Matches(name, parts) then
+				if ItemMatch.MatchesWide(name, parts, allowFuzzy) then
 					return true
 				end
 			end
@@ -1491,17 +1492,11 @@ local function BuildFrame()
 		summary.sales = sum.ahSalesCount
 
 		local searchText = NMailInboxPanel.searchBox:GetText() or ""
-		local parts = Agio.ItemMatch.Parse(searchText)
 		local items = sum.items or {}
-		if #parts > 0 then
-			local matched = {}
-			for _, m in ipairs(items) do
-				if MailMatchesSearch(m, parts) then
-					matched[#matched + 1] = m
-				end
-			end
-			items = matched
-			searchMatches = #matched
+		local hasInboxSearch = #Agio.ItemMatch.ParseWide(searchText) > 0
+		if hasInboxSearch then
+			items = Agio.ItemMatch.FilterWide(items, searchText, MailMatchesSearch)
+			searchMatches = #items
 		else
 			searchMatches = nil
 		end
@@ -1521,7 +1516,7 @@ local function BuildFrame()
 		NMailInboxPanel.SetHistoryCount(#visibleEntries)
 		local filtered = MailHistory.Filter(visibleEntries, searchText)
 		NMailInboxPanel.histItems = filtered
-		NMailInboxPanel.histEmptyTxt:SetText(#parts > 0 and T("mail_history_search_empty") or T("mail_history_empty"))
+		NMailInboxPanel.histEmptyTxt:SetText(hasInboxSearch and T("mail_history_search_empty") or T("mail_history_empty"))
 		RenderHistoryRows()
 		local openEntry = nil
 		if historyOpen and boxView == "hist" then

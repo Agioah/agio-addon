@@ -1184,18 +1184,26 @@ function RecipesTable.Create(listPanel, frame, deps)
 		visibleRecipes = 0
 		local rows = deps.GetRows and deps.GetRows() or {}
 		local query = deps.GetSearchQuery and deps.GetSearchQuery() or ""
-		local parts = Agio.ItemMatch.Parse(query)
-		local favs, rest = {}, {}
+		local matcher = Agio.ItemMatch
+		local scoped = {}
 		for i = 1, #rows do
 			local r = rows[i]
 			local ign = IsIgnored(r.recipeID)
 			local keep = showIgnored and ign or (not showIgnored and not ign)
-			if keep and Agio.ItemMatch.Matches(r.name, parts) and PassesPresets(r) then
-				if not showIgnored and IsFavorite(r.recipeID) then
-					favs[#favs + 1] = r
-				else
-					rest[#rest + 1] = r
-				end
+			if keep and PassesPresets(r) then
+				scoped[#scoped + 1] = r
+			end
+		end
+		local matched = matcher.FilterWide(scoped, query, function(r, parts, allowFuzzy)
+			return matcher.MatchesWide(r.name, parts, allowFuzzy)
+		end)
+		local favs, rest = {}, {}
+		for i = 1, #matched do
+			local r = matched[i]
+			if not showIgnored and IsFavorite(r.recipeID) then
+				favs[#favs + 1] = r
+			else
+				rest[#rest + 1] = r
 			end
 		end
 		local function Append(r)

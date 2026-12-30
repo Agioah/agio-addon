@@ -54,7 +54,7 @@ The Buzón section is one column, top to bottom:
 - The search filters the **view only**. `Todo`, `Oro` and the reader's `Tomar todo` take what they take without a search: all the gold and every item of the eligible mails, not only the matches. `MailFSM.StartOpenAll` and `MailFSM.QueueTakeItems` ignore any search argument for the take itself.
 - While a search is typed and the window is idle, the activity strip reads `N correos con coincidencias` (en: `N mails with matches`), or `1 correo con coincidencias` for one.
 - The search text is never logged, and no log carries a sender, a subject or an item name.
-- The former `Búsqueda SQL` toggle, its help, `SqlBagFilter.lua`, the SQL matching of the Buzón, the per-alt SQL memory (`mailAltMemory`), the rule chips and the `%all%` pattern no longer exist. Every item search in the Mail module (Buzón, Envío and Alts rules/choices) uses `Agio.ItemMatch`.
+- The former `Búsqueda SQL` toggle, its help, `SqlBagFilter.lua`, the SQL matching of the Buzón, the per-alt SQL memory (`mailAltMemory`), the rule chips and the `%all%` pattern no longer exist. Saved mail text rules (`MailAlts.TargetOf`, `MailAlts.ValidSearch`) and every action that takes or sends mail (`MailFSM`, and the send by typed text of `MailPanel`) keep the strict matcher (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`). Search boxes that only list things (Inbox filter, History filter, Alts rule choices) use the wide matcher (`Agio.ItemMatch.ParseWide`, `Agio.ItemMatch.MatchesWide`).
 
 ## Open All pass (`Modules/MailFSM.lua`)
 
