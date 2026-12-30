@@ -1370,19 +1370,117 @@ local function ReadExternalApiItem(key)
 	end
 	local lowest = PositiveCopper(Query("DBMinBuyout"))
 	local typical = PositiveCopper(Query("DBMarket"))
+	local recent = PositiveCopper(Query("DBRecent"))
 	local longTerm = PositiveCopper(Query("DBHistorical"))
+	local numAuctions = Query("DBNumAuctions")
+	local listings = (type(numAuctions) == "number" and numAuctions > 0) and math.floor(numAuctions + 0.5) or nil
 	local sold = Query("DBRegionSoldPerDay")
-	if not (lowest or typical or longTerm or sold) then
+	if not (lowest or typical or recent or longTerm or listings or sold) then
 		return nil
 	end
 	return {
 		lowest = lowest,
 		typical = typical,
+		recent = recent,
 		longTerm = longTerm,
+		listings = listings,
 		salesPerDay = sold,
 		source = "provider",
 		fromApp = true,
 	}
+end
+
+--- Reads the external addon's house-scoped item row (own house only; region values excluded).
+---@param key string
+---@return table|nil
+function Bridge.ReadExternalApiItem(key)
+	local row = ReadExternalApiItem(key)
+	if not row then
+		return nil
+	end
+	return {
+		lowest = row.lowest,
+		median = row.typical,
+		recent = row.recent,
+		longTerm = row.longTerm,
+		listings = row.listings,
+	}
+end
+
+--- Reads region-only market data (average sale price, sale rate 0..1, units sold per day).
+--- Never returned as the price of a house.
+---@param key string
+---@return table|nil
+function Bridge.GetExternalRegionData(key)
+	if not HasExternalApi() then
+		return nil
+	end
+	local root = _G[EXT_SURFACE_NAME]
+	if type(root) ~= "table" or type(root.GetCustomPriceValue) ~= "function" then
+		return nil
+	end
+	local id = ParseExtItemID(key)
+	if not id then
+		return nil
+	end
+	local itemStr = "i:" .. tostring(id)
+	local function Query(src)
+		local ok, val = Agio.SafeCall("provider", "external.region", root.GetCustomPriceValue, src, itemStr)
+		if ok and type(val) == "number" and val > 0 then
+			return val
+		end
+		return nil
+	end
+	local saleAvg = PositiveCopper(Query("DBRegionSaleAvg"))
+	local saleRate = Query("DBRegionSaleRate")
+	local soldPerDay = Query("DBRegionSoldPerDay")
+	if not (saleAvg or saleRate or soldPerDay) then
+		return nil
+	end
+	return {
+		region = Bridge.ResolveExternalRegion(),
+		regionSaleAvg = saleAvg,
+		regionSaleRate = saleRate,
+		regionSoldPerDay = soldPerDay,
+	}
+end
+
+--- Resolves the external addon's Forever region name ("Forever-<PORTAL>" or "Forever-HC-<PORTAL>" on Hardcore).
+---@return string|nil
+function Bridge.ResolveExternalRegion()
+	local scope = Bridge.GetActiveRegionRuleset()
+	if type(scope) ~= "string" then
+		return nil
+	end
+	local region, ruleset = scope:match("^([^.]+)%.(.+)$")
+	if not region or not ruleset then
+		return nil
+	end
+	local isHardcore = ruleset:lower() == "hardcore"
+	return (isHardcore and "Forever-HC-" or "Forever-") .. region:upper()
+end
+
+--- True when the external addon API is real (not Agio's bridge) and has snapshot data from its desktop app.
+---@return boolean
+function Bridge.HasExternalData()
+	local root = _G[EXT_SURFACE_NAME]
+	if type(root) ~= "table" or root._isAgioBridge == true then
+		return false
+	end
+	if type(root.GetCustomPriceValue) ~= "function" then
+		return false
+	end
+	if (Bridge.GetExternalDownloadTime() or 0) > 0 then
+		return true
+	end
+	-- Probe with a common Classic/Forever reagent (Linen Cloth, 2589) to check whether the desktop app populated prices.
+	for _, src in ipairs({ "DBMarket", "DBMinBuyout", "DBRegionSaleAvg" }) do
+		local ok, val = Agio.SafeCall("provider", "external.probe", root.GetCustomPriceValue, src, "i:2589")
+		if ok and type(val) == "number" and val > 0 then
+			return true
+		end
+	end
+	return false
 end
 
 local function ReadExternalItem(key)

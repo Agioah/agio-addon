@@ -14,6 +14,7 @@ local IMPORT_ADDON = "Agio_Import"
 Imports.SUPPORTED = {
 	{ key = "ahdb", folder = "AuctionDB", name = "AHDB" },
 	{ key = "auctionator", folder = "Auctionator", name = "Auctionator" },
+	{ key = "tradeskillmaster", folder = "TradeSkillMaster", name = "TradeSkillMaster" },
 }
 
 local BY_KEY = {}
@@ -199,6 +200,7 @@ function Imports.Get(houseKey, itemKey)
 		if row and at and at <= maxAt then
 			local day = math.floor(at / 86400)
 			local lowest, median = Positive(row.lowest), Positive(row.median)
+			local recent, longTerm, listings = Positive(row.recent), Positive(row.longTerm), Positive(row.listings)
 			if lowest and (not out.lowestAt or day > math.floor(out.lowestAt / 86400)) then
 				out.lowest, out.lowestAt, out.lowestFrom = lowest, at, entry.name
 				out.quantity = Positive(row.quantity)
@@ -207,9 +209,18 @@ function Imports.Get(houseKey, itemKey)
 			if median and (not out.medianAt or day > math.floor(out.medianAt / 86400)) then
 				out.median, out.medianAt, out.medianFrom = median, at, entry.name
 			end
+			if recent and not out.recent then
+				out.recent, out.recentFrom = recent, entry.name
+			end
+			if longTerm and not out.longTerm then
+				out.longTerm, out.longTermFrom = longTerm, entry.name
+			end
+			if listings and not out.listings then
+				out.listings, out.listingsFrom = listings, entry.name
+			end
 		end
 	end
-	return (out.lowest or out.median) and out or nil
+	return (out.lowest or out.median or out.recent or out.longTerm or out.listings) and out or nil
 end
 
 --- Points of the first active reader (priority order) that has hourly or daily points for this house and item key.
@@ -234,6 +245,55 @@ function Imports.GetPoints(houseKey, itemKey)
 						importedFrom = entry.name,
 					}
 				end
+			end
+		end
+	end
+	return nil
+end
+
+--- True when a detected reader is registered, not disabled, and reports having usable data.
+---@param key string
+---@return boolean
+function Imports.HasData(key)
+	local entry = type(key) == "string" and BY_KEY[key] or nil
+	if not entry or disabled[key] then
+		return false
+	end
+	local reader = readers[key]
+	if not reader then
+		return false
+	end
+	if type(reader.HasData) ~= "function" then
+		return true
+	end
+	local ok, result = Agio.SafeCall("imports", "hasData." .. key, reader.HasData)
+	if not ok then
+		DisableReader(entry, "error", result)
+		return false
+	end
+	return result == true
+end
+
+--- Region-only market data (average sale price, sale rate, sold per day) from the first active reader that provides it.
+--- Never used as the price of a house.
+---@param itemKey string
+---@return table|nil { regionSaleAvg, regionSaleRate, regionSoldPerDay, region, from }
+function Imports.GetRegion(itemKey)
+	if not Imports.IsActive() or type(itemKey) ~= "string" then
+		return nil
+	end
+	for i = 1, #Imports.SUPPORTED do
+		local entry = Imports.SUPPORTED[i]
+		local reader = readers[entry.key]
+		if reader and not disabled[entry.key] and type(reader.ReadRegion) == "function" then
+			local ok, result, errTag = Agio.SafeCall("imports", "readRegion." .. entry.key, reader.ReadRegion, itemKey)
+			if not ok then
+				DisableReader(entry, "error", result)
+			elseif result == nil and errTag == "format" then
+				DisableReader(entry, "format")
+			elseif type(result) == "table" then
+				result.from = entry.name
+				return result
 			end
 		end
 	end

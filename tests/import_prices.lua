@@ -49,6 +49,10 @@ return function(ctx)
 		assert(LoadFile("Agio_Import/Readers/Auctionator.lua"))()
 	end
 
+	local function LoadTsmReader()
+		assert(LoadFile("Agio_Import/Readers/TradeSkillMaster.lua"))()
+	end
+
 	-- Runs body with isolated globals, fixed clock, US Normal Horde character, clean stores, and full restore on exit.
 	local function WithEnv(opts, body)
 		opts = opts or {}
@@ -56,6 +60,7 @@ return function(ctx)
 			time = _G.time,
 			AuctionDBForeverSaved = rawget(_G, "AuctionDBForeverSaved"),
 			Auctionator = rawget(_G, "Auctionator"),
+			TSM_API = rawget(_G, "TSM_API"),
 			AgioDB = rawget(_G, "AgioDB"),
 		}
 		local savedGetInstalled = Agio.AddonsAdapter.IsInstalled
@@ -84,6 +89,7 @@ return function(ctx)
 			_G.time = function() return opts.now or NOW end
 			_G.AuctionDBForeverSaved = opts.ahdb
 			_G.Auctionator = opts.auctionator
+			_G.TSM_API = opts.tsmApi
 			Agio.ClearLog()
 			Imports.ResetForTests()
 
@@ -130,6 +136,7 @@ return function(ctx)
 		_G.time = savedGlobals.time
 		_G.AuctionDBForeverSaved = savedGlobals.AuctionDBForeverSaved
 		_G.Auctionator = savedGlobals.Auctionator
+		_G.TSM_API = savedGlobals.TSM_API
 		_G.AgioDB = savedGlobals.AgioDB
 		Agio.AddonsAdapter.IsInstalled = savedGetInstalled
 		Agio.AddonsAdapter.IsEnabled = savedGetEnabled
@@ -717,6 +724,87 @@ return function(ctx)
 			AssertEq(s30d[3].lowest, 100, "TODAY rollup min lowest")
 			AssertEq(s30d[3].lowestFrom, "AHDB", "lowestFrom set on TODAY")
 			AssertEq(s30d[3].typicalFrom, "AHDB", "typicalFrom set on TODAY")
+		end)
+	end)
+
+	Test("Import (#230): TSM reads DBRecent and DBNumAuctions, ignores bridge, keeps region data out of house prices", function()
+		local tsmValues = {
+			DBMinBuyout = 1000,
+			DBMarket = 1500,
+			DBRecent = 1250,
+			DBHistorical = 1400,
+			DBNumAuctions = 17,
+			DBRegionSaleAvg = 9999,
+			DBRegionSaleRate = 0.42,
+			DBRegionSoldPerDay = 12.5,
+		}
+		-- 1. Agio bridge surface is ignored and HasData is false
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				_isAgioBridge = true,
+				GetCustomPriceValue = function(src) return tsmValues[src] end,
+			},
+		}, function()
+			LoadTsmReader()
+			AssertEq(Imports.Get("horde", "i:9001"), nil, "TSM bridge must be ignored")
+			AssertEq(Imports.GetRegion("i:9001"), nil, "TSM bridge region must be ignored")
+			AssertEq(Imports.HasData("tradeskillmaster"), false, "HasData false for bridge")
+		end)
+
+		-- 2. Real TSM_API surface on normal realm and Hardcore region name
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			scope = "us.hardcore",
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					if itemStr == "i:9001" or itemStr == "i:2589" then
+						return tsmValues[src]
+					end
+					return nil
+				end,
+			},
+		}, function()
+			LoadTsmReader()
+			AssertEq(Imports.HasData("tradeskillmaster"), true, "HasData true when TSM_API returns values")
+			AssertEq(Imports.Get("neutral", "i:9001"), nil, "TSM answers own house only")
+			local row = Imports.Get("horde", "i:9001")
+			AssertTrue(row ~= nil, "TSM house row returned")
+			AssertEq(row.lowest, 1000, "DBMinBuyout -> lowest")
+			AssertEq(row.lowestFrom, "TradeSkillMaster", "lowestFrom is TradeSkillMaster")
+			AssertEq(row.median, 1500, "DBMarket -> median")
+			AssertEq(row.medianFrom, "TradeSkillMaster", "medianFrom is TradeSkillMaster")
+			AssertEq(row.recent, 1250, "DBRecent -> recent")
+			AssertEq(row.longTerm, 1400, "DBHistorical -> longTerm")
+			AssertEq(row.listings, 17, "DBNumAuctions -> listings")
+			-- Verify region values NEVER become house price
+			AssertEq(row.lowest == 9999, false, "region sale avg must not be lowest")
+			AssertEq(row.median == 9999, false, "region sale avg must not be median")
+			local reg = PE.GetRegionMarketData("i:9001")
+			AssertTrue(reg ~= nil, "region data returned")
+			AssertEq(reg.region, "Forever-HC-US", "Hardcore region name uses Forever-HC-<PORTAL>")
+			AssertEq(reg.regionSaleAvg, 9999, "DBRegionSaleAvg kept in region data")
+			AssertEq(reg.regionSaleRate, 0.42, "DBRegionSaleRate kept in region data")
+			AssertEq(reg.regionSoldPerDay, 12.5, "DBRegionSoldPerDay kept in region data")
+			AssertEq(reg.from, "TradeSkillMaster", "region provenance")
+		end)
+
+		-- 3. TSM installed with no data reports HasData false and GetAvailability surfaces it
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			scope = "eu.normal",
+			tsmApi = {
+				GetCustomPriceValue = function() return nil end,
+			},
+		}, function()
+			LoadTsmReader()
+			AssertEq(Imports.HasData("tradeskillmaster"), false, "HasData false when TSM has no prices")
+			local av = PE.GetAvailability()
+			AssertEq(av.externalDetected, true, "GetAvailability marks externalDetected")
+			AssertEq(av.externalHasData, false, "GetAvailability marks externalHasData false")
 		end)
 	end)
 end

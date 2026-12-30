@@ -400,6 +400,9 @@ function PriceEngine.GetAvailability()
 	local adapter = ProviderAdapter()
 	local history = adapter ~= nil and type(adapter.HasHistory) == "function" and adapter.HasHistory() or false
 	local webHistory = adapter ~= nil and type(adapter.HasWebHistory) == "function" and adapter.HasWebHistory() or false
+	local imports = Agio.Imports
+	local extDetected = imports ~= nil and type(imports.IsDetected) == "function" and imports.IsDetected("tradeskillmaster") == true or false
+	local extHasData = imports ~= nil and extDetected and type(imports.HasData) == "function" and imports.HasData("tradeskillmaster") == true or false
 	return {
 		provider = provider,
 		providerSource = provider and (stats and stats.source or "provider") or nil,
@@ -409,7 +412,21 @@ function PriceEngine.GetAvailability()
 		typical = provider or history,
 		demand = provider,
 		longTerm = provider,
+		externalDetected = extDetected,
+		externalHasData = extHasData,
 	}
+end
+
+--- Region-only market data (average sale price, sale rate, units sold per day) from Agio.Imports.
+--- Never returned as the price of a house.
+---@param itemKey string
+---@return table|nil { regionSaleAvg, regionSaleRate, regionSoldPerDay, region, from }
+function PriceEngine.GetRegionMarketData(itemKey)
+	local imports = Agio.Imports
+	if not imports or type(imports.GetRegion) ~= "function" then
+		return nil
+	end
+	return imports.GetRegion(itemKey)
 end
 
 --- Reads a named dataset from Agio Sync's pricebook_extras.lua, whether or not the app runs now.

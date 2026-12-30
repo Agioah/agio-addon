@@ -12,7 +12,7 @@
 ## Category-ruRU: Лоты
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
-## Notes: Read-only readers for prices saved by other auction addons (AHDB, Auctionator). Loaded on demand when one is installed and enabled.
+## Notes: Read-only readers for prices saved by other auction addons (AHDB, Auctionator, TradeSkillMaster). Loaded on demand when one is installed and enabled.
 ## Version: 0.19.0
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
 ## Group: Agio
@@ -21,3 +21,4 @@
 
 Readers\Ahdb.lua
 Readers\Auctionator.lua
+Readers\TradeSkillMaster.lua

@@ -218,6 +218,7 @@ Agio.Strings.Register("cfg", {
 	cfg_mkt_market_na = { es = "Valor de mercado: no disponible", en = "Market value: not available" },
 	cfg_mkt_demand_na = { es = "Demanda (vendidos por día): no disponible", en = "Demand (sold per day): not available" },
 	cfg_mkt_hist_na = { es = "Promedio histórico: no disponible", en = "Historical average: not available" },
+	cfg_mkt_external_no_app = { es = "TradeSkillMaster está instalado pero no tiene datos de precios. Instala y ejecuta su aplicación de escritorio.", en = "TradeSkillMaster is installed but has no price data. Install and run its desktop app." },
 	cfg_mkt_explain = { es = "Sin proveedor de datos de mercado, los precios que ves son tus propias lecturas y, cuando existe, el historial de Agio Sync; la demanda solo llega del proveedor y queda vacía en lugar de estimarse.", en = "Without a market data provider, the prices you see are your own readings and, when present, the Agio Sync history; demand comes only from the provider and stays empty instead of being estimated." },
 	cfg_reset = { es = "Restablecer", en = "Reset" },
 	cfg_buy_btn = { es = "Comprar", en = "Buy" },
