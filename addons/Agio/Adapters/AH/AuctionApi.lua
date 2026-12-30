@@ -540,17 +540,17 @@ function Api.GetNumReplicateItems()
 	return nil
 end
 
---- One row of the replicated list: the stack size, the whole-stack buyout and the item id.
+--- One row of the replicated list: the stack size, the whole-stack buyout, the item id and the owner names.
 ---@param index number
----@return { count: number|nil, buyout: number|nil, itemID: number|nil }|nil
+---@return { count: number|nil, buyout: number|nil, itemID: number|nil, owner: string|nil, ownerFullName: string|nil }|nil
 function Api.GetReplicateItemRow(index)
-	-- WoW Forever/Retail GetReplicateItemInfo(0..total-1): 3 = count, 10 = buyoutPrice, 17 = itemID.
-	local ok, c, bo, id = Agio.SafeCall(LOG, "fullscan.itemInfo", function()
-		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = _G.C_AuctionHouse.GetReplicateItemInfo(index)
-		return count, buyout, itemID
+	-- WoW Forever/Retail GetReplicateItemInfo(0..total-1): 3 = count, 10 = buyoutPrice, 14 = owner, 15 = ownerFullName, 17 = itemID.
+	local ok, c, bo, owner, ownerFull, id = Agio.SafeCall(LOG, "fullscan.itemInfo", function()
+		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, ownerName, ownerFullName, _, itemID = _G.C_AuctionHouse.GetReplicateItemInfo(index)
+		return count, buyout, ownerName, ownerFullName, itemID
 	end)
 	if ok then
-		return { count = c, buyout = bo, itemID = id }
+		return { count = c, buyout = bo, itemID = id, owner = owner, ownerFullName = ownerFull }
 	end
 	return nil
 end

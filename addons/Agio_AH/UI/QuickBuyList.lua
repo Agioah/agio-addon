@@ -158,9 +158,22 @@ if Agio.Strings and Agio.Strings.Register then
 		menu_delete_list = { es = "Borrar la lista", en = "Delete the list" },
 		menu_undo = { es = "Deshacer: %s", en = "Undo: %s" },
 		menu_find_ah = { es = "Buscar en la subasta", en = "Search in the auction house" },
+		menu_price_alert = { es = "Avisar a este precio...", en = "Tell me at this price..." },
 		menu_move_to = { es = "Mover a", en = "Move to" },
 		menu_no_group = { es = "Sin grupo", en = "No group" },
 		menu_remove = { es = "Quitar de la lista", en = "Remove from the list" },
+		alert_title = { es = "Aviso de precio", en = "Price alert" },
+		alert_body = {
+			es = "Escribe el precio por unidad para «%s» (usa g, s o c; ej.: %s). Vacío para quitar.",
+			en = "Type the unit price for «%s» (use g, s or c; e.g. %s). Leave empty to remove.",
+		},
+		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
+		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
+		alert_removed = { es = "Aviso quitado de %s.", en = "Alert removed from %s." },
+		alert_invalid = {
+			es = "Escribe un precio válido con g, s o c (ej.: %s).",
+			en = "Type a valid price with g, s or c (e.g. %s).",
+		},
 		menu_group_rename = { es = "Renombrar", en = "Rename" },
 		menu_group_delete = { es = "Borrar el grupo", en = "Delete the group" },
 		tip_refresh = { es = "Actualizar los precios de la lista activa", en = "Refresh the active list's prices" },
@@ -2543,6 +2556,9 @@ F.OpenRowMenu = function(row)
 		{ label = T("menu_find_ah"), icon = "search", onClick = function()
 			F.LoadItem(id)
 		end },
+		{ label = T("menu_price_alert"), icon = "bell", onClick = function()
+			F.AskPriceAlert(id)
+		end },
 	}
 	local groups = {}
 	for i = 1, #active.groups do
@@ -2814,6 +2830,73 @@ F.FinishNewGroup = function(how)
 	F.Render()
 end
 
+local function Alerts()
+	return Agio.MODULES.BuyAlerts
+end
+
+F.AskPriceAlert = function(id)
+	local active = ActiveList()
+	local alerts = Alerts()
+	if not active or not id or not alerts then
+		return
+	end
+	local name = NameOf(id)
+	local current = Model().GetItemAlert(active, id)
+	local example = alerts.FormatInput(105000)
+	local function Open(initial)
+		local actions = nil
+		if current then
+			actions = {
+				{
+					text = T("alert_remove"),
+					variant = "default",
+					onClick = function()
+						local ok, why = Model().SetItemAlert(active, id, nil)
+						if not ok then
+							Toast(RefuseNameText(why, name), "warn")
+							return
+						end
+						Toast(T("alert_removed", name), "info")
+						EmitListsChanged()
+						F.Render()
+					end,
+				},
+			}
+		end
+		Theme.Dialog.Show({
+			title = T("alert_title"),
+			width = 420,
+			body = T("alert_body", name, example),
+			input = { value = initial or "", placeholder = example, maxLetters = 32 },
+			actions = actions,
+			ok = { text = T("btn_save"), variant = "primary" },
+			cancel = T("btn_cancel"),
+			onOk = function(dialog)
+				local raw = dialog:GetInput() or ""
+				local copper, reason = alerts.ParsePrice(raw)
+				if reason == "invalid" then
+					Toast(T("alert_invalid", example), "warn")
+					Open(raw)
+					return
+				end
+				local ok, why = Model().SetItemAlert(active, id, copper)
+				if not ok then
+					Toast(RefuseNameText(why, name), "warn")
+					return
+				end
+				if copper then
+					Toast(T("alert_saved", name, Agio.Money.FormatCompact(copper)), "success")
+				else
+					Toast(T("alert_removed", name), "info")
+				end
+				EmitListsChanged()
+				F.Render()
+			end,
+		})
+	end
+	Open(current and alerts.FormatInput(current) or "")
+end
+
 F.AskRenameGroup = function(group)
 	if not group or group.unresolved == true or not TopListOf(group) then
 		return
@@ -2936,7 +3019,8 @@ local function NodeSig(node, includeName)
 	end
 	for i = 1, #(node.items or {}) do
 		local r = node.items[i]
-		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or "")))
+		local alert = r.alertCopper and ("@A:" .. tostring(r.alertCopper)) or ""
+		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or ""))) .. alert
 	end
 	for i = 1, #(node.groups or {}) do
 		local g = node.groups[i]

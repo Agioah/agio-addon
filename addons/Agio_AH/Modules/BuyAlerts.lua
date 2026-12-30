@@ -1,0 +1,516 @@
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+Agio.MODULES = Agio.MODULES or {}
+
+-- BuyAlerts: pure price-alert rule for buy list items (#222).
+-- Fires an in-game toast only (never the bell) when a live price read in the open Auction House
+-- (search, refresh, or Full Scan) is at or below the player's target unit price (`alertCopper`).
+-- Once per drop: arms again only after the item has been read above its target.
+-- Never buys, never sends a search, and ignores saved, imported or synced prices, the player's
+-- own auctions, other item variants, and stack totals.
+-- With no alert set, scans pay no extra work; with alerts set, each row does one table lookup.
+local BuyAlerts = {}
+Agio.MODULES.BuyAlerts = BuyAlerts
+
+local LOG = "ah.alerts"
+local TOAST_SEC = 6
+
+if Agio.Strings and Agio.Strings.Register then
+	Agio.Strings.Register("buyalerts", {
+		alert_single = {
+			es = "%s bajó a %s (tu aviso: %s).",
+			en = "%s dropped to %s (your alert: %s).",
+		},
+		alert_many = {
+			es = "%d objetos bajaron a tu precio.",
+			en = "%d items dropped to your price.",
+		},
+	})
+end
+
+local MAX_COPPER = (Agio.Money and Agio.Money.MAX_COPPER) or 99999999999
+
+---@type table<number, number|number[]>
+local targets = {}
+---@type table<number, boolean|table<number, boolean>>
+local fired = {}
+local hasAlerts = false
+---@type table<number, number>|nil
+local scanMin = nil
+
+local function T(key, ...)
+	if Agio.Strings and Agio.Strings.T then
+		return Agio.Strings.T("buyalerts", key, ...)
+	end
+	return key
+end
+
+local function IsHouseOpen()
+	local ah = Agio.AH
+	local gate = ah and ah.Gate
+	if gate and type(gate.IsAHOpen) == "function" then
+		return gate.IsAHOpen() == true
+	end
+	return false
+end
+
+local function IsSelfOwner(owner, ownerFullName)
+	local chars = Agio.Characters
+	if chars and type(chars.IsSelf) == "function" then
+		if owner and owner ~= "" and chars.IsSelf(owner) then
+			return true
+		end
+		if ownerFullName and ownerFullName ~= "" and chars.IsSelf(ownerFullName) then
+			return true
+		end
+	end
+	return false
+end
+
+local function ItemName(id)
+	if Agio.ItemInfo and type(Agio.ItemInfo.Name) == "function" then
+		local name = Agio.ItemInfo.Name(id)
+		if name and name ~= "" then
+			return name
+		end
+	end
+	return "#" .. tostring(id)
+end
+
+local function FormatPrice(copper)
+	if Agio.Money and type(Agio.Money.FormatCompact) == "function" then
+		return Agio.Money.FormatCompact(copper)
+	end
+	return tostring(copper) .. "c"
+end
+
+--- Parses a player-typed price string using g/s/c units (e.g. "10g 50s", "50s", "100c", "1.5g").
+--- Returns copper (> 0), or nil and "empty" (when empty or zero) or "invalid".
+---@param text any
+---@return number|nil copper
+---@return string|nil reason
+function BuyAlerts.ParsePrice(text)
+	if type(text) ~= "string" then
+		return nil, "invalid"
+	end
+	local s = (text:gsub("^%s+", ""):gsub("%s+$", "")):lower()
+	if s == "" then
+		return nil, "empty"
+	end
+	local seen = {}
+	local total = 0
+	local pos = 1
+	local len = #s
+	local any = false
+	while pos <= len do
+		local wsEnd = s:match("^%s*()", pos)
+		pos = wsEnd or pos
+		if pos > len then
+			break
+		end
+		local numStr, unit, nextPos = s:match("^(%d+[%.%,]?%d*)%s*([gsc])()", pos)
+		if not numStr or not unit then
+			return nil, "invalid"
+		end
+		if seen[unit] then
+			return nil, "invalid"
+		end
+		seen[unit] = true
+		any = true
+		local normalized = (numStr:gsub(",", "."))
+		local n = tonumber(normalized)
+		if not n or n < 0 then
+			return nil, "invalid"
+		end
+		if unit == "g" then
+			total = total + n * 10000
+		elseif unit == "s" then
+			if normalized:find("%.") then
+				return nil, "invalid"
+			end
+			total = total + n * 100
+		else
+			if normalized:find("%.") then
+				return nil, "invalid"
+			end
+			total = total + n
+		end
+		pos = nextPos
+	end
+	if not any then
+		return nil, "invalid"
+	end
+	local copper = math.floor(total + 0.5)
+	if copper <= 0 then
+		return nil, "empty"
+	end
+	if copper > MAX_COPPER then
+		return nil, "invalid"
+	end
+	return copper, nil
+end
+
+--- Formats a positive copper amount into a compact round-trippable input string (e.g. "10g 50s").
+---@param copper number|nil
+---@return string
+function BuyAlerts.FormatInput(copper)
+	local c = math.floor(tonumber(copper) or 0)
+	if c <= 0 then
+		return ""
+	end
+	local g = math.floor(c / 10000)
+	local rem = c % 10000
+	local s = math.floor(rem / 100)
+	local cp = rem % 100
+	local parts = {}
+	if g > 0 then
+		parts[#parts + 1] = tostring(g) .. "g"
+	end
+	if s > 0 then
+		parts[#parts + 1] = tostring(s) .. "s"
+	end
+	if cp > 0 then
+		parts[#parts + 1] = tostring(cp) .. "c"
+	end
+	return table.concat(parts, " ")
+end
+
+local function AddTarget(map, id, copper)
+	local prev = map[id]
+	if not prev then
+		map[id] = copper
+		return
+	end
+	if type(prev) == "number" then
+		if prev == copper then
+			return
+		end
+		if copper < prev then
+			map[id] = { copper, prev }
+		else
+			map[id] = { prev, copper }
+		end
+		return
+	end
+	for i = 1, #prev do
+		if prev[i] == copper then
+			return
+		end
+	end
+	prev[#prev + 1] = copper
+	table.sort(prev)
+end
+
+local function CollectContainer(map, container)
+	if type(container) ~= "table" or type(container.items) ~= "table" then
+		return
+	end
+	for i = 1, #container.items do
+		local rec = container.items[i]
+		if type(rec) == "table" and type(rec.id) == "number" then
+			local copper = tonumber(rec.alertCopper)
+			if copper and copper > 0 and copper % 1 == 0 then
+				AddTarget(map, rec.id, copper)
+			end
+		end
+	end
+end
+
+local function ApplyTargets(nextTargets)
+	local nextFired = {}
+	for id, target in pairs(nextTargets) do
+		local oldTarget = targets[id]
+		local oldFired = fired[id]
+		if oldFired then
+			if type(target) == "number" and type(oldTarget) == "number" and target == oldTarget then
+				nextFired[id] = true
+			elseif type(target) == "table" and type(oldFired) == "table" then
+				local kept = nil
+				for i = 1, #target do
+					local t = target[i]
+					if oldFired[t] then
+						kept = kept or {}
+						kept[t] = true
+					end
+				end
+				if kept then
+					nextFired[id] = kept
+				end
+			elseif type(target) == "table" and type(oldTarget) == "number" and oldFired == true then
+				for i = 1, #target do
+					if target[i] == oldTarget then
+						nextFired[id] = { [oldTarget] = true }
+						break
+					end
+				end
+			elseif type(target) == "number" and type(oldFired) == "table" and oldFired[target] then
+				nextFired[id] = true
+			end
+		end
+	end
+	targets = nextTargets
+	fired = nextFired
+	hasAlerts = next(targets) ~= nil
+end
+
+--- Rebuilds the fast lookup index from `Agio.db.shoppingLists`. Preserves `fired` state for unchanged targets.
+---@return boolean hasAlerts
+function BuyAlerts.Refresh()
+	local nextTargets = {}
+	local lists = Agio.db and Agio.db.shoppingLists
+	if type(lists) == "table" then
+		for i = 1, #lists do
+			local list = lists[i]
+			if type(list) == "table" then
+				CollectContainer(nextTargets, list)
+				if type(list.groups) == "table" then
+					for g = 1, #list.groups do
+						CollectContainer(nextTargets, list.groups[g])
+					end
+				end
+			end
+		end
+	end
+	ApplyTargets(nextTargets)
+	return hasAlerts
+end
+
+---@return boolean
+function BuyAlerts.HasAlerts()
+	return hasAlerts
+end
+
+--- Clears the once-per-drop fired state (e.g. when switching Auction House).
+function BuyAlerts.ResetState()
+	fired = {}
+end
+
+--- Clears all targets and fired state (for tests).
+function BuyAlerts.ClearTargets()
+	targets = {}
+	fired = {}
+	hasAlerts = false
+	scanMin = nil
+end
+
+--- Sets targets directly without reading Agio.db (for pure unit tests).
+---@param map table<number, number|number[]>
+function BuyAlerts.SetTargetsForTests(map)
+	local nextTargets = {}
+	if type(map) == "table" then
+		for id, val in pairs(map) do
+			if type(id) == "number" then
+				if type(val) == "number" and val > 0 then
+					nextTargets[id] = val
+				elseif type(val) == "table" then
+					local copy = {}
+					for i = 1, #val do
+						if type(val[i]) == "number" and val[i] > 0 then
+							copy[#copy + 1] = val[i]
+						end
+					end
+					if #copy > 0 then
+						table.sort(copy)
+						nextTargets[id] = #copy == 1 and copy[1] or copy
+					end
+				end
+			end
+		end
+	end
+	ApplyTargets(nextTargets)
+end
+
+local function EvaluateOne(itemId, unitCopper, isOwner, outHits)
+	if not hasAlerts then
+		return false
+	end
+	local target = targets[itemId]
+	if not target then
+		return false
+	end
+	if isOwner == true then
+		return false
+	end
+	if type(unitCopper) ~= "number" or unitCopper <= 0 then
+		return false
+	end
+	if type(target) == "number" then
+		if unitCopper <= target then
+			if not fired[itemId] then
+				fired[itemId] = true
+				if outHits then
+					outHits[#outHits + 1] = { id = itemId, found = unitCopper, target = target }
+				end
+				return true
+			end
+			return false
+		end
+		if fired[itemId] then
+			fired[itemId] = nil
+		end
+		return false
+	end
+	-- Multiple distinct targets for the same item across lists.
+	local prevFired = fired[itemId]
+	---@type table<number, boolean>|nil
+	local state = type(prevFired) == "table" and prevFired or nil
+	local hitTarget = nil
+	for i = 1, #target do
+		local t = target[i]
+		if unitCopper <= t then
+			if not (state and state[t]) then
+				if not state then
+					state = {}
+					fired[itemId] = state
+				end
+				state[t] = true
+				if not hitTarget then
+					hitTarget = t
+				end
+			end
+		elseif state and state[t] then
+			state[t] = nil
+		end
+	end
+	if state and next(state) == nil then
+		fired[itemId] = nil
+	end
+	if hitTarget then
+		if outHits then
+			outHits[#outHits + 1] = { id = itemId, found = unitCopper, target = hitTarget }
+		end
+		return true
+	end
+	return false
+end
+
+--- Shows one in-game toast (never the bell) for the hits of a single search, refresh or scan.
+---@param hits table[]|nil
+function BuyAlerts.Notify(hits)
+	if type(hits) ~= "table" or #hits == 0 then
+		return
+	end
+	local text
+	if #hits == 1 then
+		local h = hits[1]
+		text = T("alert_single", ItemName(h.id), FormatPrice(h.found), FormatPrice(h.target))
+	else
+		text = T("alert_many", #hits)
+	end
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" then
+		Agio.Kit.Notify(text, "info", TOAST_SEC)
+	end
+	if Agio.Log then
+		Agio.Log("info", LOG, "alert.fired", "Price alert triggered", {
+			count = #hits,
+			itemId = #hits == 1 and hits[1].id or nil,
+		})
+	end
+end
+
+--- Evaluates a single live item/commodity search reading in the open Auction House.
+---@param itemId number
+---@param unitCopper number
+---@param isOwner boolean|nil
+---@return table[]|nil hits
+function BuyAlerts.CheckSearch(itemId, unitCopper, isOwner)
+	if not hasAlerts or not IsHouseOpen() then
+		return nil
+	end
+	if not targets[itemId] then
+		return nil
+	end
+	local hits = {}
+	EvaluateOne(itemId, unitCopper, isOwner, hits)
+	if #hits > 0 then
+		BuyAlerts.Notify(hits)
+		return hits
+	end
+	return nil
+end
+
+--- Evaluates a batch of live browse/refresh readings in the open Auction House.
+--- Each entry: { id = number, minPrice = number, isOwner = boolean|nil }.
+---@param entries table[]|nil
+---@return table[]|nil hits
+function BuyAlerts.CheckBrowse(entries)
+	if not hasAlerts or not IsHouseOpen() or type(entries) ~= "table" or #entries == 0 then
+		return nil
+	end
+	local hits = {}
+	for i = 1, #entries do
+		local e = entries[i]
+		EvaluateOne(e.id, e.minPrice, e.isOwner, hits)
+	end
+	if #hits > 0 then
+		BuyAlerts.Notify(hits)
+		return hits
+	end
+	return nil
+end
+
+--- Starts a Full Scan alert pass. Returns nil immediately when no alerts are set or the house is closed,
+--- so the scan loop pays zero function calls and zero allocations.
+---@return (fun(itemID: number, count: number|nil, buyout: number|nil, owner: string|nil, ownerFullName: string|nil))|nil checkFn
+function BuyAlerts.BeginScan()
+	if not hasAlerts or not IsHouseOpen() then
+		scanMin = nil
+		return nil
+	end
+	local mins = {}
+	scanMin = mins
+	local activeTargets = targets
+	return function(itemID, count, buyout, owner, ownerFullName)
+		if not activeTargets[itemID] then
+			return
+		end
+		if type(buyout) ~= "number" or buyout <= 0 then
+			return
+		end
+		if IsSelfOwner(owner, ownerFullName) then
+			return
+		end
+		local qty = math.floor(tonumber(count) or 1)
+		if qty < 1 then
+			qty = 1
+		end
+		local unit = math.floor(buyout / qty)
+		if unit <= 0 then
+			return
+		end
+		local prev = mins[itemID]
+		if not prev or unit < prev then
+			mins[itemID] = unit
+		end
+	end
+end
+
+--- Ends a Full Scan alert pass and shows at most one toast for all items found at or below their target.
+---@param partial boolean|nil true when the Auction House closed before the scan finished
+---@return table[]|nil hits
+function BuyAlerts.EndScan(partial)
+	local mins = scanMin
+	scanMin = nil
+	if not mins or not hasAlerts or partial or not IsHouseOpen() then
+		return nil
+	end
+	local hits = {}
+	for id, unit in pairs(mins) do
+		EvaluateOne(id, unit, false, hits)
+	end
+	if #hits > 0 then
+		BuyAlerts.Notify(hits)
+		return hits
+	end
+	return nil
+end
+
+if Agio.Events and Agio.Events.On then
+	Agio.Events.On("AH_LISTS_CHANGED", BuyAlerts.Refresh)
+	Agio.Events.On("AH_HOUSE_CHANGED", BuyAlerts.ResetState)
+	Agio.Events.On("AUCTION_HOUSE_SHOW", BuyAlerts.Refresh)
+end
+
+BuyAlerts.Refresh()
+
+return BuyAlerts

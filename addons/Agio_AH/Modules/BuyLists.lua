@@ -996,6 +996,93 @@ function BuyLists.RemoveItemEverywhere(list, id)
 	return removed
 end
 
+--- Sets or clears the price alert (`alertCopper`) on an item record across a list (its root and groups).
+--- Passing nil or 0 clears the alert. Returns true when at least one record matched.
+---@param list table
+---@param id number
+---@param copper number|nil positive integer copper, or nil/0 to clear
+---@return boolean ok
+---@return string|nil reason "invalid" or "not_found"
+function BuyLists.SetItemAlert(list, id, copper)
+	local itemId = IdOf(id)
+	if type(list) ~= "table" or not itemId then
+		return Refuse("alert.refused", "invalid", { id = itemId })
+	end
+	local value = nil
+	if copper ~= nil and copper ~= 0 then
+		local n = tonumber(copper)
+		if not n or n <= 0 or n % 1 ~= 0 then
+			return Refuse("alert.refused", "invalid", { id = itemId })
+		end
+		value = n
+	end
+	local updated = 0
+	local function Apply(container)
+		if type(container) ~= "table" or type(container.items) ~= "table" then
+			return
+		end
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id == itemId then
+				rec.alertCopper = value
+				updated = updated + 1
+			end
+		end
+	end
+	Apply(list)
+	if type(list.groups) == "table" then
+		for i = 1, #list.groups do
+			Apply(list.groups[i])
+		end
+	end
+	if updated == 0 then
+		return Refuse("alert.refused", "not_found", { id = itemId })
+	end
+	if Agio.MODULES.BuyAlerts and type(Agio.MODULES.BuyAlerts.Refresh) == "function" then
+		Agio.MODULES.BuyAlerts.Refresh()
+	end
+	if value then
+		return Done("alert.set", { id = itemId, alertCopper = value, updated = updated })
+	end
+	return Done("alert.cleared", { id = itemId, updated = updated })
+end
+
+--- Reads the saved price alert (`alertCopper`) for an item anywhere in a list (its root or groups).
+---@param list table
+---@param id number
+---@return number|nil copper
+function BuyLists.GetItemAlert(list, id)
+	local itemId = IdOf(id)
+	if type(list) ~= "table" or not itemId then
+		return nil
+	end
+	local function Find(container)
+		if type(container) ~= "table" or type(container.items) ~= "table" then
+			return nil
+		end
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id == itemId and type(rec.alertCopper) == "number" and rec.alertCopper > 0 then
+				return rec.alertCopper
+			end
+		end
+		return nil
+	end
+	local found = Find(list)
+	if found then
+		return found
+	end
+	if type(list.groups) == "table" then
+		for i = 1, #list.groups do
+			found = Find(list.groups[i])
+			if found then
+				return found
+			end
+		end
+	end
+	return nil
+end
+
 --- Removes one record from a place by identity: an unresolved text has no item id to look it up by. Returns true when the
 --- record was there.
 ---@param container table

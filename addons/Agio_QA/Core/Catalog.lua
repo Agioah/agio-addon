@@ -834,6 +834,75 @@ Add("lists_empty_group", "t_lists_empty_group", function(ctx)
 	QB.SetActiveList(listId)
 end)
 
+-- Buy list item menu with the price alert entry (#222), opened on the second sample row.
+Add("lists_alert_menu", "t_lists_alert_menu", function(ctx)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local more = row and row._more
+	if not more then
+		ctx.notice("n_no_view")
+		return
+	end
+	more:Show()
+	local click = more.GetScript and more:GetScript("OnClick")
+	if click then
+		Agio.SafeCall("qa", "test.lists.alert_menu", click, more)
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+	end)
+end)
+
+-- Buy list price alert dialog (#222), showing an existing target price ready to edit or remove.
+Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local BL = Agio.MODULES and Agio.MODULES.BuyLists
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests and BL) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local list = win and win.activeList
+	local id = row and row._entry and row._entry.id
+	if not (list and id) then
+		ctx.notice("n_no_view")
+		return
+	end
+	BL.SetItemAlert(list, id, 87500)
+	local more = row._more
+	if more then
+		more:Show()
+		local click = more.GetScript and more:GetScript("OnClick")
+		if click then
+			Agio.SafeCall("qa", "test.lists.alert_dialog.menu", click, more)
+		end
+		local menu = _G["AgioThemeMenu"]
+		local items = menu and menu.items
+		if items then
+			for i = 1, #items do
+				local it = items[i]
+				if it and it.icon == "bell" and it.onClick then
+					Agio.SafeCall("qa", "test.lists.alert_dialog.open", it.onClick)
+					break
+				end
+			end
+		end
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.CloseActive then
+			Agio.Theme.Dialog.CloseActive()
+		end
+	end)
+end)
+
 -- ---------------------------------------------------------------------------
 -- Mail (Agio_Mail): the inbox reads the sample mails of Fixtures.Inbox.
 -- ---------------------------------------------------------------------------

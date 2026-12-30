@@ -926,6 +926,7 @@ local AH_LISTS = {
 	"Agio_AH/UI/OfferGrid.lua",
 	"Agio_AH/UI/ItemSortToggles.lua",
 	"Agio_AH/Modules/BuyLists.lua",
+	"Agio_AH/Modules/BuyAlerts.lua",
 	"Agio_AH/Modules/BuyListsTransfer.lua",
 	"Agio_AH/Modules/BrowseIndex.lua",
 	"Agio_AH/Modules/KnownBrowse.lua",

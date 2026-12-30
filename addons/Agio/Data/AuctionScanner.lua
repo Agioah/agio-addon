@@ -608,6 +608,10 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 			end
 		end
 		EmitFullScanFinished("done", totalItems)
+		local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+		if alerts and type(alerts.EndScan) == "function" then
+			alerts.EndScan(partial)
+		end
 	end
 
 	StepWrite()
@@ -669,6 +673,8 @@ local function ProcessReplicateList()
 	local byItem = {}
 	local idx = 0
 	local todayKey = DayKey()
+	local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+	local checkAlerts = alerts and type(alerts.BeginScan) == "function" and alerts.BeginScan() or nil
 
 	local StepRead
 	StepRead = function()
@@ -696,6 +702,9 @@ local function ProcessReplicateList()
 			local row = Api.GetReplicateItemRow(i)
 			if row then
 				AccumulateRow(byItem, row.itemID, row.count, row.buyout)
+				if checkAlerts then
+					checkAlerts(row.itemID, row.count, row.buyout, row.owner, row.ownerFullName)
+				end
 			end
 		end
 		idx = limit + 1
