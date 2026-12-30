@@ -80,6 +80,7 @@ if Agio.Strings and Agio.Strings.Register then
 		sniper_stopped_by_user = { es = "Detenido por el usuario", en = "Stopped by the player" },
 		sniper_pause_group = { es = "Pausado (grupo expandido)", en = "Paused (group expanded)" },
 		sniper_stale_tag = { es = "[stale]", en = "[stale]" },
+		sniper_slow_tag = { es = "Lento", en = "Slow" },
 		sniper_seller_more = { es = "%s +%d", en = "%s +%d" },
 		sniper_sellers_one = { es = "1 vendedor", en = "1 seller" },
 		sniper_sellers_many = { es = "%d vendedores", en = "%d sellers" },
@@ -1348,7 +1349,11 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 				local r, gr, b = Theme.QualityColor(g.quality)
 				local countSuffix = string.format(" %s(%d)|r", Hex("muted"), #g.auctions)
-				row._nameRender = function() return (g.name or Text("sell_item_fallback", tostring(g.itemID))) .. countSuffix end
+				local PE = Agio.PriceEngine
+				local perDay = (PE and type(PE.GetDemand) == "function") and PE.GetDemand(g.key or g.itemID) or nil
+				local isSlow = PE and type(PE.IsSlowSeller) == "function" and PE.IsSlowSeller(perDay) == true
+				local slowSuffix = isSlow and ("  " .. Hex("warn") .. Text("sniper_slow_tag") .. "|r") or ""
+				row._nameRender = function() return (g.name or Text("sell_item_fallback", tostring(g.itemID))) .. countSuffix .. slowSuffix end
 				Agio.Theme.Text.SetComposed(row._name, row._nameRender)
 				FitRowName(row)
 				row._name:SetTextColor(r, gr, b, 1)
