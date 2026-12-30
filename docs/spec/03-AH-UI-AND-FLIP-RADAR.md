@@ -1273,7 +1273,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.
 - Each group line carries a **Ver** button, the same size as Comprar (`OfferGrid.BuyLabels`, at least 64 x 18). It loads that item in the Buy tab through `Agio.UI.AHFrame.ShowBuyItem`, where every auction and quantity is readable; it never buys.
-- Every row is one atomic lot captured by `SniperEngine`. Its `Comprar` validates only that lot against the Sniper's own thresholds (`SniperEngine.CheckBuy`: the captured lot is intact, market %, minimum profit) and buys exactly that lot through the shared buy flow. The bridge then re-checks the live row: a commodity whose live unit price rose is rejected (`COMMODITY_PRICE_UPDATED`); a non-commodity whose live buyout changed or disappeared is aborted before `PlaceBid` is called (never converted into a bid).
+- Every row is one atomic lot captured by `SniperEngine`. Its `Comprar` validates only that lot against the Sniper's own thresholds (`SniperEngine.CheckBuy`: the captured lot is intact, market %, a profit after the house cut) and buys exactly that lot through the shared buy flow. The bridge then re-checks the live row: a commodity whose live unit price rose is rejected (`COMMODITY_PRICE_UPDATED`); a non-commodity whose live buyout changed or disappeared is aborted before `PlaceBid` is called (never converted into a bid).
 
 ### Sniper groups: expand, buy and prices
 
@@ -1391,8 +1391,6 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
   left out filters the next BiS cycle without deleting captured results. A category with subcategories and none of them
   scanned is skipped; when only some are scanned it scans the union of their filters; when all are scanned it scans the
   parent filters. A new subcategory is scanned by default.
-- The old `AgioDB.sniperConfig` fields (`maxPct`, `minProfit`, `maxCrowdLots`, `categories`, `bisClasses`, `subCategories`)
-  moved once into these preferences at the next login (a value that is already set wins); the table is then dropped. `minProfit` maps to no preference any more (the minimum profit filter is retired, #251), so it is not moved.
 - Changing a category, subcategory, BiS class, max % or offer limit (in the Sniper window) while the Sniper runs starts a **new scan** from the
   first queued category with the new selection (status `Nuevo escaneo...`). It cancels the request in flight and its parked
   page, but it keeps the captured results of the categories still scanned: the new scan updates or retires them normally.

@@ -3,7 +3,7 @@
 ## Offline Verification (LuaJIT 2.1 via `mise`)
 
 1. `mise run check:syntax` (`luajit scripts/check.lua`): parses every `.lua` file listed in the `.toc` manifests with `loadfile()` and rejects LuaJIT `goto` statements (not valid in WoW's Lua 5.1 VM).
-2. `mise run check:lint`: runs the Lua language server check across every module (using `types/` and `addon/.luarc.json`); fails on any warning.
+2. `mise run check:lint`: runs the Lua language server check across every module (using `types/` and `addons/.luarc.json`); fails on any warning.
 3. `mise run test` (`tests/run.lua` in parallel parts, `scripts/test_parallel.mjs`; every part runs the quick tests and its share
    of `tests/slow_tests.txt`): runs every deterministic unit test with zero WoW globals required, then prints
    the slowest tests and the total time. Among the areas it covers:
@@ -41,12 +41,9 @@
 
 ## Branches and release modules
 
-- Branches: `dev` is the work branch; `main` holds what was tested in the game; `curse-prod` is the curated release that is
-  published to CurseForge (see the root `AGENTS.md`, "Branches and releases").
-- The release modules are the folders listed in `scripts/release-modules.txt`: `Agio`, `Agio_Prices`, `Agio_AH`,
-  `Agio_Accounting`, `Agio_History`, `Agio_Houses`, `Agio_Realms`, `Agio_Import`, `Agio_Mail` and `Agio_Tooltips`. The release ZIP (`mise run package`) and the plain deploy
-  (`mise run deploy:release`) contain exactly these. `Agio_Professions`, `Agio_Farm`, `Agio_Deals` and
-  `Agio_QA` are not in the list, so they are not in the release ZIP.
+- Branches: `dev` is the work branch and `prod` is what players get (see `docs/release.md`).
+- The release modules are the folders listed in `scripts/release-modules.txt`: every module except `Agio_QA`. The release ZIP
+  (`mise run package`) and the plain deploy (`mise run deploy:release`) contain exactly these.
 - A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.
 
 ## Local Deploy & In-Game Visual QA (real client data)
