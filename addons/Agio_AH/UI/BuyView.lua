@@ -2650,6 +2650,9 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local job = N.known.job
 		N.known.job = nil
 		if job then
+			if job.multi then
+				Agio.MODULES.BrowseIndex.CancelNameSearch()
+			end
 			browseAwaiting = false
 			Agio.MODULES.KnownBrowse.Cancel(job, reason)
 			HideLoading()
@@ -2670,6 +2673,22 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	function N.RequestPage(job)
 		if N.PriceRefreshRunning() then
 			return false, "price_refresh"
+		end
+		if job.multi then
+			if job.multi.batchIdx >= #job.multi.batches then
+				return false, "done"
+			end
+			local ok, reason = Agio.AH.Gate.CanSend("sniper")
+			if not ok then
+				return false, reason
+			end
+			job.multi.batchIdx = job.multi.batchIdx + 1
+			local sent, sendReason = job.send("sniper")
+			if sent == false then
+				job.multi.batchIdx = job.multi.batchIdx - 1
+				return false, sendReason
+			end
+			return true
 		end
 		if Agio.AH.Query.BrowseLedger().sent ~= N.known.sent then
 			Agio.MODULES.KnownBrowse.Restart(job)
@@ -2787,12 +2806,47 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		RenderItems()
 	end
 
+	local MULTI_SEARCH_CAP = 500 -- at most 10 batches of 50 keys per multi-term live search
+
+	-- True when a comma-containing text (with no ";") matches the start of a known item name as one whole string,
+	-- so it should be sent to the game as one search (e.g. "Thunderfury, Blessed Blade of the Windseeker").
+	local function IsSingleCommaItemName(text, wideParts)
+		if not wideParts or not wideParts.fullQuery or text:find(";", 1, true) then
+			return false
+		end
+		local index = Agio.MODULES.BrowseIndex.Peek()
+		if not index or not index.entries then
+			return false
+		end
+		local fq = wideParts.fullQuery
+		local norm = Agio.ItemMatch.NormalizeWide
+		for i = 1, #index.entries do
+			local e = index.entries[i]
+			if e and e.name then
+				local key = e.searchKey or norm(e.name)
+				if key == fq or key:find(fq, 1, true) == 1 then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	-- Starts the list of a category or of a text search: loading rows until the first page is ready.
 	function N.StartPages(filters, implicit, text)
 		local KB = Agio.MODULES.KnownBrowse
+		local BI = Agio.MODULES.BrowseIndex
 		N.browseLazy = nil
 		browseItems = {}
 		itemScrollOffset = 0
+		local rawText = tostring(text or "")
+		local wideParts = Agio.ItemMatch.ParseWide(rawText)
+		local isSingleCommaName = (#wideParts > 1) and IsSingleCommaItemName(rawText, wideParts) or false
+		local isMulti = (#wideParts > 1) and not isSingleCommaName
+		local sendText = rawText
+		if not isMulti and #wideParts == 1 and rawText:find("[;,]") then
+			sendText = wideParts[1].raw
+		end
 		local job
 		job = KB.NewJob({
 			staleReason = function() return N.known.job ~= job and "superseded" or nil end,
@@ -2809,10 +2863,87 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			schedule = function(fn) After(0, fn) end,
 			page = function(items, info) N.AddPage(job, items, info) end,
 		})
-		job.text = text ~= "" and text or nil
+		job.text = rawText ~= "" and rawText or nil
 		job.filters, job.byName = filters, N.OrdersByName()
+		job.watch = function()
+			if N.known.job == job and not KB.IsBusy(job) then
+				N.QueryLost()
+			end
+		end
+		if isMulti then
+			local perBatch = Agio.AH.Query.REFRESH_KEYS_PER_REQUEST or 50
+			job.multi = { batchIdx = 0, batches = {}, searching = true }
+			job.send = function()
+				local batch = job.multi.batches[job.multi.batchIdx]
+				if not batch or #batch == 0 then
+					return false, "empty"
+				end
+				local sent, reason = Agio.AH.Query.SearchItemKeys(batch)
+				browseAwaiting = sent ~= false
+				if browseAwaiting then
+					N.known.sent = Agio.AH.Query.BrowseLedger().sent
+					After(FIRST_PAGE_SEC, job.watch)
+				end
+				return sent, reason
+			end
+			N.known.job = job
+			local function OnMultiHits(hits)
+				if N.known.job ~= job or job.cancelled then
+					return
+				end
+				job.multi.searching = false
+				if not hits or #hits == 0 then
+					N.noAnswer = false
+					HideLoading()
+					RenderItems()
+					return
+				end
+				local batches, cur = {}, {}
+				for i = 1, #hits do
+					local id = hits[i].id
+					if id then
+						cur[#cur + 1] = Agio.AH.Api.MakeItemKey(id, 0, 0)
+						if #cur >= perBatch then
+							batches[#batches + 1] = cur
+							cur = {}
+						end
+					end
+				end
+				if #cur > 0 then
+					batches[#batches + 1] = cur
+				end
+				if #batches == 0 then
+					HideLoading()
+					RenderItems()
+					return
+				end
+				job.multi.batches = batches
+				job.multi.batchIdx = 1
+				if RunQuery("browse", Text("loading_search"), job.send) == "refused" then
+					N.noAnswer = true
+					HideLoading()
+					RenderItems()
+				end
+			end
+			BI.StartPrewarm(function()
+				if N.known.job ~= job or job.cancelled then
+					return
+				end
+				local index = BI.Peek()
+				if not index then
+					job.multi.searching = false
+					N.noAnswer = false
+					HideLoading()
+					RenderItems()
+					return
+				end
+				BI.StartNameSearch(index, rawText, OnMultiHits, MULTI_SEARCH_CAP)
+			end)
+			RenderItems()
+			return
+		end
 		job.send = function(owner)
-			local sent, reason = Agio.AH.Query.Browse(text, filters, implicit, owner, job.byName)
+			local sent, reason = Agio.AH.Query.Browse(sendText, filters, implicit, owner, job.byName)
 			browseAwaiting = sent ~= false
 			if browseAwaiting then
 				N.known.sent = Agio.AH.Query.BrowseLedger().sent
@@ -2823,13 +2954,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			return sent, reason
 		end
 		N.known.job = job
-		job.watch = function()
-			if N.known.job == job and not KB.IsBusy(job) then
-				N.QueryLost()
-			end
-		end
 		-- The index says which category an item is of: it is built in the background for the check of a late answer (TakePage).
-		Agio.MODULES.BrowseIndex.StartPrewarm()
+		BI.StartPrewarm()
 		if RunQuery("browse", Text("loading_search"), job.send) == "refused" then
 			N.noAnswer = true
 		end
@@ -2847,12 +2973,16 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if not session then
 			return
 		end
-		if job.filters and KB.IsStale(session.raw, CatalogIndex(), job.filters) then
+		if not job.multi and job.filters and KB.IsStale(session.raw, CatalogIndex(), job.filters) then
 			Agio.Log("info", "ah", "browse.category.stale", "Late answer of another category ignored", { entries = #session.raw })
 			return
 		end
 		browseAwaiting = false
-		KB.Answer(job, session, session.full)
+		local full = session.full
+		if job.multi then
+			full = job.multi.batchIdx >= #job.multi.batches
+		end
+		KB.Answer(job, session, full)
 	end
 	end
 

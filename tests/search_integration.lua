@@ -190,4 +190,157 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(#Finder.SearchForTests("cobre lingote"), 1, "SearchForTests keeps normal wide match above MAX_FUZZY_POOL")
 		Finder.SetOwnedForTests({})
 	end)
+
+	Test("Search integration #258: live Buy multi-term search batches SearchItemKeys and keeps single comma name on Browse", function()
+		local AH = assert(Agio.AH, "Agio.AH must be loaded")
+		local Query = assert(AH.Query, "Agio.AH.Query must be loaded")
+		local Gate = assert(AH.Gate, "Agio.AH.Gate must be loaded")
+		local AHFrame = assert(Agio.UI.AHFrame, "Agio.UI.AHFrame must be loaded")
+		local f = AHFrame.BuildForTests()
+		local buy = f and f._viewOf and f._viewOf("buy")
+		assert(buy, "BuyView must be available")
+
+		local savedBrowseMode = AH.IsBrowse()
+		local savedOpen = AH.SetHouseForTests
+		local savedKeys = Agio.PriceEngine.GetKnownItemKeys
+		local savedRead = BrowseIndex.ReadKnown
+		local savedQueryBrowse = Query.Browse
+		local savedSearchKeys = Query.SearchItemKeys
+		local savedLedger = Query.BrowseLedger
+		local savedBegin = Query.BeginBrowseAnswer
+		local savedStep = Query.StepBrowseAnswer
+		local savedEnd = Query.EndBrowseAnswer
+		local savedTimer = _G.C_Timer
+		local savedCanSend = Gate.CanSend
+		local savedGetOpenHouse = AH.GetOpenHouse
+		local savedGetOpenHouseKey = AH.GetOpenHouseKey
+		local savedIsAvail = AH.Api.IsAvailable
+
+		local browseCalls = {}
+		local batchCalls = {}
+		local sentSeq = 0
+		local fakeAnswer = nil
+		local queue = {}
+		local items = {
+			[997001] = { name = "Paño de lino", classID = 7, subClassID = 5 },
+			[997002] = { name = "Barra de cobre", classID = 7, subClassID = 7 },
+			[997003] = { name = "Thunderfury, Blessed Blade of the Windseeker", classID = 2, subClassID = 7 },
+		}
+
+		local ok, err = pcall(function()
+			AH.SetBrowse(false)
+			buy:ApplyBrowseMode(false)
+			buy:SelectModeForTests("categories")
+			AH.GetOpenHouse = function() return "alliance" end
+			AH.GetOpenHouseKey = function() return "alliance" end
+			AH.Api.IsAvailable = function() return true end
+			Gate.CanSend = function() return true end
+			Agio.PriceEngine.GetKnownItemKeys = function()
+				return { "i:997001", "i:997002", "i:997003" }
+			end
+			BrowseIndex.ReadKnown = function(id)
+				local it = items[id]
+				if not it then return nil end
+				return it.name, it.classID, it.subClassID
+			end
+			_G.C_Timer = { After = function(_, fn) queue[#queue + 1] = fn end }
+			BrowseIndex.Invalidate("test_258")
+			local idx = BrowseIndex.Get()
+			while #queue > 0 do table.remove(queue, 1)() end
+			assert(idx ~= nil or BrowseIndex.Peek() ~= nil, "BrowseIndex must be ready")
+
+			Query.Browse = function(text)
+				browseCalls[#browseCalls + 1] = text
+				sentSeq = sentSeq + 1
+				return true
+			end
+			Query.SearchItemKeys = function(keys)
+				batchCalls[#batchCalls + 1] = keys
+				sentSeq = sentSeq + 1
+				fakeAnswer = {
+					full = true,
+					raw = {
+						{ itemKey = { itemID = 997001, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 },
+						{ itemKey = { itemID = 997002, itemLevel = 0, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 },
+					},
+				}
+				return true
+			end
+			Query.BrowseLedger = function()
+				return { sent = sentSeq, answered = sentSeq, clean = true }
+			end
+			Query.BeginBrowseAnswer = function()
+				return fakeAnswer
+			end
+			Query.StepBrowseAnswer = function(session)
+				local out = {}
+				for i = 1, #session.raw do
+					local r = session.raw[i]
+					local id = r.itemKey.itemID
+					out[i] = { id = id, key = "i:" .. id, itemKey = r.itemKey, name = items[id].name, minPrice = r.minPrice, totalQuantity = r.totalQuantity }
+				end
+				session.converted = out
+				return true, out
+			end
+			Query.EndBrowseAnswer = function() end
+
+			-- 1. Multi-term with comma uses SearchItemKeys batch (NOT Query.Browse).
+			browseCalls, batchCalls = {}, {}
+			buy:SearchText("lino, cobre")
+			while #queue > 0 do table.remove(queue, 1)() end
+			AssertEq(#browseCalls, 0, "multi-term comma search does not call Query.Browse")
+			AssertEq(#batchCalls, 1, "multi-term comma search sends one SearchItemKeys batch")
+			AssertEq(#batchCalls[1], 2, "batch carries both matched item keys")
+
+			-- 2. Multi-term with semicolon uses SearchItemKeys batch too.
+			browseCalls, batchCalls = {}, {}
+			buy:SearchText("lino; cobre")
+			while #queue > 0 do table.remove(queue, 1)() end
+			AssertEq(#browseCalls, 0, "multi-term semicolon search does not call Query.Browse")
+			AssertEq(#batchCalls, 1, "multi-term semicolon search sends one SearchItemKeys batch")
+			AssertEq(#batchCalls[1], 2, "batch carries both matched item keys")
+
+			-- 3. Single search with stray separators sends clean single Browse query.
+			browseCalls, batchCalls = {}, {}
+			buy:SearchText(",cobre,")
+			while #queue > 0 do table.remove(queue, 1)() end
+			AssertEq(#browseCalls, 1, "stray-comma single search calls Query.Browse once")
+			AssertEq(browseCalls[1], "cobre", "stray commas are stripped from single search")
+			AssertEq(#batchCalls, 0, "single search does not call SearchItemKeys")
+
+			-- 4. Full item name containing a comma is kept as one Browse search.
+			browseCalls, batchCalls = {}, {}
+			local full = "Thunderfury, Blessed Blade of the Windseeker"
+			buy:SearchText(full)
+			while #queue > 0 do table.remove(queue, 1)() end
+			AssertEq(#browseCalls, 1, "full comma item name calls Query.Browse once")
+			AssertEq(browseCalls[1], full, "full comma item name is sent as typed")
+			AssertEq(#batchCalls, 0, "full comma item name does not split into SearchItemKeys")
+
+			-- 5. Closing AH cancels pending search cleanly.
+			buy:SearchText("lino, cobre")
+			Agio.Events.Emit("AUCTION_HOUSE_CLOSED")
+			while #queue > 0 do table.remove(queue, 1)() end
+		end)
+
+		AH.SetBrowse(savedBrowseMode)
+		buy:ApplyBrowseMode(savedBrowseMode)
+		Agio.PriceEngine.GetKnownItemKeys = savedKeys
+		BrowseIndex.ReadKnown = savedRead
+		Query.Browse = savedQueryBrowse
+		Query.SearchItemKeys = savedSearchKeys
+		Query.BrowseLedger = savedLedger
+		Query.BeginBrowseAnswer = savedBegin
+		Query.StepBrowseAnswer = savedStep
+		Query.EndBrowseAnswer = savedEnd
+		_G.C_Timer = savedTimer
+		Gate.CanSend = savedCanSend
+		AH.GetOpenHouse = savedGetOpenHouse
+		AH.GetOpenHouseKey = savedGetOpenHouseKey
+		AH.Api.IsAvailable = savedIsAvail
+		BrowseIndex.Invalidate("test_258_done")
+		if not ok then
+			error(err, 0)
+		end
+	end)
 end
