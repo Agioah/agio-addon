@@ -1302,11 +1302,16 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
     limit of candidates, also when the browse no longer returns it or its price is over the max %. Its rows are `stale` until
     its answer comes.
   - An answer with offers, complete or not, or a complete empty one, removes the rows of the item that it does not confirm. An
-    incomplete empty answer, or no answer in time, confirms nothing: the rows of the item are removed too. A lot that is still
-    for sale comes back in the next pass.
+    incomplete empty answer, or no answer in time, confirms nothing: the rows of the item are removed too. A category browse that
+    is never answered (`browse.watchdog`) removes the rows of that category too, so no row stays that the live Auction House has
+    not confirmed. A lot that is still for sale comes back in the next pass.
   - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
     adds or reprices a row.
-  - A purchase refused because the lot is gone removes its row.
+  - A purchase refused because the lot is gone (`OFFER_GONE`) removes its row and shows exactly one toast with the existing
+    `offer_gone` text on every path (commodity, item, Sniper, Buy tab), never zero or two.
+  - A purchase refused by the server with a game error (`GAME_ERROR`) removes the item's rows from being shown as buyable and
+    queues a live search of that item ahead of everything else. A lot already sold stays gone; a lot still for sale (for
+    example a refusal for not enough money) comes back when the live answer confirms it.
   - Closing the Auction House empties the list, whatever the state of the scan. A category or BiS list that leaves the scan
     takes its rows with it.
 - Sniper and Buy never read each other's answers, except to remove the sold lots of the Sniper list (above): `Agio.AH.Query.SearchOwner` records the module of the last search,
