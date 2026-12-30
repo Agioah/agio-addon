@@ -1576,8 +1576,10 @@ Its controls are the order button and the icon controls of the rows:
     The order button is right-aligned on the same edge.
   - **Icon** column: the hide icons of the rows (top sellers) and the Ocultos icon sit 3 px from the row's right edge,
     in a 16 px click area. The column has no header text.
-- **Order button.** One button (`Ordenar por`) shows the current order's name and a chevron-down, dim, 11 px. Its click opens
-  the order menu (see "Item list sorting"). It is the only sort control of the Buy header line.
+- **Order button.** One button (`Ordenar por`) shows the current order's name and, while an order is active, a single arrow
+  head without a shaft pointing up (ascending) or down (descending) that replaces the chevron; with the list's own order it
+  keeps the chevron-down, dim, 11 px. Its click opens the order menu (see "Item list sorting"). It is the only sort control
+  of the Buy header line.
 - **Hidden view of top sellers.** The header line holds `Ocultos ·` (left), `Volver` over the icon
   column (right), and the order button.
 - Every header label and button is a scalable text (`Theme.CreateText`) or a button sized to its label, and the header
@@ -1585,18 +1587,22 @@ Its controls are the order button and the icon controls of the rows:
 
 ## Item list sorting (Buy and Sell)
 
-The item lists of the **Buy** tab (categories, search results and top sellers) have one order menu in their header
-line. The bag list of the **Sell** tab has the `Precio` sort toggle. The Buy order menu and the quick buy list order picker
-save their last chosen order in the window layout (`windowLayout.ah.itemOrder` and `windowLayout.quickList.order`), so the
-selection survives closing the Auction House and reloading the client; an unknown stored value reads as Manual. The Sell
-sort toggle stays session-only. None of them writes a configuration preference.
+The item lists of the **Buy** tab (categories, search results and top sellers) and the bag list of the **Sell** tab each
+have one order menu in their header line. They save their last chosen order and direction in the window layout
+(`windowLayout.ah.itemOrder` / `itemOrderDir` for Buy, `windowLayout.ah.sellOrder` / `sellOrderDir` for Sell), so the
+selection survives closing the Auction House and reloading the client; an unknown stored order reads as Manual, and a
+saved order from an earlier version without a direction reads as ascending. The quick buy list keeps its own saved order
+(`windowLayout.quickList.order`), ascending only. None of them writes a configuration preference.
 
-- **Buy tab: order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
+- **Buy and Sell order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
   header `Ordenar por` and the entries `Nombre`, `Precio` and `% del mercado`, after the list's own order (the default) where it
-  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in the materials of a profession. The categories, in
-  Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
-  Each sorts ascending; there is no direction. One order is active at a time, and the button shows its name. The texts are
-  the `ahorder` strings, shared with the quick buy list, which has the same menu (`Agio.MODULES.ItemListSort.ORDERS`).
+  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in Sell and in the materials of a profession.
+  The categories, in Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
+  Choosing an order always starts ascending; choosing the same order again turns it to descending, and once more to ascending.
+  An arrow head without a shaft shows the direction on the button (replacing the chevron) and on the active entry of the menu
+  (up for ascending, down for descending). The list's own order has no direction and keeps the chevron. One order is active at
+  a time, and the button shows its name. The texts are the `ahorder` strings, shared with the quick buy list, which has the
+  same menu (`Agio.MODULES.ItemListSort.ORDERS`).
 - **Sell tab: sort toggle.** `Precio` / `Price` (`Agio.UI.ItemSortToggles`) is small muted text in the header line of the
   bag list, like a column header: no frame and no button background. Its label is right-aligned and keeps its place; a dimmed
   dash shows while the list keeps its order, the sort arrow when active (`↑` ascending, `↓` descending). Each click cycles

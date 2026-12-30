@@ -306,18 +306,21 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		return ""
 	end
-	local sellOrder = ValidOrderKey((Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}).sellOrder)
+	local sellLayout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local sellOrder = ValidOrderKey(sellLayout.sellOrder)
+	local sellOrderDir = Agio.MODULES.ItemListSort.ValidDir(sellOrder, sellLayout.sellOrderDir)
 	-- Declared before S: its functions call them, and Lua binds a local only after its declaration.
 	local N, RenderBags
 	local S = {
 		ShowHidden = function() return showHidden end,
 		LastHidden = function() return lastHidden end,
 		SetSellOrder = function(key)
-			sellOrder = ValidOrderKey(key)
+			local nextKey, nextDir = Agio.MODULES.ItemListSort.NextOrder(sellOrder, sellOrderDir, ValidOrderKey(key))
+			sellOrder, sellOrderDir = nextKey, nextDir
 			if Agio.Config and Agio.Config.SaveLayout then
-				Agio.Config.SaveLayout("ah", { sellOrder = sellOrder })
+				Agio.Config.SaveLayout("ah", { sellOrder = sellOrder, sellOrderDir = sellOrderDir })
 			end
-			N.SyncSellOrder(sellOrder)
+			N.SyncSellOrder(sellOrder, sellOrderDir)
 			revealSelection = true
 			RenderBags()
 		end,
@@ -2327,7 +2330,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 			-- While a price refresh runs the prices change in place; the list is ordered once, when it ends.
 			local kept = N.orderKept
-			local holding = kept ~= nil and kept.order == sellOrder and N.refresh ~= nil and N.refresh.IsRunning()
+			local holding = kept ~= nil and kept.order == sellOrder and kept.dir == sellOrderDir and N.refresh ~= nil and N.refresh.IsRunning()
 			local values = {}
 			bagItems = Agio.MODULES.ItemListSort.SortByOrder(bagItems, sellOrder, function(it)
 				local value = nil
@@ -2339,10 +2342,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 				end
 				values[it.key] = value
 				return value or nil
-			end)
-			N.orderKept = { order = sellOrder, values = values }
+			end, sellOrderDir == "desc")
+			N.orderKept = { order = sellOrder, dir = sellOrderDir, values = values }
 			bagItems = Agio.MODULES.SellPlanner.MarkedLast(bagItems)
-			N.SyncSellOrder(sellOrder)
+			N.SyncSellOrder(sellOrder, sellOrderDir)
 			if matched then
 				selectedItem = matched
 				SyncPostQtyControls()
@@ -2567,7 +2570,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		if not showHidden then
 			N.orderFade = N.orderFade or Agio.UI.OfferGrid.NewOrderFade()
-			N.orderFade.Drawn(table.concat({ "bags", sellOrder, bagScrollOffset }, "|"), drawn)
+			N.orderFade.Drawn(table.concat({ "bags", sellOrder, tostring(sellOrderDir), bagScrollOffset }, "|"), drawn)
 		end
 		SyncPostQtyMax()
 	end
