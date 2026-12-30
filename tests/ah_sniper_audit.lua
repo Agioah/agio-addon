@@ -1532,6 +1532,8 @@ return function(Test, AssertEq, AssertTrue)
 			local savedMarkStale = Agio.AH.Buy.MarkListStale
 			local savedGetQuote = Agio.AH.Buy.GetQuote
 			local modalConfirm = nil
+			local refusals = {}
+			local capturedOnComplete = nil
 			local origHas = Api.Has
 			local origStartComm = Api.StartCommoditiesPurchase
 			local origCancelComm = Api.CancelCommoditiesPurchase
@@ -1549,17 +1551,26 @@ return function(Test, AssertEq, AssertTrue)
 							return { Close = function() end }
 						end,
 						CloseConfirm = function() end,
-						ShowRefusal = function() end,
+						ShowRefusal = function(reason) refusals[#refusals + 1] = reason end,
 						Notify = function() end,
 						AfterPurchase = function() end,
 					})
-					Agio.AH.Buy.StartCommodity = function(_, _, _, onQuote)
+					Agio.AH.Buy.StartCommodity = function(_, _, _, onQuote, onComplete)
+						capturedOnComplete = onComplete
 						if onQuote then
 							onQuote(true, 30, 30)
 						end
 						return true
 					end
-					Agio.AH.Buy.CancelPendingCommodity = function() end
+					-- Match the real AuctionBuyService.CancelPendingCommodity: drain attemptEnds with CANCELLED.
+					Agio.AH.Buy.CancelPendingCommodity = function()
+						if capturedOnComplete then
+							local cb = capturedOnComplete
+							capturedOnComplete = nil
+							cb(false, Agio.Enums.PurchaseRefusal.CANCELLED)
+						end
+						return false
+					end
 					Agio.AH.Buy.MarkListStale = function() end
 					Agio.AH.Buy.GetQuote = function() return { unitPrice = 30, totalPrice = 30, quantity = 1 } end
 					local offer = { itemID = 997, itemKey = item.itemKey, auctionID = 1, isCommodity = true, price = 30, unitPrice = 30, buyout = 30, qty = 1, quantity = 1 }
@@ -1571,12 +1582,14 @@ return function(Test, AssertEq, AssertTrue)
 						Engine.EndBuy(row, purchased, reason)
 					end)
 					AssertTrue(type(modalConfirm) == "function", "Ask modal opened for Sniper commodity")
-					-- Replace the waiting quote via Reset (no longer live):
+					-- Replace the waiting quote via Reset (which runs CancelPendingCommodity -> CANCELLED):
 					Coordinator.Reset()
 					-- Player confirms the stale modal:
 					modalConfirm()
 					Agio.Config.Set("ahBuyMode", origSavedMode)
-					-- Sniper must receive STALE_QUOTE and queue one live search:
+					AssertEq(#refusals, 1, "one refusal notice shown for stale quote")
+					AssertEq(refusals[1], Agio.Enums.PurchaseRefusal.STALE_QUOTE, "notice is STALE_QUOTE")
+					-- Sniper must receive STALE_QUOTE and queue one live search even after CANCELLED drained attemptEnds:
 					env.tick(nil, 1)
 					AssertEq(#env.searchCalls, 1, "confirming stale modal triggers one live Sniper search")
 					AssertEq(env.searchCalls[1].itemID, 997, "live search is for the stale quote item")

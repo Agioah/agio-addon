@@ -2002,7 +2002,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Full Scan cancel: a finished list (2+ events, quiet >= max(settle, 1.5x max gap)) completes after the Auction House closes", function()
+	Test("Full Scan cancel: a finished list (2+ events, quiet >= 1.5x max gap) completes after the Auction House closes", function()
 		local list = {}
 		RunScan({ rows = list }, function(timers)
 			local t0 = now
@@ -2014,7 +2014,7 @@ return function(Test, AssertEq, AssertTrue)
 			Scanner.HandleReplicateListForTests()
 			now = now + 0.1
 			Scanner.HandleReplicateListForTests()
-			now = now + 0.5
+			now = now + 0.15
 			AssertEq(Scanner.GetFullScanStatus().state, "waiting", "the list settles: the scan is still waiting")
 			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
 			AssertEq(Scanner.GetFullScanStatus().state, "waiting", "the close does not drop a finished list")

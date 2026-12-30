@@ -509,7 +509,7 @@ return function(ctx)
 			local closeLog2 = LastLog("fullscan.ah_closed_arriving")
 			AssertTrue(closeLog2 ~= nil and closeLog2.data.case == "short_quiet" and closeLog2.data.partial == true, "logs short_quiet partial case")
 
-			-- Case 3: 2 events with 200 ms gap, closed at the settle minimum (500 ms >= max(500, 1.5 * 200)) -> finished.
+			-- Case 3: 2 events with 200 ms gap, closed at exact 300 ms limit (== 1.5 * 200) -> finished.
 			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
 			ResetStore()
 			Scanner.ResetForTests()
@@ -520,13 +520,15 @@ return function(ctx)
 			Scanner.HandleReplicateListForTests()
 			clock.Advance(0.2)
 			Scanner.HandleReplicateListForTests()
-			clock.Advance(0.5)
+			clock.Advance(0.3)
 			onClose()
 			clock.Advance(1.0)
-			AssertEq(markedFull, 1, "HouseLatest.MarkFullScan is called once the settle time has elapsed")
-			AssertEq(markedDay, 1, "UsualPrice.MarkScanDay is called once the settle time has elapsed")
+			AssertEq(markedFull, 1, "HouseLatest.MarkFullScan is called at exact 1.5x limit")
+			AssertEq(markedDay, 1, "UsualPrice.MarkScanDay is called at exact 1.5x limit")
 			AssertEq(#finished, 1, "one FULL_SCAN_FINISHED emitted for finished list")
-			AssertEq(finished[1].outcome, "done", "settled list outcome stays done")
+			AssertEq(finished[1].outcome, "done", "exact 1.5x limit outcome stays done")
+			local closeLog3 = LastLog("fullscan.ah_closed_arriving")
+			AssertTrue(closeLog3 ~= nil and closeLog3.data.case == "finished" and closeLog3.data.partial == false, "logs finished case")
 
 			-- Case 4: 2 events in the same frame (gap == 0), closed 10 ms later -> partial (threshold has settle minimum).
 			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
@@ -547,6 +549,30 @@ return function(ctx)
 			AssertEq(finished[1].outcome, "cancelled", "same-frame close outcome is cancelled")
 			local closeLog4 = LastLog("fullscan.ah_closed_arriving")
 			AssertTrue(closeLog4 ~= nil and closeLog4.data.partial == true, "logs partial case for same-frame events")
+
+			-- Case 5: 5 chunks 0.1 s apart (gap == 100 ms), closed after 0.2 s quiet (200 ms >= 150 ms) -> finished.
+			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
+			ResetStore()
+			Scanner.ResetForTests()
+			Gate.ResetForTests()
+			Gate.SetStateForTests(true, false)
+			Agio.ClearLog()
+			AssertTrue(Scanner.StartFullScan(), "multi-chunk 0.1 s gap scan started")
+			for i = 1, 5 do
+				Scanner.HandleReplicateListForTests()
+				if i < 5 then
+					clock.Advance(0.1)
+				end
+			end
+			clock.Advance(0.2)
+			onClose()
+			clock.Advance(1.0)
+			AssertEq(markedFull, 1, "HouseLatest.MarkFullScan is called for 0.1 s gaps closed after 0.2 s quiet")
+			AssertEq(markedDay, 1, "UsualPrice.MarkScanDay is called for 0.1 s gaps closed after 0.2 s quiet")
+			AssertEq(#finished, 1, "one FULL_SCAN_FINISHED emitted for 0.1 s gap list")
+			AssertEq(finished[1].outcome, "done", "0.1 s gap list closed after 0.2 s quiet stays done")
+			local closeLog5 = LastLog("fullscan.ah_closed_arriving")
+			AssertTrue(closeLog5 ~= nil and closeLog5.data.case == "finished" and closeLog5.data.partial == false, "logs finished case for 0.1 s gaps")
 		end)
 
 		if unsub then unsub() end
