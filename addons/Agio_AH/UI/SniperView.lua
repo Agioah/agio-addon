@@ -1429,8 +1429,8 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 						return
 					end
 					Engine.BeginBuy()
-					executePurchase({ source = "sniper", item = g, offer = offer, onEnd = function(purchased)
-						Engine.EndBuy(a, purchased == true)
+					executePurchase({ source = "sniper", item = g, offer = offer, onEnd = function(purchased, reason)
+						Engine.EndBuy(a, purchased == true, reason)
 						RenderResults()
 					end })
 				end)

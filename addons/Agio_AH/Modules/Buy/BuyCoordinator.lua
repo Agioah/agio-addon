@@ -121,10 +121,11 @@ local function EndAttempt(key, purchased, reason)
 	end
 end
 
--- Ends one click that never queued its onEnd (a click that opened a prompt and was dismissed, or that could not start).
-local function EndClick(onEnd, purchased)
+-- Ends one click that never queued its onEnd (a click that opened a prompt and was dismissed, or that could not start). The
+-- reason of a refusal is passed on as EndAttempt passes it.
+local function EndClick(onEnd, purchased, reason)
 	if onEnd then
-		Agio.SafeCall(LOG, "attempt.onEnd", onEnd, purchased == true)
+		Agio.SafeCall(LOG, "attempt.onEnd", onEnd, purchased == true, reason)
 	end
 end
 
@@ -408,8 +409,9 @@ local function ConfirmQuote(q, feedback)
 		if presenter and presenter.ShowOfferGone then
 			presenter.ShowOfferGone()
 		end
-		-- The row's click ends here (nothing bought), so its attempt is never left open.
-		EndClick(onEnd, false)
+		-- The row's click ends here (nothing bought), so its attempt is never left open. Its reason is the offer gone one the
+		-- toast above names, so the Sniper row of that lot leaves its list too.
+		EndClick(onEnd, false, Refusal.OFFER_GONE)
 		return
 	end
 	local itemID = q.offer.itemID or q.item.id
@@ -637,7 +639,7 @@ local function RequestCommodity(item, offer, radar, onDone, qty, onEnd, mode, as
 			if not ok and not IsDismissal(reason) then
 				ShowRefusal(reason)
 			end
-			EndAttempt(key, ok == true)
+			EndAttempt(key, ok == true, reason)
 		end,
 		offer.maxTotalCost,
 		item and item.name or nil

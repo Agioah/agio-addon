@@ -100,7 +100,6 @@ local phase = "browse" -- "browse" | "search"
 local buyDepth = 0
 
 local results = {}
-local seenKeys = {}
 local tickFrame = nil
 local tickElapsed = 0
 local eventsBound = false
@@ -314,13 +313,57 @@ local function Now()
 end
 
 -- Only the results of the category being read go stale: the rows of the other categories stay as they are until their
--- own turn comes, so a scan pass never overwrites the list the player is reading.
+-- own turn comes, so a scan pass never overwrites the list the player is reading. A stale row is awaiting the answer of
+-- its item: the pass searches every such row again (CollectCandidates), and its answer keeps or removes it.
 local function MarkCategoryStale(catName)
 	for i = 1, #results do
 		if results[i].category == catName then
 			results[i].stale = true
 		end
 	end
+end
+
+-- Removes the rows that `drop` selects and logs how many went, per item, with the reason. Returns how
+-- many rows went; nothing is logged when none did.
+---@param drop fun(row: table): boolean
+---@param reason string no_answer | not_offered | other_view | house_closed | category_off | offer_gone
+---@return integer
+local function RetireRows(drop, reason)
+	local perItem, items = {}, {}
+	local total = 0
+	for i = #results, 1, -1 do
+		local entry = results[i]
+		if drop(entry) then
+			table.remove(results, i)
+			total = total + 1
+			local k = entry.itemKeyStr
+			if not perItem[k] then
+				perItem[k] = { itemID = entry.itemID, removed = 0 }
+				items[#items + 1] = k
+			end
+			perItem[k].removed = perItem[k].removed + 1
+		end
+	end
+	for i = 1, #items do
+		local info = perItem[items[i]]
+		Agio.Log("info", "ah.sniper", "rows.retired", "Sniper rows of a lot no longer for sale were removed", {
+			itemID = info.itemID, removed = info.removed, reason = reason,
+		})
+	end
+	return total
+end
+
+-- The rows of one item (by its key string).
+---@param itemKeyStr string|nil
+---@param reason string
+---@return integer
+local function RetireItemRows(itemKeyStr, reason)
+	if not itemKeyStr then
+		return 0
+	end
+	return RetireRows(function(row)
+		return row.itemKeyStr == itemKeyStr
+	end, reason)
 end
 
 local function ResetKeyBatchState()
@@ -458,6 +501,32 @@ local function BuildCategoryQueue()
 	end
 end
 
+-- Rebuilds the queue and retires the rows of every category it no longer holds: a deselected category, a BiS list that left
+-- the scan, and the old name of a renamed BiS category (its rows would never be rechecked under that name). The queue names
+-- its categories by row.category; with nothing selected it holds the one "Global" category. A threshold change keeps the rows.
+local function RebuildQueue()
+	local before = {}
+	for i = 1, #catQueue do
+		before[catQueue[i].name] = true
+	end
+	BuildCategoryQueue()
+	local after = {}
+	for i = 1, #catQueue do
+		after[catQueue[i].name] = true
+	end
+	local gone = {}
+	for name in pairs(before) do
+		if not after[name] then
+			gone[name] = true
+		end
+	end
+	if next(gone) ~= nil then
+		RetireRows(function(row)
+			return gone[row.category] == true
+		end, "category_off")
+	end
+end
+
 -- The classes of the BiS list (the shipped ones joined with Agio Sync's), or an empty list when neither has classes.
 local function BisClassList()
 	if not BisAvailable() then
@@ -527,7 +596,6 @@ local function RemoveAuction(auction)
 	if not auction then
 		return
 	end
-	seenKeys[auction.key] = nil
 	for i = #results, 1, -1 do
 		if results[i] == auction or results[i].key == auction.key then
 			table.remove(results, i)
@@ -553,14 +621,23 @@ local function NextCategory()
 	ResetKeyBatchState()
 end
 
--- Browse results of the current category: keep the items whose lowest price is under the sniper threshold.
+-- Browse results of the current category: the candidates are the items whose lowest price is under the sniper threshold
+-- (at most MAX_CANDIDATES) and, first, every item that still has rows of this category. Those rechecks are searched even
+-- when the browse no longer returns them, or returns them over the threshold or past the cap: a lot that sold out leaves
+-- the list only when its item is searched again. An item that is both is one candidate, the browse item, moved first.
+-- Returns the browse count and the number of candidates under the threshold (the rechecks are not counted).
 local function CollectCandidates(sourceItems)
 	local fresh = sourceItems or (Agio.AH.Query.GetBrowseItems() or {})
+	local catName = currentCat and currentCat.name or "Global"
 	local th = Thresholds()
 	local maxFactor = th.maxPct / 100
+	local browseByKey = {}
 	local picked = {}
 	for i = 1, #fresh do
 		local it = fresh[i]
+		if it.key then
+			browseByKey[it.key] = it
+		end
 		local minPrice = tonumber(it.minPrice) or 0
 		if minPrice > 0 and it.itemKey then
 			local market = ResolveMarket(it)
@@ -570,15 +647,46 @@ local function CollectCandidates(sourceItems)
 		end
 	end
 	table.sort(picked, function(a, b) return a.pct < b.pct end)
-	candidates = {}
+	local underThreshold = {}
 	for i = 1, math.min(#picked, MAX_CANDIDATES) do
-		candidates[#candidates + 1] = picked[i]
+		underThreshold[#underThreshold + 1] = picked[i]
 	end
+
+	candidates = {}
+	local rechecked = {}
+	for i = 1, #results do
+		local row = results[i]
+		local key = row.itemKeyStr
+		if row.category == catName and key and not rechecked[key] then
+			local item = browseByKey[key]
+			if not (item and type(item.itemKey) == "table") then
+				item = {
+					key = key, itemKey = row.itemKey, id = row.itemID, name = row.name, quality = row.quality,
+					icon = row.icon, isCommodity = row.isCommodity, maxStack = row.maxStack,
+				}
+			end
+			if type(item.itemKey) == "table" then
+				rechecked[key] = true
+				local market = ResolveMarket(item)
+				if market <= 0 then
+					market = tonumber(row.typical) or 0
+				end
+				candidates[#candidates + 1] = { item = item, typical = market }
+			end
+		end
+	end
+	for i = 1, #underThreshold do
+		local cand = underThreshold[i]
+		if not rechecked[cand.item.key] then
+			candidates[#candidates + 1] = cand
+		end
+	end
+
 	if Agio.HistoryStore and Agio.HistoryStore.InvalidateRelevance then
 		Agio.HistoryStore.InvalidateRelevance()
 	end
 	candidateIdx = 0
-	return #fresh, #candidates
+	return #fresh, #underThreshold
 end
 
 local function FinishBrowse()
@@ -591,8 +699,9 @@ local function FinishBrowse()
 	SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_browse_done", catName, total, found))
 end
 
--- Whether the client holds every result of this item search. nil (the client cannot tell) counts as incomplete: an
--- incomplete answer updates and adds rows but never removes the ones already shown.
+-- Whether the client holds every result of this item search. nil (the client cannot tell) counts as incomplete. An
+-- incomplete answer is read as far as it goes: the rows whose lot it offers are kept, the others are removed; an incomplete
+-- empty answer confirms nothing, so it removes every row of the item (see ProcessSearchResults).
 local function IsSearchAnswerComplete(it, isComm)
 	local api = Agio.AH and Agio.AH.Api
 	if not api then
@@ -607,6 +716,21 @@ local function IsSearchAnswerComplete(it, isComm)
 	return type(api.HasFullItemSearchResults) == "function"
 		and it.itemKey ~= nil
 		and api.HasFullItemSearchResults(it.itemKey) == true
+end
+
+-- The identity of one offer's lot inside its item: the auction id when the client gives it, the search index when it hides
+-- the id (commodities), and the answer position only as a last resort. A row's key is its item key plus this part.
+---@param o table an offer of the answer
+---@param i integer the offer's position in the answer
+---@return string
+local function LotIdPart(o, i)
+	if o.auctionID ~= nil then
+		return "a:" .. tostring(o.auctionID)
+	end
+	if o.searchIndex ~= nil then
+		return "s:" .. tostring(o.searchIndex)
+	end
+	return "i:" .. tostring(i)
 end
 
 local function ProcessSearchResults()
@@ -698,17 +822,7 @@ local function ProcessSearchResults()
 			-- The sellers the client names for this lot (0 when it gives none): a count, never a name.
 			local sellers = math.floor(tonumber(o.ownerCount) or 0)
 			if LeavesProfit(netSale, buyout) then
-				-- Stable lot identity: the auction id when the client gives it, the search index when it hides the id
-				-- (commodities), and the answer position only as a last resort.
-				local idPart
-				if o.auctionID ~= nil then
-					idPart = "a:" .. tostring(o.auctionID)
-				elseif o.searchIndex ~= nil then
-					idPart = "s:" .. tostring(o.searchIndex)
-				else
-					idPart = "i:" .. tostring(i)
-				end
-				local dKey = keyStr .. ":" .. idPart
+				local dKey = keyStr .. ":" .. LotIdPart(o, i)
 				if not fresh[dKey] then
 					order[#order + 1] = dKey
 				end
@@ -747,26 +861,20 @@ local function ProcessSearchResults()
 		end
 	end
 
-	-- The rows the item already had are updated in place. Only a complete answer may remove the lots the client no
-	-- longer offers; a partial or empty one keeps the shown rows and marks them stale. Every row of the item takes the
-	-- offer count of this answer, also a lower one, so a stale row never keeps an old count alive. An empty incomplete
-	-- answer is no answer: the counts stay.
-	local answered = #offers > 0 or complete
-	for i = #results, 1, -1 do
+	-- The rows the item already had: a row whose lot this answer does not offer is removed, complete or not (an incomplete
+	-- empty answer confirms nothing, so it removes them all). The rows it offers are updated in place, and each takes the
+	-- offer count of this answer, also a lower one. The lots still to add are the ones left in `fresh`.
+	local reason = (#offers == 0 and not complete) and "no_answer" or "not_offered"
+	RetireRows(function(entry)
+		return entry.itemKeyStr == keyStr and not fresh[entry.key]
+	end, reason)
+	for i = 1, #results do
 		local entry = results[i]
 		if entry.itemKeyStr == keyStr then
-			if answered then
-				entry.crowdLots = crowdLots
-			end
 			local updated = fresh[entry.key]
 			if updated then
 				CopyResultFields(entry, updated)
 				fresh[entry.key] = nil
-			elseif complete == true then
-				seenKeys[entry.key] = nil
-				table.remove(results, i)
-			else
-				entry.stale = true
 			end
 		end
 	end
@@ -776,15 +884,11 @@ local function ProcessSearchResults()
 	for i = 1, #order do
 		local entry = fresh[order[i]]
 		if entry then
-			seenKeys[entry.key] = entry
 			results[#results + 1] = entry
 			if #results > MAX_RESULTS then
 				for j = 1, #results do
 					if results[j].stale == true then
-						local removed = table.remove(results, j)
-						if removed then
-							seenKeys[removed.key] = nil
-						end
+						table.remove(results, j)
 						break
 					end
 				end
@@ -812,6 +916,8 @@ local function Watchdog(myToken, what)
 				Agio.Log("warn", "ah.sniper", "search.watchdog", "Sniper item search timed out", { what = what })
 				queryToken = queryToken + 1
 				retryAt = 0
+				-- No answer in time confirms nothing: the item's rows go (a refused send never gets here, it keeps them).
+				RetireItemRows(currentCandidate and currentCandidate.item.key, "no_answer")
 				currentCandidate = nil
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
 			end
@@ -980,37 +1086,113 @@ local function IsRequestedAnswer(answer)
 	return true
 end
 
-local function OnSearchResults(_, answer)
-	if state ~= STATE_SEARCHING then
-		return
+-- Whether an answer names the item of a row: an item key table (Query.SameItemKey) or a commodity's item id (ItemKey.ToID), as
+-- IsRequestedAnswer tests it.
+---@param answer any
+---@param row table
+---@return boolean
+local function AnswerNamesRow(answer, row)
+	if type(answer) == "table" then
+		return Agio.AH.Query.SameItemKey(row.itemKey, answer)
 	end
-	if not IsRequestedAnswer(answer) then
+	if type(answer) == "number" then
+		return Agio.ItemKey.ToID(row.itemKey) == answer
+	end
+	return false
+end
+
+-- An answer of another view (the Buy tab's Ver, for one) that names an item with rows: when it is complete, the rows of that
+-- item whose lot it does not hold are removed. It never adds a row and never reprices one. A commodity lot is held by an offer
+-- of another player at its price or below (a commodity's identity may be only its search index); a non-commodity lot is held
+-- by its auction id, through the same identity as the row key (LotIdPart). Nothing is read from the client unless a row
+-- names the item of the answer. Returns the rows removed.
+---@param answer any the answer's argument: an item key table, or the item id of a commodity answer
+---@return integer
+local function RetireRowsOfOtherView(answer)
+	if answer == nil then
+		return 0
+	end
+	local samples, seen = {}, {}
+	for i = 1, #results do
+		local row = results[i]
+		local key = row.itemKeyStr
+		if key and not seen[key] and AnswerNamesRow(answer, row) then
+			seen[key] = true
+			samples[#samples + 1] = row
+		end
+	end
+	local removed = 0
+	for s = 1, #samples do
+		local sample = samples[s]
+		local keyStr = sample.itemKeyStr
+		local offers, isComm = Agio.AH.Query.GetSearchOffers(sample.itemKey, sample.isCommodity)
+		if IsSearchAnswerComplete({ id = sample.itemID, itemKey = sample.itemKey }, isComm) then
+			local held
+			if isComm == true then
+				local best = nil
+				for i = 1, #offers do
+					local o = offers[i]
+					local unit = tonumber(o.unitPrice) or tonumber(o.price) or 0
+					if unit > 0 and not o.isMine and (best == nil or unit < best) then
+						best = unit
+					end
+				end
+				held = function(row)
+					return best ~= nil and best <= (row.unitPrice or 0)
+				end
+			else
+				local lots = {}
+				for i = 1, #offers do
+					lots[keyStr .. ":" .. LotIdPart(offers[i], i)] = true
+				end
+				held = function(row)
+					return lots[row.key] == true
+				end
+			end
+			removed = removed + RetireRows(function(row)
+				return row.itemKeyStr == keyStr and not held(row)
+			end, "other_view")
+		end
+	end
+	return removed
+end
+
+local function OnSearchResults(_, answer)
+	if state == STATE_SEARCHING and IsRequestedAnswer(answer) then
+		-- The answer must belong to the search the Sniper sent. When the Buy tab searches the same item, only the module
+		-- that sent the latest search reads it (AuctionQueryService.SearchOwner normalizes table and number payloads).
+		local want = currentCandidate and currentCandidate.item.itemKey
+		local ownerFn = Agio.AH.Query and Agio.AH.Query.SearchOwner
+		local owner = "sniper"
+		if type(ownerFn) == "function" and want then
+			owner = ownerFn(want)
+		end
+		if owner == "sniper" then
+			queryToken = queryToken + 1
+			local waited = currentCandidate
+			-- A processing error must not wedge the state with its watchdog token already spent: fall back to the next item.
+			local ok = Agio.SafeCall("ah.sniper", "search.process", ProcessSearchResults)
+			if not ok then
+				-- An answer that could not be read confirms nothing: the item's rows go.
+				RetireItemRows(waited and waited.item.key, "no_answer")
+				currentCandidate = nil
+				retryAt = 0
+				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
+			end
+			return
+		end
+		Agio.Log("debug", "ah.sniper", "search.answer.owner", "Search answer of another module ignored while the Sniper waits", {
+			owner = owner,
+			answerItemID = type(answer) == "table" and answer.itemID or answer,
+		})
+	elseif state == STATE_SEARCHING then
 		Agio.Log("debug", "ah.sniper", "search.answer.other", "Search answer of another item ignored while the Sniper waits", {
 			answerItemID = type(answer) == "table" and answer.itemID or answer,
 		})
-		return
 	end
-	-- The answer must belong to the search the Sniper sent. When the Buy tab searches the same item, only the module
-	-- that sent the latest search reads it (AuctionQueryService.SearchOwner normalizes table and number payloads).
-	local want = currentCandidate and currentCandidate.item.itemKey
-	local ownerFn = Agio.AH.Query and Agio.AH.Query.SearchOwner
-	if type(ownerFn) == "function" and want then
-		local owner = ownerFn(want)
-		if owner ~= "sniper" then
-			Agio.Log("debug", "ah.sniper", "search.answer.owner", "Search answer of another module ignored while the Sniper waits", {
-				owner = owner,
-				answerItemID = type(answer) == "table" and answer.itemID or answer,
-			})
-			return
-		end
-	end
-	queryToken = queryToken + 1
-	-- A processing error must not wedge the state with its watchdog token already spent: fall back to the next item.
-	local ok = Agio.SafeCall("ah.sniper", "search.process", ProcessSearchResults)
-	if not ok then
-		currentCandidate = nil
-		retryAt = 0
-		SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
+	-- Any other answer: a complete one removes the rows of its item that it does not hold.
+	if RetireRowsOfOtherView(answer) > 0 then
+		EmitUpdate()
 	end
 end
 
@@ -1054,8 +1236,9 @@ local SNIPER_PREFERENCES = {
 if Agio.Events and Agio.Events.On then
 	Agio.Events.On("CONFIG_CHANGED", function(key)
 		if SNIPER_PREFERENCES[key] then
-			-- The queue follows the selection: it is rebuilt before the scan restarts from its first category.
-			BuildCategoryQueue()
+			-- The queue follows the selection: it is rebuilt before the scan restarts from its first category. The rows of a
+			-- category that left the selection go at once, also while the scan is idle or paused.
+			RebuildQueue()
 			RestartRun()
 			EmitUpdate()
 		end
@@ -1090,8 +1273,12 @@ local function Step()
 	end
 
 	if not currentCat then
-		BuildCategoryQueue()
+		RebuildQueue()
 		currentCat = catQueue[catCursor]
+	end
+	-- The queue always holds at least one category (the "Global" one when nothing is selected).
+	if not currentCat then
+		return
 	end
 
 	if phase == "browse" then
@@ -1107,11 +1294,12 @@ local function Step()
 				batchBrowseSeen = {}
 				MarkCategoryStale(catName)
 			end
+			local batches = keyBatches or {}
 			-- A retry or a resume sends the batch that was already counted; only a new batch moves the cursor.
 			if not keyBatchPending then
 				keyBatchIdx = keyBatchIdx + 1
 			end
-			local batch = keyBatches[keyBatchIdx]
+			local batch = batches[keyBatchIdx]
 			if not batch then
 				FinishBrowse()
 				return
@@ -1119,11 +1307,11 @@ local function Step()
 			keyBatchPending = true
 			queryToken = queryToken + 1
 			local myToken = queryToken
-			SetState(STATE_QUERYING, string.format("%s (%d/%d)...", catName, keyBatchIdx, #keyBatches))
+			SetState(STATE_QUERYING, string.format("%s (%d/%d)...", catName, keyBatchIdx, #batches))
 			local ok, reason = Agio.AH.Query.SearchItemKeys(batch)
 			if not ok then
 				Agio.Log("warn", "ah.sniper", "browse.keys.refused", "Sniper item-keys search refused: the scan waits and sends it again", {
-					category = catName, batch = keyBatchIdx, totalBatches = #keyBatches, reason = reason,
+					category = catName, batch = keyBatchIdx, totalBatches = #batches, reason = reason,
 				})
 				WaitTurn()
 				return
@@ -1186,12 +1374,20 @@ local function EnsureRuntimeHooks()
 		Agio.Events.RegisterWoWEvent("COMMODITY_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
+			-- Every lot in the list was read from this house, so closing it empties the list, whatever the state of the scan.
+			-- The scan keeps its place (its candidates are searched again when the house opens); a row comes back only when
+			-- its lot is still for sale.
+			RetireRows(function()
+				return true
+			end, "house_closed")
 			-- A paused scan stays paused: closing the house never turns it into a scan that resumes by itself.
 			if state ~= STATE_IDLE and state ~= STATE_PAUSED and not suspended then
 				-- The scan keeps its place: a step in flight is ignored and the next one waits for the house to open.
 				queryToken = queryToken + 1
 				suspended = true
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_ah_closed"))
+			else
+				EmitUpdate()
 			end
 		end)
 	end
@@ -1340,7 +1536,7 @@ function SniperEngine.Start()
 	end
 	EnsureUsualStore("sniper.start")
 	EnsureRuntimeHooks()
-	BuildCategoryQueue()
+	RebuildQueue()
 	catCursor = 1
 	currentCat = catQueue[1]
 	phase = "browse"
@@ -1404,12 +1600,6 @@ end
 ---@param list table[]
 function SniperEngine.SetResultsForTests(list)
 	results = list or {}
-	seenKeys = {}
-	for i = 1, #results do
-		if results[i].key then
-			seenKeys[results[i].key] = results[i]
-		end
-	end
 	EmitUpdate()
 end
 
@@ -1462,7 +1652,6 @@ end
 
 function SniperEngine.ClearResults()
 	results = {}
-	seenKeys = {}
 	EmitUpdate()
 end
 
@@ -1679,13 +1868,22 @@ function SniperEngine.BeginBuy()
 end
 
 --- Called when a purchase attempt ends for any reason (confirmed, refused, failed, cancelled, the Auction House closed,
---- or waiting for the client). The bought auction leaves the list when `ok`; the scan was never waiting for this call.
+--- or waiting for the client). The bought auction leaves the list when `ok`; a lot the house no longer offers (`reason` is
+--- OFFER_GONE) leaves it too. Any other failure keeps the row. The scan was never waiting for this call.
 ---@param auction table
 ---@param ok boolean
-function SniperEngine.EndBuy(auction, ok)
+---@param reason string|nil the refusal of a failed attempt (PurchaseRefusal)
+function SniperEngine.EndBuy(auction, ok, reason)
 	if ok then
 		RemoveAuction(auction)
 		EmitUpdate()
+	elseif auction and reason == Agio.Enums.PurchaseRefusal.OFFER_GONE then
+		local removed = RetireRows(function(row)
+			return row == auction or row.key == auction.key
+		end, "offer_gone")
+		if removed > 0 then
+			EmitUpdate()
+		end
 	end
 	if buyDepth > 0 then
 		buyDepth = buyDepth - 1
@@ -1698,7 +1896,8 @@ end
 -- Agio Sync came or went: the queue is built again, a running scan starts its new queue, and the
 -- Sniper view redraws its category list (OnUpdate).
 Agio.Sync.OnFeatureChange("bis_leveling", function()
-	BuildCategoryQueue()
+	-- The BiS category may be renamed with the list: its rows under the old name leave with it (RebuildQueue).
+	RebuildQueue()
 	RestartRun()
 	EmitUpdate()
 end)

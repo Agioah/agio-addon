@@ -60,7 +60,7 @@ return function(Test, AssertEq, AssertTrue)
 		Gate.IsBusy = function() return false end
 		Gate.IsPurchaseHeld = function() return false end
 		Gate.IsReadyToSend = function() return true end
-		Gate.CanSend = function() return true end
+		Gate.CanSend = function() return opts.sendGate ~= false, Agio.Enums.PurchaseRefusal.BUSY end
 		Query.GetCategories = function()
 			return opts.categories or { { id = "1", name = "Uno", filters = { { classID = 1 } } } }
 		end
@@ -332,7 +332,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Sniper results: an incomplete answer keeps the shown rows; a complete empty one removes them", function()
+	Test("Sniper results: an answer removes the rows it does not confirm; an incomplete empty one removes them all", function()
 		local item = Item(920, 30, false)
 		local opts = {
 			offers = { Lot(1, 30, 1), Lot(2, 40, 1) },
@@ -346,16 +346,30 @@ return function(Test, AssertEq, AssertTrue)
 			env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
 			AssertEq(#Engine.GetGroups()[1].auctions, 2, "the complete first answer captures two rows")
 
-			opts.offers = {}
+			opts.offers = { Lot(1, 30, 1) }
 			opts.fullItem = false
 			Query.SearchItem(item.itemKey, "sniper")
 			Engine.WaitAnswerForTests(item, 100)
 			env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
 			local kept = Engine.GetGroups()[1]
-			AssertEq(#kept.auctions, 2, "an incomplete empty answer keeps both rows")
-			AssertTrue(kept.auctions[1].stale == true and kept.auctions[2].stale == true, "and marks them stale")
+			AssertEq(#kept.auctions, 1, "an incomplete answer keeps the lot it offers and removes the one it does not")
+			AssertEq(kept.auctions[1].auctionID, 1, "the row kept is the lot still offered")
+			AssertTrue(kept.auctions[1].stale ~= true, "and that row is active, not stale")
 
+			opts.offers = {}
+			Query.SearchItem(item.itemKey, "sniper")
+			Engine.WaitAnswerForTests(item, 100)
+			env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
+			AssertEq(#Engine.GetGroups(), 0, "an incomplete empty answer confirms nothing: the rows go")
+
+			opts.offers = { Lot(1, 30, 1), Lot(2, 40, 1) }
 			opts.fullItem = true
+			Query.SearchItem(item.itemKey, "sniper")
+			Engine.WaitAnswerForTests(item, 100)
+			env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
+			AssertEq(#Engine.GetGroups()[1].auctions, 2, "a complete answer captures the two lots again")
+
+			opts.offers = {}
 			Query.SearchItem(item.itemKey, "sniper")
 			Engine.WaitAnswerForTests(item, 100)
 			env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
@@ -605,7 +619,7 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 
-		Test("Sniper offer limit: a later answer with fewer offers shows the item again, stale rows included", function()
+		Test("Sniper offer limit: a later answer with fewer offers shows the item again; the lots it no longer offers leave", function()
 			local item = Stackable(944)
 			local opts = { offers = { Off(1, 50), Off(2, 60), Off(3, 70), Off(4, 75) }, offerCommodity = false, fullItem = true, maxCrowdLots = 3 }
 			WithEngineStub(opts, function(env)
@@ -614,7 +628,7 @@ return function(Test, AssertEq, AssertTrue)
 				opts.fullItem = false
 				local groups = AnswerWith(env, item)
 				AssertEq(#groups, 1, "two offers now count 2: the item shows again")
-				AssertEq(#groups[1].auctions, 4, "the two stale rows stay with the two updated ones")
+				AssertEq(#groups[1].auctions, 2, "the two rows of the lots no longer offered are removed, the two offered stay")
 				for i = 1, #groups[1].auctions do
 					AssertEq(groups[1].auctions[i].crowdLots, 2, "every row takes the count of the newest answer")
 				end
@@ -800,7 +814,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(A(30000000), 80, "above 2500 g: 80 %")
 		end)
 
-		Test("Sniper resale: normal supply removes the rows of a complete answer; a partial answer keeps them stale", function()
+		Test("Sniper resale: normal supply removes the rows, from a complete answer or a partial one", function()
 			local item = NonStackable(954)
 			local opts = { offers = { Off(1, 50), Off(2, 95, 30) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
 			WithEngineStub(opts, function(env)
@@ -811,10 +825,9 @@ return function(Test, AssertEq, AssertTrue)
 				opts.offers = { Off(1, 50, 10), Off(3, 90, 1) }
 				opts.fullItem = false
 				groups = AnswerWith(env, item)
-				AssertEq(#groups, 1, "a partial answer that makes it normal supply keeps the row")
-				AssertTrue(groups[1].auctions[1].stale == true, "and marks it stale")
+				AssertEq(#groups, 0, "a partial answer that makes it normal supply removes the row: it confirms no lot of it")
 				opts.fullItem = true
-				AssertEq(#AnswerWith(env, item), 0, "a complete answer that makes it normal supply removes the row")
+				AssertEq(#AnswerWith(env, item), 0, "a complete answer that makes it normal supply keeps it removed")
 			end)
 		end)
 
@@ -835,5 +848,300 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(reason, "over_threshold", "for the margin of its resale price")
 			lot.maxStack = nil
 			AssertEq((Engine.CheckBuy(lot, { maxPct = 80 })), true, "a stackable lot keeps the market rule")
+		end)
+
+		-- A captured row as ProcessSearchResults leaves it: a non-commodity lot by its auction id, a commodity lot by its search index.
+		local function RowOf(item, auctionID, unit, category)
+			return {
+				key = item.key .. ":a:" .. tostring(auctionID), itemKeyStr = item.key, itemKey = item.itemKey, itemID = item.id,
+				id = item.id, isCommodity = false, auctionID = auctionID, name = item.name, quality = item.quality, icon = item.icon,
+				count = 1, unitPrice = unit, buyout = unit, typical = 100, pctMarket = unit, estProfit = 50, owner = "",
+				category = category, stale = false, crowdLots = 0,
+			}
+		end
+		local function CommodityRowOf(item, searchIndex, unit, category)
+			local row = RowOf(item, nil, unit, category)
+			row.key = item.key .. ":s:" .. tostring(searchIndex)
+			row.isCommodity = true
+			row.auctionID = nil
+			row.searchIndex = searchIndex
+			return row
+		end
+		local function CountSearches(env, itemID)
+			local n = 0
+			for i = 1, #env.searchCalls do
+				if env.searchCalls[i].itemID == itemID then
+					n = n + 1
+				end
+			end
+			return n
+		end
+
+		Test("Sniper rechecks: a sold item the next browse no longer returns is searched again and its row goes", function()
+			local item = Item(901, 30, false)
+			local opts = { browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0, clock = 1000 }
+			WithEngineStub(opts, function(env)
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				AssertEq(#Engine.GetGroups(), 1, "the first pass lists the lot")
+
+				-- The next pass: the lot sold out and the browse no longer returns its item.
+				opts.browseItems = {}
+				opts.offers = {}
+				opts.clock = 5000
+				env.tick(nil, 1) -- the pass ends: the next one starts after the cycle pause
+				opts.clock = 6000
+				BrowseAndAnswer(env)
+				AssertEq(select(2, Engine.GetState()), Agio.Strings.T("ah_sniper", "status_browse_done", "Uno", 0, 0),
+					"the browse holds no item under the threshold")
+				local _, queued = Engine.GetProgress()
+				AssertEq(queued, 1, "the sold item is a candidate: a recheck from its row")
+				SearchAndAnswer(env, false)
+				AssertEq(CountSearches(env, 901), 2, "the sold item is searched again in the second pass")
+				AssertEq(#Engine.GetGroups(), 0, "its complete empty answer removes the row")
+			end)
+		end)
+
+		Test("Sniper rechecks: a row whose lot is still for sale survives the recheck; an item both browsed and listed is one candidate", function()
+			local item = Item(901, 30, false)
+			local opts = { browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0, clock = 1000 }
+			WithEngineStub(opts, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				local _, queued = Engine.GetProgress()
+				AssertEq(queued, 1, "the browsed item listed as a row is one candidate")
+				SearchAndAnswer(env, false)
+				local groups = Engine.GetGroups()
+				AssertEq(#groups, 1, "the lot still for sale stays listed")
+				AssertEq(groups[1].auctions[1].auctionID, 1, "as the same row")
+				AssertTrue(groups[1].auctions[1].stale ~= true, "and it is active")
+			end)
+		end)
+
+		Test("Sniper rechecks: the rows of items cut by the 40-candidate cap are searched first, outside the cap", function()
+			local browse, rows = {}, {}
+			for i = 1, 45 do
+				local item = Item(1000 + i, i <= 40 and 30 or 70, false)
+				browse[#browse + 1] = item
+				if i > 40 then
+					rows[#rows + 1] = RowOf(item, i, 70, "Uno")
+				end
+			end
+			WithEngineStub({ browseItems = browse, offers = {}, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests(rows)
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				AssertEq(select(2, Engine.GetState()), Agio.Strings.T("ah_sniper", "status_browse_done", "Uno", 45, 40),
+					"40 candidates under the threshold are counted, the rechecks are not")
+				local _, queued = Engine.GetProgress()
+				AssertEq(queued, 45, "the five cut items come on top of the 40")
+				env.tick(nil, 1)
+				AssertEq(env.searchCalls[1].itemID, 1041, "the first search is a recheck of a cut item")
+			end)
+		end)
+
+		Test("Sniper watchdog: an item search without an answer in time removes the item's rows", function()
+			local item = Item(901, 30, false)
+			WithEngineStub({ browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				env.tick(nil, 1)
+				AssertEq(select(1, Engine.GetState()), "SEARCHING", "the item is being searched")
+				AssertEq(#Engine.GetGroups(), 1, "its row is shown while the answer is awaited")
+				env.timers[#env.timers].fn()
+				AssertEq(#Engine.GetGroups(), 0, "no answer in time confirms nothing: the row goes")
+				AssertEq(select(1, Engine.GetState()), "WAIT_READY", "the scan goes on")
+			end)
+		end)
+
+		Test("Sniper rechecks: a refused send keeps the rows and the scan waits to send it again", function()
+			local item = Item(901, 30, false)
+			local refused = { { sendResult = false }, { sendGate = false } }
+			for i = 1, #refused do
+				local opts = { browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+				opts.sendResult = refused[i].sendResult
+				opts.sendGate = refused[i].sendGate
+				WithEngineStub(opts, function(env)
+					Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+					AssertEq(Engine.Start(), true, "the Sniper starts")
+					BrowseAndAnswer(env)
+					local timers = #env.timers
+					env.tick(nil, 1)
+					AssertEq(#Engine.GetGroups(), 1, "a refused send is not a missing answer: the row stays")
+					AssertEq(select(1, Engine.GetState()), "WAIT_READY", "the scan waits its turn and sends it again")
+					AssertEq(#env.timers, timers, "no search was sent, so no watchdog was armed")
+				end)
+			end
+		end)
+
+		Test("Sniper: closing the Auction House empties the list, whatever the state of the scan", function()
+			WithEngineStub({}, function(env)
+				local item = Item(901, 30, false)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				env.handlers["AUCTION_HOUSE_CLOSED"]()
+				AssertEq(#Engine.GetGroups(), 0, "closing the house empties the list")
+				AssertEq(select(1, Engine.GetState()), "WAIT_READY", "the scan keeps its place, waiting for the house")
+
+				Engine.SetResultsForTests({ RowOf(item, 2, 30, "Uno") })
+				Engine.Pause("paused by test")
+				env.handlers["AUCTION_HOUSE_CLOSED"]()
+				AssertEq(#Engine.GetGroups(), 0, "closing the house empties the list also when paused")
+				AssertEq(select(1, Engine.GetState()), "PAUSED", "and the pause stays")
+
+				Engine.SetResultsForTests({ RowOf(item, 3, 30, "Uno") })
+				Engine.Stop("stopped by test")
+				env.handlers["AUCTION_HOUSE_CLOSED"]()
+				AssertEq(#Engine.GetGroups(), 0, "and when the scan is idle")
+			end)
+		end)
+
+		Test("Sniper: deselecting a category removes only its rows; a threshold change keeps them, also while idle", function()
+			local categories = {
+				{ id = "1", name = "Uno", filters = { { classID = 1 } } },
+				{ id = "2", name = "Dos", filters = { { classID = 2 } } },
+			}
+			WithEngineStub({ categories = categories, enabledCategories = { ["1"] = true, ["2"] = true } }, function(env)
+				local a, b = Item(901, 30, false), Item(902, 30, false)
+				Engine.SetResultsForTests({ RowOf(a, 1, 30, "Uno"), RowOf(b, 2, 30, "Dos") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				Agio.Config.Set("sniperCategories", { ["1"] = true })
+				local groups = Engine.GetGroups()
+				AssertEq(#groups, 1, "the row of the deselected category goes")
+				AssertEq(groups[1].itemID, 901, "the row of the category still selected stays")
+				Agio.Config.Set("sniperMaxPct", 90)
+				AssertEq(#Engine.GetGroups(), 1, "a threshold change keeps the rows")
+
+				Engine.Stop("stopped by test")
+				Engine.SetResultsForTests({ RowOf(a, 1, 30, "Uno"), RowOf(b, 2, 30, "Dos") })
+				Agio.Config.Set("sniperCategories", { ["2"] = true })
+				groups = Engine.GetGroups()
+				AssertEq(#groups, 1, "a deselection while idle removes its rows too")
+				AssertEq(groups[1].itemID, 902, "only the row of Dos is kept")
+			end)
+		end)
+
+		Test("Sniper: a complete answer of another view removes the rows of the lots it does not hold; an incomplete one removes none", function()
+			local item = Item(901, 30, false)
+			local opts = { offers = { Lot(1, 31, 1) }, offerCommodity = false, fullItem = false, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno"), RowOf(item, 2, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, item.itemKey)
+				AssertEq(#Engine.GetGroups()[1].auctions, 2, "an incomplete answer of another view removes nothing")
+
+				opts.fullItem = true
+				env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, item.itemKey)
+				local groups = Engine.GetGroups()
+				AssertEq(#groups[1].auctions, 1, "the complete answer removes the lot it does not hold")
+				AssertEq(groups[1].auctions[1].auctionID, 1, "the lot it holds stays")
+				AssertEq(groups[1].auctions[1].unitPrice, 30, "and keeps its price: the answer never reprices a row")
+			end)
+		end)
+
+		Test("Sniper: an answer of another view that names no row reads nothing from the client", function()
+			local item = Item(901, 30, false)
+			local opts = { offers = { Lot(1, 31, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				local reads = 0
+				local stubOffers = Query.GetSearchOffers
+				Query.GetSearchOffers = function(...)
+					reads = reads + 1
+					return stubOffers(...)
+				end
+				env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, Item(777, 30, false).itemKey)
+				AssertEq(reads, 0, "an answer of an item with no row is not read")
+				AssertEq(#Engine.GetGroups(), 1, "and the row stays")
+			end)
+		end)
+
+		Test("Sniper: a commodity answer of another view keeps a lot held at its price or below by another player", function()
+			local item = Item(930, 30, true)
+			local opts = {
+				offers = {
+					{ searchIndex = 1, unitPrice = 30, price = 30, qty = 1, isMarket = true, isMine = true },
+					{ searchIndex = 2, unitPrice = 40, price = 40, qty = 1, isMarket = true, isMine = false },
+				},
+				offerCommodity = true, fullCommodity = true, maxCrowdLots = 0,
+			}
+			WithEngineStub(opts, function(env)
+				Engine.SetResultsForTests({ CommodityRowOf(item, 1, 30, "Uno"), CommodityRowOf(item, 2, 35, "Uno"), CommodityRowOf(item, 3, 50, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				env.handlers["COMMODITY_SEARCH_RESULTS_UPDATED"](nil, 930)
+				local auctions = Engine.GetGroups()[1].auctions
+				AssertEq(#auctions, 1, "the lots at 30 (its own offer only) and 35 (another offer is cheaper) are gone")
+				AssertEq(auctions[1].searchIndex, 3, "the lot at 50 stays: another player offers 40 at or below it")
+			end)
+		end)
+
+		Test("Sniper purchase: an offer gone removes the row; another failure keeps it", function()
+			WithEngineStub({}, function(env)
+				local item = Item(901, 30, false)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				local row = Engine.GetGroups()[1].auctions[1]
+				Engine.BeginBuy()
+				Engine.EndBuy(row, false, Agio.Enums.PurchaseRefusal.CANCELLED)
+				AssertEq(#Engine.GetGroups(), 1, "a cancelled purchase keeps the row")
+				Engine.BeginBuy()
+				Engine.EndBuy(row, false, Agio.Enums.PurchaseRefusal.OFFER_GONE)
+				AssertEq(#Engine.GetGroups(), 0, "a purchase refused as offer gone removes the row")
+			end)
+		end)
+
+		Test("Buy: a non-commodity lot the house no longer lists is refused as offer gone", function()
+			local savedHas, savedLive = Api.Has, Query.GetLiveAuctionRow
+			local ok, reason
+			Api.Has = function() return true end
+			Query.GetLiveAuctionRow = function() return nil end
+			local called, err = pcall(function()
+				ok, reason = Agio.AH.Buy.BuySingle(5, 100, { itemID = 901, itemLevel = 0, itemSuffix = 0 }, "Item", 1,
+					{ itemID = 901, auctionID = 5, price = 100, qty = 1 }, function() end)
+			end)
+			Api.Has, Query.GetLiveAuctionRow = savedHas, savedLive
+			if not called then
+				error(err, 0)
+			end
+			AssertEq(ok, false, "the purchase is not sent")
+			AssertEq(reason, Agio.Enums.PurchaseRefusal.OFFER_GONE, "the vanished lot is an offer gone")
+		end)
+
+		Test("Sniper: an answer that cannot be read removes the rows of its item", function()
+			local item = Item(901, 30, false)
+			WithEngineStub({ browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				env.tick(nil, 1)
+				Query.GetSearchOffers = function()
+					error("the answer cannot be read", 0)
+				end
+				env.handlers["ITEM_SEARCH_RESULTS_UPDATED"]()
+				AssertEq(#Engine.GetGroups(), 0, "an answer that cannot be read confirms nothing: the row goes")
+				AssertEq(select(1, Engine.GetState()), "WAIT_READY", "the scan goes on")
+			end)
+		end)
+
+		Test("Sniper rows: only the live answer makes a row; a stored lowest and market never do", function()
+			local item = Item(950, 30, false)
+			WithEngineStub({ browseItems = { item }, offers = {}, fullItem = true, maxCrowdLots = 0 }, function(env)
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				AssertEq(#Engine.GetGroups(), 0, "an empty live answer gives no row, whatever the stored lowest (30) and market (100)")
+			end)
+			WithEngineStub({ browseItems = { item }, offers = { Lot(7, 35, 1) }, fullItem = true, maxCrowdLots = 0 }, function(env)
+				AssertEq(Engine.Start(), true, "the Sniper starts")
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				local groups = Engine.GetGroups()
+				AssertEq(#groups, 1, "a live lot makes its row")
+				AssertEq(groups[1].auctions[1].unitPrice, 35, "the row's price is the live one, not the stored lowest (30)")
+			end)
 		end)
 end
