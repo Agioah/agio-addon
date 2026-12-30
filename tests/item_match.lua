@@ -52,4 +52,110 @@ Test("ItemMatch: a parsed query is reused for many names, and its text is plain"
 	AssertTrue(M.Matches("Frasco [raro]", "[raro"), "a bracket in the query is found as text")
 end)
 
+-- Issue #251 table (excluding comma separator row "runa, lino", which is not decided yet).
+local ISSUE_CASES = {
+	{ query = "LINGOTE", item = "Lingote de cobre" },
+	{ query = "pocion", item = "Poción de sanación" },
+	{ query = "runi; lino", item = "Paño de lino" },
+	{ query = "lingote cobre", item = "Lingote de cobre" },
+	{ query = "cobre lingote", item = "Lingote de cobre" },
+	{ query = "bar copper", item = "Copper Bar" },
+	{ query = "ling cob", item = "Lingote de cobre" },
+	{ query = "lingote  cobre", item = "Lingote de cobre" },
+	{ query = "lingotes de cobre", item = "Lingote de cobre" },
+	{ query = "aceite zahori", item = "Aceite de zahorí" },
+	{ query = "wizards oil", item = "Wizard's Oil" },
+	{ query = "lingoe de cobre", item = "Lingote de cobre" },
+	{ query = "coper bar", item = "Copper Bar" },
+	{ query = "медный", item = "Медный слиток" },
+}
+
+local function WideTwoPass(item, query, opts)
+	local parts = M.ParseWide(query, opts)
+	if M.MatchesWide(item, parts, false) then
+		return true
+	end
+	if parts.hasFuzzy then
+		return M.MatchesWide(item, parts, true)
+	end
+	return false
+end
+
+Test("ItemMatch wide: passes every decided row of issue #251", function()
+	for i = 1, #ISSUE_CASES do
+		local c = ISSUE_CASES[i]
+		AssertTrue(WideTwoPass(c.item, c.query), string.format("wide match failed: %q -> %q", c.query, c.item))
+	end
+	AssertTrue(not WideTwoPass("Paño de lino", "runa, lino"), "comma must not separate searches")
+end)
+
+Test("ItemMatch wide: plural and fuzzy options can be turned off independently", function()
+	AssertTrue(not WideTwoPass("Lingote de cobre", "lingotes de cobre", { plural = false, fuzzy = false }), "plural=false disables plural match")
+	AssertTrue(WideTwoPass("Lingote de cobre", "cobre lingote", { plural = false }), "plural=false keeps word reordering")
+	AssertTrue(not WideTwoPass("Lingote de cobre", "lingoe de cobre", { fuzzy = false }), "fuzzy=false disables typo correction")
+	AssertTrue(not WideTwoPass("Copper Bar", "coper bar", { fuzzy = false }), "fuzzy=false disables English typo correction")
+	AssertTrue(WideTwoPass("Lingote de cobre", "lingotes de cobre", { fuzzy = false }), "fuzzy=false keeps plural match")
+	AssertTrue(WideTwoPass("Lingote de cobre", "lingote  cobre", { plural = false, fuzzy = false }), "core reordering/spaces stay on")
+end)
+
+Test("ItemMatch wide: exact and starts-with rank before inner and typo matches", function()
+	local qExact = M.ParseWide("cobre")
+	local rStart = M.ClassifyWide("Cobre puro", qExact, false)
+	local rWord = M.ClassifyWide("Lingote de cobre", qExact, false)
+	local rInner = M.ClassifyWide("Recobre", qExact, false)
+	AssertTrue(rStart ~= nil and rWord ~= nil and rInner ~= nil, "all three match")
+	AssertTrue(rStart < rWord and rWord < rInner, "start < word start < inner")
+
+	local qTypo = M.ParseWide("lingoe")
+	local rFuzzy = M.ClassifyWide("Lingote de cobre", qTypo, true)
+	AssertEq(rFuzzy, 4, "fuzzy match ranks last (4)")
+end)
+
+Test("ItemMatch wide fast paths: ItemFinder, BrowseIndex and ItemCatalog match the issue #251 table", function()
+	local Finder = Agio.UI and Agio.UI.ItemFinder
+	local BrowseIndex = Agio.AH and Agio.AH.BrowseIndex
+	local Catalog = Agio.ItemCatalog
+	for i = 1, #ISSUE_CASES do
+		local c = ISSUE_CASES[i]
+		local id = 990000 + i
+		if Finder and Finder.Rank then
+			local hits = Finder.Rank(c.query, { { id = id, name = c.item, units = 1 } })
+			AssertTrue(#hits == 1, string.format("ItemFinder.Rank failed: %q -> %q", c.query, c.item))
+		end
+		if BrowseIndex and BrowseIndex.StartNameSearch then
+			local got = nil
+			BrowseIndex.StartNameSearch({ entries = { { id = id, name = c.item } } }, c.query, function(hits)
+				got = hits
+			end, 10)
+			AssertTrue(got ~= nil and #got == 1, string.format("BrowseIndex.StartNameSearch failed: %q -> %q", c.query, c.item))
+		end
+		if Catalog and Catalog.SearchSellable then
+			local hits = Catalog.SearchSellable(c.query, {
+				limit = 10,
+				isKnown = function() return true end,
+				extra = { { id = id, name = c.item } },
+			})
+			AssertTrue(#hits >= 1, string.format("ItemCatalog.SearchSellable failed: %q -> %q", c.query, c.item))
+		end
+	end
+end)
+
+Test("ItemMatch strict: saved mail text rules keep exact substring behaviour", function()
+	AssertTrue(M.Matches("Lingote de cobre", "lingote de cobre"), "strict matches continuous substring")
+	AssertTrue(not M.Matches("Lingote de cobre", "lingote cobre"), "strict does not reorder or skip words")
+	AssertTrue(not M.Matches("Lingote de cobre", "cobre lingote"), "strict does not match reversed words")
+	AssertTrue(not M.Matches("Lingote de cobre", "lingotes de cobre"), "strict does not match plural")
+	AssertTrue(not M.Matches("Lingote de cobre", "lingoe de cobre"), "strict does not apply fuzzy correction")
+	local Alts = Agio.MODULES and Agio.MODULES.MailAlts
+	if Alts and Alts.TargetOf then
+		local rules = {
+			{ kind = "text", v = "lingote de cobre", alt = "Miner" },
+			{ kind = "text", v = "cobre lingote", alt = "WrongAlt" },
+		}
+		local hit = Alts.TargetOf({ itemID = 2840, name = "Lingote de cobre" }, rules, "MarketAlt")
+		local alt = type(hit) == "table" and hit.alt or hit
+		AssertEq(alt, "Miner", "saved text rule routes strictly")
+	end
+end)
+
 end

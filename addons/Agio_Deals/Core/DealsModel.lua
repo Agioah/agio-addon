@@ -475,28 +475,40 @@ function Model.Filter(rows, opts)
 	local showHidden = type(opts) == "table" and opts.showHidden == true
 	local query = type(opts) == "table" and opts.query or nil
 	local nameOf = type(opts) == "table" and opts.nameOf or nil
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(query) or nil
+	local matcher = Agio.ItemMatch
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
+	local parts = useWide and matcher.ParseWide(query) or (matcher and matcher.Parse(query) or nil)
 	local list = rows or {}
-	for i = 1, #list do
-		local row = list[i]
-		local salesOk = not withSales or (type(row.salesPerDay) == "number" and row.salesPerDay > 0)
-		local kindOk = true
-		if kind == "components" or kind == "equipment" or kind == "others" then
-			kindOk = Agio.ItemCatalog.Kind(row.id) == kind
+	local function RunPass(allowFuzzy)
+		for i = 1, #list do
+			local row = list[i]
+			local salesOk = not withSales or (type(row.salesPerDay) == "number" and row.salesPerDay > 0)
+			local kindOk = true
+			if kind == "components" or kind == "equipment" or kind == "others" then
+				kindOk = Agio.ItemCatalog.Kind(row.id) == kind
+			end
+			local ignored = Agio.Deals.Hidden.IsHidden(row.id) == true
+			local hiddenOk = ignored == showHidden
+			local queryOk = true
+			if parts and #parts > 0 then
+				local name = type(nameOf) == "function" and nameOf(row) or row.name
+				if useWide then
+					queryOk = matcher.MatchesWide(name, parts, allowFuzzy)
+				else
+					queryOk = matcher.Matches(name, parts)
+				end
+			elseif query and type(query) == "string" and query ~= "" and not parts then
+				local name = type(nameOf) == "function" and nameOf(row) or row.name
+				queryOk = matcher.Matches(name, query)
+			end
+			if salesOk and kindOk and hiddenOk and queryOk then
+				out[#out + 1] = row
+			end
 		end
-		local ignored = Agio.Deals.Hidden.IsHidden(row.id) == true
-		local hiddenOk = ignored == showHidden
-		local queryOk = true
-		if parts and #parts > 0 then
-			local name = type(nameOf) == "function" and nameOf(row) or row.name
-			queryOk = Agio.ItemMatch.Matches(name, parts)
-		elseif query and type(query) == "string" and query ~= "" and not parts then
-			local name = type(nameOf) == "function" and nameOf(row) or row.name
-			queryOk = Agio.ItemMatch.Matches(name, query)
-		end
-		if salesOk and kindOk and hiddenOk and queryOk then
-			out[#out + 1] = row
-		end
+	end
+	RunPass(false)
+	if #out == 0 and useWide and parts and #parts > 0 and parts.hasFuzzy then
+		RunPass(true)
 	end
 	return out
 end

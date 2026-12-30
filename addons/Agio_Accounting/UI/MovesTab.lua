@@ -271,11 +271,27 @@ function Moves.Create(host, ctx)
 	local function Filtered()
 		local out = {}
 		local rows = view._figures and view._figures.rows or {}
-		for i = 1, #rows do
-			local r = rows[i]
-			if (view._chip == "all" or r.cat == view._chip) and Agio.ItemMatch.Matches(r.name, view._query) then
-				out[#out + 1] = r
+		local matcher = Agio.ItemMatch
+		local parts = matcher.ParseWide and matcher.ParseWide(view._query) or matcher.Parse(view._query)
+		local useWide = matcher.MatchesWide ~= nil and parts.hasFuzzy ~= nil
+		local function RunPass(allowFuzzy)
+			for i = 1, #rows do
+				local r = rows[i]
+				local catOk = view._chip == "all" or r.cat == view._chip
+				local nameOk
+				if useWide then
+					nameOk = matcher.MatchesWide(r.name, parts, allowFuzzy)
+				else
+					nameOk = matcher.Matches(r.name, parts)
+				end
+				if catOk and nameOk then
+					out[#out + 1] = r
+				end
 			end
+		end
+		RunPass(false)
+		if #out == 0 and useWide and parts.hasFuzzy then
+			RunPass(true)
 		end
 		return out
 	end

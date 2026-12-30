@@ -105,6 +105,9 @@ end
 ---@return string
 function Finder.Fold(text)
 	local s = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if Agio.ItemMatch and Agio.ItemMatch.NormalizeWide then
+		return Agio.ItemMatch.NormalizeWide(s)
+	end
 	if Agio.ItemMatch and Agio.ItemMatch.Normalize then
 		return Agio.ItemMatch.Normalize(s)
 	end
@@ -131,22 +134,38 @@ end
 ---@param entries table[]
 ---@return table[] owned  the matching owned entries, in the order of the panel
 function Finder.Rank(query, entries)
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(query) or nil
+	local matcher = Agio.ItemMatch
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWideFolded ~= nil
+	local wideParts = useWide and matcher.ParseWide(query) or nil
+	local parts = (not useWide and matcher) and matcher.Parse(query) or nil
 	local key = Finder.Fold(query)
-	local blank = (parts and #parts == 0) or (not parts and key == "")
+	local blank = (wideParts and #wideParts == 0) or (parts and #parts == 0) or (not wideParts and not parts and key == "")
 	local owned = {}
 	for i = 1, #entries do
 		local e = entries[i]
 		local ok = (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name)
 		if ok and not blank then
-			if parts then
-				ok = Agio.ItemMatch.Matches(e.name, parts)
+			if useWide and wideParts then
+				ok = matcher.MatchesWideFolded(Finder.Fold(e.name), wideParts, false)
+			elseif parts then
+				ok = matcher.Matches(e.name, parts)
 			else
 				ok = string.find(e.folded or Finder.Fold(e.name), key, 1, true) ~= nil
 			end
 		end
 		if ok then
 			owned[#owned + 1] = e
+		end
+	end
+	-- Fuzzy fallback only when nothing else matched.
+	if #owned == 0 and not blank and useWide and wideParts and wideParts.hasFuzzy then
+		for i = 1, #entries do
+			local e = entries[i]
+			if (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name) then
+				if matcher.MatchesWideFolded(Finder.Fold(e.name), wideParts, true) then
+					owned[#owned + 1] = e
+				end
+			end
 		end
 	end
 	table.sort(owned, function(a, b)
@@ -411,11 +430,27 @@ local function Matches(key)
 	if state.poolDirty or not state.pool then
 		BuildPool()
 	end
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(key)
-	if parts and #parts == 0 then
+	local matcher = Agio.ItemMatch
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.ClassifyWideFolded ~= nil
+	local wideParts = useWide and matcher.ParseWide(key) or nil
+	local parts = (not useWide and matcher) and matcher.Parse(key) or nil
+	if (wideParts and #wideParts == 0) or (parts and #parts == 0) then
 		return {}
 	end
-	local plain = IsPlainQuery(key, parts)
+	local plain
+	if useWide and wideParts then
+		plain = #wideParts == 1 and not key:find(";", 1, true)
+		if plain then
+			for wi = 1, #wideParts[1].words do
+				if wideParts[1].words[wi].variants then
+					plain = false
+					break
+				end
+			end
+		end
+	else
+		plain = IsPlainQuery(key, parts)
+	end
 	local source = state.pool or {}
 	local lastMatches = state.lastMatches
 	if plain and state.lastPlain and state.lastKey and lastMatches and not state.lastCapped
@@ -424,27 +459,41 @@ local function Matches(key)
 	end
 	state.lastScanned = #source
 	local keep, prefix, inner = {}, {}, {}
-	for _, p in ipairs(source) do
-		local at = nil
-		if parts then
-			for pi = 1, #parts do
-				local pos = string.find(p.folded, parts[pi], 1, true)
-				if pos and (not at or pos < at) then
-					at = pos
+	local function ScanPass(allowFuzzy)
+		for _, p in ipairs(source) do
+			local cls = nil
+			if useWide and wideParts then
+				cls = matcher.ClassifyWideFolded(p.folded, wideParts, allowFuzzy)
+			elseif parts then
+				for pi = 1, #parts do
+					local pos = string.find(p.folded, parts[pi], 1, true)
+					if pos and (not cls or pos < cls) then
+						cls = pos
+					end
+				end
+			else
+				cls = string.find(p.folded, key, 1, true)
+			end
+			if cls then
+				if state.owned[p.id] then
+					keep[#keep + 1] = p
+				elseif cls == 1 then
+					prefix[#prefix + 1] = p
+				else
+					inner[#inner + 1] = p
 				end
 			end
-		else
-			at = string.find(p.folded, key, 1, true)
 		end
-		if at then
-			if state.owned[p.id] then
-				keep[#keep + 1] = p
-			elseif at == 1 then
-				prefix[#prefix + 1] = p
-			else
-				inner[#inner + 1] = p
-			end
-		end
+	end
+	ScanPass(false)
+	local usedFuzzy = false
+	if #keep == 0 and #prefix == 0 and #inner == 0 and useWide and wideParts and wideParts.hasFuzzy then
+		usedFuzzy = true
+		source = state.pool or {}
+		ScanPass(true)
+	end
+	if usedFuzzy then
+		plain = false
 	end
 	local capped = false
 	for _, list in ipairs({ prefix, inner }) do

@@ -2105,12 +2105,14 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		-- Browse mode hides the box on this tab, so a text left in it filters nothing.
 		local q = browseMode and "" or GetSearchText()
 		local matcher = (q ~= "" and Agio.ItemMatch) and Agio.ItemMatch or nil
-		local terms = matcher and matcher.Parse and matcher.Parse(q) or nil
+		local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
+		local terms = matcher and (useWide and matcher.ParseWide(q) or (matcher.Parse and matcher.Parse(q))) or nil
 		if not matcher or not terms or #terms == 0 then
-			matcher, terms = nil, nil
+			matcher, terms, useWide = nil, nil, false
 		end
 		topRows = {}
 		local visible = Agio.MODULES.TopSellers.Visible(ranking, IsTopSellerHidden)
+		local built = {}
 		for i = 1, #visible do
 			local e = visible[i]
 			local id = Agio.ItemKey.ToID(e.key)
@@ -2120,10 +2122,30 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				if browseMode then
 					item = NamedRow(item)
 				end
-				if item and (not matcher or matcher.Matches(item.name or "", terms)) then
+				if item then
+					built[#built + 1] = item
+				end
+			end
+		end
+		local function FilterTop(allowFuzzy)
+			for i = 1, #built do
+				local item = built[i]
+				local ok
+				if not matcher then
+					ok = true
+				elseif useWide then
+					ok = matcher.MatchesWide(item.name or "", terms, allowFuzzy)
+				else
+					ok = matcher.Matches(item.name or "", terms)
+				end
+				if ok then
 					topRows[#topRows + 1] = item
 				end
 			end
+		end
+		FilterTop(false)
+		if #topRows == 0 and useWide and terms and terms.hasFuzzy then
+			FilterTop(true)
 		end
 		hiddenTopRows = {}
 		local hidden = Agio.Config.GetHiddenTopSellers()

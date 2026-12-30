@@ -1213,16 +1213,24 @@ local function BuildFrame()
 	-- The Buzón search for one mail: a word matches its sender, its subject or the name of an attached item (case and
 	-- accents ignored; words separated by ";" are alternatives). It filters the view only: a search takes nothing.
 	---@param m table a mail of the inbox summary
-	---@param parts string[] the parsed search (Agio.ItemMatch.Parse)
+	---@param parts table the parsed search (Agio.ItemMatch.ParseWide or Parse)
+	---@param allowFuzzy boolean|nil
 	---@return boolean
-	local function MailMatchesSearch(m, parts)
+	local function MailMatchesSearch(m, parts, allowFuzzy)
 		local ItemMatch = Agio.ItemMatch
-		if ItemMatch.Matches(m.sender, parts) or ItemMatch.Matches(m.subject, parts) then
+		local useWide = ItemMatch.MatchesWide ~= nil and parts.hasFuzzy ~= nil
+		local function MatchText(text)
+			if useWide then
+				return ItemMatch.MatchesWide(text, parts, allowFuzzy)
+			end
+			return ItemMatch.Matches(text, parts)
+		end
+		if MatchText(m.sender) or MatchText(m.subject) then
 			return true
 		end
 		if Int(m.hasItem) > 0 and MailFSM then
 			for _, name in ipairs(MailFSM.AttachmentNames(m.index)) do
-				if ItemMatch.Matches(name, parts) then
+				if MatchText(name) then
 					return true
 				end
 			end
@@ -1491,13 +1499,22 @@ local function BuildFrame()
 		summary.sales = sum.ahSalesCount
 
 		local searchText = NMailInboxPanel.searchBox:GetText() or ""
-		local parts = Agio.ItemMatch.Parse(searchText)
+		local matcher = Agio.ItemMatch
+		local useWide = matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
+		local parts = useWide and matcher.ParseWide(searchText) or matcher.Parse(searchText)
 		local items = sum.items or {}
 		if #parts > 0 then
 			local matched = {}
 			for _, m in ipairs(items) do
-				if MailMatchesSearch(m, parts) then
+				if MailMatchesSearch(m, parts, false) then
 					matched[#matched + 1] = m
+				end
+			end
+			if #matched == 0 and useWide and parts.hasFuzzy then
+				for _, m in ipairs(items) do
+					if MailMatchesSearch(m, parts, true) then
+						matched[#matched + 1] = m
+					end
 				end
 			end
 			items = matched

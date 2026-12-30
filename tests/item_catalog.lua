@@ -643,12 +643,13 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("ItemCatalog SearchSellable: bind check drops a soulbound match unless it is known; exclude and limit keep the true total", function()
 		SellScenario(function()
+			-- Wide search ignores connecting word "de", so "de cobre" matches all 4 sellable "cobre" items (soulbound 100044 excluded).
 			local _, total = Catalog.SearchSellable("de cobre", { limit = 10 })
-			AssertEq(total, 3, "the soulbound Hilo de cobre is not offered")
+			AssertEq(total, 4, "the soulbound Hilo de cobre is not offered")
 			local _, withKnown = Catalog.SearchSellable("de cobre", {
 				limit = 10, isKnown = function(id) return id == 100044 end,
 			})
-			AssertEq(withKnown, 4, "a known item is sellable by definition (no bind check)")
+			AssertEq(withKnown, 5, "a known item is sellable by definition (no bind check)")
 			local _, excluded = Catalog.SearchSellable("cobre", { limit = 10, exclude = function(id) return id == 100041 end })
 			AssertEq(excluded, 3, "an excluded id leaves the total")
 			local short, all = Catalog.SearchSellable("cobre", { limit = 2 })

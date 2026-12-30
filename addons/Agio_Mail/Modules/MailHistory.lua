@@ -334,7 +334,8 @@ end
 ---@return table[]
 function History.Filter(list, query)
 	local ItemMatch = Agio.ItemMatch
-	local parts = ItemMatch and ItemMatch.Parse(query or "") or {}
+	local useWide = ItemMatch ~= nil and ItemMatch.ParseWide ~= nil and ItemMatch.MatchesWide ~= nil
+	local parts = useWide and ItemMatch.ParseWide(query or "") or (ItemMatch and ItemMatch.Parse(query or "") or {})
 	if #parts == 0 then
 		local out = {}
 		for i = 1, #list do
@@ -344,26 +345,38 @@ function History.Filter(list, query)
 	end
 	local out = {}
 	local Catalog = Agio.ItemCatalog
-	for i = 1, #list do
-		local e = list[i]
-		local hit = ItemMatch.Matches(e.from, parts) or ItemMatch.Matches(e.subj, parts) or ItemMatch.Matches(e.text or "", parts)
-		if not hit then
-			for j = 1, #(e.items or {}) do
-				local it = e.items[j]
-				local name = it.name
-				if (not name or name == "") and it.id and Catalog and Catalog.Peek then
-					local rec = Catalog.Peek(it.id)
-					name = rec and rec.name or nil
-				end
-				if name and ItemMatch.Matches(name, parts) then
-					hit = true
-					break
+	local function MatchText(text, allowFuzzy)
+		if useWide then
+			return ItemMatch.MatchesWide(text, parts, allowFuzzy)
+		end
+		return ItemMatch.Matches(text, parts)
+	end
+	local function RunPass(allowFuzzy)
+		for i = 1, #list do
+			local e = list[i]
+			local hit = MatchText(e.from, allowFuzzy) or MatchText(e.subj, allowFuzzy) or MatchText(e.text or "", allowFuzzy)
+			if not hit then
+				for j = 1, #(e.items or {}) do
+					local it = e.items[j]
+					local name = it.name
+					if (not name or name == "") and it.id and Catalog and Catalog.Peek then
+						local rec = Catalog.Peek(it.id)
+						name = rec and rec.name or nil
+					end
+					if name and MatchText(name, allowFuzzy) then
+						hit = true
+						break
+					end
 				end
 			end
+			if hit then
+				out[#out + 1] = e
+			end
 		end
-		if hit then
-			out[#out + 1] = e
-		end
+	end
+	RunPass(false)
+	if #out == 0 and useWide and parts.hasFuzzy then
+		RunPass(true)
 	end
 	return out
 end

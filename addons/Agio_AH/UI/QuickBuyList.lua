@@ -2048,13 +2048,18 @@ local function BuildEntries()
 		return out, maxPrice
 	end
 	local searching = searchText ~= ""
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(searchText) or {}
+	local matcher = Agio.ItemMatch
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWide ~= nil
+	local parts = matcher and (useWide and matcher.ParseWide(searchText) or matcher.Parse(searchText)) or {}
 	local function NameMatches(name)
 		if not searching then
 			return true
 		end
-		if Agio.ItemMatch then
-			return Agio.ItemMatch.Matches(name or "", parts)
+		if matcher then
+			if useWide then
+				return matcher.MatchesWide(name or "", parts, false)
+			end
+			return matcher.Matches(name or "", parts)
 		end
 		return Fold(name):find(Fold(searchText), 1, true) ~= nil
 	end

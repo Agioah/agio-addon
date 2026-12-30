@@ -786,12 +786,17 @@ local nameSearch = nil -- the running search: { index, parts, i, hits, cancelled
 
 local function SearchKey(entry)
 	if entry.searchKey == nil then
-		entry.searchKey = Agio.ItemMatch.Normalize(entry.name)
+		local matcher = Agio.ItemMatch
+		entry.searchKey = (matcher.NormalizeWide and matcher.NormalizeWide(entry.name)) or matcher.Normalize(entry.name)
 	end
 	return entry.searchKey
 end
 
-local function KeyMatches(key, parts)
+local function KeyMatches(key, parts, allowFuzzy)
+	local matcher = Agio.ItemMatch
+	if matcher.MatchesWideFolded and parts.hasFuzzy ~= nil then
+		return matcher.MatchesWideFolded(key, parts, allowFuzzy)
+	end
 	for i = 1, #parts do
 		if key:find(parts[i], 1, true) ~= nil then
 			return true
@@ -818,12 +823,13 @@ end
 function BrowseIndex.StartNameSearch(index, query, onDone, limit)
 	local cap = math.max(1, math.floor(tonumber(limit) or BrowseIndex.MAX_RESULTS))
 	BrowseIndex.CancelNameSearch()
-	local parts = Agio.ItemMatch.Parse(query)
+	local matcher = Agio.ItemMatch
+	local parts = (matcher.ParseWide and matcher.ParseWide(query)) or matcher.Parse(query)
 	if not index or #parts == 0 then
 		onDone({})
 		return
 	end
-	local job = { index = index, parts = parts, i = 1, hits = {}, cancelled = false, onDone = onDone }
+	local job = { index = index, parts = parts, i = 1, hits = {}, fuzzyPass = false, cancelled = false, onDone = onDone }
 	nameSearch = job
 	local function Finish()
 		if nameSearch == job then
@@ -841,7 +847,7 @@ function BrowseIndex.StartNameSearch(index, query, onDone, limit)
 			local entry = index.entries[job.i]
 			job.i = job.i + 1
 			read = read + 1
-			if entry.name and KeyMatches(SearchKey(entry), job.parts) then
+			if entry.name and KeyMatches(SearchKey(entry), job.parts, job.fuzzyPass) then
 				job.hits[#job.hits + 1] = entry
 			end
 			if read >= BrowseIndex.SEARCH_SLICE then
@@ -849,8 +855,14 @@ function BrowseIndex.StartNameSearch(index, query, onDone, limit)
 			end
 		end
 		if job.i > #index.entries or #job.hits >= cap then
-			Finish()
-			return
+			-- Run a sliced fuzzy fallback pass only when the normal pass found nothing.
+			if #job.hits == 0 and not job.fuzzyPass and job.parts.hasFuzzy then
+				job.fuzzyPass = true
+				job.i = 1
+			else
+				Finish()
+				return
+			end
 		end
 		if timer and type(timer.After) == "function" then
 			timer.After(0, Step)

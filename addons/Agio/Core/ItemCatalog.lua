@@ -1001,8 +1001,10 @@ function ItemCatalog.SearchNames(text, limit)
 		return {}
 	end
 	local matcher = Agio.ItemMatch
-	local parts = matcher and matcher.Parse(text) or nil
-	if parts and #parts == 0 then
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWideFolded ~= nil
+	local wideParts = useWide and matcher.ParseWide(text) or nil
+	local parts = (not useWide and matcher) and matcher.Parse(text) or nil
+	if (wideParts and #wideParts == 0) or (parts and #parts == 0) then
 		return {}
 	end
 	ItemCatalog.BuildIndex()
@@ -1010,11 +1012,24 @@ function ItemCatalog.SearchNames(text, limit)
 		return {}
 	end
 	local hits = {}
-	for folded, id in pairs(nameIndex) do
-		local ok = parts and matcher.Matches(folded, parts) or folded:find(key, 1, true) ~= nil
-		if ok then
-			hits[#hits + 1] = { key = folded, id = id }
+	local function ScanPass(allowFuzzy)
+		for folded, id in pairs(nameIndex) do
+			local ok
+			if useWide and wideParts then
+				ok = matcher.MatchesWideFolded(matcher.NormalizeWide(folded), wideParts, allowFuzzy)
+			elseif parts then
+				ok = matcher.Matches(folded, parts)
+			else
+				ok = folded:find(key, 1, true) ~= nil
+			end
+			if ok then
+				hits[#hits + 1] = { key = folded, id = id }
+			end
 		end
+	end
+	ScanPass(false)
+	if #hits == 0 and useWide and wideParts and wideParts.hasFuzzy then
+		ScanPass(true)
 	end
 	table.sort(hits, function(a, b)
 		if a.key ~= b.key then
@@ -1100,7 +1115,8 @@ function ItemCatalog.SearchSellable(text, opts)
 	local limit = math.max(1, math.floor(tonumber(opts.limit) or 20))
 	local isKnown, exclude, extra = opts.isKnown, opts.exclude, opts.extra
 	local matcher = Agio.ItemMatch
-	local parts = matcher and matcher.Parse(text) or {}
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.ClassifyWideFolded ~= nil
+	local parts = useWide and matcher.ParseWide(text) or (matcher and matcher.Parse(text) or {})
 	if #parts == 0 then
 		return {}, 0
 	end
@@ -1127,7 +1143,7 @@ function ItemCatalog.SearchSellable(text, opts)
 			end
 		end
 		total = total + 1
-		local rank = (known and 0 or 3) + class
+		local rank = (known and 0 or 4) + class
 		local n = #top
 		if n >= limit and not Precedes(rank, key, id, top[n]) then
 			return
@@ -1147,32 +1163,50 @@ function ItemCatalog.SearchSellable(text, opts)
 		end
 	end
 
-	if index then
-		for key, lowest in pairs(index) do
-			local class = Classify(key, parts)
-			if class then
-				Consider(lowest, class, key, nil)
-				local more = nameMore and nameMore[key]
-				if more then
-					for i = 1, #more do
-						Consider(more[i], class, key, nil)
+	local function ScanPass(allowFuzzy)
+		if index then
+			for key, lowest in pairs(index) do
+				local class
+				if useWide then
+					class = matcher.ClassifyWideFolded(matcher.NormalizeWide(key), parts, allowFuzzy)
+				else
+					class = Classify(key, parts)
+				end
+				if class then
+					Consider(lowest, class, key, nil)
+					local more = nameMore and nameMore[key]
+					if more then
+						for i = 1, #more do
+							Consider(more[i], class, key, nil)
+						end
+					end
+				end
+			end
+		end
+		if extra then
+			for i = 1, #extra do
+				local entry = extra[i]
+				local id = entry.id
+				if id and entry.name then
+					local key = entry.folded or entry.searchKey or Fold(entry.name)
+					local class = nil
+					if key and key ~= "" then
+						if useWide then
+							class = matcher.ClassifyWideFolded(matcher.NormalizeWide(key), parts, allowFuzzy)
+						else
+							class = Classify(key, parts)
+						end
+					end
+					if class and not (index and items[id] ~= nil) then
+						Consider(id, class, key, entry)
 					end
 				end
 			end
 		end
 	end
-	if extra then
-		for i = 1, #extra do
-			local entry = extra[i]
-			local id = entry.id
-			if id and entry.name then
-				local key = entry.folded or entry.searchKey or Fold(entry.name)
-				local class = key and key ~= "" and Classify(key, parts) or nil
-				if class and not (index and items[id] ~= nil) then
-					Consider(id, class, key, entry)
-				end
-			end
-		end
+	ScanPass(false)
+	if total == 0 and useWide and parts.hasFuzzy then
+		ScanPass(true)
 	end
 
 	local out = {}

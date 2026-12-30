@@ -1204,6 +1204,17 @@ function Alts.AddChoices(alt, query, opts)
 	local st = opts and type(opts.rules) == "table" and { rules = opts.rules } or EnsureState()
 	local rules = st.rules or {}
 	local ItemMatch = Agio.ItemMatch
+	local useWide = ItemMatch ~= nil and ItemMatch.ParseWide ~= nil and ItemMatch.MatchesWide ~= nil
+	local wideParts = useWide and ItemMatch.ParseWide(q) or nil
+	local function MatchChoice(text)
+		if not ItemMatch then
+			return true
+		end
+		if useWide and wideParts then
+			return ItemMatch.MatchesWide(text, wideParts, false)
+		end
+		return ItemMatch.Matches(text, q)
+	end
 	local function Has(kind, v)
 		return Alts.HasRuleAny(rules, kind, v)
 	end
@@ -1219,7 +1230,7 @@ function Alts.AddChoices(alt, query, opts)
 	-- Categories matching the query text first.
 	for i = 1, #Alts.CATEGORIES do
 		local cat = Alts.CATEGORIES[i]
-		if not ItemMatch or ItemMatch.Matches(cat, q) then
+		if MatchChoice(cat) then
 			AddCat(cat)
 		end
 	end
@@ -1243,7 +1254,7 @@ function Alts.AddChoices(alt, query, opts)
 		if type(it) == "table" then
 			local id = it.itemID or it.id
 			local name = it.name or (id ~= nil and Alts.ItemName(id) or "")
-			if id ~= nil and (not ItemMatch or ItemMatch.Matches(name, q)) then
+			if id ~= nil and MatchChoice(name) then
 				AddItem(it, id, name)
 			end
 		end
