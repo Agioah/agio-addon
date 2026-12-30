@@ -716,7 +716,8 @@ return function(Test, AssertEq, AssertTrue)
 	-- string.format() or concatenation would fail here, and the AH row button never shows dots.
 	Test("AH UI: buy and confirm labels are static and never show waiting dots", function()
 		local files = {
-			"Agio_AH/UI/OfferGrid.lua", "Agio_AH/UI/BuyView.lua", "Agio_AH/UI/AHFrame.lua",
+			"Agio_AH/UI/OfferGrid.lua", "Agio_AH/UI/BuyView.lua", "Agio_AH/UI/BuyHeader.lua", "Agio_AH/UI/BuyFlipBar.lua",
+			"Agio_AH/Modules/Buy/BuyQueries.lua", "Agio_AH/UI/AHFrame.lua",
 			"Agio_AH/UI/SellView.lua", "Agio_AH/UI/SniperView.lua",
 		}
 		local binds = 0

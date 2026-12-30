@@ -16,6 +16,9 @@ return function(Test, AssertEq, AssertTrue)
 	-- The builder of each part of the Buy tab: the first line of the function, as it is written in its file.
 	local BUILDERS = {
 		{ path = "Agio_AH/UI/BuyView.lua", head = "\nfunction BuyView.Create(parent, sideChart, executePurchase)\n" },
+		{ path = "Agio_AH/UI/BuyHeader.lua", head = "\nfunction BuyHeader.Create(card, S)\n" },
+		{ path = "Agio_AH/UI/BuyFlipBar.lua", head = "\nfunction BuyFlipBar.Create(center, hint)\n" },
+		{ path = "Agio_AH/Modules/Buy/BuyQueries.lua", head = "\nfunction BuyQueries.New(V)\n" },
 	}
 
 	local function Read(path)

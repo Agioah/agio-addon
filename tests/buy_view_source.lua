@@ -3,6 +3,9 @@
 --   local view = assert(loadfile("../tests/buy_view_source.lua"))()
 local FILES = {
 	"Agio_AH/UI/BuyView.lua",
+	"Agio_AH/UI/BuyHeader.lua",
+	"Agio_AH/UI/BuyFlipBar.lua",
+	"Agio_AH/Modules/Buy/BuyQueries.lua",
 }
 
 local parts = {}

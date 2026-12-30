@@ -238,4 +238,88 @@ function BuyLot.StacksOf(units, stackSize)
 	return math.floor((tonumber(units) or 0) / size)
 end
 
+local function RowSelectionModule()
+	return Agio.MODULES and Agio.MODULES.RowSelection or nil
+end
+
+--- The row of an offer in the list, 0 when it is not there.
+---@param offers table[]|nil
+---@param offer table|nil
+---@return integer
+function BuyLot.OfferIndex(offers, offer)
+	local list = offers or {}
+	local RS = RowSelectionModule()
+	if RS and type(RS.IndexOf) == "function" then
+		return RS.IndexOf(list, offer)
+	end
+	for i = 1, #list do
+		if list[i] == offer then
+			return i
+		end
+	end
+	return 0
+end
+
+--- Last row of the GANANCIA column: the middle-click target row of the active profit batch. Rows below it, and every row
+--- without a batch, leave the profit cell empty (the primary click only highlights).
+---@param offers table[]|nil
+---@param targetIndex integer|nil
+---@return integer
+function BuyLot.ProfitLastRow(offers, targetIndex)
+	local RS = RowSelectionModule()
+	if RS and type(RS.ProfitLimit) == "function" then
+		return RS.ProfitLimit(offers, targetIndex, nil)
+	end
+	return 0
+end
+
+--- The marked batch of the Buy tab (`last`, `targetPrice`, `itemKey`, and `single` with its `group` and `variant` for a
+--- single-auction row) counted against the offers the selected item has now. The core AH cut helper (BuyLot.NetAfterCut ->
+--- Agio.CalcAHNet) owns P_net: 5 % faction, 15 % neutral. nil when no batch is marked on that item.
+---@param lotBatch table|nil
+---@param selectedItem table|nil
+---@return table|nil batch ProfitBatch
+function BuyLot.CurrentBatch(lotBatch, selectedItem)
+	if not lotBatch or not selectedItem then
+		return nil
+	end
+	if lotBatch.itemKey ~= selectedItem.key then
+		return nil
+	end
+	local offers = selectedItem.offers or {}
+	local include = nil
+	if lotBatch.single then
+		-- A single-auction batch greens only the rows a purchase may pick (owner rule, docs/spec/03).
+		local target = offers[lotBatch.last]
+		include = function(index)
+			return BuyLot.IsBatchEligible(offers[index], target)
+		end
+	end
+	return BuyLot.ProfitBatch(offers, lotBatch.last, include)
+end
+
+--- Checks the marked batch against a fresh list: prices change between searches, so the target is found again by its UNIT
+--- price anywhere in the list and `last` (and `group`) follow it. nil when the target is gone or the batch is another item's.
+---@param lotBatch table
+---@param selectedItem table with its offers
+---@return table|nil lotBatch
+function BuyLot.Revalidate(lotBatch, selectedItem)
+	if lotBatch.itemKey ~= selectedItem.key then
+		return nil
+	end
+	if lotBatch.single then
+		local last, group = BuyLot.TargetGroup(selectedItem.offers, lotBatch.targetPrice, lotBatch.variant)
+		lotBatch.last, lotBatch.group = last, group
+		return last > 0 and lotBatch or nil
+	end
+	for i = 1, #selectedItem.offers do
+		local unit = math.floor(tonumber(selectedItem.offers[i].unitPrice or selectedItem.offers[i].price) or 0)
+		if unit == lotBatch.targetPrice then
+			lotBatch.last = i
+			return lotBatch
+		end
+	end
+	return nil
+end
+
 return BuyLot
