@@ -522,9 +522,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- Keeps quantity, Max, price, duration and Publicar on one line in that order. When room is short, gives up space in
 	-- order: gaps (10 -> 6 px), button spare padding, quantity and price widths (down to their longest real values), then
-	-- the button's send icon. Wraps Publicar to a second line only as the last resort when one line cannot fit.
-	-- Returns the height the second line adds to the box (0 on one line).
+	-- the button itself: icon and text, text alone, the icon alone (a square of ICON_ONLY_W px). Wraps Publicar to a
+	-- second line only as the last resort, when even the icon alone cannot fit on one line. Returns the height the second
+	-- line adds to the box (0 on one line).
 	local function LayoutPostBar()
+		local ICON_ONLY_W = 30 -- the square button of the icon alone
 		local postLabels = { Text("sell_post"), Text("sell_post_confirm") }
 		local postWDef = Agio.Kit.LabelsWidth(postLabels, 74, POST_ICON_PAD, "button_on")
 		local postWTight = Agio.Kit.LabelsWidth(postLabels, 0, POST_ICON_PAD_MIN, "button_on")
@@ -538,6 +540,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local gap = BAR_GAP
 		local postW = postWDef
 		local showIcon = true
+		local showLabel = true
 		local qtyW = QTY_W_DEF
 		local goldW = PRICE_GOLD_DEF
 		local partW = PRICE_PART_DEF
@@ -572,18 +575,25 @@ function SellView.Create(parent, sideChart, executePurchase)
 					goldW = math.max(goldMin, goldW - (RowWidth() - room))
 				end
 			end
-			-- 4. Drop the button's send icon.
+			-- 4. Drop the button's send icon: the text alone.
 			if RowWidth() > room then
 				showIcon = false
 				postW = math.min(postW, postWNoIcon)
 			end
-			-- 5. Last resort: Publicar moves to a second line under quantity. Restore the full button (padding + icon)
-			--    and squeeze only the first line (without the button) to stay inside the column.
+			-- 5. Drop the label too: the send icon alone, in a square button.
+			if RowWidth() > room then
+				showIcon = true
+				showLabel = false
+				postW = ICON_ONLY_W
+			end
+			-- 6. Last resort: Publicar moves to a second line under quantity. Restore the full button (padding, icon and
+			--    label) and squeeze only the first line (without the button) to stay inside the column.
 			if RowWidth() > room then
 				wraps = true
 				gap = BAR_GAP
 				postW = postWDef
 				showIcon = true
+				showLabel = true
 				qtyW = QTY_W_DEF
 				goldW = PRICE_GOLD_DEF
 				partW = PRICE_PART_DEF
@@ -621,10 +631,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		durSeg:ClearAllPoints()
 		durSeg:SetPoint("BOTTOMLEFT", priceInput, "BOTTOMRIGHT", gap, 0)
 		postBtn._twPinnedWidth = postW
+		if postBtn.SetLabelShown then
+			postBtn:SetLabelShown(showLabel)
+		end
 		if postBtn.SetIconShown then
 			postBtn:SetIconShown(showIcon)
 		end
+		N.SyncPostIcon()
 		postBtn:Fit()
+		Agio.UI.SellPriceHint.RefreshReason()
 		postBtn:ClearAllPoints()
 		if wraps then
 			postBtn:SetPoint("TOPLEFT", qtyBox, "BOTTOMLEFT", 0, -BAR_GAP)
@@ -1275,10 +1290,26 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return nil
 	end
 
-	local function PaintPostButton()
+	-- Whether a click on Publicar is awaited now: the client holds the posting (Confirmar), or the NPC warning is armed.
+	-- The label, the icon and the tooltip read it alike, so they never disagree.
+	N.PostAwaitingClick = function()
 		local held = pendingPost ~= nil and pendingPost.awaitingConfirm == true
 		local armed = npcWarn ~= nil and not (pendingPost ~= nil and not held)
-		postBtn._label:SetText(Text((held or armed) and "sell_post_confirm" or "sell_post"))
+		return held or armed
+	end
+	-- The icon of Publicar: the send icon with its label, and with the label hidden (the icon alone) the check icon while
+	-- a click is awaited (Confirmar), so the second click is never taken for the first. SetIcon refits the button, so it is
+	-- only called when the name changes; the pinned width stays.
+	N.SyncPostIcon = function()
+		local name = (postBtn._labelHidden == true and N.PostAwaitingClick()) and "check" or "send"
+		if postBtn._iconName ~= name then
+			postBtn:SetIcon(name)
+		end
+	end
+
+	local function PaintPostButton()
+		postBtn._label:SetText(Text(N.PostAwaitingClick() and "sell_post_confirm" or "sell_post"))
+		N.SyncPostIcon()
 		postBtn:Fit()
 		local enabled = PostBlockReason() == nil
 		if enabled then
@@ -1296,8 +1327,14 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- An open reason tooltip of Publicar follows the new state.
 		Agio.UI.SellPriceHint.RefreshReason()
 	end
-	-- Publicar's reason tooltip: the reason it is disabled, shown only while it is.
-	Agio.UI.SellPriceHint.BindReason(postBtn, PostBlockReason)
+	-- Publicar's tooltip: the reason it is disabled, shown only while it is. With the label hidden (the icon alone) it
+	-- first names the action (Publicar, or Confirmar while a click is awaited).
+	Agio.UI.SellPriceHint.BindReason(postBtn, PostBlockReason, function()
+		if postBtn._labelHidden ~= true then
+			return nil
+		end
+		return Text(N.PostAwaitingClick() and "sell_post_confirm" or "sell_post")
+	end)
 
 	local function WaitPostReady(token, polls)
 		if token ~= postReadyToken or pendingPost then

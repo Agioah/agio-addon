@@ -28,10 +28,12 @@ Theme.Button = Button
 ---@field _iconName string|nil the prototype icon name (Theme.Icons)
 ---@field _iconSize number|nil the icon's side in px
 ---@field _iconHidden boolean|nil true when the icon is temporarily hidden (e.g. compact layout)
+---@field _labelHidden boolean|nil true when SetLabelShown hid the label: the icon alone, centred
 ---@field Restyle fun(self: AgioThemeComponentButton)
 ---@field Fit fun(self: AgioThemeComponentButton)
 ---@field SetIcon fun(self: AgioThemeComponentButton, name: string)
 ---@field SetIconShown fun(self: AgioThemeComponentButton, shown: boolean)
+---@field SetLabelShown fun(self: AgioThemeComponentButton, shown: boolean)
 
 -- Prototype `.bt`: a regular-weight label (body), the primary button semibold (button_on). `.bt.sm` is 12 px.
 local function FontRoleOf(variant)
@@ -107,6 +109,14 @@ local function LayoutContent(btn, w)
   if type(btn._icon) ~= "table" then
     return
   end
+  if btn._labelHidden then
+    -- The icon alone, centred in the button. The label stays hidden: a text change only changes its text.
+    if btn._label.Hide then btn._label:Hide() end
+    if btn._icon.Show then btn._icon:Show() end
+    btn._icon:ClearAllPoints()
+    btn._icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    return
+  end
   if btn._iconHidden then
     if btn._icon.Hide then btn._icon:Hide() end
     btn._label:ClearAllPoints()
@@ -132,11 +142,22 @@ local function FitButton(btn)
   if pinned then
     w = pinned
   else
-    local textW = Theme.MeasureText(btn._label, 0) or 0
+    -- Only what is visible counts: the label unless hidden, the icon when shown (always shown with the label hidden).
+    local labelShown = not btn._labelHidden
+    local iconShown = type(btn._icon) == "table" and (btn._labelHidden or not btn._iconHidden)
+    local textW = labelShown and (Theme.MeasureText(btn._label, 0) or 0) or 0
+    local iconSize = tonumber(btn._iconSize) or 0
+    local contentW
+    if iconShown and labelShown then
+      contentW = iconSize + ICON_GAP + textW
+    elseif iconShown then
+      contentW = iconSize
+    else
+      contentW = textW
+    end
     -- The prototype's side padding (9 or 14 px) and its 1 px edge, on both sides. A tab has no edge.
     local pad = btn._variant == "small" and 20 or (btn._role == "tab" and 28 or 30)
-    local iconW = (type(btn._icon) == "table" and not btn._iconHidden) and ((tonumber(btn._iconSize) or 0) + ICON_GAP) or 0
-    w = math.max(btn._minWidth or 56, textW + iconW + pad)
+    w = math.max(btn._minWidth or 56, contentW + pad)
   end
   btn._twFitWidth = w
   btn:SetWidth(w)
@@ -209,6 +230,7 @@ function Button.Create(parent, opts)
   btn:SetHeight(h)
   btn._variant = variant
   btn._role = role
+  btn._labelHidden = false -- SetLabelShown: the label is shown until a caller hides it
   btn._minWidth = tonumber(opts.width) or tonumber(opts.minWidth) or 56
   btn._label = Theme.CreateText(btn, "button", "text")
   btn._label:SetPoint("CENTER", btn, "CENTER", 0, Theme.Text.MiddleY(FontRoleOf(variant)))
@@ -264,6 +286,27 @@ function Button.Create(parent, opts)
     end
     self._iconHidden = hidden
     LayoutContent(self, self:GetWidth() or 0)
+  end
+
+  --- Shows or hides the button's label. With the label hidden the icon is drawn alone, centred, and stays shown
+  --- even when SetIconShown(false) was called. A button without an icon keeps its label (logged).
+  ---@param shown boolean
+  function btn:SetLabelShown(shown)
+    local hidden = not shown
+    if (self._labelHidden == true) == hidden then
+      return
+    end
+    if hidden and type(self._icon) ~= "table" then
+      Agio.Log("warn", "theme", "button.label_hidden_without_icon", "A button without an icon keeps its label", {
+        variant = self._variant, role = self._role,
+      })
+      return
+    end
+    self._labelHidden = hidden
+    if not hidden and self._label.Show then
+      self._label:Show()
+    end
+    FitButton(self)
   end
 
   local origEnable, origDisable = btn.Enable, btn.Disable
