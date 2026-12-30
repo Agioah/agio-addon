@@ -431,6 +431,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 		btn:SetScript("OnClick", function()
 			durIndex = i
 			PaintDuration()
+			-- The deposit follows the duration, and the NPC marks of the list follow the deposit.
+			RenderBags()
 			UpdateNetLine()
 		end)
 		durBtns[i] = btn
@@ -1147,14 +1149,46 @@ function SellView.Create(parent, sideChart, executePurchase)
 		priceInput:SetCopper(copper)
 	end
 
+	-- The client's deposit for `qty` units of a bag row at the duration on screen, and whether the client told it. The row's own
+	-- location is used (a commodity needs none), so the placeholder of Post.CalculateDeposit only applies when it cannot tell.
+	function N.PostingDeposit(item, qty)
+		local loc = nil
+		if item.bag and item.slot then
+			loc = Agio.AH.Api.ItemLocationFromBagSlot(item.bag, item.slot)
+		end
+		return Agio.AH.Post.CalculateDeposit(loc, item.isCommodity == true, item.id, DURATIONS[durIndex], qty)
+	end
+
+	-- The unit price a posting of this row really carries: a commodity's is whole silver when the client takes no copper, as the
+	-- posting service rounds it.
+	function N.PostedPrice(item, unit)
+		if item.isCommodity == true and not Agio.AH.Api.SupportsCopperValues() then
+			return Agio.AH.Post.RoundCommodityPrice(unit)
+		end
+		return unit
+	end
+
+	-- What `qty` units of a bag row leave after the fee at the price they are really posted at, and the fee (0 with no price).
+	function N.PostingNet(item, unit, qty)
+		if unit <= 0 then
+			return 0, 0
+		end
+		return Agio.Money.PostingNet(N.PostedPrice(item, unit), qty)
+	end
+
 	-- Selling `qty` units of `item` to an NPC pays more than listing them on the auction house at `unit`? (the rule lives in
-	-- the core: it already takes the auction cut off). The posting warning and the Sell list's NPC marks both use it.
+	-- the core: it takes the auction cut and the deposit off; a deposit the client does not tell counts as nothing). The
+	-- posting warning and the Sell list's NPC marks both use it.
 	local function VendorBeatsAuctionFor(item, qty, unit)
 		local PE = Agio.PriceEngine
 		if not (item and PE and PE.VendorVsAuction) then
 			return nil
 		end
-		local cmp = PE.VendorVsAuction(item.key or ("i:" .. tostring(item.id)), unit, qty)
+		local deposit, known = N.PostingDeposit(item, qty)
+		if unit and unit > 0 then
+			unit = N.PostedPrice(item, unit)
+		end
+		local cmp = PE.VendorVsAuction(item.key or ("i:" .. tostring(item.id)), unit, qty, known and deposit or nil)
 		if cmp and cmp.vendorWins then
 			return cmp
 		end
@@ -1555,9 +1589,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		SnapPostQtyBox()
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
-		local gross = unit * qty
-		local net = Agio.Money.NetAfterCut(gross)
-		local cut = gross - net
+		local net, cut = N.PostingNet(selectedItem, unit, qty)
 		local dur = DURATIONS[durIndex]
 		local typedOk = TypedQtyReads()
 		-- A changed selection, quantity, price or duration disarms an armed NPC-pays-more warning: the next Publicar
@@ -1599,13 +1631,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 				DropHeldPost(reason)
 			end
 		end
-		-- The client's deposit for the bag row: its own location (a commodity needs none), so the placeholder of
-		-- Post.CalculateDeposit only applies when the client cannot tell.
-		local loc = nil
-		if selectedItem.bag and selectedItem.slot then
-			loc = Agio.AH.Api.ItemLocationFromBagSlot(selectedItem.bag, selectedItem.slot)
-		end
-		local deposit = Agio.AH.Post.CalculateDeposit(loc, selectedItem.isCommodity == true, selectedItem.id, dur, qty)
+		local deposit, depositKnown = N.PostingDeposit(selectedItem, qty)
 		-- The prototype's `.sl-net`: muted labels, the values muted too, and the commission in
 		-- the bad colour (a negative money).
 		local function Label(key)
@@ -1616,7 +1642,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		-- The items are spaced as the prototype's .sl-net (a 16 px gap), and the amounts are the prototype's money() (no copper
 		-- once gold is shown): "Depósito 10g 50s   Comisión -10g 50s   Neto 199g 50s".
-		local text = Label("sell_net_deposit") .. Value(Agio.Money.FormatCompact(deposit), "muted")
+		local text = Label("sell_net_deposit") .. Value(depositKnown and Agio.Money.FormatCompact(deposit) or "—", "muted")
 			.. NET_GAP .. Label("sell_net_fee") .. Value("-" .. Agio.Money.FormatCompact(cut), "bad")
 			.. NET_GAP .. Label("sell_net_net") .. Value(Agio.Money.FormatCompact(net), "muted")
 		local better = VendorBeatsAuction(qty, unit)
@@ -1759,7 +1785,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- The prototype's `.sl-adv`: a good-tinted fill (12 %) with a good rule (30 %), the text in the good colour.
 		local good = Theme.Token("good")
 		PaintFlipStrip({ good[1], good[2], good[3], 0.12 }, { good[1], good[2], good[3], 0.30 })
-		flipSummary:SetText(Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(Agio.Money.NetAfterCut(unit * qty))))
+		flipSummary:SetText(Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact((N.PostingNet(selectedItem, unit, qty)))))
 		LayoutCompArea(true)
 	end
 
@@ -2915,7 +2941,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		DisarmNpcWarn("changed")
 
-		-- The NPC pays more than this auction would after the cut: warn and arm the button. Nothing is posted yet.
+		-- The NPC pays more than this auction would after the cut and the deposit: warn and arm the button. Nothing is posted yet.
 		local better = VendorBeatsAuction(qty, unit)
 		if better then
 			local message = Agio.Strings.T("ah", "sell_npc_pays_more",

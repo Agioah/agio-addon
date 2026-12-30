@@ -273,7 +273,7 @@ provider; its single adapter-access function is `ProviderAdapter`.
   unpriced items.
 - `ProviderAgeDays()`: days since Agio Sync's last sync (`last_sync_unix` / `last_check_unix`, nil when unknown). A desktop-app
   row is not aged by it (see "Age of a desktop-app row").
-- `VendorVsAuction(itemKey, unitPrice, qty)`: NPC sale against an auction sale after the AH cut.
+- `VendorVsAuction(itemKey, unitPrice, qty, deposit)`: NPC sale against an auction sale after the AH cut and the deposit.
 
 ### `GetPrice` fields and provenance
 

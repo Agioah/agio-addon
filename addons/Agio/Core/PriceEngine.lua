@@ -467,12 +467,14 @@ function PriceEngine.HasBisSyncList()
 end
 
 --- Whether selling `qty` units to an NPC pays more than listing them on the auction house at `unitPrice`, once the
---- auction cut (-5%, or the neutral house's rate) is taken off. nil when either price is unknown.
+--- auction cut (Money.PostingNet) and the deposit of the posting are taken off. netAuction is negative when the deposit is
+--- more than the sale leaves. nil when either price is unknown.
 ---@param itemKey string|number
 ---@param unitPrice number  the auction price per unit
 ---@param qty number|nil
+---@param deposit number|nil  the deposit of that posting in copper; nil when the client does not tell it
 ---@return table|nil { vendorTotal, netAuction, gain, vendorWins }
-function PriceEngine.VendorVsAuction(itemKey, unitPrice, qty)
+function PriceEngine.VendorVsAuction(itemKey, unitPrice, qty, deposit)
 	local pe = PriceEngine.GetPrice(itemKey)
 	local vendorUnit = pe and tonumber(pe.vendorSell) or 0
 	local unit = math.floor(tonumber(unitPrice) or 0)
@@ -481,7 +483,7 @@ function PriceEngine.VendorVsAuction(itemKey, unitPrice, qty)
 	end
 	local n = math.max(1, math.floor(tonumber(qty) or 1))
 	local vendorTotal = vendorUnit * n
-	local netAuction = Agio.Money.NetAfterCut(unit * n)
+	local netAuction = Agio.Money.PostingNet(unit, n) - math.max(0, math.floor(tonumber(deposit) or 0))
 	return {
 		vendorTotal = vendorTotal,
 		netAuction = netAuction,

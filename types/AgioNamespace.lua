@@ -987,6 +987,7 @@ Agio = nil
 ---@field MAX_GOLD unknown
 ---@field MAX_SUBUNIT unknown
 ---@field NetAfterCut function
+---@field PostingNet fun(unitPrice: number, qty?: number, cutPct?: number): number, number
 ---@field PlayerCopper function
 ---@field ReadTypedAmount function
 ---@field ToParts function

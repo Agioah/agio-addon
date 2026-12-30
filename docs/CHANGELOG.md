@@ -35,6 +35,8 @@ What changed for players in each version. The section of a version is also its t
 
 - Sell: when there is little room, Post shows its icon and text, then the text, then only the icon, before it moves to a second
   line (#253).
+- Sell: the comparison with the NPC now counts the deposit, for the duration you choose. Units under 20 copper show no fee, since
+  5 % of one does not reach 1 copper (#259).
 - If the game blocks a posting or a cancellation, Agio says so at once and does not count it as done (#244).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).
 - The price history and the item lists are prepared the first time you open the Auction House, no longer at every login (#242).
