@@ -600,21 +600,22 @@ file. Its names are a contract with Agio Sync:
   purchase, bid, posting or cancel is in flight (busy), the client's message system is throttled, or the 15 minute
   cooldown runs. The refusals are logged as `fullscan.blocked` with the busy flag and the request that holds it, the
   throttle state, the Sniper state and the scan state.
-- Cooldown 15 minutes, started by every list read to its end (own or external), by another addon's request, and by an own request
-  cancelled because the Auction House closed (it counts from the moment of that request, #213). An external read is blocked while
+- Cooldown 15 minutes, started by every list read to its end (own or external) when no cooldown is already running, by another addon's request, and by an own request
+  cancelled because the Auction House closed (it counts from the moment of that request, #213). Reading another addon's list does not move a cooldown that its request already started. An external read is blocked while
   the AH is closed, busy, the sniper is active or in combat (paused and resumed); our press is blocked by the same
   guards plus the cooldown.
+- When another addon's list is discarded (`fullscan.external.dropped` or `fullscan.external.ignored`), the `otherAddon` state ends at once.
 - `FULL_SCAN_STATE` carries `{state, source, progress, total, remainingCooldown, startedAt, slow}`: `source` is the source of
   the running (or last) scan, `startedAt` is the `GetTime()` second of the start (nil while idle), `slow` is true while our own
   wait is past 30 s without an answer (see above). The writing phase
   counts the items saved in `progress` / `total`.
 - Every scan ends exactly once with the event `FULL_SCAN_FINISHED` (`Agio.Contracts.EVENTS.FULL_SCAN_FINISHED`), emitted
-  after the state is back to idle, with `{ outcome, items, durationSec, source }`:
-  - `done`: the items were written (`items` = distinct items updated). The cooldown starts.
+  after the state is back to idle, with `{ outcome, items, durationSec, source, remainingCooldown }`:
+  - `done`: the items were written (`items` = distinct items updated). The cooldown starts when none is already running (an external list keeps the request's cooldown).
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
-  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The cooldown counts from the request.
+  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The scanner records the time of each replicate event of the scan; at the close, the list counts as finished only when at least two events came and the quiet time since the last one is at least 1.5 times the longest gap seen between events. With one event, or less quiet time, it is partial. The cooldown counts from the request, and the cancel notice shows the real remaining time.
 - **Notice when the next one is ready** (`Agio.FullScanReady`, `Agio/Data/FullScanReady.lua`, #214). Every cooldown start stores its end in
   `AgioDB.fullScanReadyAt` (account-wide, readable without the history addon). When that moment comes the stamp is cleared and,
   with the preference `fullScanReadyNotice` on (off by default) and the Auction House closed, one `info` toast says so. In combat the notice

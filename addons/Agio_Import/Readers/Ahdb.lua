@@ -111,6 +111,22 @@ local function Positive(v)
 	return (v and v > 0) and v or nil
 end
 
+local badEntries = 0
+local badEntryWarned = false
+
+local function NoteBadEntry(reason)
+	badEntries = badEntries + 1
+	if not badEntryWarned then
+		badEntryWarned = true
+		if Agio.Log then
+			Agio.Log("warn", "imports", "ahdb.entry.malformed", "Skipped malformed AHDB item entry", {
+				reason = reason,
+				count = badEntries,
+			})
+		end
+	end
+end
+
 local function ReadLastFromMap(tbl, itemID)
 	if tbl == nil then
 		return nil, nil
@@ -123,7 +139,8 @@ local function ReadLastFromMap(tbl, itemID)
 		return nil, nil
 	end
 	if type(raw) ~= "string" then
-		return nil, "format"
+		NoteBadEntry("entry_type")
+		return nil, nil
 	end
 	if raw == "" then
 		return nil, nil
@@ -132,7 +149,8 @@ local function ReadLastFromMap(tbl, itemID)
 	local last = raw:match("^.*%s(%S+)$") or raw
 	local ts, mn, md, qty = ParseToken(last)
 	if not ts then
-		return nil, "format"
+		NoteBadEntry("bad_token")
+		return nil, nil
 	end
 	return {
 		lowest = Positive(mn),
@@ -214,10 +232,12 @@ local function ReadPoints(houseKey, itemKey)
 	local rawItems = itemsMap and itemsMap[itemID] or nil
 	local rawDaily = dailyMap and dailyMap[itemID] or nil
 	if rawItems ~= nil and type(rawItems) ~= "string" then
-		return nil, "format"
+		NoteBadEntry("entry_type")
+		rawItems = nil
 	end
 	if rawDaily ~= nil and type(rawDaily) ~= "string" then
-		return nil, "format"
+		NoteBadEntry("entry_type")
+		rawDaily = nil
 	end
 	if (not rawItems or rawItems == "") and (not rawDaily or rawDaily == "") then
 		return nil
@@ -228,15 +248,16 @@ local function ReadPoints(houseKey, itemKey)
 		for tok in rawDaily:gmatch("%S+") do
 			local ts, mn, md, qty = ParseToken(tok)
 			if not ts then
-				return nil, "format"
+				NoteBadEntry("bad_token")
+			else
+				local dayKey = math.floor(ts / 86400)
+				dailyByKey[dayKey] = {
+					key = dayKey,
+					lowest = Positive(mn),
+					typical = Positive(md),
+					quantity = Positive(qty),
+				}
 			end
-			local dayKey = math.floor(ts / 86400)
-			dailyByKey[dayKey] = {
-				key = dayKey,
-				lowest = Positive(mn),
-				typical = Positive(md),
-				quantity = Positive(qty),
-			}
 		end
 	end
 
@@ -246,34 +267,35 @@ local function ReadPoints(houseKey, itemKey)
 		for tok in rawItems:gmatch("%S+") do
 			local ts, mn, md, qty = ParseToken(tok)
 			if not ts then
-				return nil, "format"
-			end
-			local lowest = Positive(mn)
-			local typical = Positive(md)
-			local quantity = Positive(qty)
-			local hourKey = math.floor(ts / 3600)
-			hourlyByKey[hourKey] = {
-				key = hourKey,
-				lowest = lowest,
-				typical = typical,
-				quantity = quantity,
-			}
-			local dayKey = math.floor(ts / 86400)
-			if not dailyByKey[dayKey] then
-				local bucket = rollup[dayKey]
-				if not bucket then
-					bucket = { min = nil, meds = {}, qtySum = 0, qtyCount = 0 }
-					rollup[dayKey] = bucket
-				end
-				if lowest and (not bucket.min or lowest < bucket.min) then
-					bucket.min = lowest
-				end
-				if typical then
-					bucket.meds[#bucket.meds + 1] = typical
-				end
-				if quantity then
-					bucket.qtySum = bucket.qtySum + quantity
-					bucket.qtyCount = bucket.qtyCount + 1
+				NoteBadEntry("bad_token")
+			else
+				local lowest = Positive(mn)
+				local typical = Positive(md)
+				local quantity = Positive(qty)
+				local hourKey = math.floor(ts / 3600)
+				hourlyByKey[hourKey] = {
+					key = hourKey,
+					lowest = lowest,
+					typical = typical,
+					quantity = quantity,
+				}
+				local dayKey = math.floor(ts / 86400)
+				if not dailyByKey[dayKey] then
+					local bucket = rollup[dayKey]
+					if not bucket then
+						bucket = { min = nil, meds = {}, qtySum = 0, qtyCount = 0 }
+						rollup[dayKey] = bucket
+					end
+					if lowest and (not bucket.min or lowest < bucket.min) then
+						bucket.min = lowest
+					end
+					if typical then
+						bucket.meds[#bucket.meds + 1] = typical
+					end
+					if quantity then
+						bucket.qtySum = bucket.qtySum + quantity
+						bucket.qtyCount = bucket.qtyCount + 1
+					end
 				end
 			end
 		end

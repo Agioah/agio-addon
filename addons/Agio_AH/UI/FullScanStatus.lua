@@ -251,7 +251,9 @@ function FullScan.FinishNotice(payload)
 	elseif payload.outcome == "timeout" then
 		message = T("notice_timeout", (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120)
 	elseif payload.outcome == "cancelled" then
-		message = T("notice_cancelled", CooldownMinutes())
+		local leftSec = tonumber(payload.remainingCooldown)
+		local mins = (leftSec and leftSec > 0) and math.ceil(leftSec / 60) or CooldownMinutes()
+		message = T("notice_cancelled", mins)
 	else
 		message = T(spec.key)
 	end

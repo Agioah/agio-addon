@@ -2002,7 +2002,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Full Scan cancel: a list still arriving keeps reading after the Auction House closes without completing", function()
+	Test("Full Scan cancel: a finished list (2+ events, quiet >= 1.5x max gap) completes after the Auction House closes", function()
 		local list = {}
 		RunScan({ rows = list }, function(timers)
 			local t0 = now
@@ -2012,21 +2012,31 @@ return function(Test, AssertEq, AssertTrue)
 			end
 			AssertEq(Scanner.StartFullScan(), true, "our own scan starts")
 			Scanner.HandleReplicateListForTests()
+			now = now + 0.1
+			Scanner.HandleReplicateListForTests()
+			now = now + 0.15
 			AssertEq(Scanner.GetFullScanStatus().state, "waiting", "the list settles: the scan is still waiting")
 			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
-			AssertEq(Scanner.GetFullScanStatus().state, "waiting", "the close does not drop a list that already started arriving")
+			AssertEq(Scanner.GetFullScanStatus().state, "waiting", "the close does not drop a finished list")
 			AssertEq(#finished, 0, "nothing finished at the close")
 			AssertEq(#LogsNamed("fullscan.cancelled"), 0, "no immediate cancel is logged")
 			FireSettle(timers)
 			AssertEq(Scanner.GetFullScanStatus().state, "processing", "the list is read once it settled")
 			RunTimers(timers)
 			AssertEq(#finished, 1, "one FULL_SCAN_FINISHED")
-			AssertEq(finished[1].outcome, "cancelled", "the scan is not marked complete: outcome cancelled")
+			AssertEq(finished[1].outcome, "done", "the finished scan completes: outcome done")
 			AssertEq(finished[1].items, 450, "every item read is recorded")
-			AssertEq(#LogsNamed("fullscan.partial"), 1, "partial completion is logged")
+			AssertEq(#LogsNamed("fullscan.partial"), 0, "no partial completion is logged")
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle at the end")
 			now = t0
 		end)
+	end)
+
+	Test("FullScanStatus cancel notice (#255 point 9): shows real remaining minutes", function()
+		local msg = FullScanStatus.FinishNotice({ outcome = "cancelled", remainingCooldown = 420 })
+		AssertTrue(type(msg) == "string" and msg:find("7", 1, true) ~= nil, "420 s left shows 7 min: " .. tostring(msg))
+		local msg1 = FullScanStatus.FinishNotice({ outcome = "cancelled", remainingCooldown = 25 })
+		AssertTrue(type(msg1) == "string" and msg1:find("1", 1, true) ~= nil, "25 s left shows 1 min: " .. tostring(msg1))
 	end)
 
 	Test("Full Scan cancel: closing the Auction House with no scan running does nothing", function()
