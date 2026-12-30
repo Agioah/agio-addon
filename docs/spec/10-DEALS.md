@@ -146,8 +146,9 @@ Each row is one item and one direction.
   lowest published price over the last 7 days (`GetSeries`, the price engine's real series), the buy price in the source house with
   its age, the sell price in the destination house with its age (the sell line says whether it is the lowest or the typical price),
   the net after the house cut (`Money.CutPctFor`), the estimated deposit line (`Depósito (8 h)` / `Deposit (8 h)`) for the
-  destination house reusing Sell's deposit rule (`Agio.AH.Post.CalculateDeposit`, #259) without changing the profit or the order
-  (`sin dato` / `no data` when unknown, #215), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
+  destination house reusing Sell's deposit rule (`Agio.AH.Post.CalculateDeposit`, #259) only when the destination house is the
+  open Auction House (the client calculates deposits for the open house only), without changing the profit or the order
+  (`sin dato` / `no data` otherwise, #215), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
   the lowest price of each house (`GetHousePrices`, `Sin precio` when a house has none). Its buttons: "Buscar en la Subasta" (the
   same as a second click on the row) and "Ignorar" (the same as the row's icon; the selection clears). Nothing in the aside is
   estimated: every value is a price or a count the addon holds.

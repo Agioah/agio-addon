@@ -1195,7 +1195,7 @@ UpdateAside = function()
     Text.Apply(A.sell.value, row.sellStale and "warn" or "text", 11)
     A.net.label:SetText(Strings.T("aside_net", Agio.Money.CutPctFor(dir.to)))
     A.net.value:SetText(Agio.Money.FormatCompact(row.net))
-    local dep = Model.EstimateDeposit(row)
+    local dep = Model.EstimateDeposit(row, dir.to)
     A.deposit.label:SetText(Strings.T("aside_deposit", Model.DEPOSIT_HOURS))
     if dep ~= nil then
         A.deposit.value:SetText(Agio.Money.FormatCompact(dep))

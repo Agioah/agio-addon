@@ -110,16 +110,28 @@ Model.MAX_AGE_SEC = 10 * 3600
 -- Duration shown for the estimated destination-house deposit line in the detail aside (#215).
 Model.DEPOSIT_HOURS = 8
 
---- Estimated deposit in copper for posting 1 unit at the destination house for DEPOSIT_HOURS (8 h),
---- reusing Sell's deposit rule (Agio.AH.Post.CalculateDeposit, #259). Returns nil when unknown or when
---- Agio_AH is not loaded. Never changes profit or sort order (#215).
+--- Estimated deposit in copper for posting 1 unit at `destHouse` for DEPOSIT_HOURS (8 h),
+--- reusing Sell's deposit rule (Agio.AH.Post.CalculateDeposit, #259). The game calculates the deposit for the OPEN
+--- auction house only, so this returns a value only when `destHouse` is the open house; otherwise nil ("sin dato").
+--- Never changes profit or sort order (#215).
 ---@param row DealsRow|nil
+---@param destHouse string|nil
 ---@return number|nil copper
-function Model.EstimateDeposit(row)
-	if type(row) ~= "table" or not row.id then
+function Model.EstimateDeposit(row, destHouse)
+	if type(row) ~= "table" or not row.id or type(destHouse) ~= "string" then
 		return nil
 	end
-	local post = Agio.AH and Agio.AH.Post
+	local ah = Agio.AH
+	local openHouse = nil
+	if ah and type(ah.GetOpenHouseKey) == "function" then
+		openHouse = ah.GetOpenHouseKey()
+	elseif ah and type(ah.GetOpenHouse) == "function" then
+		openHouse = ah.GetOpenHouse()
+	end
+	if not openHouse or openHouse ~= destHouse then
+		return nil
+	end
+	local post = ah and ah.Post
 	if not post or type(post.CalculateDeposit) ~= "function" then
 		return nil
 	end
