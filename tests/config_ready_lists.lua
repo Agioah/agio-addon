@@ -670,4 +670,281 @@ return function(RunTest, AssertEq, AssertTrue)
 		Load(cfg)
 		AssertEq(box:GetHeight(), 128, "and the next short one has the usual box")
 	end)
+
+	Test("Ready-made lists: confirmed reset clears the undo stack so the lists window offers no undo from before it (#260)", function(cfg)
+		local own = Agio.db.shoppingLists[2]
+		Model.AddItem(own, 2589)
+		Transfer.Record("Quitar objeto", own.id)
+		Model.RemoveItemEverywhere(own, 2589)
+		AssertEq(Transfer.CanUndo(), true, "an edit before the load is on the undo stack")
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
+		ConfirmButton(cfg):Click()
+		AssertEq(ItemsOf(Prebuilt.FindList(Agio.db, "dungeon_healer")), table.concat(ORIGINAL, ","), "healer is reset")
+		AssertEq(Transfer.CanUndo(), false, "after a confirmed reset, the undo stack is empty")
+		AssertEq(Transfer.UndoLabel(), nil, "the lists window offers no undo label")
+	end)
+
+	Test("Ready-made lists: import-only load keeps the undo stack, and undoing an older edit keeps the imported list intact (#260)", function(cfg)
+		local own = Agio.db.shoppingLists[2]
+		Model.AddItem(own, 2589)
+		Transfer.Record("Quitar objeto", own.id)
+		Model.RemoveItemEverywhere(own, 2589)
+		AssertEq(Transfer.CanUndo(), true, "an older edit is on the undo stack")
+		Tick(cfg, "dungeon_tank")
+		Load(cfg)
+		AssertEq(ConfirmButton(cfg), nil, "import asks nothing")
+		local tank = Prebuilt.FindList(Agio.db, "dungeon_tank")
+		AssertTrue(tank ~= nil, "tank is imported")
+		local importedItems = ItemsOf(tank)
+		AssertEq(Transfer.CanUndo(), true, "import-only load keeps the undo stack")
+		local ok = Transfer.Undo()
+		AssertEq(ok, true, "the older edit can still be undone")
+		AssertEq(ItemsOf(Agio.db.shoppingLists[2]), "929,2589", "the older edit on the player's own list is undone")
+		local tankAfter = Prebuilt.FindList(Agio.db, "dungeon_tank")
+		AssertTrue(tankAfter ~= nil, "undoing the older edit does not remove the imported list")
+		AssertEq(ItemsOf(tankAfter), importedItems, "undoing the older edit does not change the imported list")
+	end)
+
+	Test("Ready-made lists: closing settings cancels the open reset confirmation so it cannot run later (#260)", function(cfg)
+		local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		local before = ItemsOf(healer)
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
+		AssertTrue(ConfirmButton(cfg) ~= nil, "the reset question is open")
+		Agio.UI.ToggleConfig("test")
+		Model.RenameNode(healer, "Sanador editado")
+		Model.AddItem(healer, 12820)
+		local edited = ItemsOf(healer)
+		Agio.UI.OpenConfig("test")
+		AssertEq(ConfirmButton(cfg), nil, "the old question is gone after reopening settings")
+		AssertEq(ItemsOf(healer), edited, "the list kept its edits")
+		AssertTrue(edited ~= before, "the new edit is present")
+	end)
+
+	Test("Ready-made lists: items are not requested while the section is scrolled out of view, and load when scrolled in (#260)", function(cfg)
+		local requested = {}
+		local realShown = Agio.ItemInfo.Shown
+		local realIcon = Agio.ItemInfo.InstantIcon
+		local realQuality = Agio.ItemInfo.Quality
+		Agio.ItemInfo.Shown = function(id)
+			requested[#requested + 1] = id
+			return "Objeto " .. tostring(id), false
+		end
+		Agio.ItemInfo.InstantIcon = function() return nil end
+		Agio.ItemInfo.Quality = function() return 2 end
+		local ok, err = pcall(function()
+			-- Force the scroll frame short enough that Ready-made lists starts below the fold.
+			local content = Agio.UI.ConfigWindow.GetFrame().content
+			local scrollFrame, scrollBar
+			for _, w in ipairs(Stub.Subtree(content)) do
+				if w.__type == "ScrollFrame" then scrollFrame = w; break end
+			end
+			if scrollFrame then
+				for _, child in ipairs({ scrollFrame:GetParent():GetChildren() }) do
+					if type(rawget(child, "SetOffset")) == "function" and type(rawget(child, "GetMaxOffset")) == "function" then
+						scrollBar = child
+						break
+					end
+				end
+			end
+			AssertTrue(scrollFrame ~= nil and scrollBar ~= nil, "settings scroll frame exists")
+			scrollFrame:SetSize(700, 120)
+			-- Rebuild/relayout at scroll 0.
+			Agio.UI.ConfigWindow.SelectPage("ui")
+			for i = #requested, 1, -1 do requested[i] = nil end
+			scrollBar:SetOffset(0, false)
+			Agio.UI.ConfigWindow.SelectPage("ah")
+			AssertEq(#requested, 0, "no items requested while section is below the fold at scroll 0")
+			AssertTrue((scrollBar:GetMaxOffset() or 0) > 0, "scroll range is positive")
+			-- Now scroll to the bottom so Ready-made lists enters view.
+			scrollBar:SetOffset(scrollBar:GetMaxOffset(), false)
+			AssertTrue(#requested > 0, "items are requested once the section enters view")
+		end)
+		Agio.ItemInfo.Shown = realShown
+		Agio.ItemInfo.InstantIcon = realIcon
+		Agio.ItemInfo.Quality = realQuality
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Ready-made lists: late names and quality fill in on GET_ITEM_INFO_RECEIVED and ITEM_INFO_LOADED, and keep colour on look change (#260)", function(cfg)
+		local readyName = false
+		local readyQuality = false
+		local realShown = Agio.ItemInfo.Shown
+		local realQuality = Agio.ItemInfo.Quality
+		Agio.ItemInfo.Shown = function(id)
+			if id == 13510 and readyName then return "Frasco de titanes", false end
+			return nil, false
+		end
+		Agio.ItemInfo.Quality = function(id)
+			if id == 13510 and readyQuality then return 3 end -- rare (blue)
+			return nil
+		end
+		local ok, err = pcall(function()
+			local content = Agio.UI.ConfigWindow.GetFrame().content
+			local scrollFrame, scrollBar
+			for _, w in ipairs(Stub.Subtree(content)) do
+				if w.__type == "ScrollFrame" then scrollFrame = w; break end
+			end
+			if scrollFrame then
+				for _, child in ipairs({ scrollFrame:GetParent():GetChildren() }) do
+					if type(rawget(child, "SetOffset")) == "function" and type(rawget(child, "GetMaxOffset")) == "function" then
+						scrollBar = child
+						break
+					end
+				end
+			end
+			scrollFrame:SetSize(700, 1200)
+			scrollBar:SetOffset(scrollBar:GetMaxOffset() or 0, false)
+			local itemsPanel = Control(cfg, "items")
+			local firstName = nil
+			for _, w in ipairs(Stub.Subtree(itemsPanel)) do
+				if w.__type == "FontString" and w.__text == "" then
+					firstName = w
+					break
+				end
+			end
+			AssertTrue(firstName ~= nil, "the first item row name exists")
+			local lastColor = nil
+			firstName.SetTextColor = function(_, r, g, b, a)
+				lastColor = { r, g, b, a }
+			end
+			-- 1) Late name arrives via GET_ITEM_INFO_RECEIVED while quality is still unknown.
+			readyName = true
+			Agio.Events.FireWoWEventForTests("GET_ITEM_INFO_RECEIVED", 13510, true)
+			AssertEq(firstName:GetText(), "Frasco de titanes", "GET_ITEM_INFO_RECEIVED fills the late name")
+			local cr, cg, cb = Agio.Theme.QualityColor(nil)
+			AssertTrue(lastColor ~= nil, "colour was written for unknown quality")
+			AssertEq(lastColor[1], cr, "unknown quality starts with common red")
+			AssertEq(lastColor[2], cg, "unknown quality starts with common green")
+			AssertEq(lastColor[3], cb, "unknown quality starts with common blue")
+			-- 2) Quality arrives later via ITEM_INFO_LOADED.
+			readyQuality = true
+			Agio.Events.Emit("ITEM_INFO_LOADED", 13510)
+			local qr, qg, qb = Agio.Theme.QualityColor(3)
+			AssertEq(lastColor[1], qr, "ITEM_INFO_LOADED updates quality red")
+			AssertEq(lastColor[2], qg, "ITEM_INFO_LOADED updates quality green")
+			AssertEq(lastColor[3], qb, "ITEM_INFO_LOADED updates quality blue")
+			-- 3) Look/accent/font change must keep the quality colour.
+			lastColor = nil
+			Agio.Theme.RefreshFonts()
+			AssertTrue(lastColor ~= nil, "font/look refresh rewrites the quality colour")
+			AssertEq(lastColor[1], qr, "font/look refresh keeps quality red")
+			AssertEq(lastColor[2], qg, "font/look refresh keeps quality green")
+			AssertEq(lastColor[3], qb, "font/look refresh keeps quality blue")
+		end)
+		Agio.ItemInfo.Shown = realShown
+		Agio.ItemInfo.Quality = realQuality
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Ready-made lists: items panel chains wheel events to the real settings scroll frame (#260)", function(cfg)
+		local content = Agio.UI.ConfigWindow.GetFrame().content
+		local outerScroll = nil
+		for _, w in ipairs(Stub.Subtree(content)) do
+			if w.__type == "ScrollFrame" then
+				outerScroll = w
+				break
+			end
+		end
+		AssertTrue(outerScroll ~= nil, "settings scroll frame exists")
+		local calls = {}
+		local realWheel = outerScroll:GetScript("OnMouseWheel")
+		outerScroll:SetScript("OnMouseWheel", function(self, delta)
+			calls[#calls + 1] = delta
+			if realWheel then realWheel(self, delta) end
+		end)
+		local itemsPanel = Control(cfg, "items")
+		local innerScroll = nil
+		for _, w in ipairs(Stub.Subtree(itemsPanel)) do
+			if w.__type == "ScrollFrame" then
+				innerScroll = w
+				break
+			end
+		end
+		AssertTrue(innerScroll ~= nil, "items panel scroll frame exists")
+		local wheel = innerScroll:GetScript("OnMouseWheel")
+		AssertTrue(type(wheel) == "function", "items panel has a wheel handler")
+		-- At top (offset 0), scrolling up (+1) must forward to the real settings scroll frame.
+		wheel(innerScroll, 1)
+		AssertEq(table.concat(calls, ","), "1", "wheel up at top forwards to the real settings scroll frame")
+		outerScroll:SetScript("OnMouseWheel", realWheel)
+	end)
+
+	Test("Ready-made lists: hovering an item row shows its tooltip and leaving hides it (#260)", function(cfg)
+		local shown, hidden = nil, 0
+		local realShow = Agio.Kit.ShowItemTooltip
+		local realHide = Agio.Kit.HideItemTooltip
+		Agio.Kit.ShowItemTooltip = function(owner, item) shown = { owner = owner, item = item } end
+		Agio.Kit.HideItemTooltip = function() hidden = hidden + 1 end
+		local ok, err = pcall(function()
+			local itemsPanel = Control(cfg, "items")
+			local row = nil
+			for _, w in ipairs(Stub.Subtree(itemsPanel)) do
+				if w.__type == "Frame" and type(w:GetScript("OnEnter")) == "function" then
+					row = w
+					break
+				end
+			end
+			AssertTrue(row ~= nil, "an item row with OnEnter exists")
+			row:GetScript("OnEnter")(row)
+			AssertTrue(shown ~= nil and shown.item and shown.item.itemID == 13510, "OnEnter shows tooltip for the row item")
+			row:GetScript("OnLeave")(row)
+			AssertEq(hidden, 1, "OnLeave hides the tooltip")
+		end)
+		Agio.Kit.ShowItemTooltip = realShow
+		Agio.Kit.HideItemTooltip = realHide
+		if not ok then error(err, 0) end
+	end)
+
+	Test("Ready-made lists: repeated search redraws reuse one block instead of creating extra panels (#260)", function(cfg)
+		local content = Agio.UI.ConfigWindow.GetFrame().content
+		content._searchBox:SetText("lista")
+		local onText = content._searchBox:GetScript("OnTextChanged")
+		if onText then onText(content._searchBox, true) end
+		content._seeAll:Click()
+		AssertEq(content:GetPageKey(), "__search", "search results open")
+		local firstPanel = Control(cfg, "items")
+		AssertTrue(firstPanel ~= nil, "items panel shown in search results")
+		for _, q in ipairs({ "list", "lista", "list", "listas", "lista" }) do
+			content._searchBox:SetText(q)
+			if onText then onText(content._searchBox, true) end
+		end
+		local afterPanel = Control(cfg, "items")
+		AssertEq(afterPanel, firstPanel, "search redraws reuse the same items panel frame")
+	end)
+
+	Test("Title bar logo: both the real message modal and the real settings confirmation box draw the (A) logo and settings re-places it on look change (#261)", function(cfg)
+		-- 1) Real settings confirmation box.
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
+		local okBtn = ConfirmButton(cfg)
+		AssertTrue(okBtn ~= nil, "settings confirmation box is shown")
+		local confirmBox = okBtn.__parent.__parent
+		local bar = confirmBox.titleBar
+		AssertTrue(bar ~= nil and bar._twLogoFrame ~= nil, "settings confirmation box creates the (A) logo frame")
+		AssertEq(bar._twLogo, nil, "settings confirmation box does not draw the old texture")
+		-- Re-place on look change.
+		local placed = 0
+		local realPlace = Agio.Theme.TitleBar.Place
+		Agio.Theme.TitleBar.Place = function(owner, b, ...)
+			if b == bar then placed = placed + 1 end
+			return realPlace(owner, b, ...)
+		end
+		local ok, err = pcall(function()
+			Agio.Theme.NotifyChange("uiVariation")
+		end)
+		Agio.Theme.TitleBar.Place = realPlace
+		if not ok then error(err, 0) end
+		AssertTrue(placed >= 1, "settings confirmation box re-places its title bar on a look change")
+		Buttons(cfg, "Cancelar")[1]:Click()
+
+		-- 2) Real Agio.Kit.ShowModal box.
+		Agio.Kit.ShowModal({ title = "Prueba", body = "Mensaje de prueba", okText = "OK" })
+		local modal = Agio.Kit.GetModalFrame()
+		AssertTrue(modal ~= nil and modal.titleBar ~= nil, "message modal is built with a title bar")
+		AssertTrue(modal.titleBar._twLogoFrame ~= nil, "message modal creates the (A) logo frame")
+		AssertEq(modal.titleBar._twLogo, nil, "message modal does not draw the old texture")
+		modal:Hide()
+	end)
 end
