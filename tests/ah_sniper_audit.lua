@@ -295,8 +295,8 @@ return function(Test, AssertEq, AssertTrue)
 					newGroup = groups[i]
 				end
 			end
-			AssertTrue(oldGroup ~= nil and #oldGroup.auctions == 200, "all 200 active old rows stay")
-			AssertTrue(newGroup ~= nil and #newGroup.auctions == 1, "the new row is added")
+			AssertTrue(oldGroup ~= nil and #oldGroup.auctions == 199, "one lower-profit old row is evicted so the list stays at 200")
+			AssertTrue(newGroup ~= nil and #newGroup.auctions == 1, "the more profitable new row is added")
 		end)
 	end)
 
@@ -1487,5 +1487,89 @@ return function(Test, AssertEq, AssertTrue)
 					AssertEq(#Engine.GetGroups(), 1, refusal .. ": lot still for sale comes back after live answer")
 				end)
 			end
+		end)
+
+		Test("Sniper #255 (MAX_RESULTS): hard cap of 200 keeps most profitable rows and never evicts a row in purchase", function()
+			local function CountRows()
+				local groups = Engine.GetGroups()
+				local n = 0
+				local byID = {}
+				for i = 1, #groups do
+					for j = 1, #groups[i].auctions do
+						n = n + 1
+						byID[groups[i].auctions[j].itemID] = groups[i].auctions[j]
+					end
+				end
+				return n, byID
+			end
+			local function SeedFull(worstProfit)
+				local rows = {}
+				for i = 1, 200 do
+					local item = Item(5000 + i, 50, false)
+					local row = RowOf(item, i, 50, "Ore")
+					row.estProfit = worstProfit + (i - 1) * 10
+					rows[i] = row
+				end
+				return rows
+			end
+
+			-- 1. 201st better row replaces the worst (total == 200).
+			local better = Item(6001, 10, false)
+			WithEngineStub({ browseItems = { better }, offers = { Lot(9001, 10, 1) }, market = 10000, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests(SeedFull(100))
+				AssertEq(Engine.Start(), true, "better: Sniper starts")
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				local count, byID = CountRows()
+				AssertEq(count, 200, "better: total never exceeds 200")
+				AssertTrue(byID[6001] ~= nil, "better: 201st better row is added")
+				AssertEq(byID[5001], nil, "better: worst row (profit 100) was replaced")
+				AssertTrue(byID[5002] ~= nil, "better: second-worst row (profit 110) stayed")
+			end)
+
+			-- 2. 201st worse row is not added (total == 200).
+			local worse = Item(6002, 50, false)
+			WithEngineStub({ browseItems = { worse }, offers = { Lot(9002, 50, 1) }, market = 100, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests(SeedFull(100))
+				AssertEq(Engine.Start(), true, "worse: Sniper starts")
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				local count, byID = CountRows()
+				AssertEq(count, 200, "worse: total stays 200")
+				AssertEq(byID[6002], nil, "worse: 201st worse row is not added")
+				AssertTrue(byID[5001] ~= nil, "worse: existing worst row stayed")
+			end)
+
+			-- 3. A row whose purchase is in flight stays even when it is the worst row.
+			local better2 = Item(6003, 10, false)
+			WithEngineStub({ browseItems = { better2 }, offers = { Lot(9003, 10, 1) }, market = 10000, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				local seeded = SeedFull(100)
+				Engine.SetResultsForTests(seeded)
+				AssertEq(Engine.Start(), true, "protected: Sniper starts")
+				Engine.BeginBuy(seeded[1])
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				local count, byID = CountRows()
+				AssertEq(count, 200, "protected: total stays 200")
+				AssertTrue(byID[6003] ~= nil, "protected: better row is added")
+				AssertTrue(byID[5001] ~= nil, "protected: row in purchase stays even as the worst")
+				AssertEq(byID[5002], nil, "protected: next-worst unprotected row was replaced instead")
+				Engine.EndBuy(seeded[1], false, Agio.Enums.PurchaseRefusal.CANCELLED)
+			end)
+
+			-- 4. BeginBuy() without a row protects all existing rows and total still never exceeds 200.
+			local better3 = Item(6004, 10, false)
+			WithEngineStub({ browseItems = { better3 }, offers = { Lot(9004, 10, 1) }, market = 10000, offerCommodity = false, fullItem = true, maxCrowdLots = 0 }, function(env)
+				Engine.SetResultsForTests(SeedFull(100))
+				AssertEq(Engine.Start(), true, "any: Sniper starts")
+				Engine.BeginBuy()
+				BrowseAndAnswer(env)
+				SearchAndAnswer(env, false)
+				local count, byID = CountRows()
+				AssertEq(count, 200, "any: total stays 200 while unspecified purchase is in flight")
+				AssertEq(byID[6004], nil, "any: new row does not evict any row while unspecified purchase is in flight")
+				AssertTrue(byID[5001] ~= nil, "any: existing worst row stayed")
+				Engine.EndBuy(nil, false, Agio.Enums.PurchaseRefusal.CANCELLED)
+			end)
 		end)
 end

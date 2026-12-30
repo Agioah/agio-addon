@@ -1428,7 +1428,7 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 					if state == Agio.Enums.BuyButtonState.IN_FLIGHT then
 						return
 					end
-					Engine.BeginBuy()
+					Engine.BeginBuy(a)
 					executePurchase({ source = "sniper", item = g, offer = offer, onEnd = function(purchased, reason)
 						Engine.EndBuy(a, purchased == true, reason)
 						RenderResults()

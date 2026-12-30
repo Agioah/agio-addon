@@ -101,6 +101,8 @@ local phase = "browse" -- "browse" | "search"
 -- Purchase attempts in progress (BeginBuy/EndBuy pairs). They no longer pause the scan: the gate keeps the auction
 -- query channel for the buy, and the scan waits its turn and goes on by itself.
 local buyDepth = 0
+local buyingAny = 0
+local buyingKeys = {}
 
 local results = {}
 local tickFrame = nil
@@ -779,6 +781,68 @@ local function LotIdPart(o, i)
 	return "i:" .. tostring(i)
 end
 
+-- Whether row `a` beats row `b` for the MAX_RESULTS cap. Profit is the copper net profit already computed for the row
+-- (`estProfit`, from `Agio.Money.NetAfterCut`). Tie order: higher profit, active over stale, lower unit price, then
+-- smaller row key.
+---@param a table
+---@param b table
+---@return boolean
+local function RowBeats(a, b)
+	local pa, pb = tonumber(a.estProfit) or 0, tonumber(b.estProfit) or 0
+	if pa ~= pb then
+		return pa > pb
+	end
+	local sa, sb = a.stale == true, b.stale == true
+	if sa ~= sb then
+		return not sa
+	end
+	local ua, ub = tonumber(a.unitPrice) or 0, tonumber(b.unitPrice) or 0
+	if ua ~= ub then
+		return ua < ub
+	end
+	return tostring(a.key or "") < tostring(b.key or "")
+end
+
+local function IsRowProtected(row)
+	if buyingAny > 0 then
+		return true
+	end
+	local key = row and row.key
+	return key ~= nil and buyingKeys[key] ~= nil
+end
+
+-- Inserts `entry` while keeping `#results <= MAX_RESULTS` with a single linear scan only when the list is full (no sort,
+-- no table.remove shift). A row protected by an in-flight purchase is never evicted.
+---@param entry table
+---@return boolean
+local function InsertCapped(entry)
+	if #results < MAX_RESULTS then
+		results[#results + 1] = entry
+		return true
+	end
+	local worstIdx, worstRow = nil, nil
+	for j = 1, #results do
+		local row = results[j]
+		if not IsRowProtected(row) then
+			if worstRow == nil or RowBeats(worstRow, row) then
+				worstIdx = j
+				worstRow = row
+			end
+		end
+	end
+	if worstIdx == nil or not worstRow or not RowBeats(entry, worstRow) then
+		return false
+	end
+	results[worstIdx] = entry
+	Agio.Log("debug", "ah.sniper", "rows.capped", "Sniper row dropped by MAX_RESULTS cap", {
+		droppedItemID = worstRow.itemID,
+		droppedProfit = tonumber(worstRow.estProfit) or 0,
+		keptItemID = entry.itemID,
+		keptProfit = tonumber(entry.estProfit) or 0,
+	})
+	return true
+end
+
 local function ProcessSearchResults()
 	local cand = currentCandidate
 	if not cand then
@@ -925,20 +989,12 @@ local function ProcessSearchResults()
 		end
 	end
 
-	-- A lot seen for the first time is added; no shown row is overwritten by it. Over the soft cap only the oldest
-	-- stale row is dropped: an active row is never removed just to make room.
+	-- A lot seen for the first time is added; no shown row is overwritten by it. At MAX_RESULTS (200) the hard cap keeps
+	-- the most profitable rows and never evicts a row whose purchase is in flight.
 	for i = 1, #order do
 		local entry = fresh[order[i]]
 		if entry then
-			results[#results + 1] = entry
-			if #results > MAX_RESULTS then
-				for j = 1, #results do
-					if results[j].stale == true then
-						table.remove(results, j)
-						break
-					end
-				end
-			end
+			InsertCapped(entry)
 		end
 	end
 	FinishCandidate()
@@ -1729,6 +1785,9 @@ function SniperEngine.ResetForTests()
 	retryAt = 0
 	suspended = false
 	recheckQueue = {}
+	buyDepth = 0
+	buyingAny = 0
+	buyingKeys = {}
 	ResetKeyBatchState()
 end
 
@@ -1965,9 +2024,17 @@ function SniperEngine.CheckBuy(auction, cfg)
 end
 
 --- Called when the user starts a purchase attempt. The scan is not paused: the gate keeps the auction channel for the
---- purchase, and the next step waits its turn and goes on by itself when the purchase ends.
-function SniperEngine.BeginBuy()
+--- purchase, and the next step waits its turn and goes on by itself when the purchase ends. When `auction` is given, only
+--- that row is protected from the MAX_RESULTS cap until EndBuy; otherwise every existing row is protected.
+---@param auction table|nil
+function SniperEngine.BeginBuy(auction)
 	buyDepth = buyDepth + 1
+	local key = auction and auction.key or nil
+	if key ~= nil then
+		buyingKeys[key] = (buyingKeys[key] or 0) + 1
+	else
+		buyingAny = buyingAny + 1
+	end
 	Agio.Log("info", "ah.sniper", "buy.begin", "Sniper purchase started: the scan waits its turn", {
 		openAttempts = buyDepth,
 	})
@@ -2027,6 +2094,16 @@ function SniperEngine.EndBuy(auction, ok, reason)
 			QueueRecheck(item, tonumber(auction.typical) or 0, auction.category)
 			EmitUpdate()
 		end
+	end
+	local key = auction and auction.key or nil
+	if key ~= nil and buyingKeys[key] then
+		if buyingKeys[key] <= 1 then
+			buyingKeys[key] = nil
+		else
+			buyingKeys[key] = buyingKeys[key] - 1
+		end
+	elseif buyingAny > 0 then
+		buyingAny = buyingAny - 1
 	end
 	if buyDepth > 0 then
 		buyDepth = buyDepth - 1
