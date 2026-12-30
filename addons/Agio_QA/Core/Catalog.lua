@@ -379,14 +379,14 @@ Add("ah_buy_empty", "t_ah_buy_empty", function(ctx)
 	end
 end)
 
-Add("ah_sell_tab", "t_ah_sell", function(ctx)
+local function SetupSellTab(ctx)
 	if AHWindow(ctx) == nil then
-		return
+		return false
 	end
 	local Post = Agio.AH and Agio.AH.Post
 	if not (Post and Post.ScanSellableBags) then
 		ctx.notice("n_sell_bags")
-		return
+		return false
 	end
 	-- The bags of the test are sample stacks: the real bags are not read. The tab selects the first stack itself.
 	local bags = Fixtures.BagItems()
@@ -461,6 +461,108 @@ Add("ah_sell_tab", "t_ah_sell", function(ctx)
 			view:Refresh()
 		end
 	end)
+	return true
+end
+
+local function SetupSellWidth(ctx, w, col1Ratio)
+	local frame = ahWindow
+	if not (frame and frame.SetSize and frame.GetWidth) then
+		return
+	end
+	local ow, oh = frame:GetWidth(), frame:GetHeight()
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or nil
+	local oldRatio = layout and layout.col1Ratio or nil
+	if col1Ratio and Agio.Config and Agio.Config.SaveLayout then
+		Agio.Config.SaveLayout("ah", { col1Ratio = col1Ratio })
+		if Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_LAYOUT_RESET")
+		end
+	end
+	frame:SetSize(w, oh or 680)
+	ctx.onClose(function()
+		if col1Ratio and Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { col1Ratio = oldRatio })
+			if Agio.Events and Agio.Events.Emit then
+				Agio.Events.Emit("AH_LAYOUT_RESET")
+			end
+		end
+		frame:SetSize(ow, oh)
+	end)
+end
+
+local function FindButtonByText(root, label)
+	if not root or not label then
+		return nil
+	end
+	local queue = { root }
+	local head = 1
+	while head <= #queue do
+		local node = queue[head]
+		head = head + 1
+		local text = node._label and type(node._label.GetText) == "function" and node._label:GetText()
+			or (type(node.GetText) == "function" and node:GetText() or nil)
+		if text == label and type(node.GetScript) == "function" and node:GetScript("OnClick") then
+			return node
+		end
+		if type(node.GetChildren) == "function" then
+			local kids = { node:GetChildren() }
+			for i = 1, #kids do
+				queue[#queue + 1] = kids[i]
+			end
+		end
+	end
+	return nil
+end
+
+Add("ah_sell_tab", "t_ah_sell", function(ctx)
+	SetupSellTab(ctx)
+end)
+
+Add("ah_sell_post_text", "t_ah_sell_post_text", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	-- Narrowed as a player does (window width and bag column) so the post button shows text only on one line.
+	SetupSellWidth(ctx, 1105, 0.23)
+end)
+
+Add("ah_sell_post_icon", "t_ah_sell_post_icon", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	-- Narrowed as a player does (window width and bag column) so the post button shows the icon only (30 px square).
+	SetupSellWidth(ctx, 1080, 0.24)
+end)
+
+Add("ah_sell_post_icon_confirm", "t_ah_sell_post_icon_confirm", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	SetupSellWidth(ctx, 1085, 0.24)
+	local view = AHView("sell")
+	if not view then
+		return
+	end
+	-- Select Illusion Dust (16204), whose NPC sell price beats the market, so clicking Post arms Confirm without posting.
+	local bags = type(view.GetBagItems) == "function" and view:GetBagItems() or {}
+	for i = 1, #bags do
+		local it = bags[i]
+		if it and (it.id == 16204 or it.itemID == 16204) then
+			if type(view.SelectItemForTests) == "function" then
+				view:SelectItemForTests(it)
+			end
+			break
+		end
+	end
+	local postLabel = Agio.Strings and Agio.Strings.T("ah", "sell_post") or "Publicar"
+	local btn = FindButtonByText(view, postLabel)
+	local onClick = btn and btn:GetScript("OnClick") or nil
+	if onClick then
+		onClick(btn, "LeftButton")
+		if Agio.Kit and type(Agio.Kit.ClearToasts) == "function" then
+			Agio.Kit.ClearToasts()
+		end
+	end
 end)
 
 Add("ah_sniper_tab", "t_ah_sniper", function(ctx)
@@ -1704,6 +1806,30 @@ Toast("toast_info", "t_toast_info", "info", "toast_info_text")
 Toast("toast_success", "t_toast_success", "success", "toast_success_text")
 Toast("toast_warn", "t_toast_warn", "warn", "toast_warn_text")
 Toast("toast_error", "t_toast_error", "error", "toast_error_text")
+
+local function RefusalToast(id, name, key, kind)
+	Add(id, name, function(ctx)
+		if not Need(ctx, "Agio", Agio.Kit and Agio.Kit.Notify and Agio.Strings and Agio.Strings.T) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		if type(Agio.Kit.ClearToasts) == "function" then
+			Agio.Kit.ClearToasts()
+		end
+		Agio.Kit.Notify(Agio.Strings.T("ahnotice", key), kind, 5)
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+RefusalToast("toast_post_blocked", "t_toast_post_blocked", "post_blocked", "error")
+RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked", "error")
+RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
+RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
 
 -- ---------------------------------------------------------------------------
 -- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).
