@@ -160,11 +160,12 @@ return function(Test, AssertEq, AssertTrue)
 			["config-memory"] = { rev = 1, digest = "config-memory-v1:10-rounds-ignore-2-limit-64kb-max-frame" },
 			["scan-close-waiting"] = { rev = 1, digest = "scan-close-waiting-v1:close-before-list-cooldown-from-start" },
 			["scan-close-arriving"] = { rev = 1, digest = "scan-close-arriving-v1:close-on-rows-not-complete-keep-date" },
+			["browse-speed"] = { rev = 1, digest = "browse-speed-v1:empty-vs-categories-alternate-5min-cap" },
 		}
 		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
 		local seenCodes = {}
 		local checks = ns.Registry.Checks()
-		AssertEq(#checks, 5, "5 checks registered")
+		AssertEq(#checks, 6, "6 checks registered")
 		for i = 1, #checks do
 			local c = checks[i]
 			AssertTrue(c.code:match("^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil,
@@ -529,6 +530,148 @@ return function(Test, AssertEq, AssertTrue)
 			simulateFirstRowsAndClose = function() end,
 		})
 		AssertEq(okArr.status, "pass", "scan-close-arriving passes when date kept and not done")
+		restore()
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- 8. browse-speed simulated client tests (#231, #263)
+	-- ---------------------------------------------------------------------------
+
+	local function MakeBrowseSimAgio(opts)
+		opts = opts or {}
+		local clock = 0
+		local ahOpen = true
+		local rows = {}
+		local hasFull = false
+		local sentQueries = {}
+		local sim = {
+			clock = function() return clock end,
+			advance = function(s) clock = clock + s end,
+			setAHOpen = function(v) ahOpen = v end,
+			setAnswer = function(r, full) rows = r; hasFull = full end,
+			sent = sentQueries,
+		}
+		local cats = opts.categories or {
+			{ name = "Weapons", filters = { { classID = 2 } } },
+			{ name = "Empty", filters = { { classID = 9 } } },
+			{ name = "Consumables", filters = { { classID = 0 } } },
+		}
+		local agio = {
+			db = {},
+			RegisterSlashCommand = function() return true end,
+			AH = {
+				Gate = {
+					IsAHOpen = function() return ahOpen end,
+					CanSend = function() return true end,
+					IsBusy = function() return false end,
+				},
+				Query = {
+					GetCategories = function() return cats end,
+					Browse = function(_, classFilters)
+						local tag = classFilters and ("cat:" .. tostring(classFilters[1].classID)) or "all"
+						sentQueries[#sentQueries + 1] = tag
+						if opts.onSend then opts.onSend(tag, sim) end
+						return true
+					end,
+				},
+				Api = {
+					RequestMoreBrowseResults = function()
+						sentQueries[#sentQueries + 1] = "more"
+						if opts.onSend then opts.onSend("more", sim) end
+						return true
+					end,
+					GetBrowseResults = function() return rows end,
+					HasFullBrowseResults = function() return hasFull end,
+					KeyString = function(k) return "i:" .. tostring(k.itemID) end,
+				},
+			},
+		}
+		return agio, sim
+	end
+
+	Test("live_tests: browse-speed alternates order, handles empty category, late answer, lost answer and AH close", function()
+		local agio, sim = MakeBrowseSimAgio()
+		local ns, restore = LoadLiveTests(agio, agio.db)
+		local chk = ns.Registry.Resolve("browse-speed")[1]
+
+		-- Run 1: starts with "all", handles 2 pages + empty category + unique diff keys.
+		local r1 = ns.Runner.RunOne(chk, {
+			agio = agio,
+			nowSec = sim.clock,
+			driveSession = function(session)
+				-- all page 1 (items 1, 2)
+				sim.advance(2)
+				sim.setAnswer({ { itemKey = { itemID = 1 } }, { itemKey = { itemID = 2 } } }, false)
+				session.OnResults(session.CurrentGen(), true)
+				-- late answer from old gen ignored
+				session.OnResults(session.CurrentGen() - 1, false)
+				-- all page 2 (items 1, 2, 3) -> full
+				sim.advance(3)
+				sim.setAnswer({ { itemKey = { itemID = 1 } }, { itemKey = { itemID = 2 } }, { itemKey = { itemID = 3 } } }, true)
+				session.OnResults(session.CurrentGen(), false)
+				-- cat 2: items 2, 4
+				sim.advance(1)
+				sim.setAnswer({ { itemKey = { itemID = 2 } }, { itemKey = { itemID = 4 } } }, true)
+				session.OnResults(session.CurrentGen(), true)
+				-- cat 9: empty category
+				sim.advance(1)
+				sim.setAnswer({}, true)
+				session.OnResults(session.CurrentGen(), true)
+				-- cat 0: item 1
+				sim.advance(1)
+				sim.setAnswer({ { itemKey = { itemID = 1 } } }, true)
+				session.OnResults(session.CurrentGen(), true)
+			end,
+		})
+		AssertEq(r1.status, "pass", "browse-speed run 1 passes when both ways finish")
+		AssertEq(r1.numbers.firstWay, "all", "run 1 starts with all")
+		AssertEq(r1.numbers.allUniqueKeys, 3, "all saw 3 unique keys")
+		AssertEq(r1.numbers.catUniqueKeys, 3, "by_category saw 3 unique keys")
+		AssertEq(r1.numbers.onlyAll, 1, "key 3 only in all")
+		AssertEq(r1.numbers.onlyByCategory, 1, "key 4 only in by_category")
+		AssertEq(r1.numbers.catEmpty, 1, "empty category counted")
+		AssertEq(r1.numbers.allLate, 1, "late answer counted")
+		AssertEq(r1.numbers.allFirstRows, 2, "all first page rows")
+		AssertEq(r1.numbers.allHighestRows, 2, "all highest page rows")
+		AssertEq(r1.numbers.allLastRows, 1, "all last page rows (added)")
+
+		-- Run 2: alternates order -> starts with "by_category", test lost answer + AH close halfway.
+		local r2 = ns.Runner.RunOne(chk, {
+			agio = agio,
+			nowSec = sim.clock,
+			driveSession = function(session)
+				-- lost answer on first category request
+				sim.advance(20)
+				session.OnTick()
+				-- close AH halfway
+				sim.setAHOpen(false)
+				session.OnTick()
+			end,
+		})
+		AssertEq(r2.numbers.firstWay, "by_category", "run 2 alternates to by_category first")
+		AssertEq(r2.numbers.catLost, 1, "lost answer counted on timeout")
+		AssertEq(r2.numbers.abortedReason, "ah_closed", "AH close aborts cleanly")
+		AssertEq(r2.status, "fail", "neither way finished -> fail")
+
+		-- Run 3: one way hits 5-minute cap, other finishes -> skipped (not a pass).
+		sim.setAHOpen(true)
+		local r3 = ns.Runner.RunOne(chk, {
+			agio = agio,
+			nowSec = sim.clock,
+			driveSession = function(session)
+				-- first way (all) hits 300s cap
+				sim.advance(301)
+				session.OnTick()
+				-- second way (by_category) finishes all 3 categories
+				for _ = 1, 3 do
+					sim.setAnswer({ { itemKey = { itemID = 10 } } }, true)
+					session.OnResults(session.CurrentGen(), true)
+				end
+			end,
+		})
+		AssertEq(r3.numbers.allTimedOut, true, "all timed out at 5 min")
+		AssertEq(r3.numbers.catCompleted, true, "by_category completed")
+		AssertEq(r3.status, "skipped", "partial run is not a pass")
 		restore()
 	end)
 end

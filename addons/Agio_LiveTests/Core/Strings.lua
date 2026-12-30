@@ -133,6 +133,10 @@ local TABLE = {
 		es = "Cierra Subastas al llegar las primeras filas; verifica que no se marque completo y conserve fecha previa.",
 		en = "Closes AH when first rows arrive; verifies not marked complete and previous complete date kept.",
 	},
+	desc_browse_speed = {
+		es = "Compara una busqueda general paginada frente a busquedas por categoria; gratis, sin Full Scan ni compras.",
+		en = "Compares one empty paginated browse against top-level categories; free, no Full Scan or purchases.",
+	},
 	desc_group_lists = {
 		es = "Todas las pruebas de listas predefinidas.",
 		en = "All ready-made list checks.",

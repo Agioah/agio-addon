@@ -207,9 +207,9 @@ end
 
 LT.Registry.RegisterGroup({
 	name = "scan",
-	revision = 1,
+	revision = 2,
 	descKey = "desc_group_scan",
-	members = { "scan-close-waiting", "scan-close-arriving" },
+	members = { "scan-close-waiting", "scan-close-arriving", "browse-speed" },
 })
 
 LT.Registry.RegisterCheck({
