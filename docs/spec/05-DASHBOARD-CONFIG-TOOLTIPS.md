@@ -629,10 +629,12 @@ One column of sections:
   - **Load selected** loads every ticked list. A list that is missing (never imported, or deleted) comes back complete, with the
     items the player had removed from it, at the end of the lists. A list that is there holds its original items again, in their
     order: the items the player added, the changes and the groups are gone; it keeps its place and its name.
-  - When at least one ticked list is there, the question comes first, once, inside the window, and names those lists as the shopping
-    lists window does (the player's name, when a list was renamed). **Cancel** changes nothing, not even the missing lists, and
-    keeps the ticks. A list that the question did not name is never reset: one that came back while the question was open stays as
-    it is.
+  - When at least one ticked list would lose player changes (an added or removed item, a different order, any group, or any extra
+    field on an item; a new name alone is kept by **Reset** and is not a loss), the question comes first, once, inside the window,
+    and names only those lists as the shopping lists window does (the player's name, when a list was renamed). With no such list,
+    they load at once with no question. **Cancel** changes nothing, not even the missing lists, and keeps the ticks. A list that
+    the question did not name is never reset if it would lose changes: one that changed or came back while the question was open
+    stays as it is. Untouched lists still count as loaded in the toast.
   - After loading, the ticks are cleared, one toast says how many lists were loaded and `AH_LISTS_CHANGED` is emitted once, so an
     open shopping lists window and the Auction House follow. The section reads the lists when the button is pressed, so it always
     works on the lists of that moment, also after a change made in the shopping lists window.

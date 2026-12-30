@@ -242,14 +242,17 @@ function Page.Create(ctx)
 		SyncLists()
 	end
 
-	-- Loads the ticked lists: a missing one is imported, one that is there goes back to its original items. A list that is there
-	-- and is not in `named` (it came back while the question was open) is left as it is: the player was not told of its loss.
+	-- Loads the ticked lists: a missing one is imported, one that is there goes back to its original items. A list that would
+	-- lose changes and is not in `named` (it changed or came back while the question was open) is left as it is: the player was
+	-- not told of its loss. An untouched list counts as loaded.
 	local function LoadLists(keys, named)
 		local missing, loaded = {}, 0
 		for _, key in ipairs(keys) do
 			if not Prebuilt.FindList(Agio.db, key) then
 				missing[#missing + 1] = key
 			elseif named[key] and Prebuilt.Reset(Agio.db, key) then
+				loaded = loaded + 1
+			elseif not Prebuilt.WouldLoseChanges(Agio.db, key) and Prebuilt.Reset(Agio.db, key) then
 				loaded = loaded + 1
 			end
 		end
@@ -259,14 +262,14 @@ function Page.Create(ctx)
 		Agio.Kit.Notify(CT("cfg_lists_loaded", loaded), "success")
 	end
 
-	-- The button: the lists that would lose the player's changes are named in one question before anything is loaded.
+	-- The button: only the lists that would lose the player's changes are named in one question before anything is loaded.
 	local function LoadTicked()
 		local keys, named, names = {}, {}, {}
 		for _, preset in ipairs(Prebuilt.Catalog()) do
 			if tickedLists[preset.key] then
 				keys[#keys + 1] = preset.key
 				local list = Prebuilt.FindList(Agio.db, preset.key)
-				if list then
+				if list and Prebuilt.WouldLoseChanges(Agio.db, preset.key) then
 					named[preset.key] = true
 					-- The name the shopping lists window shows: the player may have renamed the list.
 					names[#names + 1] = Agio.MODULES.BuyLists.LabelOf(list)
