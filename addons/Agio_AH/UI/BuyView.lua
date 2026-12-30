@@ -58,6 +58,9 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		buy_catalog_count = { es = "%d objetos en el catálogo", en = "%d items in the catalogue" },
 		buy_offer_mine = { es = "Tuya", en = "Yours" },
+		item_sub_ilvl = { es = "Nivel de objeto %d", en = "Item level %d" },
+		item_sub_bag = { es = "%d ranuras · %s", en = "%d slots · %s" },
+		item_sub_bag_plain = { es = "%d ranuras", en = "%d slots" },
 		price_far_below_title = { es = "Precio muy por debajo", en = "Price far below" },
 		price_far_below_buy = {
 			es = "Cuesta menos de la mitad de lo normal entre las cinco primeras ofertas. No lo copies al vender.",
@@ -2425,6 +2428,26 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if timing then Agio.OpenTiming.MarkSelection(7); Agio.OpenTiming.FinishSelection() end
 	end
 
+	function blocks.SubtitleOf(item)
+		if not item or not Agio.ItemInfo or not Agio.ItemInfo.SubtitleInfo then
+			return nil
+		end
+		local info = Agio.ItemInfo.SubtitleInfo(item)
+		if not info then
+			return nil
+		end
+		if info.kind == "gear" and info.itemLevel then
+			return string.format(Text("item_sub_ilvl"), info.itemLevel)
+		end
+		if info.kind == "bag" and info.slots then
+			if info.subType and info.subType ~= "" then
+				return string.format(Text("item_sub_bag"), info.slots, info.subType)
+			end
+			return string.format(Text("item_sub_bag_plain"), info.slots)
+		end
+		return nil
+	end
+
 	RenderOffers = function()
 		blocks.SyncQtyMax()
 		if browseMode then
@@ -2432,6 +2455,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			-- the search row (header.PlaceStar), and it shows while an item is selected.
 			header.star:SetShown(selectedItem ~= nil)
 			header.SetFavorite(selectedItem ~= nil and IsFavoriteEntry(selectedItem))
+			header.SetSubtitle(blocks.SubtitleOf(selectedItem))
 			return
 		end
 		for i = 1, #offerRows do
@@ -2440,6 +2464,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		header.Layout()
 		if not selectedItem then
 			header.SetTitle(Text("buy_pick_title"), 1, 1, 1, 0.75)
+			header.SetSubtitle(nil)
 			LayoutOfferArea(false)
 			if offersScrollBar then
 				offersScrollBar:SetRange(0, visibleOfferRows)
@@ -2485,6 +2510,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local offers = selectedItem.offers
 		local r, g, b = Theme.QualityColor(selectedItem.quality)
 		header.SetTitle(selectedItem.name or "", r, g, b, 1)
+		header.SetSubtitle(blocks.SubtitleOf(selectedItem))
 
 		local isFav = IsFavoriteEntry(selectedItem)
 		header.SetFavorite(isFav)
@@ -4071,6 +4097,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	function blocks.OnItemInfo(itemID)
 		if selectedItem and tonumber(itemID) == tonumber(selectedItem.id) then
 			header.Layout()
+			header.SetSubtitle(blocks.SubtitleOf(selectedItem))
 		end
 	end
 	if Agio.Events and Agio.Events.RegisterWoWEvent then

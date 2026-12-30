@@ -247,6 +247,11 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   loses the focus and the live search runs. Every search box of the addon submits this way (`Widgets.OnSearchSubmit`).
 - **No `Comprar` / `Confirmar` button exists in the top bar.** The only `Comprar` / `Confirmar`
   buttons are the plain-text buttons of each offer row.
+- **Item subtitle under the name (#241).** For equipment (weapons and armor), the line directly under the item's name in
+  the Buy header shows `Nivel de objeto %d` / `Item level %d`. For containers (bags, quivers, profession bags), it shows
+  `%d ranuras · %s` / `%d slots · %s` (or `%d ranuras` / `%d slots` without a subtype) only when the real capacity can be
+  read; if it cannot be read, nothing is shown rather than a guess. Other items show nothing. The header reserves the
+  subtitle space so late-arriving data completes the line without moving the header.
 - **Stackable item (`maxStack > 1`):** the top bar shows the unit pills and the `Cantidad` box (see "Unit selector"),
   with no separate label. The empty box shows the placeholder `Cant.` / `Qty` (never `Auto`), and its tooltip says that
   an empty or `0` field buys nothing and that the quantity is taken from the cheapest offers (`qty_placeholder`,
