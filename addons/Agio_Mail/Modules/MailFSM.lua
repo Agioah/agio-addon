@@ -3638,7 +3638,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 	}
 	for i = 1, #WOW_EVENTS do
 		local ev = WOW_EVENTS[i]
-		Agio.Events.RegisterWoWEvent(ev, function(...)
+		Agio.Events.RegisterWoWEvent(ev, function(_, ...)
 			MailFSM.OnWoWEvent(ev, ...)
 		end)
 	end

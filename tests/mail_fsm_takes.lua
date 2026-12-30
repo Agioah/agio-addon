@@ -1169,5 +1169,30 @@ return function(Test, AssertEq, AssertTrue)
 		Restore()
 	end)
 
+	Test("MailFSM WoW events: Agio.Events delivers event name once without shifting arguments", function()
+		local seen = {}
+		local saved = FSM.OnWoWEvent
+		FSM.OnWoWEvent = function(event, arg1, arg2, arg3)
+			seen[#seen + 1] = { event = event, arg1 = arg1, arg2 = arg2, arg3 = arg3 }
+		end
+		local ok, err = pcall(function()
+			Agio.Events.FireWoWEventForTests("UI_ERROR_MESSAGE", 42, "Inventory is full.")
+			Agio.Events.FireWoWEventForTests("CLOSE_INBOX_ITEM", 3)
+			Agio.Events.FireWoWEventForTests("MAIL_FAILED", 7)
+		end)
+		FSM.OnWoWEvent = saved
+		if not ok then
+			error(err, 0)
+		end
+		AssertTrue(#seen >= 3, "registered listeners received all three events through Agio.Events")
+		AssertEq(seen[1].event, "UI_ERROR_MESSAGE", "event name is not duplicated")
+		AssertEq(seen[1].arg1, 42, "UI_ERROR_MESSAGE errorType arrives as arg1")
+		AssertEq(seen[1].arg2, "Inventory is full.", "UI_ERROR_MESSAGE text arrives as arg2")
+		AssertEq(seen[2].event, "CLOSE_INBOX_ITEM", "CLOSE_INBOX_ITEM event name")
+		AssertEq(seen[2].arg1, 3, "CLOSE_INBOX_ITEM index arrives as arg1")
+		AssertEq(seen[3].event, "MAIL_FAILED", "MAIL_FAILED event name")
+		AssertEq(seen[3].arg1, 7, "MAIL_FAILED index arrives as arg1")
+	end)
+
 	Restore()
 end
