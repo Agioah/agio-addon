@@ -13,10 +13,15 @@ return function(Test, AssertEq, AssertTrue)
 		"Agio/Agio.toc",
 		"Agio_AH/Agio_AH.toc",
 		"Agio_Accounting/Agio_Accounting.toc",
+		"Agio_Deals/Agio_Deals.toc",
 		"Agio_Farm/Agio_Farm.toc",
 		"Agio_History/Agio_History.toc",
+		"Agio_Houses/Agio_Houses.toc",
+		"Agio_Import/Agio_Import.toc",
 		"Agio_Mail/Agio_Mail.toc",
+		"Agio_Prices/Agio_Prices.toc",
 		"Agio_Professions/Agio_Professions.toc",
+		"Agio_Realms/Agio_Realms.toc",
 		"Agio_Tooltips/Agio_Tooltips.toc",
 	}
 

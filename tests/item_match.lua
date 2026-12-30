@@ -253,4 +253,19 @@ Test("ItemMatch strict: saved mail text rules keep exact substring behaviour", f
 	end
 end)
 
+Test("ItemFinder fuzzy limit: skips typing correction above MAX_FUZZY_POOL", function()
+	local Finder = Agio.UI and Agio.UI.ItemFinder
+	if not Finder or not Finder.Rank or not Finder.MAX_FUZZY_POOL then
+		return
+	end
+	local limit = Finder.MAX_FUZZY_POOL
+	local entries = { { id = 1, name = "Lingote de cobre", units = 1 } }
+	AssertEq(#Finder.Rank("lingoe cobre", entries), 1, "fuzzy runs when pool <= MAX_FUZZY_POOL")
+	for i = 2, limit + 1 do
+		entries[i] = { id = i, name = "Item " .. i, units = 1 }
+	end
+	AssertEq(#Finder.Rank("lingoe cobre", entries), 0, "fuzzy is skipped when pool > MAX_FUZZY_POOL")
+	AssertEq(#Finder.Rank("cobre lingote", entries), 1, "normal wide match still runs above MAX_FUZZY_POOL")
+end)
+
 end

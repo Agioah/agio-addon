@@ -65,6 +65,9 @@ The shortcut is applied to the client's binding by the finder itself (`Finder.Ap
   The last line is the total on the account.
 - **Session pool.** The searchable items are kept for the session. The pool is built on the first search of an open and only grows:
   an owned item enters it when its name is stored. A keystroke never walks the whole catalog.
+- **Typing-correction limit.** Typing correction (`fuzzy`, one edit on words of 5+ letters when nothing else matched) runs only
+  when the searchable pool has at most `MAX_FUZZY_POOL = 5000` entries (measured with `luajit -joff`: 3 ms worst case at 5,000
+  entries, keeping the single-frame search under 5 ms). Larger pools skip the fuzzy fallback pass and keep normal wide matching.
 - **Live refresh.** While the panel is open, a change of `INVENTORY_CHANGED` re-reads the owned counts and redraws the results.
 
 ## Keys
