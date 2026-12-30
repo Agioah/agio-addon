@@ -491,7 +491,8 @@ local function Matches(key)
 	end
 	ScanPass(false)
 	local usedFuzzy = false
-	if #keep == 0 and #prefix == 0 and #inner == 0 and wideParts.hasFuzzy and #source <= MAX_FUZZY_POOL then
+	if #keep == 0 and #prefix == 0 and #inner == 0 and wideParts.hasFuzzy
+		and #(state.pool or {}) <= MAX_FUZZY_POOL then
 		usedFuzzy = true
 		source = state.pool or {}
 		ScanPass(true)
