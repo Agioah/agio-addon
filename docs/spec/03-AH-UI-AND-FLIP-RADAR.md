@@ -1293,9 +1293,23 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 - `SniperEngine.Resume` continues from the last position (category, candidate cursor and pending key batch); it does not
   restart the browse phase. A manually paused scan stays paused when the Auction House closes.
 - Captured results are updated in place. A lot keeps its row identity (`auctionID`, else `searchIndex`, else its answer
-  position). An incomplete answer only updates/adds rows and marks old ones stale; it never removes them. `MAX_RESULTS`
-  is a soft cap: over it, only the oldest `stale` row is dropped, never an active row.
-- Sniper and Buy never read each other's answers: `Agio.AH.Query.SearchOwner` records the module of the last search,
+  position). `MAX_RESULTS` is a soft cap: over it, only the oldest `stale` row is dropped, never an active row.
+- **Only lots that are really for sale (owner request, 2026-12-30).** The list holds a lot only while the latest live answer of
+  its item holds it. The Sniper always asks the Auction House itself: a price of a Full Scan, of Agio Sync, of the price
+  history or of another addon never adds, prices or keeps a row. Those sources only give the market reference that a live lot is
+  compared with (above).
+  - When a category's browse ends, every item that still has rows of that category is searched again, first and outside the
+    limit of candidates, also when the browse no longer returns it or its price is over the max %. Its rows are `stale` until
+    its answer comes.
+  - An answer with offers, complete or not, or a complete empty one, removes the rows of the item that it does not confirm. An
+    incomplete empty answer, or no answer in time, confirms nothing: the rows of the item are removed too. A lot that is still
+    for sale comes back in the next pass.
+  - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
+    adds or reprices a row.
+  - A purchase refused because the lot is gone removes its row.
+  - Closing the Auction House empties the list, whatever the state of the scan. A category or BiS list that leaves the scan
+    takes its rows with it.
+- Sniper and Buy never read each other's answers, except to remove the sold lots of the Sniper list (above): `Agio.AH.Query.SearchOwner` records the module of the last search,
   normalized for both `itemKey` tables and item IDs. The Sniper only reads `sniper` answers; Buy ignores `sniper` ones.
 - **Offer limit (`sniperMaxCrowdLots`).** Every item counts, whatever its kind. The count is the offers of other players that
   are under `sniperMaxPct` or within 5 percentage points of the item's best offer, the lots over `sniperMaxPct` included. Each
@@ -1318,8 +1332,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
      compete with it.
   4. **Resale price `R`** is the wall's price, or `M` when there is no level above the cheapest one. It never goes over `M`.
   5. **Normal supply.** When the cheapest level has at least 3 units and at least as many as the wall (or there is no wall), the
-     cheapest level is the real price now and the item is hidden. A complete new answer removes its rows; a partial answer keeps
-     the rows stale, as it does for any item.
+     cheapest level is the real price now and the item is hidden. A new answer removes its rows, as it does for any item.
   6. **Margin by price range.** A lot is listed (and bought) only when its price is at most `R * min(max %, allowed(M)) / 100`,
      it is under the max % of `M` as today, and `NetAfterCut(R)` minus its price is above zero. `allowed(M)` is linear between
      these points (copper, `M` in copper): 1s 10 %, 5s 30 %, 10s 50 %, 50s 60 %, 1g 70 %, 2500g 80 %; below 1s it is 10 %, and
@@ -1382,7 +1395,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
   moved once into these preferences at the next login (a value that is already set wins); the table is then dropped. `minProfit` maps to no preference any more (the minimum profit filter is retired, #251), so it is not moved.
 - Changing a category, subcategory, BiS class, max % or offer limit (in the Sniper window) while the Sniper runs starts a **new scan** from the
   first queued category with the new selection (status `Nuevo escaneo...`). It cancels the request in flight and its parked
-  page, but it does not clear captured results: the new scan updates or retires them normally.
+  page, but it keeps the captured results of the categories still scanned: the new scan updates or retires them normally.
 - The Sniper tab breathes (`Motion.SetPulse`, ADD overlay with the skin accent, 1.8 s IN_OUT loop) while the engine is
   active, even from another tab. The Full Scan button breathes while the scanner runs and is not dimmed while scanning;
   its cooldown keeps the existing dimmed look. The pulse never changes the button alpha or its text.
