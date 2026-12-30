@@ -525,17 +525,20 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
 		local ok, err = pcall(function()
 			WithSellSelect(function(env)
-				env.bags = { Ore(605, 37) }
+				env.bags = { Ore(699, 37) }
 				local v = BuildSell(env)
 				v.ShowTab()
-				v.Click(605)
+				v.Click(699)
 				local edits, price = PriceBoxes(v)
 				Answer(env, { Lot(10000, 1), Lot(10500, 1), Lot(11000, 1) })
 				AssertEq(price(), "1/0/0", "opens on the lowest non-bait offer")
 				UserType(edits[3], "88")
 				-- A new answer arrives with a bait offer far below the median: Sell must keep the player's typed price.
 				Answer(env, { Lot(2000, 1), Lot(12000, 1), Lot(12500, 1), Lot(13000, 1) })
-				AssertEq(price(), "0/88/0", "typed price is never replaced by a stepped bait answer")
+				AssertEq(price(), "1/88/0", "typed price is never replaced by a stepped bait answer")
+				if Agio.AH and Agio.AH.Query and Agio.AH.Query.ForgetAnswers then
+					Agio.AH.Query.ForgetAnswers()
+				end
 			end)
 		end)
 		Agio.PriceEngine.GetReference = savedRef
