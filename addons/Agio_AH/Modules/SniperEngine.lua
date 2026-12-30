@@ -564,13 +564,36 @@ local function RebuildQueue()
 			gone[name] = true
 		end
 	end
-	if next(gone) ~= nil then
-		RetireRows(function(row)
-			return gone[row.category] == true
-		end, "category_off")
+	-- Drop any queued recheck whose category, subcategory or BiS class left the scan.
+	local function PruneRechecks(allowedFn)
+		local kept = {}
+		for i = 1, #recheckQueue do
+			local cand = recheckQueue[i]
+			local probe = {
+				category = cand.category,
+				itemID = cand.item and cand.item.id,
+				classID = cand.item and cand.item.classID,
+				subClassID = cand.item and cand.item.subClassID,
+			}
+			if allowedFn(probe) then
+				kept[#kept + 1] = cand
+			end
+		end
+		recheckQueue = kept
 	end
 
-	-- A subcategory or BiS class that leaves the scan takes its rows with it at once, even while its parent stays queued.
+	-- A category that left the selection takes its rows and queued rechecks with it at once.
+	if next(gone) ~= nil then
+		local catAllowed = function(row)
+			return not gone[row.category]
+		end
+		RetireRows(function(row)
+			return not catAllowed(row)
+		end, "category_off")
+		PruneRechecks(catAllowed)
+	end
+
+	-- A subcategory or BiS class that leaves the scan takes its rows and queued rechecks with it at once, even while its parent stays queued.
 	for i = 1, #catQueue do
 		local q = catQueue[i]
 		if q.id == "bis_leveling" then
@@ -579,9 +602,13 @@ local function RebuildQueue()
 			for j = 1, #ids do
 				allowed[ids[j]] = true
 			end
+			local keepBis = function(row)
+				return row.category ~= q.name or allowed[row.itemID] == true
+			end
 			RetireRows(function(row)
-				return row.category == q.name and not allowed[row.itemID]
+				return not keepBis(row)
 			end, "category_off")
+			PruneRechecks(keepBis)
 		elseif type(q.subCategories) == "table" and #q.subCategories > 0 and type(q.filters) == "table" then
 			local filters = q.filters
 			local function MatchesFilters(row)
@@ -601,9 +628,13 @@ local function RebuildQueue()
 				end
 				return false
 			end
+			local keepSub = function(row)
+				return row.category ~= q.name or MatchesFilters(row)
+			end
 			RetireRows(function(row)
-				return row.category == q.name and not MatchesFilters(row)
+				return not keepSub(row)
 			end, "category_off")
+			PruneRechecks(keepSub)
 		end
 	end
 end
@@ -1292,12 +1323,13 @@ local function OnSearchResults(_, answer)
 			owner = owner,
 			answerItemID = type(answer) == "table" and answer.itemID or answer,
 		})
-		-- Any complete answer for the item the Sniper waits for ends the wait, whoever asked for it, so its watchdog never
-		-- removes rows that this answer confirmed. The other view's answer still never adds or reprices a row.
+		-- Any complete answer, or incomplete answer that holds offers, for the item the Sniper waits for ends the wait,
+		-- whoever asked for it, so its watchdog never removes rows that this answer confirmed. The other view's answer still
+		-- never adds or reprices a row.
 		local waited = currentCandidate
 		if waited then
-			local _, isComm = Agio.AH.Query.GetSearchOffers(waited.item.itemKey, waited.item.isCommodity)
-			if IsSearchAnswerComplete(waited.item, isComm) then
+			local offers, isComm = Agio.AH.Query.GetSearchOffers(waited.item.itemKey, waited.item.isCommodity)
+			if IsSearchAnswerComplete(waited.item, isComm) or (offers and #offers > 0) then
 				queryToken = queryToken + 1
 				RetireRowsOfOtherView(answer)
 				FinishCandidate()

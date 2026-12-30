@@ -406,8 +406,9 @@ local function ConfirmQuote(q, feedback)
 		-- The list on screen is out of date (R blinks) before the player is told the quote is stale.
 		Agio.AH.Buy.MarkListStale(Refusal.STALE_QUOTE)
 		ShowRefusal(Refusal.STALE_QUOTE)
-		-- The row's click ends here (nothing bought), so its attempt is never left open. STALE_QUOTE lets the Sniper
-		-- recheck the item live instead of dropping the row as permanently gone.
+		-- End any attempts still waiting for this stale quote (such as an Ask modal opened from a Sniper row) with STALE_QUOTE.
+		EndAttempt(q.key, false, Refusal.STALE_QUOTE)
+		-- The row's click ends here (nothing bought), so its attempt is never left open.
 		EndClick(onEnd, false, Refusal.STALE_QUOTE)
 		return
 	end

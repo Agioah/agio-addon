@@ -1322,8 +1322,9 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
     not confirmed. A lot that is still for sale comes back in the next pass.
   - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
     adds or reprices a row. For a commodity, a row is kept only when the complete live answer still holds an offer of another
-    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer for the item the
-    Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes rows that the answer confirmed.
+    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer, or incomplete answer
+    that holds offers, for the item the Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes
+    rows that the answer confirmed.
   - When a category browse is sent again (pause and resume, reopened Auction House, or retry), its extra-page count resets so
     all pages of that browse are read.
   - A purchase refused because the lot is gone (`OFFER_GONE`, confirmed by complete results) removes its row, marks the list

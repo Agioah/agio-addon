@@ -1144,7 +1144,7 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 	end
 	if Api.CanReadItemResults() and type(key) == "table" and tonumber(offer.auctionID) then
 		local n = tonumber(Api.GetNumItemSearchResults(key)) or 0
-		for i = 1, math.min(n, 80) do
+		for i = 1, n do
 			local r = Api.GetItemSearchResultInfo(key, i)
 			if r and (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) == tonumber(offer.auctionID) then
 				return ToLiveRow(r, tonumber(r.auctionID)), true
