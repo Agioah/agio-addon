@@ -1038,7 +1038,7 @@ auction house.
   tab only (no refresh icon); on Más vendidos the box is hidden and the list takes its room. With one tab only, the switch is hidden
   and the box is at the top.
 - **Text search (#158).** The box searches the browse index, not the picked category: every known item whose name holds the text
-  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), in
+  (by part of the name, folded as the names are; several names separated by `;` or `,`, as Buy's search does), in
   slices of 400 index entries per frame so the list does not stall, debounced while typing. It sends no query to the client. The
   results use the list's sort and price columns and take the same clicks as a category row. An empty box (or its clear button)
   brings back the category or Más vendidos that was shown; a text nothing matches shows "No item matches the search." (es:
@@ -1140,7 +1140,7 @@ auction house.
   and a text edit alike; the fixed Favorites name and the unresolved name are reserved in both languages. A repeated name takes
   one suffix (` 2`, or ` (2)` for an imported list) that is the same in every form of the name.
 - **Search and suggestions.** One search box ("Buscar o añadir (separa con ;)", shared tooltip from Theme) uses the shared
-  `Agio.ItemMatch` matcher (`;` separates terms, case and accents folded; `lingote` also finds `Barra`, see 01-CORE-API). It
+  `Agio.ItemMatch` wide matcher (`;` and `,` separate terms, case and accents folded; `lingote` also finds `Barra`, see 01-CORE-API). It
   filters the active list. Above the list, the box "Añadir a <lista>" offers the sellable catalogue items (`Agio.ItemCatalog.SearchSellable`:
   the stored names and the browse index's names not stored yet) that are not in the active list root or groups, each with +,
   icon, name and price. Items with a market price come first, then names that start with the text, then words that start with

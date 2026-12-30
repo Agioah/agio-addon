@@ -52,11 +52,12 @@ Test("ItemMatch: a parsed query is reused for many names, and its text is plain"
 	AssertTrue(M.Matches("Frasco [raro]", "[raro"), "a bracket in the query is found as text")
 end)
 
--- Issue #251 table (excluding comma separator row "runa, lino", which is not decided yet).
+-- Issue #251 table (now including comma separator row "runa, lino").
 local ISSUE_CASES = {
 	{ query = "LINGOTE", item = "Lingote de cobre" },
 	{ query = "pocion", item = "Poción de sanación" },
 	{ query = "runi; lino", item = "Paño de lino" },
+	{ query = "runa, lino", item = "Paño de lino" },
 	{ query = "lingote cobre", item = "Lingote de cobre" },
 	{ query = "cobre lingote", item = "Lingote de cobre" },
 	{ query = "bar copper", item = "Copper Bar" },
@@ -81,12 +82,37 @@ local function WideTwoPass(item, query, opts)
 	return false
 end
 
-Test("ItemMatch wide: passes every decided row of issue #251", function()
+Test("ItemMatch wide: passes every row of issue #251 including comma separator", function()
 	for i = 1, #ISSUE_CASES do
 		local c = ISSUE_CASES[i]
 		AssertTrue(WideTwoPass(c.item, c.query), string.format("wide match failed: %q -> %q", c.query, c.item))
 	end
-	AssertTrue(not WideTwoPass("Paño de lino", "runa, lino"), "comma must not separate searches")
+end)
+
+Test("ItemMatch wide: comma handling drops empty parts and keeps strict matcher semicolon-only", function()
+	AssertEq(#M.ParseWide(", , ; ,"), 0, "only commas/semicolons/spaces produces an empty query")
+	AssertEq(#M.ParseWide(",cobre,"), 1, "leading and trailing commas produce no empty part")
+	AssertEq(#M.ParseWide("cobre,, , lino"), 2, "doubled commas produce no empty part")
+	AssertTrue(not WideTwoPass("Hierro", ",cobre,"), "leading/trailing commas do not match unrelated items")
+	AssertTrue(WideTwoPass("Paño de lino", "runa, lino"), "wide match separates on comma")
+	AssertTrue(WideTwoPass("Paño de lino", "runa; lino"), "wide match still separates on semicolon")
+	AssertTrue(not M.Matches("Paño de lino", "runa, lino"), "strict match does NOT separate on comma")
+	AssertEq(#M.Parse("runa, lino"), 1, "strict Parse keeps comma inside one part")
+	AssertTrue(M.Matches("Paño de lino", "runa; lino"), "strict match still separates on semicolon")
+	AssertEq(#M.ParseWide("runa，lino"), 1, "full-width comma is out of scope")
+	AssertEq(#M.ParseWide("runa،lino"), 1, "Arabic comma is out of scope")
+end)
+
+Test("ItemMatch wide: a full item name with a comma ranks strictly before half matches", function()
+	local full = "Thunderfury, Blessed Blade of the Windseeker"
+	local parsed = M.ParseWide(full)
+	AssertEq(parsed.fullQuery, "thunderfury, blessed blade of the windseeker", "fullQuery keeps the comma")
+	local rFull = M.ClassifyWide(full, parsed, false)
+	local rHalf = M.ClassifyWide("Blessed Blade of the Windseeker", parsed, false)
+	local rFirst = M.ClassifyWide("Thunderfury Replica", parsed, false)
+	AssertEq(rFull, 0, "exact full name with comma ranks 0")
+	AssertTrue(rHalf ~= nil and rFull < rHalf, "full name beats second-half match")
+	AssertTrue(rFirst ~= nil and rFull < rFirst, "full name beats first-half match")
 end)
 
 Test("ItemMatch wide: plural and fuzzy options can be turned off independently", function()

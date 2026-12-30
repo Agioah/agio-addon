@@ -315,13 +315,17 @@ money, itemsValue, total, averageGoldPerHour }`.
   it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`. Kept for saved
   mail rules and every action that takes or sends mail.
 - **Wide match (`Agio.ItemMatch.ParseWide`, `Agio.ItemMatch.MatchesWide`, `Agio.ItemMatch.ClassifyWide`,
-  `Agio.ItemMatch.NormalizeWide`).** Used by search boxes that only list things (including the Farm sound picker). `;`
-  separates searches (a comma does not). Each part matches when every word is in the target name, in any order, at the
-  start or inside a word. Extra spaces, apostrophes, hyphens and connecting words in the ten languages are ignored when
-  other words remain in the part; Cyrillic capital letters are folded. Singular and plural forms are matched (`plural`
-  option). One wrong, missing or extra letter in words of five or more letters is accepted only when nothing else matched
-  (`fuzzy` option). Each option can be turned off on its own. Exact and "starts with" results come first where the list is
-  ordered by match; matches that needed a typing correction come last.
+  `Agio.ItemMatch.NormalizeWide`).** Used by search boxes that only list things (including the Farm sound picker). `;` and
+  `,` separate searches; leading, trailing and doubled separators are dropped and never create an empty search that matches
+  everything. Full-width and Arabic commas are not treated as separators (only ASCII `;` and `,`). When the typed or pasted
+  text contains a comma and its normalised full form matches the target name (exact or start of name), that match ranks
+  strictly first (`0`, ahead of `1`–`4`) so a name containing a comma (such as `"Thunderfury, Blessed Blade of the
+  Windseeker"`) is not drowned by the matches of each half. Each part matches when every word is in the target name, in any
+  order, at the start or inside a word. Extra spaces, apostrophes, hyphens and connecting words in the ten languages are
+  ignored when other words remain in the part; Cyrillic capital letters are folded. Singular and plural forms are matched
+  (`plural` option). One wrong, missing or extra letter in words of five or more letters is accepted only when nothing else
+  matched (`fuzzy` option). Each option can be turned off on its own. Exact and "starts with" results come first where the
+  list is ordered by match; matches that needed a typing correction come last.
 - `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
   lowest id of the old name takes it, so a name shared by several items is still found.
 - `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that match the text under the **strict** matcher

@@ -7,11 +7,12 @@ return function(Test, AssertEq, AssertTrue)
 	local Api = assert(Agio.AuctionApi, "AuctionApi must be loaded")
 	local Alts = assert(Agio.MODULES.MailAlts, "MailAlts must be loaded")
 
-	-- Issue #251 table (excluding undecided comma row "runa, lino").
+	-- Issue #251 table (now including comma separator row "runa, lino").
 	local ISSUE_CASES = {
 		{ query = "LINGOTE", item = "Lingote de cobre" },
 		{ query = "pocion", item = "Poción de sanación" },
 		{ query = "runi; lino", item = "Paño de lino" },
+		{ query = "runa, lino", item = "Paño de lino" },
 		{ query = "lingote cobre", item = "Lingote de cobre" },
 		{ query = "cobre lingote", item = "Lingote de cobre" },
 		{ query = "bar copper", item = "Copper Bar" },
@@ -131,6 +132,37 @@ return function(Test, AssertEq, AssertTrue)
 		}, "MarketAlt")
 		local missAlt = type(miss) == "table" and miss.alt or miss
 		AssertEq(missAlt, "MarketAlt", "reordered text rule does not match and falls back to market alt")
+		local commaMiss = Alts.TargetOf({ itemID = 2589, name = "Paño de lino" }, {
+			{ kind = "text", v = "runa, lino", alt = "WrongAlt" },
+		}, "MarketAlt")
+		local commaAlt = type(commaMiss) == "table" and commaMiss.alt or commaMiss
+		AssertEq(commaAlt, "MarketAlt", "comma in saved text rule is NOT a separator")
+	end)
+
+	Test("Search integration: full item name with comma ranks first and comma resets narrowing", function()
+		local full = "Thunderfury, Blessed Blade of the Windseeker"
+		local items = {
+			{ id = 996001, name = "Blessed Blade of the Windseeker", units = 1 },
+			{ id = 996002, name = "Thunderfury Replica", units = 1 },
+			{ id = 996003, name = full, units = 1 },
+		}
+		local ranked = Finder.Rank(full, items)
+		AssertEq(#ranked, 3, "full name and both halves match")
+		AssertEq(ranked[1].id, 996003, "ItemFinder.Rank puts full comma name first")
+
+		local catHits = Catalog.SearchSellable(full, {
+			limit = 10,
+			isKnown = function() return true end,
+			extra = items,
+		})
+		AssertEq(catHits[1].id, 996003, "ItemCatalog.SearchSellable puts full comma name first")
+
+		Catalog.StoreForTests(996010, { name = "Paño de lino", quality = 1, icon = 134400 })
+		Catalog.StoreForTests(996011, { name = "Barra de cobre", quality = 1, icon = 134400 })
+		Finder.SetOwnedForTests({ [996010] = 1, [996011] = 1 })
+		AssertEq(#Finder.SearchForTests("lino"), 1, "first query matches lino only")
+		AssertEq(#Finder.SearchForTests("lino, cobre"), 2, "adding comma widens search instead of narrowing")
+		Finder.SetOwnedForTests({})
 	end)
 
 	Test("Search integration: ItemFinder skips typing correction above MAX_FUZZY_POOL in Rank and SearchForTests", function()
