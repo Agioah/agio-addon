@@ -518,6 +518,7 @@ local function BuildConfigContent(parent)
 	---@field _scrollBar AgioSlimScrollBar|nil the scroll bar of the content
 	---@field EnsureBuilt fun(self: AgioConfigContent)
 	---@field ResetSearch fun(self: AgioConfigContent)
+	---@field CancelConfirm fun(self: AgioConfigContent)
 	---@field GetSearchResults fun(self: AgioConfigContent): table[]
 	---@field GetSearchIndex fun(self: AgioConfigContent): table
 	---@field CanSelectPage fun(self: AgioConfigContent, pageKey: string): boolean
@@ -743,9 +744,17 @@ local function BuildConfigContent(parent)
 	Theme.OnFontsChanged(LayoutHeader)
 	LayoutHeader()
 
+	local scrollListeners = {}
+	local function NotifyScroll()
+		for i = 1, #scrollListeners do
+			Agio.SafeCall("config", "page.scroll", scrollListeners[i])
+		end
+	end
+
 	local scrollWrap, scrollFrame, scrollChild, scrollBar = Agio.UI.CreateSlimScrollFrame(contentPanel, {
 		barWidth = SCROLL_BAR_W,
 		wheelStep = 34,
+		onScroll = NotifyScroll,
 	})
 	-- The scroll builder returns nil only outside the client (no CreateFrame); this window is built in the client.
 	---@cast scrollWrap AgioKitScrollContainer
@@ -1268,6 +1277,7 @@ local function BuildConfigContent(parent)
 		if key == ActiveKey() then
 			scrollWrap:UpdateScroll(contentH)
 			PlaceSave(right)
+			NotifyScroll()
 		end
 	end
 	-- A row of buttons that flows (FlowButtons) and keeps its page in step: it re-flows on every font change and on
@@ -2176,6 +2186,24 @@ local function BuildConfigContent(parent)
 	pageCtx.RefreshPage = function(key)
 		if builtPages[key] then RebuildPage(key) end
 	end
+	pageCtx.OnScroll = function(fn)
+		if type(fn) == "function" then
+			scrollListeners[#scrollListeners + 1] = fn
+		end
+	end
+	pageCtx.IsEntryInView = function(entry, pageKey)
+		if not entry or pageKey ~= ActiveKey() or not root:IsVisible() then
+			return false
+		end
+		local viewH = scrollFrame:GetHeight() or 0
+		if viewH <= 0 or entry.y == nil then
+			return false
+		end
+		local top = -entry.y
+		local h = entry.h or (entry.frame and entry.frame:GetHeight()) or 0
+		local offset = scrollBar:GetOffset() or 0
+		return top < offset + viewH and (top + h) > offset
+	end
 	-- The Agio Sync status line of the Datos page (its provider line, or the "not detected" text): read by the Arbitrage page.
 	pageCtx.SyncStatusText = function()
 		local data = Agio.UI.ConfigPages.Data
@@ -3057,6 +3085,14 @@ local function BuildConfigContent(parent)
 		SyncActionBar()
 	end
 
+	--- Closes any open confirmation modal without running its callback.
+	function root:CancelConfirm()
+		if pendingConfirmFn or confirmOverlay:IsShown() then
+			pendingConfirmFn = nil
+			confirmOverlay:Hide()
+		end
+	end
+
 	--- Closes the search: the dropdown, the full results page and the text of the box. The caller shows the page it needs.
 	function root:ResetSearch()
 		CloseDropdown()
@@ -3280,6 +3316,7 @@ local function BuildConfigFrame()
 	end)
 	f:HookScript("OnHide", function()
 		cfgView:ResetSearch()
+		cfgView:CancelConfirm()
 	end)
 
 	-- The settings window is the one window a style change keeps open: it lays its page out again (RelayoutInPlace).

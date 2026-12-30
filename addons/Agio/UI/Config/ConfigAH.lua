@@ -232,6 +232,8 @@ function Page.Create(ctx)
 	local tickedLists = {}
 	-- Redraws the ticks of the block of each page (the page itself, or the search results). A rebuilt page replaces its own.
 	local listSyncs = {}
+	-- One reusable block per layout key so repeated search rebuilds re-parent the same frames instead of leaking new ones.
+	local listBlocks = {}
 
 	local function SyncLists()
 		for _, sync in pairs(listSyncs) do sync() end
@@ -245,18 +247,43 @@ function Page.Create(ctx)
 	-- Loads the ticked lists: a missing one is imported, one that is there goes back to its original items. A list that would
 	-- lose changes and is not in `named` (it changed or came back while the question was open) is left as it is: the player was
 	-- not told of its loss. An untouched list counts as loaded.
+	-- A confirmed reset clears the session undo stack (so no earlier undo restores the old list); an import-only load keeps
+	-- the stack and preserves each imported list across older undo snapshots.
 	local function LoadLists(keys, named)
-		local missing, loaded = {}, 0
+		local missing, missingBefore, didReset, loaded = {}, {}, false, 0
 		for _, key in ipairs(keys) do
 			if not Prebuilt.FindList(Agio.db, key) then
 				missing[#missing + 1] = key
+				if not Prebuilt.IsPresent(Agio.db, key) then
+					missingBefore[key] = true
+				end
 			elseif named[key] and Prebuilt.Reset(Agio.db, key) then
+				didReset = true
 				loaded = loaded + 1
 			elseif not Prebuilt.WouldLoseChanges(Agio.db, key) and Prebuilt.Reset(Agio.db, key) then
 				loaded = loaded + 1
 			end
 		end
 		loaded = loaded + Prebuilt.Import(Agio.db, missing)
+		local transfer = Agio.MODULES and Agio.MODULES.BuyListsTransfer
+		if transfer then
+			if didReset and type(transfer.ClearUndo) == "function" then
+				transfer.ClearUndo()
+				if Agio.Log then
+					Agio.Log("info", "config", "lists.undo_cleared", "Cleared shopping list undo stack after confirmed ready-made list reset", {})
+				end
+			elseif not didReset and type(transfer.PreserveInUndo) == "function" then
+				local importedIds = {}
+				for _, key in ipairs(missing) do
+					if missingBefore[key] and Prebuilt.FindList(Agio.db, key) then
+						importedIds[#importedIds + 1] = Prebuilt.PRESET_PREFIX .. key
+					end
+				end
+				if #importedIds > 0 then
+					transfer.PreserveInUndo(importedIds)
+				end
+			end
+		end
 		ClearTicks()
 		if Agio.Events and Agio.Events.Emit then Agio.Events.Emit("AH_LISTS_CHANGED") end
 		Agio.Kit.Notify(CT("cfg_lists_loaded", loaded), "success")
@@ -286,18 +313,50 @@ function Page.Create(ctx)
 		end)
 	end
 
+	---@class AgioReadyListsMark: Frame
+	---@field _readyLists string|nil
+
+	---@class AgioReadyListsEntry
+	---@field h number
+	---@field y number|nil
+
+	---@class AgioReadyListsBlock
+	---@field block Frame
+	---@field entry AgioReadyListsEntry|nil
+	---@field sync (fun())|nil
+	---@field layout (fun())|nil
+
 	-- The section's block: the Welcome step 7 body (cards + agioah.com line on the left, scrollable "Que trae (N)" panel on the
 	-- right at the left column's height, stacked when narrow) and under them the help text and the button.
 	local function CreateListsBlock(page, api)
+		local key = api.LayoutKey
+		local cached = listBlocks[key] ---@type AgioReadyListsBlock|nil
+		if cached then
+			cached.block:SetParent(page)
+			cached.block:Show()
+			cached.entry = api.Track(cached.block, cached.entry and cached.entry.h or 1)
+			if cached.sync then cached.sync() end
+			ctx.LayoutPage(key)
+			if cached.layout then cached.layout() end
+			return
+		end
+
 		local Cards = Theme.Cards
 		local catalog = Prebuilt.Catalog()
 		local block = _G.CreateFrame("Frame", nil, page)
+		---@type AgioReadyListsBlock
+		cached = { block = block, entry = nil, sync = nil, layout = nil }
+		listBlocks[key] = cached
+
 		local itemsPanel = ListCards.CreateItemsPanel(block, {
 			initialKey = catalog[1] and catalog[1].key or nil,
 			chainWheel = true,
+			isInView = ctx.IsEntryInView and function()
+				return ctx.IsEntryInView(cached.entry, key)
+			end or nil,
 		})
 		local cards = ListCards.Create(block, {
-			isPicked = function(key) return tickedLists[key] == true end,
+			isPicked = function(presetKey) return tickedLists[presetKey] == true end,
 			onPick = function(preset)
 				tickedLists[preset.key] = not tickedLists[preset.key] or nil
 				itemsPanel:SetFocus(preset.key)
@@ -305,21 +364,32 @@ function Page.Create(ctx)
 			end,
 			counter = true,
 		})
+		local badges = {}
 		for _, item in ipairs(cards.singles) do
 			if item.preset.recommended then
-				item.card.badge = ListCards.AddBadge(item.card, Agio.Strings.T("welcome", "s_lists_badge"))
+				local badge = ListCards.AddBadge(item.card, Agio.Strings.T("welcome", "s_lists_badge"))
+				item.card.badge = badge
+				badges[#badges + 1] = badge
 			end
 		end
 		local more = ListCards.SHOW_MORE_LISTS_LINK and Cards.Label(block, "dim", 11, Agio.Strings.T("welcome", "s_lists_more")) or nil
 		local help = Cards.Label(block, "small", "muted", CT("cfg_lists_help"))
 		local button = ctx.SmallButton(block, CT("cfg_lists_load"), LoadTicked)
 		-- The QA scenes and the tests find the controls by these marks: a label is not unique in the window.
-		button._readyLists = "load"
-		itemsPanel.panel._readyLists = "items"
-		for _, item in ipairs(cards.singles) do item.card._readyLists = item.preset.key end
-		for _, role in ipairs(cards.roles) do role.chip._readyLists = role.preset.key end
+		local buttonMark = button --[[@as AgioReadyListsMark]]
+		buttonMark._readyLists = "load"
+		local panelMark = itemsPanel.panel --[[@as AgioReadyListsMark]]
+		panelMark._readyLists = "items"
+		for _, item in ipairs(cards.singles) do
+			local cardMark = item.card --[[@as AgioReadyListsMark]]
+			cardMark._readyLists = item.preset.key
+		end
+		for _, role in ipairs(cards.roles) do
+			local chipMark = role.chip --[[@as AgioReadyListsMark]]
+			chipMark._readyLists = role.preset.key
+		end
 
-		local entry = api.Track(block, 1)
+		cached.entry = api.Track(block, 1)
 		local laidW = nil
 		local function Layout()
 			local w = block:GetWidth() or 0
@@ -335,10 +405,10 @@ function Page.Create(ctx)
 
 			local cy = 0
 			local cardGap = ListCards.ROW_GAP
+			for i = 1, #badges do
+				ListCards.SizeBadge(badges[i])
+			end
 			for _, item in ipairs(cards.singles) do
-				if item.card.badge then
-					ListCards.SizeBadge(item.card.badge)
-				end
 				Cards.Slot(item.card, block, 0, cy)
 				cy = cy + cards:PlaceSingle(item, leftW) + cardGap
 			end
@@ -379,8 +449,10 @@ function Page.Create(ctx)
 			Cards.At(help, block, LIST_FOOT_X, y + (footH - helpH) / 2 + 1)
 			button:ClearAllPoints()
 			button:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, -math.floor(y + (footH - buttonH) / 2 + 0.5))
-			entry.h = math.ceil(y + footH)
-			ctx.LayoutPage(api.LayoutKey)
+			if cached.entry then
+				cached.entry.h = math.ceil(y + footH)
+			end
+			ctx.LayoutPage(key)
 		end
 		local function Sync()
 			cards:Refresh()
@@ -389,24 +461,33 @@ function Page.Create(ctx)
 			button:SetEnabled(next(tickedLists) ~= nil)
 			button:Restyle()
 		end
-		listSyncs[api.LayoutKey] = Sync
+		cached.sync = Sync
+		cached.layout = Layout
+		listSyncs[key] = Sync
 		Sync()
 		-- The page gives the block its width, and the width sets its height.
-		ctx.LayoutPage(api.LayoutKey)
+		ctx.LayoutPage(key)
 		Layout()
 		block:SetScript("OnSizeChanged", function()
 			if block:GetWidth() ~= laidW then
 				Theme.Window.Resized(block, "config.lists", Layout)
 			end
 		end)
-		-- Nothing is ticked when the page opens, and missing items fill in when shown.
+		-- Nothing is ticked when the page opens, and missing items fill in when shown and in view.
 		block:SetScript("OnShow", function()
 			ClearTicks()
 			itemsPanel:RefreshItems()
 		end)
+		if ctx.OnScroll then
+			ctx.OnScroll(function()
+				if listBlocks[key] == cached and itemsPanel:IsShownOnScreen() then
+					itemsPanel:RefreshItems()
+				end
+			end)
+		end
 		-- The fonts, the language and the look change the width of the texts. A block that was replaced does nothing.
 		ConfigColumns.OnLookChange(function()
-			if listSyncs[api.LayoutKey] == Sync then Layout() end
+			if listSyncs[key] == Sync then Layout() end
 		end)
 	end
 

@@ -1200,7 +1200,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 "groups":[{"name","items":[...]}]}]}` through `Agio.Json` and `BuyListsTransfer`; unresolved texts are kept and reported. An
   item of a list holds only its item id (or its text, when it matches no item): a list has no wanted units and no maximum
   price per item. An imported text that still carries `want` or `maxPrice` imports its items and ignores those two fields. Edits, imports and Undo keep the whole store in the session undo stack (`BuyListsTransfer`, up to 30 steps,
-  never saved) with the label of the last edit.
+  never saved) with the label of the last edit. A confirmed load of ready-made lists from Settings > Auction House that resets a list clears the session undo stack, so no earlier undo can bring that list back; a load that only imports missing lists keeps the undo stack, and undoing an earlier edit never removes or changes the imported lists.
 - **Status bar.** At the bottom of the window: `Precios del último escaneo` before any completed refresh,
   `Actualizando precios: x de y` while the price refresh runs (it covers every list and subgroup, active list prices first,
   through `PriceRefresh` with owner `quick`), `Precios actualizados ahora` within the first minute and `Precios de hace N min`

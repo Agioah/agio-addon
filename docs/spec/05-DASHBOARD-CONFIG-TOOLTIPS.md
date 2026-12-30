@@ -636,7 +636,9 @@ One column of sections:
     the question did not name is never reset if it would lose changes: one that changed or came back while the question was open
     stays as it is. Untouched lists still count as loaded in the toast.
   - After loading, the ticks are cleared, one toast says how many lists were loaded and `AH_LISTS_CHANGED` is emitted once, so an
-    open shopping lists window and the Auction House follow. The section reads the lists when the button is pressed, so it always
+    open shopping lists window and the Auction House follow. A confirmed load that resets a list clears the session undo stack of
+    the shopping lists, so the lists window offers no undo of a state from before the reset. A load that only imports missing lists
+    keeps the undo stack, and undoing an earlier edit does not remove or change the imported lists. The section reads the lists when the button is pressed, so it always
     works on the lists of that moment, also after a change made in the shopping lists window.
   - The ticks are not a preference: nothing is ticked when the page opens, they are not saved, and **Save**, **Cancel**, **Reset
     this page** and **Reset all settings** neither depend on them nor touch the lists. Favorites, the player's own lists and the

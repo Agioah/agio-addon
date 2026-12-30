@@ -131,11 +131,65 @@ function Transfer.Commit(snapshot)
 	return true
 end
 
---- Drops the whole undo stack (tests; no normal window action).
+--- Drops the whole undo stack (tests, and confirmed ready-made list resets from Settings > Auction House).
 function Transfer.ClearUndo()
 	while #history > 0 do
 		table.remove(history)
 	end
+end
+
+--- Copies the current live version of each given list id into every snapshot currently on the undo stack, so undoing an
+--- earlier edit never removes or changes a list imported after that edit.
+---@param listIds string[]
+---@return number preserved count of live lists synced into existing snapshots
+function Transfer.PreserveInUndo(listIds)
+	if type(listIds) ~= "table" or #listIds == 0 or #history == 0 then
+		return 0
+	end
+	local db = Store()
+	if not db or type(db.shoppingLists) ~= "table" then
+		return 0
+	end
+	local live = {}
+	local preserved = 0
+	for i = 1, #listIds do
+		local id = listIds[i]
+		for j = 1, #db.shoppingLists do
+			local list = db.shoppingLists[j]
+			if type(list) == "table" and list.id == id then
+				live[id] = list
+				preserved = preserved + 1
+				break
+			end
+		end
+	end
+	if preserved == 0 then
+		return 0
+	end
+	local copyTree = Lists().CopyTree
+	for s = 1, #history do
+		local snapLists = history[s].lists
+		if type(snapLists) == "table" then
+			for id, liveList in pairs(live) do
+				local replaced = false
+				for j = 1, #snapLists do
+					if type(snapLists[j]) == "table" and snapLists[j].id == id then
+						snapLists[j] = copyTree(liveList)
+						replaced = true
+						break
+					end
+				end
+				if not replaced then
+					snapLists[#snapLists + 1] = copyTree(liveList)
+				end
+			end
+		end
+	end
+	Agio.Log("info", LOG, "undo.preserved", "Kept imported lists across existing undo snapshots", {
+		count = preserved,
+		snapshots = #history,
+	})
+	return preserved
 end
 
 --- True while a session edit can be undone.
