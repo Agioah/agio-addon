@@ -2408,12 +2408,12 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS6 Opening the AH warms the open house ranking (including neutral); login prewarm stays own-house only", function()
+	Test("TS6 Opening the AH warms the open house ranking (including neutral); login prewarm skips top sellers", function()
 		local frame = ReadSource("Agio_AH/UI/AHFrame.lua")
 		AssertTrue(frame:find("WarmTopSellers(RequestTopSellerRows, openHouse)", 1, true) ~= nil,
 			"opening the AH warms the open house ranking")
-		AssertTrue(frame:find("WarmTopSellers and not Agio.IsNeutralAH() then", 1, true) ~= nil,
-			"login prewarm stays own-house only")
+		AssertTrue(frame:find("if openHouse ~= nil or not Agio.IsNeutralAH() then", 1, true) ~= nil,
+			"first-opening data prewarm stays own-house only when openHouse is nil")
 	end)
 
 	Test("TS10 House change to neutral while warm-up runs: GetTopSellers is not called, own rows clear, loading shows, then rows fill", function()
