@@ -1877,6 +1877,12 @@ local function ReadyListsScreen(ctx, ask)
 	ctx.swap(Agio.db, "shoppingLists", {})
 	ctx.swap(Agio.db, "shoppingListPresets", {})
 	Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_healer", "dungeon_tank" })
+	if ask then
+		-- Really change the present lists so the reset confirmation question has changes to warn about.
+		local Model = Agio.MODULES.BuyLists
+		Model.AddItem(Prebuilt.FindList(Agio.db, "raid_consumes"), 2592)
+		Model.AddItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), 2592)
+	end
 	Agio.MODULES.BuyLists.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_tank"))
 	-- A window that shows the lists follows a load made while the scene is open: it reads the player's own lists at the end.
 	ctx.onRestored(function()

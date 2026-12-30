@@ -456,6 +456,53 @@ function PrebuiltLists.Import(store, keys)
 	return created
 end
 
+--- True when resetting `key` would lose player changes on the stored list: an added or removed item, a different order,
+--- any group (even empty), any extra key on the items table, or any field on an item other than `id`. A renamed list alone
+--- is not a loss (Reset keeps its name). Pure: reads the store only.
+---@param store table|nil
+---@param key string
+---@return boolean
+function PrebuiltLists.WouldLoseChanges(store, key)
+	local preset = BY_KEY[key]
+	if type(store) ~= "table" or not preset then
+		return false
+	end
+	local list = PrebuiltLists.FindList(store, key)
+	if not list then
+		return false
+	end
+	if list.groups ~= nil then
+		if type(list.groups) ~= "table" or next(list.groups) ~= nil then
+			return true
+		end
+	end
+	if type(list.items) ~= "table" or #list.items ~= #preset.items then
+		return true
+	end
+	local count = 0
+	for k in pairs(list.items) do
+		if type(k) ~= "number" or k < 1 or k > #preset.items or k % 1 ~= 0 then
+			return true
+		end
+		count = count + 1
+	end
+	if count ~= #preset.items then
+		return true
+	end
+	for i = 1, #preset.items do
+		local rec = list.items[i]
+		if type(rec) ~= "table" or rec.id ~= preset.items[i] then
+			return true
+		end
+		for field in pairs(rec) do
+			if field ~= "id" then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 --- Puts a prebuilt list back to its original items, in their order, on the player's request: the items the player added, the
 --- changes and the groups are gone, and the removed items are no longer recorded. The list keeps its table, its place and its
 --- name; no other list is read or written.

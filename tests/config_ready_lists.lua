@@ -223,6 +223,61 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(Untouched(true), before, "Favorites, the player's list and the other ready-made list are the same")
 	end)
 
+	Test("Ready-made lists: untouched lists (even renamed) load at once with no question and count in the toast", function(cfg)
+		Prebuilt.Import(Agio.db, { "raid_consumes" })
+		Model.RenameNode(Prebuilt.FindList(Agio.db, "raid_consumes"), "Mi raid")
+		Tick(cfg, "raid_consumes", "dungeon_tank")
+		Load(cfg)
+		AssertEq(ConfirmButton(cfg), nil, "an untouched list asks nothing, even when renamed")
+		AssertEq(Model.LabelOf(Prebuilt.FindList(Agio.db, "raid_consumes")), "Mi raid", "the custom name is kept")
+		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "the missing list is imported")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 2", "both the untouched list and the imported list are counted")
+		AssertEq(Ticked(cfg), "", "the ticks are cleared")
+	end)
+
+	Test("Ready-made lists: one question names only the changed lists, not untouched ones; an untouched list changed meanwhile is kept", function(cfg)
+		Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_caster" })
+		Model.RenameNode(Prebuilt.FindList(Agio.db, "dungeon_healer"), "Mi sanador")
+		Tick(cfg, "raid_consumes", "dungeon_caster", "dungeon_healer", "dungeon_tank")
+		Load(cfg)
+		AssertTrue(ConfirmButton(cfg) ~= nil, "it asks because healer changed")
+		local texts = Stub.VisibleTexts(cfg)
+		AssertTrue(texts["Se perderán los cambios que hiciste en: Mi sanador. Eso incluye los objetos que añadiste y los grupos. No se puede deshacer."] ~= nil,
+			"the question names only the changed list, not untouched raid/caster or missing tank")
+		-- While the question is open, the untouched caster list gets an extra item from the player.
+		local caster = Prebuilt.FindList(Agio.db, "dungeon_caster")
+		Model.AddItem(caster, 2592)
+		local kept = ItemsOf(caster)
+		ConfirmButton(cfg):Click()
+		AssertEq(ItemsOf(caster), kept, "caster changed while the question was open and was not named, so it is kept")
+		AssertEq(ItemsOf(Prebuilt.FindList(Agio.db, "dungeon_healer")), table.concat(ORIGINAL, ","), "healer is reset")
+		AssertTrue(Prebuilt.FindList(Agio.db, "dungeon_tank") ~= nil, "missing tank is imported")
+		AssertEq(toasts[1].text, "Listas prehechas cargadas: 3", "raid (untouched) + healer (reset) + tank (imported)")
+	end)
+
+	Test("Ready-made lists: WouldLoseChanges detects order, extra item fields and empty groups, and ignores rename", function(cfg)
+		Prebuilt.Import(Agio.db, { "raid_consumes" })
+		local raid = Prebuilt.FindList(Agio.db, "raid_consumes")
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), false, "fresh import has no changes")
+		Model.RenameNode(raid, "Raid renombrada")
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), false, "renaming alone is not a loss")
+		-- Reorder first two items.
+		raid.items[1], raid.items[2] = raid.items[2], raid.items[1]
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), true, "different order is a loss")
+		raid.items[1], raid.items[2] = raid.items[2], raid.items[1]
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), false, "restored order is clean again")
+		-- Extra field on an item.
+		raid.items[1].note = "keep"
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), true, "extra item field is a loss")
+		raid.items[1].note = nil
+		-- Empty group.
+		raid.groups = { { name = "G", items = {} } }
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), true, "any group (even empty) is a loss")
+		raid.groups = {}
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "raid_consumes"), false, "clean again")
+		AssertEq(Prebuilt.WouldLoseChanges(Agio.db, "dungeon_tank"), false, "missing list cannot lose changes")
+	end)
+
 	Test("Ready-made lists: one question names every list that is there; its Cancel imports nothing and keeps the ticks", function(cfg)
 		Prebuilt.Import(Agio.db, { "raid_consumes" })
 		Model.RenameNode(Prebuilt.FindList(Agio.db, "dungeon_healer"), "Mi sanador")
@@ -233,8 +288,8 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(ConfirmButton(cfg):GetText(), "Cargar elegidas", "the button that goes on")
 		local texts = Stub.VisibleTexts(cfg)
 		AssertTrue(texts["Restablecer listas prehechas"] ~= nil, "the title")
-		AssertTrue(texts["Se perderán los cambios que hiciste en: Consumibles de raid, Mi sanador. Eso incluye los objetos que añadiste y los grupos. No se puede deshacer."] ~= nil,
-			"the question names the two lists that are there, by the player's name, and not the missing one")
+		AssertTrue(texts["Se perderán los cambios que hiciste en: Mi sanador. Eso incluye los objetos que añadiste y los grupos. No se puede deshacer."] ~= nil,
+			"the question names only the changed list that is there, by the player's name, and not untouched raid or missing tank")
 		-- The first visible Cancel belongs to the question, the last one to the footer.
 		Buttons(cfg, "Cancelar")[1]:Click()
 		AssertEq(ConfirmButton(cfg), nil, "the question closes")
