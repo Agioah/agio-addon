@@ -35,13 +35,14 @@ end
 
 -- The decoded pricebook history of an item ({ hourly, daily }, ascending by key), or nil. Read through the adapter only.
 ---@param itemKey string
+---@param once boolean|nil  the points are not kept in memory
 ---@return table|nil
-local function ReadHistory(itemKey)
+local function ReadHistory(itemKey, once)
 	local adapter = ProviderAdapter()
 	if not adapter or type(adapter.GetHistoryPoints) ~= "function" then
 		return nil
 	end
-	return adapter.GetHistoryPoints(itemKey)
+	return adapter.GetHistoryPoints(itemKey, once)
 end
 
 ---@return table|nil { rows, downloadTime }
@@ -504,10 +505,12 @@ end
 --- source is "import" only where it would otherwise be "vendor" or "none".
 --- lowestFrom and typicalFrom are the name of the auction addon a field was imported from (source "import", Agio.Imports).
 --- ageDays is the age of the reference value: lowest, else market. Fields are nil when no real source has them.
+--- noHistory leaves the pricebook history out (no point is decoded): only for a pass over many items (GetListPrices).
 ---@param itemKey string|number|table
 ---@param nowDay number|nil
+---@param noHistory boolean|nil
 ---@return table
-function PriceEngine.GetPrice(itemKey, nowDay)
+function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 	local key = NormalizeKey(itemKey)
 	if not key then
 		return { source = "none" }
@@ -535,7 +538,10 @@ function PriceEngine.GetPrice(itemKey, nowDay)
 		recentAge = math.max(0, today - recentEntry.day)
 	end
 	local vendorSell, vendorBuy = VendorPrices(itemId)
-	local history = ReadHistory(key)
+	local history = nil
+	if not noHistory then
+		history = ReadHistory(key)
+	end
 	local histLowest = HistoryNewest(history, "lowest", today)
 	local histTypical, histTypicalAge = HistoryValue(history, "typical", today)
 
@@ -772,6 +778,7 @@ end
 --- Without it: the latest lowest, else the market. Every widget reads the minimum and the market through this function.
 --- opts.house: the house whose prices are read ("horde" | "alliance" | "neutral"). Another house than the player's own is read
 --- from its quote and its houses-file row (the same rules and tags); the own house, or no house, is the faction's GetPrice.
+--- opts.noHistory: the price history is not read (the rows of a list of the open house, read by the hundred).
 ---@param itemKey string|number|table
 ---@param opts table|nil
 ---@return number|nil copper
@@ -783,13 +790,44 @@ function PriceEngine.GetReference(itemKey, opts)
 	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
 		pe = HousePriceEntry(itemKey, o.house)
 	else
-		pe = PriceEngine.GetPrice(itemKey, o.nowDay)
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay, o.noHistory == true)
 	end
 	local copper, age, tag = PickReference(pe, o.market == true)
 	if copper and o.maxAgeDays ~= nil and age ~= nil and age > o.maxAgeDays then
 		return nil, nil, nil
 	end
 	return copper, age, tag
+end
+
+--- The two prices a list orders by, from one reading of the item: the latest lowest and the market value (typical), each nil
+--- when there is none (never one for the other). opts.house is read as GetReference does. It is made for thousands of items: the
+--- pricebook history is read only for an item with a price missing, and its points are never kept in memory.
+---@param itemKey string|number|table
+---@param opts table|nil  house, nowDay
+---@return number|nil lowest
+---@return number|nil market
+function PriceEngine.GetListPrices(itemKey, opts)
+	local o = opts or {}
+	local pe = nil
+	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
+		pe = HousePriceEntry(itemKey, o.house)
+	else
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay, true)
+		local key = NormalizeKey(itemKey)
+		if key and type(pe) == "table" and not (Positive(pe.lowest) and Positive(pe.typical)) then
+			local history = ReadHistory(key, true)
+			if history then
+				local today = o.nowDay or TodayKey()
+				local newest = HistoryNewest(history, "lowest", today)
+				local typical = HistoryValue(history, "typical", today)
+				return Positive(pe.lowest) and pe.lowest or (newest and newest.value) or nil, Positive(pe.typical) and pe.typical or typical
+			end
+		end
+	end
+	if type(pe) ~= "table" then
+		return nil, nil
+	end
+	return Positive(pe.lowest) and pe.lowest or nil, Positive(pe.typical) and pe.typical or nil
 end
 
 --- The market value of an item in a house: the typical (market) price only, never the lowest. opts.house is read as GetReference
@@ -1105,6 +1143,27 @@ function PriceEngine.GetHousesAvailability()
 		syncRunning = sync.running == true,
 		lastSyncAt = sync.lastSyncAt,
 	}
+end
+
+--- The unix time of the newest Agio Sync price of a house (the hour of its newest row, else the start of its day), nil when Agio
+--- Sync has no prices of it. The second value is true when only the day is known.
+---@param houseKey string  "horde" | "alliance" | "neutral"
+---@return number|nil at
+---@return boolean|nil dayOnly
+function PriceEngine.GetHousePricesAt(houseKey)
+	local adapter = ProviderAdapter()
+	if not adapter or type(houseKey) ~= "string" then
+		return nil
+	end
+	local hour = type(adapter.GetHouseAsOfHour) == "function" and adapter.GetHouseAsOfHour(houseKey) or nil
+	if type(hour) == "number" then
+		return hour * 3600, false
+	end
+	local day = type(adapter.GetHouseAsOfDay) == "function" and adapter.GetHouseAsOfDay(houseKey) or nil
+	if type(day) == "number" then
+		return day * 86400, true
+	end
+	return nil
 end
 
 -- The "i:<id>" keys of each ids table of the houses file, cached per ids table (weak keys).

@@ -588,7 +588,7 @@ local building = nil -- the build in frames: { keys, read, entries, byId, missin
 local joinArmed = false -- a join of the items learned since is scheduled
 local joining = nil -- the join in frames: { index, keys, i, added, newMissing, cancelled }
 local joinWanted = false -- the known keys may hold items the index has not read yet (a price event came since its last read)
--- The category counts, by rule ("all" every named item, "quoted" the ones an accept function lets in): each is
+-- The category counts, by rule ("live" and "browse" every named item, "quoted" the ones an accept function lets in): each is
 -- { index, named, sig, counts, done, job }. Apart, so a normal and a browse view never cancel each other's pass.
 local countsStates = {}
 local longestSliceMs = 0 -- the longest slice of frames the index spent since ResetSliceStats (for the browse.open log)
@@ -599,7 +599,7 @@ local COUNT_MS = 4
 local COUNT_ITEMS = 150 -- the most entries a count slice reads, whatever the clock says
 local JOIN_DELAY_SEC = 5
 
--- The budget check of the browse slices. One helper for every browse job: KnownBrowse's (CONVERT_MS and MERGE_MS are its budgets).
+-- The budget check of the browse slices. One helper for every browse job: KnownBrowse's (CONVERT_MS is its budget).
 ---@return boolean overBudget true once budgetMs have passed since t0 (NowMs)
 local function OverBudget(t0, budgetMs)
 	local KB = Agio.MODULES and Agio.MODULES.KnownBrowse
@@ -808,14 +808,15 @@ function BrowseIndex.CancelNameSearch()
 	end
 end
 
---- Lists the named entries of `index` whose name matches `query` (at most MAX_RESULTS, in index order), in slices of
+--- Lists the named entries of `index` whose name matches `query` (at most `limit`, in index order), in slices of
 --- SEARCH_SLICE entries, one frame each. onDone(hits) runs when the search ends; a new search or CancelNameSearch ends this one
 --- without calling it. Nothing is asked of the client: the index holds the names. An empty query matches nothing.
 ---@param index table
 ---@param query string
 ---@param onDone fun(hits: table[])
----@param accept? fun(entry: table): boolean
-function BrowseIndex.StartNameSearch(index, query, onDone, accept)
+---@param limit? integer defaults to MAX_RESULTS
+function BrowseIndex.StartNameSearch(index, query, onDone, limit)
+	local cap = math.max(1, math.floor(tonumber(limit) or BrowseIndex.MAX_RESULTS))
 	BrowseIndex.CancelNameSearch()
 	local parts = Agio.ItemMatch.Parse(query)
 	if not index or #parts == 0 then
@@ -836,18 +837,18 @@ function BrowseIndex.StartNameSearch(index, query, onDone, accept)
 			return
 		end
 		local read = 0
-		while job.i <= #index.entries and #job.hits < BrowseIndex.MAX_RESULTS do
+		while job.i <= #index.entries and #job.hits < cap do
 			local entry = index.entries[job.i]
 			job.i = job.i + 1
 			read = read + 1
-			if entry.name and KeyMatches(SearchKey(entry), job.parts) and (not accept or accept(entry)) then
+			if entry.name and KeyMatches(SearchKey(entry), job.parts) then
 				job.hits[#job.hits + 1] = entry
 			end
 			if read >= BrowseIndex.SEARCH_SLICE then
 				break
 			end
 		end
-		if job.i > #index.entries or #job.hits >= BrowseIndex.MAX_RESULTS then
+		if job.i > #index.entries or #job.hits >= cap then
 			Finish()
 			return
 		end
@@ -998,7 +999,7 @@ function BrowseIndex.CountNodes(index, nodes, onDone, accept, cacheTag)
 		keys[i] = nodes[i].key
 	end
 	local sig = tostring(cacheTag or "") .. "\n" .. table.concat(keys, "\n")
-	local rule = accept and "quoted" or "all"
+	local rule = accept and "quoted" or cacheTag or "all"
 	local st = countsStates[rule]
 	if st and st.index == index and st.named == index.named and st.sig == sig then
 		if st.done then

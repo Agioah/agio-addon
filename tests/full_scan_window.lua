@@ -798,6 +798,34 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(bar._calls.SetSize[1], 420, "in its fixed 420 px slot")
 	end)
 
+	Test("Full Scan bar: with the Agio Sync app running, SYNC and the age of its prices; closed, the last scan", function()
+		Locale("enUS")
+		local realState, realAt, realTime = Agio.Sync.State, Agio.PriceEngine.GetHousePricesAt, _G.time
+		local hour, syncAt, now, running = 1000 * 3600, 1000 * 3600 + 50 * 60, 0, true
+		Agio.Sync.State = function() return { present = true, running = running, lastSyncAt = syncAt } end
+		Agio.PriceEngine.GetHousePricesAt = function() return hour, false end
+		_G.time = function() return now end
+		local ok, err = pcall(function()
+			for _, case in ipairs({ { 10, "good" }, { 29, "good" }, { 30, "warn" }, { 40, "warn" }, { 41, "bad" }, { 130, "bad" } }) do
+				now = syncAt + case[1] * 60
+				WithScanner(function(Show)
+					Show(Status("idle"))
+				end)
+				AssertEq(bar._shownText, Agio.UI.SideChartPanel.FormatAge({ ageSec = case[1] * 60 }), "the minutes since the sync, not since the hour")
+				AssertEq(bar._syncLevel, case[2], case[1] .. " minutes")
+			end
+			running = false
+			WithScanner(function(Show)
+				Show(Status("idle"))
+			end)
+			AssertEq(bar._shownText, "Last scan: never", "the app is closed")
+			AssertEq(bar._syncLevel, nil, "with no SYNC word")
+		end)
+		Agio.Sync.State, Agio.PriceEngine.GetHousePricesAt, _G.time = realState, realAt, realTime
+		if not ok then error(err, 0) end
+	end)
+
+
 	Test("Footer fixed slots: changing the status text or the gold value keeps every slot in place", function()
 		Locale("enUS")
 		local copper = 123456

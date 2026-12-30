@@ -22,6 +22,36 @@ What changed for players in each version. The section of a version is also its t
 - The scan gives way for a few seconds when you search, buy, post or cancel, and goes on by itself (#220).
 - On a trial account it says at once that a Full Scan does not work, instead of waiting two minutes (#227).
 
+## 0.18.3
+
+### Auction House
+
+- Items that do not stack: the middle click now marks every auction at the price you click, not only that row. The cheaper ones
+  that leave a profit stay in green, and a second middle click on any of them clears the mark (#237).
+
+### Hotfixes
+
+- With "Ask" before buying, the items that do not stack can be bought again: the game blocked the purchase and the window stayed
+  waiting (#233). If the game ever blocks a purchase, Agio now says so at once.
+- An item the Auction House does not answer for no longer loads forever: the list says there is no quote and that it waits for a new
+  one. If one arrives it is shown, and if not, the wait ends with a message (#234).
+- Browse Auction House shows every item Agio knows, with or without a price, no longer stops at 300 per category, and loads as you
+  scroll. By name the whole category is in order; by price or % of market it is ordered in parts, the first 300 items and then
+  100 more at a time.
+- Buy categories wait for the game's answer behind loading rows (also in Top sellers), then list only what is for sale, a page at
+  a time as you scroll. Each page comes in your order, and the rows you already saw never move. The category tree hides its counts
+  while the Auction House is open. If the game does not answer, the list says so and a click asks again.
+- Buy search lists what the game answers first, and then the items Agio knows by that name that nobody sells right now, with their
+  last known price.
+- Agio uses less memory: it no longer keeps the price history of every item it reads.
+- When the prices of a list are refreshed, the rows no longer jump: the list is ordered once at the end, with a quick fade.
+- With Agio Sync, the bottom bar shows "SYNC" with the age of its prices instead of your last scan.
+- A click on the category you are already seeing no longer loads it again.
+- Sell: the NPC tag no longer comes and goes when you select an item, and the order by % of market works again.
+- The first time you open the Auction House no category is picked and the list asks for one. After that, the last one stays while
+  you play.
+- Categories no longer have the "Manual" order, which was the name order: they use "Name". In Top sellers it is now called "Sales".
+
 ## 0.18.2
 
 ### Auction House

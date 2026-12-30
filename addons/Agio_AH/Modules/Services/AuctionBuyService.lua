@@ -502,25 +502,34 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 	end
 	Gate.SetBusy(true, "bid")
 	local started = Api.Now()
+	-- Stored before the call: the client reports a blocked call (ADDON_ACTION_BLOCKED) inside it, and that report ends this
+	-- purchase (OnAddonActionBlocked). The purchase is complete only when AUCTION_HOUSE_PURCHASE_COMPLETED names this auction
+	-- (OnItemPurchaseCompleted).
+	local pending = {
+		auctionID = expected.auctionID,
+		accountKey = accountKey or ("a:" .. tostring(expected.auctionID)),
+		name = name or Strings.T("auction_adapter", "default_auction_name"),
+		qty = qty or 1,
+		amount = amount,
+		itemID = expected.itemID or ItemIdOf(itemKey),
+		sentAt = started,
+		onComplete = onComplete,
+	}
+	pendingItemBuy = pending
 	if not Api.PlaceBid(expected.auctionID, amount) then
+		if pendingItemBuy ~= pending then
+			return true, nil -- already ended inside the call, its caller was told
+		end
+		pendingItemBuy = nil
 		Gate.SetBusy(false)
 		Agio.Log("warn", LOG, "buy.failed", "PlaceBid call failed; nothing was bought", {
 			stage = "bid", reason = Refusal.CALL_FAILED, auctionID = expected.auctionID, amount = amount,
 		})
 		return false, Refusal.CALL_FAILED
 	end
-	-- The purchase is complete only when AUCTION_HOUSE_PURCHASE_COMPLETED names this auction (OnItemPurchaseCompleted).
-	pendingItemBuy = {
-		auctionID = expected.auctionID,
-		accountKey = accountKey or ("a:" .. tostring(expected.auctionID)),
-		name = name or Strings.T("auction_adapter", "default_auction_name"),
-		qty = qty or 1,
-		amount = amount,
-		itemID = expected.itemID,
-		sentAt = started,
-		onComplete = onComplete,
-	}
-	pendingItemBuy.itemID = pendingItemBuy.itemID or ItemIdOf(itemKey)
+	if pendingItemBuy ~= pending then
+		return true, nil -- blocked inside the call: the purchase already ended and its caller was told
+	end
 	Gate.BeginPurchaseHold("bid")
 	Agio.Log("info", LOG, "buy.item", "PlaceBid sent, waiting for the purchase result", {
 		auctionID = expected.auctionID,
@@ -562,7 +571,7 @@ function Buy.StartCommodity(itemID, qty, unitPrice, onReady, onComplete, maxTota
 		return false, unaffordable
 	end
 	Gate.SetBusy(true, "commodity")
-	pendingCommodityBuy = {
+	local pending = {
 		itemID = itemID,
 		itemKey = "i:" .. tostring(itemID),
 		name = itemName or ("Item #" .. tostring(itemID)),
@@ -576,13 +585,20 @@ function Buy.StartCommodity(itemID, qty, unitPrice, onReady, onComplete, maxTota
 		onReady = onReady,
 		onComplete = onComplete,
 	}
+	pendingCommodityBuy = pending
 	if not Api.StartCommoditiesPurchase(itemID, qty) then
+		if pendingCommodityBuy ~= pending then
+			return true, nil -- already ended inside the call, its caller was told
+		end
 		pendingCommodityBuy = nil
 		Gate.SetBusy(false)
 		Agio.Log("warn", LOG, "buy.failed", "StartCommoditiesPurchase call failed; nothing was bought", {
 			stage = "start", reason = Refusal.CALL_FAILED, itemID = itemID, qty = qty,
 		})
 		return false, Refusal.CALL_FAILED
+	end
+	if pendingCommodityBuy ~= pending then
+		return true, nil -- blocked inside the call: the purchase already ended and its caller was told
 	end
 	-- The purchase holds the auction throttle from its first request (its busy flag bounds it until the quote).
 	Gate.BeginPurchaseHold("commodity")
@@ -658,7 +674,11 @@ function Buy.ConfirmCommodity(itemID, qty)
 	Gate.BeginPurchaseHold("confirm")
 	quoted.stage = "confirm"
 	quoted.sentAt = Api.Now() or quoted.sentAt
-	if not Api.ConfirmCommoditiesPurchase(itemID, qty) then
+	local sent = Api.ConfirmCommoditiesPurchase(itemID, qty)
+	if pendingCommodityBuy ~= quoted then
+		return true, nil -- blocked inside the call: the purchase already ended and its caller was told
+	end
+	if not sent then
 		pendingCommodityBuy = nil
 		Gate.EndPurchaseHold("call_failed")
 		Gate.SetBusy(false)
@@ -860,8 +880,9 @@ function Buy.OnThrottleDropped()
 	Gate.SetBusy(false)
 end
 
--- The addon whose purchase calls are ours: a blocked call of it while a purchase waits is that purchase's failure.
-local OWN_ADDON = "Agio"
+-- The addons whose purchase calls are ours: a blocked call of one while a purchase waits is that purchase's failure. The
+-- client names the module that made the call (Agio_AH), or the core.
+local OWN_ADDONS = { Agio = true, Agio_AH = true }
 
 --- ADDON_ACTION_FORBIDDEN / ADDON_ACTION_BLOCKED: the client refused a protected call of an addon. The names come as
 --- the event's arguments (guarded: they may be secret values). Always logged, so a blocked purchase is never silent.
@@ -888,7 +909,7 @@ function Buy.OnAddonActionBlocked(kind, addonName, funcName)
 		inCombat = Api.InCombat(),
 		lastCallKind = lastKind, lastCallAgeSec = lastAgeSec,
 	})
-	if kind ~= "blocked" or addon ~= OWN_ADDON or not purchasePending then
+	if kind ~= "blocked" or not OWN_ADDONS[addon or ""] or not purchasePending then
 		return
 	end
 	-- Nothing was bought: the pending purchase ends now. CancelCommodityFlow / CancelPendingSingle log it as buy.cancelled with
@@ -1177,8 +1198,9 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		Buy.OnThrottleDropped()
 	end)
 
-	Agio.Events.RegisterWoWEvent("COMMODITY_PRICE_UPDATED", function(quantity, unitPrice, totalPrice)
-		Buy.HandleCommodityPrice(unitPrice, totalPrice, quantity)
+	-- The client sends the unit price and the total, not the quantity.
+	Agio.Events.RegisterWoWEvent("COMMODITY_PRICE_UPDATED", function(_, unitPrice, totalPrice)
+		Buy.HandleCommodityPrice(unitPrice, totalPrice)
 	end)
 
 	Agio.Events.RegisterWoWEvent("COMMODITY_PRICE_UNAVAILABLE", function()

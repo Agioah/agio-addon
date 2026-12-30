@@ -767,13 +767,31 @@ end
 
 --- Sorts the entries of one container's run by the chosen order. Manual keeps the stored order; items without a value
 --- go last; ties keep their stored order.
+---
+--- While a price refresh runs the prices change in place: each record keeps the value it was ordered by, and the list is ordered
+--- once, when the refresh ends.
+F.orderKept = { key = nil, values = setmetatable({}, { __mode = "k" }) }
 local function OrderEntries(list, key)
 	if not key or key == "" or #list < 2 then
 		return list
 	end
+	local kept = F.orderKept
+	if kept.key ~= key then
+		kept.key, kept.values = key, setmetatable({}, { __mode = "k" })
+	end
+	local holding = refresh ~= nil and refresh.IsRunning()
 	local decorated = {}
 	for i = 1, #list do
-		decorated[i] = { e = list[i], i = i, v = OrderValue(list[i], key) }
+		local record = list[i].record
+		local value = nil
+		if holding then
+			value = kept.values[record]
+		end
+		if value == nil then
+			value = OrderValue(list[i], key) or false
+			kept.values[record] = value
+		end
+		decorated[i] = { e = list[i], i = i, v = value or nil }
 	end
 	table.sort(decorated, function(a, b)
 		local av, bv = a.v, b.v
@@ -1949,6 +1967,12 @@ local function DrawBody()
 			end
 		end
 	end
+	local drawn = {}
+	for i = 1, #drawnRows do
+		drawn[i] = { row = drawnRows[i].row, key = drawnRows[i].entry.record }
+	end
+	F.orderFade = F.orderFade or Agio.UI.OfferGrid.NewOrderFade()
+	F.orderFade.Drawn(table.concat({ tostring(ActiveList()), tostring(order), searchText, math.floor(scrollPx) }, "|"), drawn)
 	PlaceGroupField()
 	ApplyDragHighlights()
 end

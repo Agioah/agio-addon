@@ -1108,11 +1108,13 @@ Agio = nil
 ---@field GetHousePrices function
 ---@field GetHouseQuote function
 ---@field GetHouseReference function
+---@field GetHousePricesAt fun(houseKey: string): number|nil, boolean|nil
 ---@field GetHousesAvailability function
 ---@field GetHouseStats function
 ---@field GetKnownItemKeys fun(): string[]
 ---@field GetPrice AgioPriceEngineGetPrice
 ---@field GetReference function
+---@field GetListPrices fun(itemKey: string|number|table, opts: table|nil): number|nil, number|nil
 ---@field GetSellValue function
 ---@field GetSeries function
 ---@field GetTopSellers function

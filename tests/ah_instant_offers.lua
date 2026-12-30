@@ -12,8 +12,12 @@ return function(Test, AssertEq, AssertTrue)
 	local Query = Agio.AH.Query
 	local Refusal = Agio.Enums.PurchaseRefusal
 
+	-- Every fake widget made, in order (a test reads the texts on screen from it).
+	local made = {}
+
 	local function NewWidget(kind)
 		local w = { _kind = kind, _shown = true, _text = "", _scripts = {} }
+		made[#made + 1] = w
 		return setmetatable(w, {
 			__index = function(_, k)
 				-- Only WoW widget methods (capitalised) exist; plain fields such as _label stay nil.
@@ -254,6 +258,113 @@ return function(Test, AssertEq, AssertTrue)
 			SelectBuy(env, 202)
 			AssertEq(LastOf(Logs(env.logs, "offers.known")).data.source, "none", "the next visit knows nothing of the last one")
 			AssertEq(LastOf(env.bar).text, Agio.Strings.T("ah", "loading_offers"), "back to the blocking loading state")
+		end)
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- A house that does not answer (#234)
+	-- ---------------------------------------------------------------------------
+
+	local NOTES = { "offer_waiting", "offer_nobody", "offer_silent" }
+
+	-- The key of the note the offers grid shows, nil when it shows none.
+	local function NoteShown()
+		for i = 1, #made do
+			for _, key in ipairs(NOTES) do
+				if made[i]._shown and made[i]._text == Agio.Strings.T("ah", key) then
+					return key
+				end
+			end
+		end
+		return nil
+	end
+
+	-- Runs fn(env, advance) in a Buy view whose client never answers by itself; advance(sec) moves the clock and the timers.
+	-- env.browses counts the price queries of single items.
+	local function WithSilentHouse(fn)
+		WithFakeClient(false, function(env)
+			local realTimer, realSearch, realItems = _G.C_Timer, Query.SearchItemKeys, Query.GetBrowseItems
+			local timers = {}
+			made = {}
+			env.browses = 0
+			_G.C_Timer = { After = function(sec, cb) timers[#timers + 1] = { at = env.clock + sec, cb = cb } end }
+			Query.SearchItemKeys = function()
+				env.browses = env.browses + 1
+				return true
+			end
+			local function Advance(sec)
+				local target = env.clock + sec
+				while true do
+					local at, idx = nil, nil
+					for i = 1, #timers do
+						if timers[i].at <= target and (at == nil or timers[i].at < at) then
+							at, idx = timers[i].at, i
+						end
+					end
+					if not idx then break end
+					local t = table.remove(timers, idx)
+					env.clock = math.max(env.clock, t.at)
+					t.cb()
+				end
+				env.clock = target
+			end
+			local ok, err = pcall(function()
+				BuildBuy(env)
+				fn(env, Advance)
+			end)
+			_G.C_Timer, Query.SearchItemKeys, Query.GetBrowseItems = realTimer, realSearch, realItems
+			if not ok then error(err, 0) end
+		end)
+	end
+
+	Test("silent house #234: after 0.5 s the grid says there is no quote and the loading ends; a late answer replaces the note", function()
+		WithSilentHouse(function(env, Advance)
+			SelectBuy(env, 202)
+			Advance(0.4)
+			AssertEq(NoteShown(), nil, "a normal answer still fits: no note yet")
+			AssertEq(LastOf(env.bar).active, true, "the loading state shows")
+			Advance(0.1)
+			AssertEq(NoteShown(), "offer_waiting", "the grid says there is no quote and it waits")
+			AssertEq(LastOf(env.bar).active, false, "the loading state ended")
+			AnswerBuy(env, 202)
+			AssertEq(NoteShown(), nil, "the answer clears the note")
+			AssertEq(#env.buy:GetSelectedItem().offers, 2, "and its offers are shown")
+		end)
+	end)
+
+	Test("silent house #234: an item the house names but never answers for ends in a clear message, even when its search was held back", function()
+		WithSilentHouse(function(env, Advance)
+			Query.GetBrowseItems = function() return { { key = "i:202", minPrice = 34 } } end
+			SelectBuy(env, 202)
+			Advance(1)
+			AssertEq(env.browses, 1, "the price query goes out after 1 s")
+			-- As in the player's log: the repeated search is refused by the throttle and sent when the house is ready.
+			local ready = false
+			_G.C_AuctionHouse.IsThrottledMessageSystemReady = function() return ready end
+			env.handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED()
+			local wires = #env.wire
+			ready = true
+			Agio.Events.Emit("AH_THROTTLE_READY")
+			AssertEq(#env.wire, wires + 1, "the held search is sent once the house is ready")
+			Advance(10)
+			AssertEq(NoteShown(), "offer_silent", "the wait ended with its message")
+			AssertEq(LastOf(env.bar).active, false, "nothing keeps loading")
+			AssertEq(env.browses, 1, "no loop of queries")
+		end)
+	end)
+
+	Test("silent house #234: asking again with R over a silent item also ends in a clear message", function()
+		WithSilentHouse(function(env, Advance)
+			SelectBuy(env, 202)
+			Advance(10)
+			AssertEq(NoteShown(), "offer_silent", "the first wait ended")
+			SelectBuy(env, 203)
+			SelectBuy(env, 202)
+			Advance(0.5)
+			AssertEq(NoteShown(), "offer_waiting", "the second wait shows its note")
+			Advance(10)
+			AssertEq(NoteShown(), "offer_silent", "and it ends too")
+			AssertEq(LastOf(env.bar).active, false, "nothing keeps loading")
 		end)
 	end)
 

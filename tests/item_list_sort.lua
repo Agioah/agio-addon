@@ -172,6 +172,9 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(S.OrderText("name"), _G.Agio.Strings.T("ahorder", "order_name"), "Nombre")
 		AssertEq(S.OrderText("price"), _G.Agio.Strings.T("ahorder", "order_price"), "Precio")
 		AssertEq(S.OrderText("mkt"), _G.Agio.Strings.T("ahorder", "order_mkt"), "% del mercado")
+		AssertEq(table.concat(S.NAMED_ORDERS, ","), "name,price,mkt", "the categories have no Manual order")
+		AssertEq(S.OrderText("", true), _G.Agio.Strings.T("ahorder", "order_sales"), "the ranking calls its own order Ventas")
+		AssertEq(S.OrderText("price", true), _G.Agio.Strings.T("ahorder", "order_price"), "and the others keep their name")
 		AssertEq(S.OrderText("unknown"), _G.Agio.Strings.T("ahorder", "order_manual"), "an unknown key reads as Manual")
 	end)
 
@@ -181,6 +184,34 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Ids(S.SortByOrder(list, nil, PriceOf)), "10,4,7,2,9,5,1,6", "no key keeps the order")
 		AssertEq(Ids(S.SortByOrder(list, "name", FoldedName)), "2,1,10,4,7,5,6,9", "name sorts ascending")
 		AssertEq(Ids(list), "10,4,7,2,9,5,1,6", "the input list keeps its order")
+	end)
+
+	Test("ItemListSort.NewJob: the order done in parts is the one SortByOrder gives, whatever the size of the parts", function()
+		local seed = 7
+		for _, size in ipairs({ 0, 1, 2, 3, 26, 700, 4100 }) do
+			local list = {}
+			for i = 1, size do
+				seed = (seed * 1103 + 12345) % 65536
+				list[i] = { id = i, price = seed % 9 ~= 0 and seed % 500 or nil }
+			end
+			local function Value(item) return item.price end
+			local want = S.SortByOrder(list, "price", Value)
+			for _, stopAlways in ipairs({ true, false }) do
+				local job, steps = S.NewJob(list, Value), 1
+				while not job.Step(function() return stopAlways end) do
+					steps = steps + 1
+				end
+				AssertEq(#job.out, size, size .. ": every item is in the list")
+				for i = 1, size do
+					if job.out[i] ~= want[i] then
+						error(size .. ": item " .. i .. " is out of place", 0)
+					end
+				end
+				if stopAlways and size > 100 then
+					AssertTrue(steps > 10, size .. ": the work is split")
+				end
+			end
+		end
 	end)
 
 	Test("ItemListSort.SortByOrder: Precio ascending puts the cheapest first, items without a price last in their order", function()
