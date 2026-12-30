@@ -1938,3 +1938,136 @@ end)
 Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
+
+-- ---------------------------------------------------------------------------
+-- Market marks (#216, #215, #217, #224): throwaway swaps, never touches real stores.
+-- ---------------------------------------------------------------------------
+
+local function WithSideChartSample(ctx, btResult, ownSalesRate, ownSalesCount, demandRate)
+	local PE = Agio.PriceEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil) then
+		return
+	end
+	if btResult ~= nil then
+		ctx.swap(PE, "GetBestTime", function()
+			return btResult
+		end)
+	end
+	if ownSalesRate ~= nil or ownSalesCount ~= nil then
+		ctx.swap(PE, "GetOwnSalesPerDay", function()
+			return ownSalesRate, ownSalesCount or 0
+		end)
+	end
+	if demandRate ~= nil then
+		ctx.swap(PE, "GetDemand", function()
+			if demandRate == false then
+				return nil, nil
+			end
+			return demandRate, "provider"
+		end)
+	end
+	local win = AHWindow(ctx)
+	if not win or not AHTab(ctx, win, "ah_tab_buy") then
+		return
+	end
+	local view = AHView("buy")
+	if view and view.sideChart and view.sideChart.SetItem then
+		view.sideChart:SetItem({ id = 14047, key = "i:14047", name = "Tela rúnica", quality = 1, icon = 132904 })
+	end
+end
+
+Add("ah_best_time_data", "t_ah_best_time_data", function(ctx)
+	WithSideChartSample(ctx, {
+		hasDays = true, daysFlat = false, dayCount = 21, minDays = 14,
+		buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
+		hasHours = true, hoursFlat = false, hourDayCount = 5, minHourDays = 3,
+		buyBucket = 1, buyBucketPct = -5, sellBucket = 3, sellBucketPct = 4,
+	})
+end)
+
+Add("ah_best_time_short", "t_ah_best_time_short", function(ctx)
+	WithSideChartSample(ctx, {
+		hasDays = false, daysFlat = false, dayCount = 5, minDays = 14,
+		hasHours = false, hoursFlat = false, hourDayCount = 2, minHourDays = 3,
+	})
+end)
+
+Add("ah_best_time_flat", "t_ah_best_time_flat", function(ctx)
+	WithSideChartSample(ctx, {
+		hasDays = false, daysFlat = true, dayCount = 18, minDays = 14,
+		hasHours = false, hoursFlat = true, hourDayCount = 6, minHourDays = 3,
+	})
+end)
+
+Add("ah_own_sales", "t_ah_own_sales", function(ctx)
+	WithSideChartSample(ctx, nil, 4.2, 12, false)
+end)
+
+Add("ah_sniper_slow", "t_ah_sniper_slow", function(ctx)
+	local PE = Agio.PriceEngine
+	local Engine = Agio.MODULES and Agio.MODULES.SniperEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil and Engine ~= nil) then
+		return
+	end
+	ctx.swap(PE, "GetDemand", function(k)
+		if tostring(k):find("13464", 1, true) then
+			return 0.4, "provider"
+		end
+		return 12, "provider"
+	end)
+	local win = AHWindow(ctx)
+	if not win then
+		return
+	end
+	AHTab(ctx, win, "ah_tab_sniper")
+end)
+
+local function DealsMarkScene(ctx, openHouse, salesPerDay, depCopper, depKnown)
+	local DealsW = Agio.UI and Agio.UI.DealsWindow
+	if not Need(ctx, "Agio_Deals", DealsW ~= nil) then
+		return
+	end
+	if Agio.AH then
+		ctx.swap(Agio.AH, "GetOpenHouseKey", function() return openHouse end)
+		ctx.swap(Agio.AH, "GetOpenHouse", function() return openHouse end)
+		if Agio.AH.Post then
+			ctx.swap(Agio.AH.Post, "CalculateDeposit", function()
+				return depCopper or 100, depKnown == true
+			end)
+		end
+	end
+	local now = (_G.time and _G.time()) or 1700000000
+	local PE = Agio.PriceEngine
+	if PE then
+		ctx.swap(PE, "GetHouseQuote", function(itemKey, house)
+			local isNeutral = house == "neutral"
+			return {
+				house = house,
+				lowest = isNeutral and 580000 or 620000,
+				lowestSource = "scan",
+				lowestAt = now - 600,
+				lowestAgeSec = 600,
+				lowestAgeDays = 0,
+				lowestStale = false,
+				salesPerDay = salesPerDay,
+				activeListings = true,
+			}
+		end)
+	end
+	ctx.open("AgioDealsFrame", function()
+		DealsW.Show()
+		return _G["AgioDealsFrame"]
+	end)
+end
+
+Add("deals_slow", "t_deals_slow", function(ctx)
+	DealsMarkScene(ctx, "neutral", 0.35, 47500, true)
+end)
+
+Add("deals_deposit_known", "t_deals_deposit_known", function(ctx)
+	DealsMarkScene(ctx, "horde", 6, 47500, true)
+end)
+
+Add("deals_deposit_unknown", "t_deals_deposit_unknown", function(ctx)
+	DealsMarkScene(ctx, nil, 6, 100, false)
+end)
