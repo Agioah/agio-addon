@@ -43,6 +43,15 @@ What changed for players in each version. The section of a version is also its t
   its original items. Favorites and your own lists are never touched (#260).
 - Question and message boxes now show the **(A)** mark of the windows instead of the old grey icon, and follow changes of look and
   accent colour. The addon list icon also uses the **(A)** mark in copper (#261).
+- Buy and Sell lists: choosing the same order again turns it to descending, and once more back to ascending. The direction is
+  saved with the order and shown with a single arrow head on the button and the active menu entry (#262).
+- Buy and Sell offers: a warning triangle appears before a unit price that is under half the median of the first five offers,
+  and Sell opens its price box on the next offer instead of the bait price. The tooltip explains why and names the price Sell
+  used (#221).
+- Buy: the refresh button dims with the reason beside it while the game is not taking requests, returns by itself when ready,
+  and retries once if the game stays busy for more than 8 seconds. Clicking the dimmed button neither loses nor repeats a
+  request (#219).
+- Buy: under the item name, equipment shows its item level and containers show their slot count and type when readable (#241).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).
 - The price history and the item lists are prepared the first time you open the Auction House, no longer at every login (#242).
 
