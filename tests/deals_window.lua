@@ -944,6 +944,61 @@ return function(Test, AssertEq, AssertTrue)
         end)
     end)
 
+    Test("DealsWindow: aside chart loads history lazily with deals.chart and repaints on PRICE_HISTORY_CHANGED", function()
+        Scenario(nil, function()
+            local ensureCalls = {}
+            local lastEnsure = nil
+            local seriesCalls = 0
+            local queue = {}
+            Patch(_G, "C_Timer", { After = function(_, fn) queue[#queue + 1] = fn end })
+            Patch(Agio.PriceEngine, "EnsureHistory", function(reason)
+                lastEnsure = reason
+                ensureCalls[#ensureCalls + 1] = reason
+                return true
+            end)
+            Patch(Agio.PriceEngine, "GetSeries", function()
+                if lastEnsure == "deals.chart" then
+                    seriesCalls = seriesCalls + 1
+                end
+                return {}
+            end)
+            local function Drain()
+                local guard = 0
+                while #queue > 0 and guard < 20 do
+                    guard = guard + 1
+                    local fn = table.remove(queue, 1)
+                    fn()
+                end
+            end
+            local function DealsCalls()
+                local n = 0
+                for i = 1, #ensureCalls do
+                    if ensureCalls[i] == "deals.chart" then n = n + 1 end
+                end
+                return n
+            end
+
+            W.Show()
+            Drain()
+            ensureCalls = {}
+            seriesCalls = 0
+            local row = RowOf(ITEM_B)
+            row.__scripts.OnClick(row)
+            AssertEq(DealsCalls(), 0, "history is not loaded synchronously during the selection frame")
+            AssertEq(seriesCalls, 0, "series is not read synchronously during the selection frame")
+            Drain()
+            AssertEq(DealsCalls(), 1, "EnsureHistory runs on the next frame")
+            AssertEq(ensureCalls[1], "deals.chart", "with reason deals.chart")
+            AssertEq(seriesCalls, 1, "series is read after EnsureHistory")
+
+            Agio.Events.Emit(Agio.HistoryStore.CHANGED_EVENT)
+            Drain()
+            AssertEq(DealsCalls(), 2, "PRICE_HISTORY_CHANGED repaints the aside chart")
+            AssertEq(seriesCalls, 2, "and reads the updated series")
+            W.Hide()
+        end)
+    end)
+
     Test("DealsWindow: the aside search button shows the selected item in the Auction House", function()
         Scenario(nil, function()
             W.Show()

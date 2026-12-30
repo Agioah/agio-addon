@@ -141,6 +141,7 @@ end
 ---@field searchBox EditBox|nil the item search over the list (Agio.ItemMatch)
 ---@field refreshBtn ArbToolButton|nil the refresh of the list's prices, at the right of the search box (always shown; dimmed when it cannot run)
 ---@field selectedKey string|nil the key of the selected row (the aside shows its detail)
+---@field chartDrawSeq integer|nil sequence counter for deferred aside chart draws
 ---@field aside table|nil the aside's parts (BuildAside, UpdateAside)
 ---@field refresh AHPriceRefreshRun|nil the price refresh run of Agio_AH (PriceRefresh.New), started and stopped by the window
 ---@field warnBanner Frame|nil
@@ -1138,10 +1139,30 @@ UpdateAside = function()
     A.gainSub:SetText(Strings.T("aside_margin", FormatMargin(row.margin), sales))
 
     local PE = Agio.PriceEngine
-    local series = PE and PE.GetSeries and PE.GetSeries(row.id, "7D") or {}
-    A.chart:SetData(series, nil, { identity = tostring(row.id) .. "|7D" })
-    if A.chart.SetVisibleSeries then
-        A.chart:SetVisibleSeries({ lowest = true, typical = false, longTerm = false })
+    local itemId = row.id
+    S.chartDrawSeq = (S.chartDrawSeq or 0) + 1
+    local mySeq = S.chartDrawSeq
+    local function CommitChart()
+        if mySeq ~= S.chartDrawSeq or not IsShown() then return end
+        local engine = Agio.PriceEngine
+        if engine and engine.EnsureHistory then
+            engine.EnsureHistory("deals.chart")
+        elseif Agio.HistoryStore and Agio.HistoryStore.Ensure then
+            Agio.HistoryStore.Ensure("deals.chart")
+        end
+        if mySeq ~= S.chartDrawSeq or not IsShown() then return end
+        local series = engine and engine.GetSeries and engine.GetSeries(itemId, "7D") or {}
+        A.chart:SetData(series, nil, { identity = tostring(itemId) .. "|7D" })
+        if A.chart.SetVisibleSeries then
+            A.chart:SetVisibleSeries({ lowest = true, typical = false, longTerm = false })
+        end
+    end
+    local timer = _G.C_Timer
+    if timer and type(timer.After) == "function" then
+        -- Draw any already-loaded series on the next frame and load Agio_History without stalling the open/click frame.
+        timer.After(0, CommitChart)
+    elseif PE then
+        CommitChart()
     end
     A.chartCaption:SetText(Strings.T("aside_chart"))
 
@@ -1734,6 +1755,14 @@ function M.OnHousePricesUpdated(keys)
 end
 
 Agio.Events.On(EVENTS.ITEM_INFO_LOADED, OnItemInfoLoaded)
+
+if Agio.HistoryStore and Agio.HistoryStore.CHANGED_EVENT then
+    Agio.Events.On(Agio.HistoryStore.CHANGED_EVENT, function()
+        if IsShown() and S.aside and S.selectedKey then
+            UpdateAside()
+        end
+    end)
+end
 
 -- The configuration changes the open window live: the columns shown and their order (laid out again), the directions offered
 -- (the route picker follows; a direction that is no longer shown is replaced by the first shown one) and the sales filter.
