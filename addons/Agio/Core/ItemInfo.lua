@@ -595,7 +595,7 @@ local CLASS_WEAPON = 2
 local CLASS_ARMOR = 4
 
 local function ContainerSlotPattern()
-	local globalFmt = _G.CONTAINER_SLOTS
+	local globalFmt = rawget(_G, "CONTAINER_SLOTS")
 	if type(globalFmt) == "string" and globalFmt ~= "" then
 		local pat = globalFmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
 		pat = pat:gsub("%%d", "(%%d+)")
@@ -619,17 +619,17 @@ local function ReadContainerSlots(source, id)
 			return math.floor(explicit)
 		end
 	end
-	local tipApi = _G.C_TooltipInfo
+	local tipApi = rawget(_G, "C_TooltipInfo")
 	if type(tipApi) ~= "table" or type(tipApi.GetItemByID) ~= "function" then
 		return nil
 	end
-	local ok, data = Agio.SafeCall("iteminfo", "container.slots", tipApi.GetItemByID, id)
-	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then
+	local ok, tipData = Agio.SafeCall("iteminfo", "container.slots", tipApi.GetItemByID, id)
+	if not ok or type(tipData) ~= "table" or type(tipData.lines) ~= "table" then
 		return nil
 	end
 	local pat = ContainerSlotPattern()
-	for i = 1, #data.lines do
-		local line = data.lines[i]
+	for i = 1, #tipData.lines do
+		local line = tipData.lines[i]
 		local text = type(line) == "table" and line.leftText or nil
 		if type(text) == "string" and not IsSecret(text) and text ~= "" then
 			local matched = pat and text:match(pat)

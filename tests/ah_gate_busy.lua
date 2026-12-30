@@ -67,6 +67,9 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Gate.WaitReason(), Refusal.THROTTLED, "records throttledSince at t=100")
 			AssertTrue(not Gate.IsThrottledStuck(), "not stuck at t=100")
 
+			-- Client stays throttled for 3 s before the request is parked, so at t=108.5 the throttle is > 8 s
+			-- while the request itself is still within its own 8 s park window.
+			Advance(3.0)
 			local sentCount = 0
 			Gate.ParkUser("search", Refusal.THROTTLED, function()
 				local ok, reason = Gate.CanSend("search")
@@ -76,11 +79,11 @@ return function(Test, AssertEq, AssertTrue)
 				return ok, reason
 			end)
 
-			Advance(7.5)
-			AssertEq(sentCount, 0, "still waiting before 8 s")
-			Advance(1.0)
-			AssertEq(sentCount, 1, "tried once after 8 s even while throttled")
-			Advance(5.0)
+			Advance(4.5)
+			AssertEq(sentCount, 0, "still waiting before 8 s of continuous throttle")
+			Advance(1.5)
+			AssertEq(sentCount, 1, "tried once after > 8 s of continuous throttle")
+			Advance(3.0)
 			AssertEq(sentCount, 1, "never tries more than once while stuck")
 		end)
 	end)

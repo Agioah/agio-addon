@@ -371,13 +371,18 @@ end
 local PRICE_WARN_SIZE = 12
 local PRICE_WARN_GAP = 4
 
+---@class AHPriceWarnHit: Frame
+---@field _tex Texture|nil
+---@field _tipTitle string|nil
+---@field _tipBody string|nil
+
 ---@param row table the offer or competition row
 ---@param cell FontString|nil the price cell FontString (nil hides the triangle)
 ---@param show boolean
 ---@param tipTitle string|nil
 ---@param tipBody string|nil
 function OfferGrid.PlacePriceWarning(row, cell, show, tipTitle, tipBody)
-	local hit = row._priceWarn
+	local hit = row._priceWarn ---@type AHPriceWarnHit|nil
 	if not show or not cell then
 		if hit then
 			hit:Hide()
@@ -385,11 +390,14 @@ function OfferGrid.PlacePriceWarning(row, cell, show, tipTitle, tipBody)
 		return
 	end
 	if not hit then
-		hit = CreateFrame("Frame", nil, cell:GetParent() or row)
+		local created = CreateFrame("Frame", nil, cell:GetParent() or row)
+		---@cast created AHPriceWarnHit
+		hit = created
 		hit:SetSize(PRICE_WARN_SIZE + 2, PRICE_WARN_SIZE + 2)
 		hit:EnableMouse(true)
-		if hit.SetPropagateMouseClicks then
-			hit:SetPropagateMouseClicks(true)
+		local propagate = hit["SetPropagateMouseClicks"]
+		if type(propagate) == "function" then
+			propagate(hit, true)
 		end
 		local tex = hit:CreateTexture(nil, "OVERLAY")
 		tex:SetSize(PRICE_WARN_SIZE, PRICE_WARN_SIZE)
@@ -417,7 +425,8 @@ function OfferGrid.PlacePriceWarning(row, cell, show, tipTitle, tipBody)
 	end
 	hit._tipTitle = tipTitle
 	hit._tipBody = tipBody
-	local textW = (cell.GetStringWidth and tonumber(cell:GetStringWidth())) or 0
+	local rawW = cell.GetStringWidth and cell:GetStringWidth() or nil
+	local textW = tonumber(rawW) or 0
 	if textW <= 0 then
 		textW = Agio.Theme.MeasureText(cell, 24) or 24
 	end

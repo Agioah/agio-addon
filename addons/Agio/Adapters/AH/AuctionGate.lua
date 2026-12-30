@@ -196,7 +196,7 @@ function Gate.IsThrottledStuck()
 	if throttledSince == nil or stuckTried then
 		return false
 	end
-	return (Now() - throttledSince) >= Gate.THROTTLE_STUCK_SECONDS
+	return (Now() - throttledSince) > Gate.THROTTLE_STUCK_SECONDS
 end
 
 --- True while a purchase in flight holds the auction throttle (its browsing queries are deferred).
@@ -522,8 +522,9 @@ ArmPoll = function()
 end
 
 Poll = function()
+	ExpireWaiting()
 	-- Stuck-throttle recovery (#219): if the client has reported busy for more than THROTTLE_STUCK_SECONDS, try the
-	-- waiting request once before expiring it instead of waiting forever.
+	-- waiting request once instead of waiting forever.
 	if userPark and not busy and not purchaseHold and not Gate.IsReadyToSend() and Gate.IsThrottledStuck() then
 		stuckTried = true
 		Agio.Log("warn", LOG, "throttle.stuck_retry", "Client stayed throttled past 8 s: trying waiting request once", {
@@ -536,7 +537,6 @@ Poll = function()
 			Agio.Log("error", LOG, "throttle.stuck_retry_error", "Stuck throttle retry failed", { err = tostring(err) })
 		end
 	end
-	ExpireWaiting()
 	if userPark and Verdict(userPark.kind) == nil then
 		Agio.Log("info", LOG, "poll.resume", "Safety poll found the auction house ready: sending the waiting request", {
 			user = userPark.kind,

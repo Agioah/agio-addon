@@ -2429,10 +2429,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	end
 
 	function blocks.SubtitleOf(item)
-		if not item or not Agio.ItemInfo or not Agio.ItemInfo.SubtitleInfo then
+		local subtitleFn = item and Agio.ItemInfo and Agio.ItemInfo["SubtitleInfo"]
+		if type(subtitleFn) ~= "function" then
 			return nil
 		end
-		local info = Agio.ItemInfo.SubtitleInfo(item)
+		local info = subtitleFn(item)
 		if not info then
 			return nil
 		end
