@@ -2332,4 +2332,53 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end)
 	end)
+
+	Test("Buy list initial placement (#153): centres the pair when it fits and keeps a saved AH position untouched", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1920, 1080
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1232, 680
+			ah._l, ah._r, ah._t = 344, 1576, 880
+			ah._agioResizeKey = "ah"
+
+			-- No saved layout: pair (1232 + 4 + 340 = 1576) fits in 1920 -> centred at (1920 - 1576) / 2 = 172.
+			Agio.Config.SaveLayout("ah", nil)
+			Quick.Show()
+			local pt = ah._points[1]
+			AssertEq(pt.point, "TOPLEFT", "AH repositioned to centre the pair")
+			AssertEq(pt.x, (1920 - (1232 + 4 + 340)) / 2, "pair starts centred on screen")
+			AssertEq(Win().dockSide, "right", "lists docked on preferred side")
+			CloseWindow()
+
+			-- Saved AH layout exists: Quick.Show must NOT move the AH.
+			Agio.Config.SaveLayout("ah", { point = "CENTER", relPoint = "CENTER", x = 50, y = 0, w = 1232, h = 680 })
+			ah._points = { { point = "CENTER", rel = screen, relPoint = "CENTER", x = 50, y = 0 } }
+			ah._l, ah._r, ah._t = 394, 1626, 880
+			Quick.Show()
+			AssertEq(ah._points[1].point, "CENTER", "saved AH anchor kept")
+			AssertEq(ah._points[1].x, 50, "saved AH x offset kept")
+			CloseWindow()
+		end)
+	end)
+
+	Test("Buy list initial placement (#153): when pair is wider than screen, docks on the side with more room", function()
+		Env(function()
+			Reset()
+			local screen = NewObj("Frame", "UIParent")
+			screen._w, screen._h = 1366, 768
+			_G.UIParent = screen
+			local ah = AuctionHouse()
+			ah._w, ah._h = 1232, 680
+			-- Shifted slightly right so left has more room than right.
+			ah._l, ah._r, ah._t = 100, 1332, 720
+			ah._agioResizeKey = "ah"
+			Agio.Config.SaveLayout("ah", nil)
+			Quick.Show()
+			AssertEq(Win().dockSide, "left", "docks on the side with more room when pair does not fit")
+			CloseWindow()
+		end)
+	end)
 end
