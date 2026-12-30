@@ -1898,7 +1898,8 @@ local function ReadyListsScreen(ctx, ask)
 		end)[1]
 	end
 	local function SetTicks(on)
-		for _, key in ipairs({ "raid_consumes", "dungeon_healer", "dungeon_tank" }) do
+		-- Click the dungeon roles first and the raid list last so the items panel shows the 23 raid items with their names and scroll bar.
+		for _, key in ipairs({ "dungeon_healer", "dungeon_tank", "raid_consumes" }) do
 			local control = Marked(key)
 			local ticked = control and (control._active == true or (control.check ~= nil and control.check.mark:IsShown()))
 			if control and ticked ~= on then

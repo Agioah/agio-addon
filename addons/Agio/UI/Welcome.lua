@@ -1049,9 +1049,6 @@ local function BuildDone(page)
 	}
 end
 
--- Shows the line under the lists step that points to the other lists on agioah.com. Off until that page exists.
-local SHOW_MORE_LISTS_LINK = true
-
 --- The prebuilt lists step: toggle cards on the left (the dungeon lists share one card of role chips), the items of the list
 --- the player clicked last on the right (dimmed while that list is not ticked). Both windows share UI/ListCards.lua.
 local ITEM_PANEL_BOTTOM = 14   -- room kept under the items panel, above the footer
@@ -1088,8 +1085,8 @@ local function BuildLists(page)
 		end
 	end
 
-	-- The pointer to the rest of the lists, under the cards. It stays off until the page on the website exists.
-	local more = SHOW_MORE_LISTS_LINK and NewLabel(page, "dim", 11, "s_lists_more") or nil
+	-- The pointer to the rest of the lists, under the cards. Controlled by the shared ListCards switch.
+	local more = Agio.UI.ListCards.SHOW_MORE_LISTS_LINK and NewLabel(page, "dim", 11, "s_lists_more") or nil
 
 	return {
 		layout = function()

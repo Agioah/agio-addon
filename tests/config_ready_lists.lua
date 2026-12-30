@@ -390,6 +390,107 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertTrue(itemsPanel:GetAlpha() < 1, "dimmed again when the focused list is unticked")
 	end)
 
+	Test("Slim scroll frame: chainWheel forwards to the parent scroll frame at boundaries or when empty, and never without the option", function()
+		local function MakeOuter()
+			local outer = _G.CreateFrame("ScrollFrame", nil, nil)
+			local calls = {}
+			outer.SetVerticalScroll = function() end
+			outer.GetObjectType = function() return "ScrollFrame" end
+			outer:SetScript("OnMouseWheel", function(_, delta)
+				calls[#calls + 1] = delta
+			end)
+			return outer, calls
+		end
+
+		local outer1, calls1 = MakeOuter()
+		local c1, sf1, _, sb1 = Agio.Kit.CreateSlimScrollFrame(outer1, { chainWheel = true })
+		c1:SetSize(200, 100)
+		sf1:SetSize(194, 100)
+		local wheel1 = sf1:GetScript("OnMouseWheel")
+		-- Nothing to scroll: always forwards.
+		c1:UpdateScroll(50)
+		wheel1(sf1, -1)
+		wheel1(sf1, 1)
+		AssertEq(table.concat(calls1, ","), "-1,1", "empty scroll frame forwards both directions")
+		-- Scrollable: top end forwards up, consumes down.
+		for i = #calls1, 1, -1 do calls1[i] = nil end
+		sb1:SetOffset(0)
+		c1:UpdateScroll(300)
+		wheel1(sf1, 1)
+		AssertEq(table.concat(calls1, ","), "1", "top end forwards scroll up")
+		wheel1(sf1, -1)
+		AssertEq(table.concat(calls1, ","), "1", "top end consumes scroll down")
+		AssertEq(sb1:GetOffset(), 32, "inner offset moves down")
+		-- Middle: consumes both directions.
+		for i = #calls1, 1, -1 do calls1[i] = nil end
+		wheel1(sf1, -1)
+		wheel1(sf1, 1)
+		AssertEq(#calls1, 0, "middle consumes wheel in both directions")
+		-- Bottom end: forwards down, consumes up.
+		sb1:SetOffset(sb1:GetMaxOffset())
+		wheel1(sf1, -1)
+		AssertEq(table.concat(calls1, ","), "-1", "bottom end forwards scroll down")
+		wheel1(sf1, 1)
+		AssertEq(table.concat(calls1, ","), "-1", "bottom end consumes scroll up")
+
+		-- Without chainWheel: never forwards.
+		local outer2, calls2 = MakeOuter()
+		local c2, sf2 = Agio.Kit.CreateSlimScrollFrame(outer2, {})
+		c2:SetSize(200, 100)
+		local wheel2 = sf2:GetScript("OnMouseWheel")
+		c2:UpdateScroll(50)
+		wheel2(sf2, -1)
+		wheel2(sf2, 1)
+		c2:UpdateScroll(300)
+		wheel2(sf2, 1)
+		AssertEq(#calls2, 0, "default scroll frame never forwards wheel events")
+	end)
+
+	Test("Ready-made lists: SHOW_MORE_LISTS_LINK hides the agioah.com line in settings when false", function()
+		local prev = Agio.UI.ListCards.SHOW_MORE_LISTS_LINK
+		Agio.UI.ListCards.SHOW_MORE_LISTS_LINK = false
+		local ok, err = pcall(function()
+			local pages = Agio.UI.ConfigPages.AH.Create({
+				CT = CT,
+				Theme = Agio.Theme,
+				LayoutPage = function() end,
+				SmallButton = function(parent, text)
+					return Agio.Theme.Button.Create(parent, { text = text, height = 22 })
+				end,
+				Confirm = function() end,
+				InstallHoverCell = function() end,
+				InstallHoverSweep = function() end,
+				RecomputeHover = function() end,
+				configControlSyncers = {},
+				offerColSyncers = {},
+			}).pages
+			local page = _G.CreateFrame("Frame", nil, nil)
+			page:SetSize(700, 600)
+			local builder = {
+				Section = function() end,
+				Seg = function() end,
+				Stepper = function() end,
+				Toggle = function() end,
+				Action = function() end,
+				PageReset = function() end,
+				Custom = function(fn)
+					fn({
+						LayoutKey = "ah_test",
+						Track = function(f, h)
+							f:SetSize(700, h)
+							return { h = h }
+						end,
+					})
+				end,
+			}
+			pages.ah(builder, page)
+			local texts = Stub.VisibleTexts(page)
+			AssertEq(texts["Hay más listas en agioah.com."], nil, "agioah.com line is hidden when shared switch is false")
+		end)
+		Agio.UI.ListCards.SHOW_MORE_LISTS_LINK = prev
+		if not ok then error(err, 0) end
+	end)
+
 	Test("Ready-made lists: the chips wrap inside their card, and are laid out again when the text size or the language changes", function(cfg)
 		local block = Control(cfg, "raid_consumes").__parent
 		local function Lines()

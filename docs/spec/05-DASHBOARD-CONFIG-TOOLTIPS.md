@@ -618,9 +618,9 @@ One column of sections:
       dungeons** with its description, the count of picked lists, the hint and the five role chips; under them the line about more
       lists on agioah.com. Same order, texts, sizes, gaps and picked state as the Welcome.
     - Right column: the **Que trae (N)** (`s_lists_has`) panel with the icons and names of the items of the list clicked last, its
-      own scroll, item tooltips, dimmed while that list is not ticked. Its height matches the left column height (never taller), so
-      the items scroll inside it. When the window is too narrow for two readable columns, the items panel stacks under the left
-      column with a fixed height.
+      own scroll (which hands the wheel to the settings page scroll frame when empty or at either end), item tooltips, dimmed while
+      that list is not ticked. Its height matches the left column height (never taller), so the items scroll inside it. When the
+      window is too narrow for two readable columns, the items panel stacks under the left column with a fixed height.
     - Names and icons not yet loaded fill in when the client answers (`GET_ITEM_INFO_RECEIVED`); nothing is requested while the
       section is not on screen. Each window owns its own panel state (rows, clicked list and events).
   - Under both columns, one line: the help text at the left ("The ones you already have go back to their original items. Favorites

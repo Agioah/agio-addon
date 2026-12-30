@@ -291,6 +291,7 @@ function Page.Create(ctx)
 		local block = _G.CreateFrame("Frame", nil, page)
 		local itemsPanel = ListCards.CreateItemsPanel(block, {
 			initialKey = catalog[1] and catalog[1].key or nil,
+			chainWheel = true,
 		})
 		local cards = ListCards.Create(block, {
 			isPicked = function(key) return tickedLists[key] == true end,
@@ -306,7 +307,7 @@ function Page.Create(ctx)
 				item.card.badge = ListCards.AddBadge(item.card, Agio.Strings.T("welcome", "s_lists_badge"))
 			end
 		end
-		local more = Cards.Label(block, "dim", 11, Agio.Strings.T("welcome", "s_lists_more"))
+		local more = ListCards.SHOW_MORE_LISTS_LINK and Cards.Label(block, "dim", 11, Agio.Strings.T("welcome", "s_lists_more")) or nil
 		local help = Cards.Label(block, "small", "muted", CT("cfg_lists_help"))
 		local button = ctx.SmallButton(block, CT("cfg_lists_load"), LoadTicked)
 		-- The QA scenes and the tests find the controls by these marks: a label is not unique in the window.
@@ -342,13 +343,16 @@ function Page.Create(ctx)
 				Cards.Slot(cards.dungeon, block, 0, cy)
 				cy = cy + cards:PlaceDungeon(leftW) + cardGap
 			end
-			local moreY = cy - cardGap + LIST_NOTE_GAP + gapShift
-			Cards.At(more, block, 0, moreY, leftW)
-			local moreH = more.GetStringHeight and more:GetStringHeight() or 0
-			if type(moreH) ~= "number" or moreH <= 0 then
-				moreH = Cards.Lines(more) * LIST_NOTE_LINE_H
+			local leftH = math.ceil(cy - cardGap)
+			if more then
+				local moreY = cy - cardGap + LIST_NOTE_GAP + gapShift
+				Cards.At(more, block, 0, moreY, leftW)
+				local moreH = more.GetStringHeight and more:GetStringHeight() or 0
+				if type(moreH) ~= "number" or moreH <= 0 then
+					moreH = Cards.Lines(more) * LIST_NOTE_LINE_H
+				end
+				leftH = math.ceil(moreY + moreH)
 			end
-			local leftH = math.ceil(moreY + moreH)
 
 			local bodyH
 			if stacked then

@@ -27,6 +27,8 @@ local ITEM_TEXT_X = 22          -- the name starts after the icon
 local ITEM_COL_GAP = 12         -- between two columns of items
 local ITEM_MIN_COL_W = 150      -- a column needs this width for its names; a narrower panel lists one column
 local ITEM_PANEL_DIM = 0.4      -- the panel's alpha while its list is not ticked
+-- Shows the line under the cards that points to the other lists on agioah.com (shared by Welcome and Settings).
+ListCards.SHOW_MORE_LISTS_LINK = true
 -- Between two cards, one under the other.
 ListCards.ROW_GAP = 6
 -- Height of the items panel when stacked under the cards in a narrow window.
@@ -240,7 +242,7 @@ PanelMethods.__index = PanelMethods
 
 --- Creates an items panel as a child of `parent`. Each instance owns its rows, focus key and scroll frame.
 ---@param parent Frame
----@param opts { initialKey: string|nil }|nil
+---@param opts { initialKey: string|nil, chainWheel: boolean|nil }|nil
 ---@return AgioListItemsPanel
 function ListCards.CreateItemsPanel(parent, opts)
 	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
@@ -255,7 +257,9 @@ function ListCards.CreateItemsPanel(parent, opts)
 	local panelTitle = Text.Create(panel, "section", 10)
 	panelTitle:SetJustifyH("LEFT")
 	panelTitle:SetWordWrap(false)
-	local container, _, scrollChild = Agio.Kit.CreateSlimScrollFrame(panel, {})
+	local container, _, scrollChild = Agio.Kit.CreateSlimScrollFrame(panel, {
+		chainWheel = opts ~= nil and opts.chainWheel == true,
+	})
 	local rows = {}
 	for i = 1, maxItems do
 		local row = _G.CreateFrame("Frame", nil, scrollChild)
