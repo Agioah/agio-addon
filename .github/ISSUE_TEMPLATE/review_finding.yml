@@ -1,0 +1,66 @@
+name: Review finding
+description: One defect found by a code review. In English, one issue per cause. Security goes to SECURITY.md.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: "critical: loses gold, items or data, or stops the addon. major: a wrong result the player sees. minor: the rest."
+      options:
+        - critical
+        - major
+        - minor
+    validations:
+      required: true
+
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: File and line, and the commit you read.
+      placeholder: "addons/Agio/Core/File.lua:123 at 1a2b3c4"
+    validations:
+      required: true
+
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What goes wrong
+      description: The state or input, then the wrong result, step by step.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: Quote the line of docs/spec or AGENTS.md that says it, or write that none does.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof
+      description: '"Confirmed" with the test or command and its output, or "Not confirmed" with what would confirm it.'
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The test that must fail before the fix and pass after it.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: before
+    attributes:
+      label: Before you submit
+      options:
+        - label: There is no key, e-mail, personal path, character name or saved data in the text.
+          required: true
+        - label: I searched the existing issues.
+          required: true

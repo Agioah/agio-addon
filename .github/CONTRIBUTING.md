@@ -50,6 +50,34 @@ the addon does is written in [docs/spec](../docs/spec/): a change of behaviour c
 - Do not skip the hooks (`--no-verify`). Fix what they report, and never make a check pass by weakening it.
 - You answer for what you send, also when an agent wrote it: read it and be able to explain it.
 
+## Issues, pull requests and reviews
+
+**Pull request.** The title is `type(scope): summary`, at most 100 characters. The text fills every section of the template: what
+and why with its issue, where to look, how it was checked and the checklist. "Not checked" is never left out: write what you did
+not prove. A draft may have open items; a pull request that asks for a review has none, or ends the item with `n/a: <reason>`.
+CI checks the title and the text each time they change, and `mise run format:pr -- <file> '<title>'` checks a draft of them.
+
+**Issue.** One problem per issue, with the form of its kind. Players use the bug, price and idea forms. Work and review findings
+are in English:
+
+- **Task**: why, what changes, out of scope, done when.
+- **Review finding**: severity, where, what goes wrong, what should happen, proof, done when.
+- **Bug** written by an agent: what happens, what should happen, steps, version, done when.
+
+"Done when" is a result that somebody else can check. `mise run format:issue -- <bug|task|finding> <file>` checks the text.
+
+**Review.** Each finding says, in this order:
+
+1. The severity. `critical` loses gold, items or data, or stops the addon. `major` is a wrong result the player sees. `minor` is
+   the rest.
+2. The file and the line, at the commit you read.
+3. The state or input that starts it, and the wrong result.
+4. The line of the spec or of `AGENTS.md` it breaks, or that none covers it.
+5. `Confirmed`, with the test or command that shows it, or `Not confirmed`, with what would confirm it.
+
+A finding with no input that starts it is a question: say so. A matter of taste is not a finding. The review ends with what was
+read and what was not. A finding that is not fixed in the same pull request gets its own issue.
+
 What you send is published under the license of the project, GPL-3.0.
 
 ## Reporting

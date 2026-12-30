@@ -30,7 +30,14 @@ body:
     id: what
     attributes:
       label: What happened? / ¿Qué ha pasado?
-      description: Describe the problem and what you expected. / Describe el problema y lo que esperabas.
+      description: Only the problem. / Solo el problema.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect? / ¿Qué esperabas?
     validations:
       required: true
 
@@ -40,6 +47,8 @@ body:
       label: Steps to reproduce / Pasos para reproducirlo
       description: What you did, in order. / Lo que hiciste, en orden.
       placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
 
   - type: input
     id: version

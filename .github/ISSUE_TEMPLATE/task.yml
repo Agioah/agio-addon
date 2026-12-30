@@ -1,0 +1,45 @@
+name: Task
+description: Work agreed with the owner. In English.
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem, who has it, and who asked for the change.
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What changes
+      description: What the player sees or how the part works afterwards. Name the part of docs/spec it changes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: out
+    attributes:
+      label: Out of scope
+      description: What this task does not do, or "nothing".
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: A list of results that somebody else can check, one per line.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: before
+    attributes:
+      label: Before you submit
+      options:
+        - label: There is no key, e-mail, personal path, character name or saved data in the text.
+          required: true
+        - label: I searched the existing issues.
+          required: true
