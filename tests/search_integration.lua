@@ -119,6 +119,23 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(found, "MailAlts.AddChoices finds typo match through FilterWide")
 	end)
 
+	Test("Search integration: MailAlts.AddChoices omits text rule when strict match finds nothing in bags (#251)", function()
+		local choices = Alts.AddChoices("Miner", "cobre lingote", {
+			rules = {},
+			bag = { { itemID = 2840, name = "Lingote de cobre" } },
+		})
+		local hasItem, hasText = false, false
+		for i = 1, #choices do
+			if choices[i].kind == "item" and choices[i].v == 2840 then
+				hasItem = true
+			elseif choices[i].kind == "text" then
+				hasText = true
+			end
+		end
+		AssertTrue(hasItem, "wide match still offers the bag item")
+		AssertEq(hasText, false, "text rule is not offered when strict match finds nothing in bags")
+	end)
+
 	Test("Search integration: MailAlts.TargetOf keeps saved text rules strict", function()
 		local rules = {
 			{ kind = "text", v = "lingote de cobre", alt = "Miner" },

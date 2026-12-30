@@ -1263,7 +1263,26 @@ function Alts.AddChoices(alt, query, opts)
 		out[#out + 1] = items[i]
 	end
 	if not Has("text", q) and Alts.ValidSearch(q) then
-		out[#out + 1] = { kind = "text", v = q, name = q }
+		local strictParts = ItemMatch.Parse(q)
+		local strictMatch = false
+		if #strictParts > 0 then
+			for i = 1, #bags do
+				local it = bags[i]
+				if type(it) == "table" then
+					local id = it.itemID or it.id
+					if id ~= nil then
+						local name = it.name or Alts.ItemName(id)
+						if ItemMatch.Matches(name, strictParts) then
+							strictMatch = true
+							break
+						end
+					end
+				end
+			end
+		end
+		if strictMatch then
+			out[#out + 1] = { kind = "text", v = q, name = q }
+		end
 	end
 	return out
 end
