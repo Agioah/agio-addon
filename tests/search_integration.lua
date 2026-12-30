@@ -191,8 +191,9 @@ return function(Test, AssertEq, AssertTrue)
 		Finder.SetOwnedForTests({})
 	end)
 
-	Test("Search integration #258: live Buy multi-term search batches SearchItemKeys and keeps single comma name on Browse", function()
+	Test("Search integration #258: 120-item multi-batch live search uses real Query functions across full, empty, unanswered and partial batches", function()
 		local AH = assert(Agio.AH, "Agio.AH must be loaded")
+		local Api = assert(AH.Api, "Agio.AH.Api must be loaded")
 		local Query = assert(AH.Query, "Agio.AH.Query must be loaded")
 		local Gate = assert(AH.Gate, "Agio.AH.Gate must be loaded")
 		local AHFrame = assert(Agio.UI.AHFrame, "Agio.UI.AHFrame must be loaded")
@@ -201,31 +202,133 @@ return function(Test, AssertEq, AssertTrue)
 		assert(buy, "BuyView must be available")
 
 		local savedBrowseMode = AH.IsBrowse()
-		local savedOpen = AH.SetHouseForTests
 		local savedKeys = Agio.PriceEngine.GetKnownItemKeys
 		local savedRead = BrowseIndex.ReadKnown
+		local savedRef = Agio.PriceEngine.GetReference
 		local savedQueryBrowse = Query.Browse
-		local savedSearchKeys = Query.SearchItemKeys
-		local savedLedger = Query.BrowseLedger
-		local savedBegin = Query.BeginBrowseAnswer
-		local savedStep = Query.StepBrowseAnswer
-		local savedEnd = Query.EndBrowseAnswer
+		local savedSearchKeys = Api.SearchForItemKeys
+		local savedGetBrowse = Api.GetBrowseResults
+		local savedHasFull = Api.HasFullBrowseResults
+		local savedReqMore = Api.RequestMoreBrowseResults
+		local savedApiHas = Api.Has
 		local savedTimer = _G.C_Timer
 		local savedCanSend = Gate.CanSend
 		local savedGetOpenHouse = AH.GetOpenHouse
 		local savedGetOpenHouseKey = AH.GetOpenHouseKey
-		local savedIsAvail = AH.Api.IsAvailable
+		local savedIsAvail = Api.IsAvailable
+		local savedItemInfo = _G.C_Item
 
-		local browseCalls = {}
+		-- Build 120 matching items (60 "lino" + 60 "cobre") + 1 full comma item name.
+		local items = {}
+		local keys = {}
+		for i = 1, 60 do
+			local id = 997000 + i
+			items[id] = { name = "Lino prueba " .. i, classID = 7, subClassID = 5 }
+			keys[#keys + 1] = "i:" .. id
+		end
+		for i = 1, 60 do
+			local id = 997100 + i
+			items[id] = { name = "Cobre prueba " .. i, classID = 7, subClassID = 7 }
+			keys[#keys + 1] = "i:" .. id
+		end
+		local tfId = 997999
+		local tfName = "Thunderfury, Blessed Blade of the Windseeker"
+		items[tfId] = { name = tfName, classID = 2, subClassID = 7 }
+		keys[#keys + 1] = "i:" .. tfId
+
+		local clientResults = {}
+		local clientFull = true
 		local batchCalls = {}
-		local sentSeq = 0
-		local fakeAnswer = nil
+		local browseCalls = {}
 		local queue = {}
-		local items = {
-			[997001] = { name = "Paño de lino", classID = 7, subClassID = 5 },
-			[997002] = { name = "Barra de cobre", classID = 7, subClassID = 7 },
-			[997003] = { name = "Thunderfury, Blessed Blade of the Windseeker", classID = 2, subClassID = 7 },
-		}
+		local moreHandler = nil
+		local batchHandler = nil
+		local gateTurns = 0
+		local moreCalls = 0
+
+		local function MakeRow(id)
+			return {
+				itemKey = { itemID = id, itemLevel = 0, itemSuffix = 0 },
+				minPrice = 1000 + (id % 100),
+				totalQuantity = 5,
+			}
+		end
+
+		-- A row the list builds while it scrolls: it keeps its shown state and accepts every other method.
+		local savedCreateFrame = _G.CreateFrame
+		local savedIsShown = rawget(buy, "IsShown")
+		local ROW_READS = { GetWidth = 200, GetHeight = 200, GetStringWidth = 200, GetFrameLevel = 1, GetScale = 1, GetEffectiveScale = 1, GetAlpha = 1 }
+		local function NewRow()
+			local row = { _shown = true }
+			return setmetatable(row, { __index = function(_, k)
+				if type(k) ~= "string" or not k:match("^%u") then return nil end
+				if k:match("^Create") then return function() return NewRow() end end
+				if k == "IsShown" or k == "IsVisible" then return function(self) return self._shown end end
+				if k == "Show" then return function(self) self._shown = true end end
+				if k == "Hide" then return function(self) self._shown = false end end
+				if k == "SetShown" then return function(self, v) self._shown = v and true or false end end
+				return function() return ROW_READS[k] end
+			end })
+		end
+
+		-- Timers run in the order of their time, so an answer (0.3 s) comes before the limits of a wait (seconds).
+		local now, order = 0, 0
+		local function After(seconds, fn)
+			order = order + 1
+			queue[#queue + 1] = { at = now + (seconds or 0), order = order, fn = fn }
+		end
+
+		local function EmitBrowseUpdated()
+			After(0.3, function()
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			end)
+		end
+
+		local function RunTimers(limit)
+			local guard = 0
+			while #queue > 0 and guard < 5000 do
+				guard = guard + 1
+				local first = 1
+				for i = 2, #queue do
+					local a, b = queue[i], queue[first]
+					if a.at < b.at or (a.at == b.at and a.order < b.order) then
+						first = i
+					end
+				end
+				if limit and queue[first].at > limit then
+					break
+				end
+				local timer = table.remove(queue, first)
+				now = math.max(now, timer.at)
+				timer.fn()
+			end
+		end
+
+		-- Until every timer has run; then the player scrolls to the end, as long as that brings more requests.
+		local function DrainTimers()
+			RunTimers()
+			for _ = 1, 20 do
+				local before = #batchCalls + moreCalls
+				buy:BrowseLoadStateForTests().wheel(nil, -1000)
+				RunTimers()
+				if #batchCalls + moreCalls == before then
+					break
+				end
+			end
+		end
+
+		local function CountByKind()
+			local live, unsold = 0, 0
+			local list = buy:GetBrowseItems() or {}
+			for i = 1, #list do
+				if list[i].listPage == "known" then
+					unsold = unsold + 1
+				else
+					live = live + 1
+				end
+			end
+			return live, unsold
+		end
 
 		local ok, err = pcall(function()
 			AH.SetBrowse(false)
@@ -233,111 +336,313 @@ return function(Test, AssertEq, AssertTrue)
 			buy:SelectModeForTests("categories")
 			AH.GetOpenHouse = function() return "alliance" end
 			AH.GetOpenHouseKey = function() return "alliance" end
-			AH.Api.IsAvailable = function() return true end
-			Gate.CanSend = function() return true end
-			Agio.PriceEngine.GetKnownItemKeys = function()
-				return { "i:997001", "i:997002", "i:997003" }
+			Api.IsAvailable = function() return true end
+			Api.Has = function(name)
+				if name == "SearchForItemKeys" or name == "GetBrowseResults" or name == "HasFullBrowseResults" or name == "RequestMoreBrowseResults" then
+					return true
+				end
+				return savedApiHas(name)
 			end
+			Gate.CanSend = function()
+				gateTurns = gateTurns + 1
+				return true
+			end
+			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			Agio.PriceEngine.GetReference = function() return 500, 0, "typical" end
 			BrowseIndex.ReadKnown = function(id)
 				local it = items[id]
 				if not it then return nil end
 				return it.name, it.classID, it.subClassID
 			end
-			_G.C_Timer = { After = function(_, fn) queue[#queue + 1] = fn end }
-			BrowseIndex.Invalidate("test_258")
-			local idx = BrowseIndex.Get()
-			while #queue > 0 do table.remove(queue, 1)() end
-			assert(idx ~= nil or BrowseIndex.Peek() ~= nil, "BrowseIndex must be ready")
-
+			_G.C_Item = {
+				GetItemInfo = function(id)
+					local it = items[id]
+					if not it then return nil end
+					return it.name, nil, 1, 1, 1, "Trade", "Cloth", 20, "", 134400
+				end,
+				GetItemNameByID = function(id)
+					local it = items[id]
+					return it and it.name or nil
+				end,
+				GetItemIconByID = function() return 134400 end,
+				GetItemClassInfo = function(c) return "Class " .. tostring(c) end,
+				GetItemSubClassInfo = function(c, s) return "Sub " .. c .. "." .. s end,
+			}
+			_G.C_Timer = { After = After }
+			_G.CreateFrame = NewRow
+			rawset(buy, "IsShown", function() return true end) -- the list only asks for more while the player sees it
+			Api.GetBrowseResults = function() return clientResults end
+			Api.HasFullBrowseResults = function() return clientFull end
+			Api.SearchForItemKeys = function(itemKeys)
+				batchCalls[#batchCalls + 1] = itemKeys
+				-- Replace client results on every request, like the real WoW client.
+				clientResults = {}
+				clientFull = true
+				if batchHandler then
+					batchHandler(#batchCalls, itemKeys)
+				end
+				return true
+			end
+			Api.RequestMoreBrowseResults = function()
+				moreCalls = moreCalls + 1
+				if moreHandler then
+					moreHandler()
+				end
+				return true
+			end
 			Query.Browse = function(text)
 				browseCalls[#browseCalls + 1] = text
-				sentSeq = sentSeq + 1
 				return true
 			end
-			Query.SearchItemKeys = function(keys)
-				batchCalls[#batchCalls + 1] = keys
-				sentSeq = sentSeq + 1
-				fakeAnswer = {
-					full = true,
-					raw = {
-						{ itemKey = { itemID = 997001, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 },
-						{ itemKey = { itemID = 997002, itemLevel = 0, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 },
-					},
-				}
-				return true
-			end
-			Query.BrowseLedger = function()
-				return { sent = sentSeq, answered = sentSeq, clean = true }
-			end
-			Query.BeginBrowseAnswer = function()
-				return fakeAnswer
-			end
-			Query.StepBrowseAnswer = function(session)
-				local out = {}
-				for i = 1, #session.raw do
-					local r = session.raw[i]
-					local id = r.itemKey.itemID
-					out[i] = { id = id, key = "i:" .. id, itemKey = r.itemKey, name = items[id].name, minPrice = r.minPrice, totalQuantity = r.totalQuantity }
+
+			BrowseIndex.Invalidate("test_258")
+			BrowseIndex.Get()
+			DrainTimers()
+			assert(BrowseIndex.Peek() ~= nil, "BrowseIndex must be ready")
+
+			-- Scenario A: 120 items in 3 batches (50, 50, 20), all for sale.
+			batchCalls, browseCalls, gateTurns = {}, {}, 0
+			moreHandler = nil
+			batchHandler = function(_, itemKeys)
+				for i = 1, #itemKeys do
+					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
 				end
-				session.converted = out
-				return true, out
+				clientFull = true
+				EmitBrowseUpdated()
 			end
-			Query.EndBrowseAnswer = function() end
-
-			-- 1. Multi-term with comma uses SearchItemKeys batch (NOT Query.Browse).
-			browseCalls, batchCalls = {}, {}
 			buy:SearchText("lino, cobre")
-			while #queue > 0 do table.remove(queue, 1)() end
-			AssertEq(#browseCalls, 0, "multi-term comma search does not call Query.Browse")
-			AssertEq(#batchCalls, 1, "multi-term comma search sends one SearchItemKeys batch")
-			AssertEq(#batchCalls[1], 2, "batch carries both matched item keys")
+			DrainTimers()
+			local liveA, unsoldA = CountByKind()
+			AssertEq(#batchCalls, 3, "120 items send exactly 3 batches (50, 50, 20)")
+			AssertEq(#browseCalls, 0, "multi-term does not call Query.Browse")
+			AssertEq(gateTurns, 3, "each batch takes one turn of the gate")
+			AssertEq(liveA, 120, "all 120 live items appear across 3 replaced batches")
+			AssertEq(unsoldA, 0, "no live item is listed as unsold")
 
-			-- 2. Multi-term with semicolon uses SearchItemKeys batch too.
-			browseCalls, batchCalls = {}, {}
+			-- Scenario B: batch 2 answers empty (full), batches 1 and 3 live.
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function(n, itemKeys)
+				if n ~= 2 then
+					for i = 1, #itemKeys do
+						clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+					end
+				end
+				clientFull = true
+				EmitBrowseUpdated()
+			end
 			buy:SearchText("lino; cobre")
-			while #queue > 0 do table.remove(queue, 1)() end
-			AssertEq(#browseCalls, 0, "multi-term semicolon search does not call Query.Browse")
-			AssertEq(#batchCalls, 1, "multi-term semicolon search sends one SearchItemKeys batch")
-			AssertEq(#batchCalls[1], 2, "batch carries both matched item keys")
+			DrainTimers()
+			local liveB, unsoldB = CountByKind()
+			AssertEq(#batchCalls, 3, "empty middle batch still advances to batch 3")
+			AssertEq(liveB, 70, "70 live items from batches 1 and 3 appear")
+			AssertEq(unsoldB, 50, "50 items from empty full batch join as unsold")
 
-			-- 3. Single search with stray separators sends clean single Browse query.
-			browseCalls, batchCalls = {}, {}
+			-- Scenario C: batch 2 never answers (timeout).
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function(n, itemKeys)
+				if n == 2 then
+					return -- unanswered
+				end
+				for i = 1, #itemKeys do
+					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+				end
+				clientFull = true
+				EmitBrowseUpdated()
+			end
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			local liveC, unsoldC = CountByKind()
+			AssertEq(liveC, 50, "batch 1 live items appear")
+			AssertEq(unsoldC, 0, "unanswered batch 2 items are NEVER listed as unsold")
+
+			-- Scenario D: batch 2 returns partial (25 items, full=false), then rest on RequestMoreBrowseResults.
+			batchCalls, browseCalls = {}, {}
+			local pendingBatch2 = nil
+			batchHandler = function(n, itemKeys)
+				if n == 2 then
+					pendingBatch2 = itemKeys
+					for i = 1, 25 do
+						clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+					end
+					clientFull = false
+				else
+					for i = 1, #itemKeys do
+						clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+					end
+					clientFull = true
+				end
+				EmitBrowseUpdated()
+			end
+			moreHandler = function()
+				if pendingBatch2 then
+					for i = 26, #pendingBatch2 do
+						clientResults[#clientResults + 1] = MakeRow(pendingBatch2[i].itemID)
+					end
+					pendingBatch2 = nil
+					clientFull = true
+					EmitBrowseUpdated()
+				end
+			end
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			local liveD, unsoldD = CountByKind()
+			AssertEq(#batchCalls, 3, "partial batch 2 completes before batch 3")
+			AssertEq(liveD, 120, "all 120 live items including partial batch 2 appear")
+			AssertEq(unsoldD, 0, "partial batch items are not listed as unsold")
+
+			-- Scenario E: single stray-comma search & full comma item name keep Query.Browse.
+			batchCalls, browseCalls = {}, {}
 			buy:SearchText(",cobre,")
-			while #queue > 0 do table.remove(queue, 1)() end
+			DrainTimers()
 			AssertEq(#browseCalls, 1, "stray-comma single search calls Query.Browse once")
-			AssertEq(browseCalls[1], "cobre", "stray commas are stripped from single search")
+			AssertEq(browseCalls[1], "cobre", "stray commas stripped")
 			AssertEq(#batchCalls, 0, "single search does not call SearchItemKeys")
 
-			-- 4. Full item name containing a comma is kept as one Browse search.
-			browseCalls, batchCalls = {}, {}
-			local full = "Thunderfury, Blessed Blade of the Windseeker"
-			buy:SearchText(full)
-			while #queue > 0 do table.remove(queue, 1)() end
+			batchCalls, browseCalls = {}, {}
+			buy:SearchText(tfName)
+			DrainTimers()
 			AssertEq(#browseCalls, 1, "full comma item name calls Query.Browse once")
-			AssertEq(browseCalls[1], full, "full comma item name is sent as typed")
+			AssertEq(browseCalls[1], tfName, "full comma item name sent as typed")
 			AssertEq(#batchCalls, 0, "full comma item name does not split into SearchItemKeys")
 
-			-- 5. Closing AH cancels pending search cleanly.
+			-- Scenario F: closing AH stops pending requests and clears loading state.
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end -- stay waiting
 			buy:SearchText("lino, cobre")
 			Agio.Events.Emit("AUCTION_HOUSE_CLOSED")
-			while #queue > 0 do table.remove(queue, 1)() end
+			local callsAfterClose = #batchCalls
+			DrainTimers()
+			AssertEq(#batchCalls, callsAfterClose, "no request goes out after AUCTION_HOUSE_CLOSED")
+			AssertEq(buy:IsListLoadingForTests(), false, "loading rows are gone after AUCTION_HOUSE_CLOSED")
+
+			-- Scenario G: late answers of another text are ignored (several->single, single->several, several->several).
+			-- G1: several -> single
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end -- old multi batch stays unanswered
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			buy:SearchText("Thunderfury")
+			-- Late answer from old "lino, cobre" batch arrives first:
+			clientResults = {}
+			for i = 1, 50 do
+				clientResults[#clientResults + 1] = MakeRow(997000 + i)
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveG1 = CountByKind()
+			AssertEq(liveG1, 0, "several->single ignores late answer of old multi batch")
+			-- Now the real answer for "Thunderfury" arrives:
+			clientResults = { MakeRow(tfId) }
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			liveG1 = CountByKind()
+			AssertEq(liveG1, 1, "several->single accepts its own real answer")
+
+			-- G2: single -> several
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end -- new multi batch stays unanswered
+			buy:SearchText("Thunderfury")
+			buy:SearchText("lino; cobre")
+			-- Late answer from old "Thunderfury" (not in lino/cobre batch) arrives:
+			clientResults = { MakeRow(tfId) }
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveG2 = CountByKind()
+			AssertEq(liveG2, 0, "single->several ignores late answer of old single search")
+
+			-- G3: several -> several
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			local oldItems = {}
+			for i = 1, 50 do oldItems[i] = 997000 + i end
+			buy:SearchText("Thunderfury, Copper")
+			DrainTimers()
+			clientResults = {}
+			for i = 1, #oldItems do
+				clientResults[#clientResults + 1] = MakeRow(oldItems[i])
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveG3 = CountByKind()
+			AssertEq(liveG3, 0, "several->several ignores late answer of previous batch")
+
+			-- G4: the late batch shares some items with the new one: still an answer of the old text.
+			batchHandler = function() end
+			buy:SearchText("lino, cobre")
+			RunTimers(now + 1)
+			local shared = batchCalls[#batchCalls]
+			buy:SearchText("lino prueba 1, cobre")
+			RunTimers(now + 1)
+			clientResults = {}
+			for i = 1, #shared do
+				clientResults[#clientResults + 1] = MakeRow(shared[i].itemID)
+			end
+			EmitBrowseUpdated()
+			RunTimers(now + 1)
+			local liveG4, unsoldG4 = CountByKind()
+			AssertEq(liveG4, 0, "a late batch that shares items with the new one is ignored")
+			AssertEq(unsoldG4, 0, "and it lists nothing as unsold")
+
+			-- G5: several searches answered, then cut down to one of them: its answer holds only items of the old batch.
+			local function AnswerLino(count)
+				clientResults = {}
+				for i = 1, count do
+					clientResults[i] = MakeRow(997000 + i)
+				end
+				clientFull = true
+				EmitBrowseUpdated()
+				DrainTimers()
+			end
+			batchHandler = function(_, itemKeys)
+				for i = 1, #itemKeys do
+					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+				end
+				EmitBrowseUpdated()
+			end
+			buy:SearchText("lino, cobre")
+			RunTimers(now + 1)
+			buy:SearchText("lino")
+			AnswerLino(40)
+			local liveG5, unsoldG5 = CountByKind()
+			AssertEq(liveG5, 40, "the answer of the shorter text is taken")
+			AssertEq(unsoldG5, 20, "the items it does not hold are listed as unsold")
+
+			-- G6: the same while the old batch has no answer: the quotes are taken, and nothing is called unsold.
+			batchHandler = function() end
+			buy:SearchText("lino, cobre")
+			RunTimers(now + 1)
+			buy:SearchText("lino")
+			AnswerLino(40)
+			local liveG6, unsoldG6 = CountByKind()
+			AssertEq(liveG6, 40, "an answer that may be of either text gives its live quotes")
+			AssertEq(unsoldG6, 0, "and lists nothing as unsold")
 		end)
 
 		AH.SetBrowse(savedBrowseMode)
 		buy:ApplyBrowseMode(savedBrowseMode)
 		Agio.PriceEngine.GetKnownItemKeys = savedKeys
+		Agio.PriceEngine.GetReference = savedRef
 		BrowseIndex.ReadKnown = savedRead
 		Query.Browse = savedQueryBrowse
-		Query.SearchItemKeys = savedSearchKeys
-		Query.BrowseLedger = savedLedger
-		Query.BeginBrowseAnswer = savedBegin
-		Query.StepBrowseAnswer = savedStep
-		Query.EndBrowseAnswer = savedEnd
+		Api.SearchForItemKeys = savedSearchKeys
+		Api.GetBrowseResults = savedGetBrowse
+		Api.HasFullBrowseResults = savedHasFull
+		Api.RequestMoreBrowseResults = savedReqMore
+		Api.Has = savedApiHas
 		_G.C_Timer = savedTimer
+		_G.CreateFrame = savedCreateFrame
+		rawset(buy, "IsShown", savedIsShown)
 		Gate.CanSend = savedCanSend
 		AH.GetOpenHouse = savedGetOpenHouse
 		AH.GetOpenHouseKey = savedGetOpenHouseKey
-		AH.Api.IsAvailable = savedIsAvail
+		Api.IsAvailable = savedIsAvail
+		_G.C_Item = savedItemInfo
 		BrowseIndex.Invalidate("test_258_done")
 		if not ok then
 			error(err, 0)

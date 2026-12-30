@@ -1523,11 +1523,17 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   the start of a known name in the index is kept as one search and sent as typed. When the text has several searches (`;` or
   `,`), the matcher takes up to 500 matching items from `BrowseIndex` (wide match, sliced), groups them into batches of 50
   item keys (`Query.REFRESH_KEYS_PER_REQUEST`), and asks the game for their live quotes through the gate with
-  `Query.SearchItemKeys` as pages of the same job (never one request per item, never a burst). Each live item appears once
-  with its live quote; items the answer does not hold join after the last batch (or when a batch gets no answer) with their
-  last known price, and an item with a live quote is never listed as having no quote. Any pending index search and batch job
-  ends on answer, refusal, timeout, another category, another text, or the Auction House closing. Browse mode keeps its index
-  search (see "Browse mode: Ver subasta").
+  `Query.SearchItemKeys` as pages of the same job (never one request per item, never a burst). Each new batch replaces the
+  client's browse results, so reading starts from entry `0` for every new batch. A partial batch answer (`session.full ==
+  false`) asks for more results of that same batch before advancing to the next batch. Empty batches do not stop the job while
+  later batches remain. Each live item appears once with its live quote. Only items belonging to batches answered in full and
+  not returned with a live quote are joined as known items without a quote; items from unanswered, refused, unfinished
+  partial, or unasked batches, and matches beyond the 500-item cap, are never listed as unsold.
+  A late answer of an earlier text is ignored: a batch takes only answers whose items are all its own, and a single search
+  ignores an answer that holds only items of a cancelled, unanswered batch when one of them does not match its text. When all of
+  them match, the quotes are taken and no item is listed as unsold. Any pending index search and
+  batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing. Browse mode keeps
+  its index search (see "Browse mode: Ver subasta").
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.
