@@ -614,7 +614,7 @@ file. Its names are a contract with Agio Sync:
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
-  - `cancelled`: the Auction House closed before the list arrived (`items` = 0). The cooldown counts from the request.
+  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The cooldown counts from the request.
 - **Notice when the next one is ready** (`Agio.FullScanReady`, `Agio/Data/FullScanReady.lua`, #214). Every cooldown start stores its end in
   `AgioDB.fullScanReadyAt` (account-wide, readable without the history addon). When that moment comes the stamp is cleared and,
   with the preference `fullScanReadyNotice` on (off by default) and the Auction House closed, one `info` toast says so. In combat the notice

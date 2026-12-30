@@ -46,6 +46,9 @@ local fullSlow = false -- our own wait passed FULL_SCAN_SLOW_NOTICE_SEC with no 
 -- Our own list has arrived with items and waits for its settle: the scan reads it whatever the window does, so closing the
 -- Auction House does not cancel it (only the wait for the list is cancelled, see OnAuctionHouseClosed).
 local ownListSettling = false
+-- True when the Auction House closed while our own replicate list was still arriving (settle timer had not finished yet):
+-- the prices read are kept, but the scan is not marked complete.
+local fullPartial = false
 local fullStartMs = 0
 -- The house the running (or last) Full Scan reads, fixed once when the scan starts: "horde" | "alliance" | "neutral", nil when
 -- the open house is unknown. Every row of the scan goes to this house, even when the window closes during the write phase.
@@ -452,15 +455,21 @@ end
 ---@param id number
 ---@param row table  { min, totalQty, listings } of the item
 ---@param todayKey number
+---@param history table|nil
+---@param house string|nil
+---@param id number
+---@param row table
+---@param todayKey number
 ---@param hourKey number|nil
 ---@param stamp number  unix seconds of the reading
-local function RecordScanRow(history, house, id, row, todayKey, hourKey, stamp)
+---@param partial boolean|nil true when the Auction House closed while the list was still arriving
+local function RecordScanRow(history, house, id, row, todayKey, hourKey, stamp, partial)
 	local key = "i:" .. tostring(id)
 	if house and Agio.HouseLatest then
 		Agio.HouseLatest.RecordFor(house, key, row.min, stamp)
 	end
-	-- The usual price (Agio_History/UsualPrice.lua): only this complete scan writes it, one day per house and item.
-	if house and Agio.UsualPrice then
+	-- The usual price (Agio_History/UsualPrice.lua): only a complete scan writes it, one day per house and item.
+	if not partial and house and Agio.UsualPrice then
 		Agio.UsualPrice.RecordFor(house, key, row.min, stamp)
 	end
 	if history then
@@ -471,8 +480,9 @@ end
 
 local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 	saveStartMs = NowMs()
-	-- The house is fixed for the whole write: read once here, not again while the rows are written.
+	-- The house and partial flag are fixed for the whole write: read once here, not again while the rows are written.
 	local house = scanHouse
+	local partial = fullPartial
 	local stamp = nowSec or NowSec()
 	local keys = {}
 	for id in pairs(byItem) do
@@ -510,7 +520,7 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		local history = WritesHistory(house) and loaded or nil
 		local limit = math.min(idx + FULL_SCAN_CHUNK - 1, totalItems)
 		for i = idx, limit do
-			RecordScanRow(history, house, keys[i], byItem[keys[i]], todayKey, nil, stamp)
+			RecordScanRow(history, house, keys[i], byItem[keys[i]], todayKey, nil, stamp, partial)
 		end
 		idx = limit + 1
 		fullProgress = idx - 1
@@ -528,7 +538,8 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		if flushed then
 			flushed.FlushHourly()
 		end
-		local stampDone = StartCooldown(nowSec or NowSec())
+		local stampDone = StartCooldown(partial and (ownRequestSec or nowSec or NowSec()) or (nowSec or NowSec()))
+		ownRequestSec = nil
 		local doneMs = NowMs()
 		lastReadMs = doneMs
 		local durMs = math.max(0, doneMs - fullStartMs)
@@ -542,7 +553,27 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		fullProgress = totalItems
 		fullTotal = totalItems
 		fullOp = nil
+		fullPartial = false
 		EmitFullScanState(stampDone)
+		if partial then
+			Agio.Log("info", "scanner", "fullscan.partial", "Full AH scan stopped early: the Auction House closed while the list was arriving", {
+				reason = "ah_closed_arriving",
+				itemsUpdated = totalItems,
+				source = fullSource,
+				replicateEvents = replicateEvents,
+				house = house,
+				waitMs = waitMs,
+				arriveMs = arriveMs,
+				readMs = readMs,
+				saveMs = saveMs,
+				pausedMs = totalPausedMs,
+			}, durMs, op)
+			if house and Agio.HouseLatest then
+				Agio.HouseLatest.Notify(house, nil, "fullscan")
+			end
+			EmitFullScanFinished("cancelled", totalItems)
+			return
+		end
 		Agio.Log("info", "scanner", "fullscan.done", "Full AH scan completed", {
 			itemsUpdated = totalItems,
 			source = fullSource,
@@ -607,6 +638,7 @@ local function BeginFullScan(source, state)
 	ownEmptyReported = false
 	fullSlow = false
 	ownListSettling = false
+	fullPartial = false
 end
 
 -- The one read pipeline of every Full Scan, own or external: the replicate list of the server is read in chunks,
@@ -944,10 +976,18 @@ function Scanner.StartFullScan()
 end
 
 -- AUCTION_HOUSE_CLOSED: the server never answers a request once the Auction House is closed, so our own wait for the
--- replicate list is cancelled at once. Only that wait is cancelled. A list that already arrived (its settle is armed) and
--- a scan that reads or writes keep running: their data is already in the client. The cooldown counts from our request.
+-- replicate list is cancelled at once. If chunks had already started arriving (settle timer still armed), keep reading the
+-- prices already in the client but mark the scan as partial so it is never saved as complete. A list that finished arriving
+-- (reading/writing already started) stays complete. The cooldown counts from our request.
 local function OnAuctionHouseClosed()
-	if fullState ~= "waiting" or fullSource ~= "own" or ownListSettling then
+	if fullState ~= "waiting" or fullSource ~= "own" then
+		return
+	end
+	if ownListSettling then
+		fullPartial = true
+		Agio.Log("info", "scanner", "fullscan.ah_closed_arriving", "Auction House closed while the replicate list was still arriving: keeping prices read without marking scan complete", {
+			replicateEvents = replicateEvents,
+		}, math.max(0, NowMs() - fullStartMs), fullOp)
 		return
 	end
 	local waitedMs = math.max(0, NowMs() - fullStartMs)
@@ -1217,6 +1257,7 @@ function Scanner.ResetForTests()
 	saveStartMs = nil
 	fullSlow = false
 	ownListSettling = false
+	fullPartial = false
 	passiveRunning = false
 	externalIngestRunning = false
 	externalSessionLatest = {}
