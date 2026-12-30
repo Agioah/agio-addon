@@ -30,6 +30,7 @@ Modules\Buy\BuyPolicy.lua
 Modules\Buy\BuyModeSniper.lua
 Modules\Buy\BuyCoordinator.lua
 Modules\Buy\Purchase.lua
+Modules\Buy\BuyQueries.lua
 Modules\ShoppingLists.lua
 Modules\BuyLists.lua
 Modules\BuyListsTransfer.lua
@@ -53,6 +54,8 @@ UI\AHModals.lua
 UI\OfferGrid.lua
 UI\ItemSortToggles.lua
 UI\BuyNavPanel.lua
+UI\BuyHeader.lua
+UI\BuyFlipBar.lua
 UI\BuyView.lua
 UI\QuickBuyDock.lua
 UI\QuickBuyList.lua

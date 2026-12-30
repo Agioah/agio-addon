@@ -485,7 +485,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("T18 Event ownership: the Buy view does not register the client event; the core registers it and emits AH_THROTTLE_READY", function()
-		local buy = ReadSource("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local core = ReadSource("Agio_AH/Modules/Services/AuctionBuyService.lua")
 		AssertEq(buy:find("RegisterWoWEvent(\"AUCTION_HOUSE_THROTTLED_SYSTEM_READY\"", 1, true), nil, "the Buy view registers nothing for it")
 		AssertTrue(core:find("RegisterWoWEvent(\"AUCTION_HOUSE_THROTTLED_SYSTEM_READY\"", 1, true) ~= nil, "the core registers the client event")
@@ -1158,7 +1158,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("PP3 The post-purchase callback never queries, buys, re-quotes, posts or shows a toast itself", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		local body = view:match("local function AfterPurchaseDone%(%)(.-)\n\tend")
 		AssertTrue(body ~= nil, "AfterPurchaseDone is found")
 		for _, name in ipairs({ "RunQuery", "SearchItem", "Browse", "PlaceBid", "StartCommoditiesPurchase",
@@ -1832,7 +1832,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("ST15 Every selected-item search goes through the timed path: no bare SearchItem query in the Buy view", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(select(2, view:gsub('RunQuery%("search"', "")), 1, "the one RunQuery(search) is the timed helper")
 		local count = 0
 		for _ in view:gmatch("RunSearchTimed%(\"[%w_]+\"") do count = count + 1 end

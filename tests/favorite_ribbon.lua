@@ -135,7 +135,7 @@ return function(Test, AssertEq, AssertTrue)
 	end
 
 	Test("Favorite ribbon: Comprar, Vender and Favoritos use the one component; Vender's ignored view and the other lists show none", function()
-		local buy = ReadSrc("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local sell = ReadSrc("Agio_AH/UI/SellView.lua")
 		local quick = ReadSrc("Agio_AH/UI/QuickBuyList.lua")
 		AssertTrue(buy:find("Agio.UI.FavoriteRibbon.Create(btn)", 1, true) ~= nil, "Comprar builds its ribbon with the shared component")

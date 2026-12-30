@@ -228,7 +228,7 @@ return function(Test, AssertEq, AssertTrue)
 			f:close()
 			return s
 		end
-		local buy = Read("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local sell = Read("Agio_AH/UI/SellView.lua")
 		local sniper = Read("Agio_AH/UI/SniperView.lua")
 		local frame = Read("Agio_AH/UI/AHFrame.lua")
