@@ -410,6 +410,68 @@ return function(ctx)
 		end)
 	end)
 
+	Test("Import (#255 point 10): malformed AHDB item entry is skipped with one warn and reader stays active", function()
+		WithEnv({
+			installed = { AuctionDB = true, Agio_Import = true },
+			enabled = { AuctionDB = true, Agio_Import = true },
+			ahdb = {
+				houses = {
+					["na-forever-pve Horde"] = {
+						items = {
+							[4101] = "not_a_valid_token",
+							[4102] = 12345,
+							[4103] = string.format("%d,250,300,5", NOW - 3600),
+						},
+					},
+				},
+			},
+		}, function()
+			LoadAhdbReader()
+			AssertEq(PE.GetPrice("i:4101", TODAY).lowest, nil, "bad token entry skipped")
+			AssertEq(PE.GetPrice("i:4102", TODAY).lowest, nil, "non-string entry skipped")
+			AssertEq(PE.GetPrice("i:4103", TODAY).lowest, 250, "valid neighbour entry still reads")
+			AssertEq(Imports.IsActive(), true, "AHDB reader stays active after bad item entries")
+			local warns = 0
+			for _, rec in ipairs(Agio.GetLogs()) do
+				if rec.level == "warn" and rec.module == "imports" and rec.event == "ahdb.entry.malformed" then
+					warns = warns + 1
+				end
+			end
+			AssertEq(warns, 1, "exactly one malformed-entry warn logged per session")
+		end)
+	end)
+
+	Test("Import (#255 point 11): GetPrice reads Agio.Imports.Get at most once per call", function()
+		WithEnv({
+			installed = { AuctionDB = true, Agio_Import = true },
+			enabled = { AuctionDB = true, Agio_Import = true },
+			ahdb = {
+				houses = {
+					["na-forever-pve Horde"] = {
+						items = {
+							[4201] = string.format("%d,300,400,6", NOW - 3600),
+						},
+					},
+				},
+			},
+		}, function()
+			LoadAhdbReader()
+			local realGet = Imports.Get
+			local calls = 0
+			Imports.Get = function(h, k)
+				calls = calls + 1
+				return realGet(h, k)
+			end
+			local ok, p = pcall(function() return PE.GetPrice("i:4201", TODAY) end)
+			Imports.Get = realGet
+			if not ok then
+				error(p, 0)
+			end
+			AssertEq(p.lowest, 300, "returns imported lowest")
+			AssertEq(calls, 1, "Imports.Get called exactly once during GetPrice")
+		end)
+	end)
+
 	Test("Import: Auctionator ignores Agio bridge, reads dates/own house only, never sets median", function()
 		local scanDay0 = (TODAY - 100) * 86400 -- 100 days before today at 00:00 UTC
 		local todayRaw = math.floor((NOW - scanDay0) / 86400)

@@ -68,6 +68,8 @@ local giveWayBlocked = false -- true after GIVE_WAY_MAX_SEC until GIVE_WAY_SEC p
 local pausedMs = 0 -- accumulated paused time (ms) during reading and saving
 local pauseStartedMs = nil -- GetTime() ms when the current pause started
 local firstEventMs = nil -- GetTime() ms of the first replicate event of the current scan
+local lastEventMs = nil -- GetTime() ms of the latest replicate event of the current scan
+local maxEventGapMs = 0 -- longest gap (ms) seen between consecutive replicate events of the current scan
 local readStartMs = nil -- GetTime() ms when reading the settled replicate list started
 local saveStartMs = nil -- GetTime() ms when writing the accumulated rows started
 local gateHooked = false
@@ -293,6 +295,7 @@ local function EmitFullScanFinished(outcome, items)
 			durationSec = math.max(0, NowMs() - fullStartMs) / 1000,
 			source = fullSource,
 			house = scanHouse,
+			remainingCooldown = RemainingCooldown(),
 		})
 	end
 end
@@ -533,7 +536,16 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		if flushed then
 			flushed.FlushHourly()
 		end
-		local stampDone = StartCooldown(partial and (ownRequestSec or nowSec or NowSec()) or (nowSec or NowSec()))
+		local stampDone
+		if partial then
+			stampDone = StartCooldown(ownRequestSec or nowSec or NowSec())
+		elseif fullSource == "external" and RemainingCooldown(nowSec) > 0 then
+			-- Another addon's request already started the cooldown: reading its list does not move it.
+			local meta = EnsureMeta()
+			stampDone = meta.lastFullScanAt or (nowSec or NowSec())
+		else
+			stampDone = StartCooldown(nowSec or NowSec())
+		end
 		ownRequestSec = nil
 		local doneMs = NowMs()
 		lastReadMs = doneMs
@@ -620,6 +632,8 @@ local function BeginFullScan(source, state)
 	if source == "own" then
 		firstEventMs = nil
 	end
+	lastEventMs = nil
+	maxEventGapMs = 0
 	readStartMs = nil
 	saveStartMs = nil
 	lastPlayerRequestMs = nil
@@ -752,8 +766,12 @@ local function ReadExternalAfterSettle()
 	externalPending = false
 	local reason = ExternalBlockReason(true)
 	if reason then
+		if otherRequestedMs ~= nil then
+			otherRequestedMs = nil
+			otherGen = otherGen + 1
+		end
 		Agio.Log("info", "scanner", "fullscan.external.dropped", "Replicate list of another addon dropped after the settle time", { reason = reason })
-		-- The status was busy while the list settled: it goes idle now.
+		-- The status was busy while the list settled: it goes idle now, and otherAddon clears at once.
 		EmitFullScanState()
 		return
 	end
@@ -819,6 +837,11 @@ local function OnExternalReplicate()
 	end
 	local reason = ExternalBlockReason(false)
 	if reason then
+		if otherRequestedMs ~= nil then
+			otherRequestedMs = nil
+			otherGen = otherGen + 1
+			EmitFullScanState()
+		end
 		LogReplicateIgnoredOnce(reason, "Replicate list of another addon not read", "info")
 		return
 	end
@@ -845,9 +868,17 @@ local function OnReplicateItemListUpdate()
 	replicateGen = replicateGen + 1
 	replicateEvents = replicateEvents + 1
 	if fullState == "waiting" then
+		local evNow = NowMs()
 		if firstEventMs == nil then
-			firstEventMs = NowMs()
+			firstEventMs = evNow
 		end
+		if lastEventMs ~= nil then
+			local gap = math.max(0, evNow - lastEventMs)
+			if gap > maxEventGapMs then
+				maxEventGapMs = gap
+			end
+		end
+		lastEventMs = evNow
 		-- Our own request is pending: its list is this scan's, however late. A list that reads 0 items, or is not readable
 		-- yet, keeps the same scan waiting for the next update; the wait's timeout ends it.
 		local Api = Agio.AH.Api
@@ -979,9 +1010,18 @@ local function OnAuctionHouseClosed()
 		return
 	end
 	if ownListSettling then
-		fullPartial = true
-		Agio.Log("info", "scanner", "fullscan.ah_closed_arriving", "Auction House closed while the replicate list was still arriving: keeping prices read without marking scan complete", {
-			replicateEvents = replicateEvents,
+		local quietMs = lastEventMs and math.max(0, NowMs() - lastEventMs) or 0
+		local thresholdMs = maxEventGapMs * 1.5
+		local finished = (replicateEvents >= 2) and (quietMs >= thresholdMs)
+		fullPartial = not finished
+		local caseName = finished and "finished" or (replicateEvents < 2 and "single_event" or "short_quiet")
+		Agio.Log("info", "scanner", "fullscan.ah_closed_arriving", "Auction House closed after replicate events arrived", {
+			case = caseName,
+			partial = fullPartial,
+			events = replicateEvents,
+			quietMs = quietMs,
+			maxGapMs = maxEventGapMs,
+			thresholdMs = thresholdMs,
 		}, math.max(0, NowMs() - fullStartMs), fullOp)
 		return
 	end
@@ -1248,6 +1288,8 @@ function Scanner.ResetForTests()
 	pausedMs = 0
 	pauseStartedMs = nil
 	firstEventMs = nil
+	lastEventMs = nil
+	maxEventGapMs = 0
 	readStartMs = nil
 	saveStartMs = nil
 	fullSlow = false

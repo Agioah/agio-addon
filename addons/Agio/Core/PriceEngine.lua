@@ -503,6 +503,8 @@ end
 ---   longTerm: provider, local today, local record (<= 14 days)
 --- "stored" marks a market or longTerm value the history store kept from a provider snapshot (RecordSnapshot).
 --- source is "import" only where it would otherwise be "vendor" or "none".
+local GetHouseQuoteInternal
+
 --- lowestFrom and typicalFrom are the name of the auction addon a field was imported from (source "import", Agio.Imports).
 --- ageDays is the age of the reference value: lowest, else market. Fields are nil when no real source has them.
 --- noHistory leaves the pricebook history out (no point is decoded): only for a pass over many items (GetListPrices).
@@ -547,7 +549,8 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 
 	-- The lowest: the newest of its candidates (see the header). The own house is the player's faction house only.
 	local ownHouse = Agio.AH.PlayerHouseKey()
-	local quote = ownHouse and PriceEngine.GetHouseQuote(key, ownHouse) or nil
+	local importCache = {}
+	local quote = ownHouse and GetHouseQuoteInternal(key, ownHouse, importCache) or nil
 	local cands = {}
 	if quote and quote.lowest ~= nil and quote.lowestSource ~= "import"
 		and (quote.lowestSource == "provider" or (quote.lowestAgeDays or 0) <= LOCAL_MAX_AGE_DAYS) then
@@ -579,8 +582,8 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 	local best = NewestOf(cands)
 	local lowestFrom = nil
 	if not best then
-		-- Read here and not from the quote: the quote may hold a reading of the player too old to feed this price.
-		local imported = ReadImport(ownHouse, key)
+		-- Reuse the import read made inside GetHouseQuote when it already ran, so GetPrice reads imports at most once.
+		local imported = importCache.read and importCache.row or (not importCache.read and ReadImport(ownHouse, key) or nil)
 		local absentAt = quote and quote.absentAt or nil
 		if imported and imported.lowest and (absentAt == nil or imported.lowestAt >= absentAt) then
 			local ageSec, importedDays = ImportedLowestAge(imported, today)
@@ -1234,8 +1237,9 @@ end
 --- price in any source.
 ---@param itemKey string|number|table
 ---@param houseKey string  "horde" | "alliance" | "neutral"
+---@param importOut table|nil optional { read = true, row = table|nil } cache filled when ReadImport runs
 ---@return table|nil  { house, lowest, lowestSource, lowestAt, lowestAgeSec, lowestAgeDays, lowestStale, typical, typicalAt, typicalAgeSec, typicalAgeDays, salesPerDay, listings, asOfDay, fileDay, activeListings, fullScanAt, absentAt, noListings }
-function PriceEngine.GetHouseQuote(itemKey, houseKey)
+function GetHouseQuoteInternal(itemKey, houseKey, importOut)
 	if not QUOTE_HOUSES[houseKey] then
 		return nil
 	end
@@ -1338,6 +1342,10 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 	local lowestFrom, typicalFrom = nil, nil
 	if lowest == nil or not (stats and stats.typical) then
 		imported = ReadImport(houseKey, key)
+		if importOut then
+			importOut.read = true
+			importOut.row = imported
+		end
 	end
 	if lowest == nil and imported and imported.lowest and (absentAt == nil or imported.lowestAt >= absentAt) then
 		lowest, lowestSource, lowestAt = imported.lowest, "import", imported.lowestAt
@@ -1422,6 +1430,10 @@ function PriceEngine.GetHouseQuote(itemKey, houseKey)
 		lowestFrom = lowestFrom,
 		typicalFrom = typicalFrom,
 	}
+end
+
+function PriceEngine.GetHouseQuote(itemKey, houseKey)
+	return GetHouseQuoteInternal(itemKey, houseKey, nil)
 end
 
 -- Units sold per day of an item in the region, from the sources GetPrice uses: the History365 demand when it holds a
