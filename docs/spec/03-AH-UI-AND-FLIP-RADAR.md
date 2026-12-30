@@ -1293,7 +1293,12 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 - `SniperEngine.Resume` continues from the last position (category, candidate cursor and pending key batch); it does not
   restart the browse phase. A manually paused scan stays paused when the Auction House closes.
 - Captured results are updated in place. A lot keeps its row identity (`auctionID`, else `searchIndex`, else its answer
-  position). `MAX_RESULTS` is a soft cap: over it, only the oldest `stale` row is dropped, never an active row.
+  position). `MAX_RESULTS` (200) is a hard cap on the list: it keeps the most profitable rows by estimated profit in copper
+  after the house cut (`estProfit`, from `Agio.Money.NetAfterCut`). Ties keep an active row over a `stale` one, a lower
+  unit price over a higher one, and then the smaller row key; on a full tie an existing row stays over a new one. A row
+  whose purchase is in flight (`BeginBuy` to `EndBuy`) is never dropped by the cap; when `BeginBuy` names no row, no
+  existing row is dropped while that purchase is open. A dropped row can come back in a later pass if it then belongs in
+  the top 200.
 - **Only lots that are really for sale (owner request, 2026-12-30).** The list holds a lot only while the latest live answer of
   its item holds it. The Sniper always asks the Auction House itself: a price of a Full Scan, of Agio Sync, of the price
   history or of another addon never adds, prices or keeps a row. Those sources only give the market reference that a live lot is
