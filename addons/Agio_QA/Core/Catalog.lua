@@ -522,8 +522,9 @@ Add("ah_sell_post_text", "t_ah_sell_post_text", function(ctx)
 	if not SetupSellTab(ctx) then
 		return
 	end
-	-- Narrowed as a player does (window width and bag column) so the post button shows text only on one line.
-	SetupSellWidth(ctx, 1105, 0.23)
+	-- Narrowed as a player does (window width and bag column) so the Spanish label fits without its icon (the shorter
+	-- English one keeps it).
+	SetupSellWidth(ctx, 1125, 0.23)
 end)
 
 Add("ah_sell_post_icon", "t_ah_sell_post_icon", function(ctx)

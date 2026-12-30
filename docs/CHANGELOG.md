@@ -28,6 +28,7 @@ What changed for players in each version. The section of a version is also its t
 
 - The list shows only what the Auction House confirms is for sale. A lot that was sold, or that the game no longer confirms,
   leaves the list, and closing the Auction House empties it (#252).
+- The list holds at most the 200 most profitable lots, so it stays quick to read and to check (#255).
 - When Agio cannot tell whether a lot is still for sale, it says so and asks again, instead of saying that it is gone (#255).
 
 ### Auction House
@@ -42,6 +43,10 @@ What changed for players in each version. The section of a version is also its t
 
 - The search boxes accept words in any order, plurals, and names without their apostrophes, hyphens or small words such as "of".
   When nothing else matches, many of them also accept one wrong letter in a long word (#251).
+- A comma now separates several searches, as the semicolon does: "linen, copper" finds both. A full item name that has a comma
+  still finds that item first (#251).
+- Buy: with several searches, every item for sale is listed with its current price, and an item is only shown as not for sale
+  when the Auction House has answered for it (#258).
 - Mail rules, and the actions that take or send mail, keep the exact search, so they never move an item by a loose match.
 
 ### Mail
