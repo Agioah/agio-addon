@@ -1,0 +1,29 @@
+{
+  "version": "0.18.3",
+  "previous": "0.18.2",
+  "changes": [
+    {
+      "id": "ah-middle-click",
+      "title": "The middle click marks every auction at that price",
+      "area": "Auction House",
+      "text": "Items that do not stack have one row per auction. Before, only one was marked; now every auction at the chosen price is, and the cheaper ones that leave a profit stay in green. Another middle click on any of them clears the mark.",
+      "status": "changed",
+      "before": {
+        "src": "ah-middle-click-before.webp",
+        "width": 1232,
+        "height": 680
+      },
+      "after": {
+        "src": "ah-middle-click-after.webp",
+        "width": 1232,
+        "height": 680
+      },
+      "focus": {
+        "x": 0.238,
+        "y": 0.36,
+        "w": 0.52,
+        "h": 0.36
+      }
+    }
+  ]
+}

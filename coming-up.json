@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "version": "0.19.0",
+      "area": "Auction House",
+      "text": "The item level, or what a container holds, shown next to the item's name."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Auction House",
+      "text": "A clear message when the game is busy, and a way out when a search gets stuck."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Full Scan",
+      "text": "An optional notice when the next Full Scan is ready."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Prices",
+      "text": "A single absurd auction no longer counts as the price of the day."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Prices",
+      "text": "Read the prices and daily history of other auction addons."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Buy lists",
+      "text": "A notice when an item drops to your price."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Sniper and Deals",
+      "text": "Items that sell slowly are marked."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Professions",
+      "text": "The station or tool a recipe needs, before it is queued."
+    },
+    {
+      "version": "0.19.0",
+      "area": "Disenchanting",
+      "text": "A window to disenchant the items of your bags one click at a time."
+    }
+  ]
+}
