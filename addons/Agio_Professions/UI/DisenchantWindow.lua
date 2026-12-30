@@ -15,7 +15,6 @@ local LOG = "disenchant"
 local FRAME_NAME = "AgioDisenchantFrame"
 local LAYOUT_KEY = "disenchant"
 local ASIDE_W = 248
-local ASIDE_PAD = 18
 local PAD_X = 20
 local PAD_TOP = 16
 local HEADER_H = 26
@@ -65,8 +64,7 @@ local WATCHED_EVENTS = {
 ---@field _sel Texture
 ---@field _item DisenchantRow|nil
 
-local shell = nil ---@type table|nil
-local frame = nil ---@type Frame|nil
+local frame = nil ---@type AgioThemeWindowFrame|nil
 local eventFrame = nil ---@type Frame|nil
 local secureBtn = nil ---@type DisenchantSecureButton|nil
 local isOpen = false
@@ -75,6 +73,7 @@ local castingFlag = false
 local currentPlan = nil ---@type DisenchantPlan|nil
 local session = nil ---@type { count: number, materials: table<number, number> }|nil
 local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, spellName?: string, session?: { count: number, materials: table<number, number> } }|nil
+local lastSubtitle = nil ---@type string|nil
 local ui = {} ---@type table<string, any>
 local rows = {} ---@type DisenchantRowFrame[]
 
@@ -240,24 +239,31 @@ local function VerifyLiveTarget()
 end
 
 local function LayoutColumns(width)
-	local actionW = 30
-	local diffW = 86
-	local valW = 84
-	local ahW = 84
-	local matW = 136
-	local nameW = math.max(120, width - matW - ahW - valW - diffW - actionW - 18)
+	local actionW = 34
+	local diffW = 78
+	local valW = 74
+	local ahW = 74
+	local gap = 10
+	local rightPad = 8
+	local diffX = width - rightPad - actionW - diffW
+	local valX = diffX - gap - valW
+	local ahX = valX - gap - ahW
+	local matW = 130
+	local matX = ahX - gap - matW
+	local nameX = 10
+	local nameW = math.max(120, matX - nameX - gap)
 	return {
-		nameX = 10,
+		nameX = nameX,
 		nameW = nameW,
-		matX = 10 + nameW + 8,
+		matX = matX,
 		matW = matW,
-		ahX = 10 + nameW + 8 + matW,
+		ahX = ahX,
 		ahW = ahW,
-		valX = 10 + nameW + 8 + matW + ahW,
+		valX = valX,
 		valW = valW,
-		diffX = 10 + nameW + 8 + matW + ahW + valW,
+		diffX = diffX,
 		diffW = diffW,
-		actionRight = -8,
+		actionRight = -10,
 	}
 end
 
@@ -360,19 +366,16 @@ local function Layout()
 	if not frame or not ui.body then
 		return
 	end
-	local w = ui.body:GetWidth() or 900
+	local w = ui.body:GetWidth() or 600
 	local h = ui.body:GetHeight() or 460
-	local leftW = math.max(420, w - ASIDE_W - PAD_X * 2 - ASIDE_PAD)
-
-	ui.title:ClearAllPoints()
-	ui.title:SetPoint("TOPLEFT", ui.body, "TOPLEFT", PAD_X, -PAD_TOP)
-	ui.subtitle:ClearAllPoints()
-	ui.subtitle:SetPoint("TOPLEFT", ui.title, "BOTTOMLEFT", 0, -4)
-	ui.subtitle:SetWidth(leftW)
+	local leftW = math.max(360, w - PAD_X * 2)
+	if frame.headerSub and frame.headerSub.SetWidth then
+		frame.headerSub:SetWidth(leftW)
+	end
 
 	ui.tableBox:ClearAllPoints()
-	ui.tableBox:SetPoint("TOPLEFT", ui.subtitle, "BOTTOMLEFT", 0, -12)
-	ui.tableBox:SetSize(leftW, math.max(120, h - 122))
+	ui.tableBox:SetPoint("TOPLEFT", ui.body, "TOPLEFT", PAD_X, -4)
+	ui.tableBox:SetSize(leftW, math.max(120, h - 42))
 
 	ui.header:ClearAllPoints()
 	ui.header:SetPoint("TOPLEFT", ui.tableBox, "TOPLEFT", 1, -1)
@@ -380,13 +383,18 @@ local function Layout()
 	ui.header:SetHeight(HEADER_H)
 
 	local cols = LayoutColumns(leftW - 2)
+	ui.hdrObj:ClearAllPoints()
 	ui.hdrObj:SetPoint("LEFT", ui.header, "LEFT", cols.nameX, 0)
+	ui.hdrMats:ClearAllPoints()
 	ui.hdrMats:SetPoint("LEFT", ui.header, "LEFT", cols.matX, 0)
 	ui.hdrMats:SetWidth(cols.matW)
+	ui.hdrAh:ClearAllPoints()
 	ui.hdrAh:SetPoint("LEFT", ui.header, "LEFT", cols.ahX, 0)
 	ui.hdrAh:SetWidth(cols.ahW)
+	ui.hdrVal:ClearAllPoints()
 	ui.hdrVal:SetPoint("LEFT", ui.header, "LEFT", cols.valX, 0)
 	ui.hdrVal:SetWidth(cols.valW)
+	ui.hdrDiff:ClearAllPoints()
 	ui.hdrDiff:SetPoint("LEFT", ui.header, "LEFT", cols.diffX, 0)
 	ui.hdrDiff:SetWidth(cols.diffW)
 
@@ -401,77 +409,10 @@ local function Layout()
 	ui.filterNote:ClearAllPoints()
 	ui.filterNote:SetPoint("TOPLEFT", ui.tableBox, "BOTTOMLEFT", 2, -10)
 	ui.filterNote:SetWidth(leftW)
-
-	ui.asideRule:ClearAllPoints()
-	ui.asideRule:SetPoint("TOPRIGHT", ui.body, "TOPRIGHT", -(ASIDE_W + ASIDE_PAD * 2), 0)
-	ui.asideRule:SetPoint("BOTTOMRIGHT", ui.body, "BOTTOMRIGHT", -(ASIDE_W + ASIDE_PAD * 2), 0)
-	ui.asideRule:SetWidth(1)
-
-	ui.aside:ClearAllPoints()
-	ui.aside:SetPoint("TOPRIGHT", ui.body, "TOPRIGHT", -ASIDE_PAD, -PAD_TOP)
-	ui.aside:SetPoint("BOTTOMRIGHT", ui.body, "BOTTOMRIGHT", -ASIDE_PAD, 12)
-	ui.aside:SetWidth(ASIDE_W)
 end
 
-local function Build()
-	if frame then
-		return
-	end
+local function BuildAside(aside)
 	local Theme = Agio.Theme
-	shell = Theme.Window.Create({
-		key = LAYOUT_KEY,
-		name = FRAME_NAME,
-		title = function() return T("de_title") end,
-		sizeKey = "disenchant",
-		escape = true,
-		onClose = function()
-			DisenchantWindow.Close()
-		end,
-	})
-	frame = shell.frame
-	ui.body = shell.body or frame
-
-	ui.title = Theme.CreateText(ui.body, "h2", "text")
-	ui.title:SetText(T("de_title"))
-	ui.subtitle = Theme.CreateText(ui.body, "body", "muted")
-	ui.subtitle:SetJustifyH("LEFT")
-
-	ui.tableBox = _G.CreateFrame("Frame", nil, ui.body)
-	Theme.Paint(ui.tableBox, "inset")
-
-	ui.header = _G.CreateFrame("Frame", nil, ui.tableBox)
-	Theme.Paint(ui.header, "header")
-
-	ui.hdrObj = Theme.CreateText(ui.header, "colhead", "muted")
-	ui.hdrObj:SetText(Theme.Text.Upper(T("de_col_item")))
-	ui.hdrMats = Theme.CreateText(ui.header, "colhead", "muted")
-	ui.hdrMats:SetText(Theme.Text.Upper(T("de_col_materials")))
-	ui.hdrMats:SetJustifyH("LEFT")
-	ui.hdrAh = Theme.CreateText(ui.header, "colhead", "muted")
-	ui.hdrAh:SetText(Theme.Text.Upper(T("de_col_auction")))
-	ui.hdrAh:SetJustifyH("RIGHT")
-	ui.hdrVal = Theme.CreateText(ui.header, "colhead", "muted")
-	ui.hdrVal:SetText(Theme.Text.Upper(T("de_col_value")))
-	ui.hdrVal:SetJustifyH("RIGHT")
-	ui.hdrDiff = Theme.CreateText(ui.header, "colhead", "muted")
-	ui.hdrDiff:SetText(Theme.Text.Upper(T("de_col_diff")))
-	ui.hdrDiff:SetJustifyH("RIGHT")
-
-	ui.emptyText = Theme.CreateText(ui.tableBox, "body", "muted")
-	ui.emptyText:SetPoint("CENTER", ui.tableBox, "CENTER", 0, -10)
-	ui.emptyText:SetJustifyH("CENTER")
-	ui.emptyText:SetWordWrap(true)
-	ui.emptyText:SetWidth(360)
-	ui.emptyText:Hide()
-
-	ui.filterNote = Theme.CreateText(ui.body, "dim", "muted")
-	ui.filterNote:SetText(T("de_filter_note"))
-	ui.filterNote:SetJustifyH("LEFT")
-
-	ui.asideRule = ui.body:CreateTexture(nil, "ARTWORK")
-	Theme.Color(ui.asideRule, "line", 1)
-
-	local aside = _G.CreateFrame("Frame", nil, ui.body)
 	ui.aside = aside
 
 	ui.nextHdr = Theme.CreateText(aside, "colhead", "muted")
@@ -510,12 +451,13 @@ local function Build()
 
 	ui.nextExpected = Theme.CreateText(aside, "dim", "muted")
 	ui.nextExpected:SetPoint("TOPLEFT", ui.nextGainL, "BOTTOMLEFT", 0, -10)
-	ui.nextExpected:SetWidth(ASIDE_W)
+	ui.nextExpected:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.nextExpected:SetJustifyH("LEFT")
 
+	local btnW = math.max(ASIDE_W, aside:GetWidth() or ASIDE_W)
 	secureBtn = Agio.UI.DisenchantButton.Create(aside, {
 		label = T("de_btn_next"),
-		width = ASIDE_W,
+		width = btnW,
 		height = 32,
 		onVerify = VerifyLiveTarget,
 		onRefused = function(reason)
@@ -543,17 +485,19 @@ local function Build()
 		end,
 	})
 	secureBtn:SetPoint("TOPLEFT", ui.nextExpected, "BOTTOMLEFT", 0, -12)
+	secureBtn:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.actionBtn = secureBtn
 
 	ui.clickNote = Theme.CreateText(aside, "dim", "muted")
 	ui.clickNote:SetPoint("TOPLEFT", secureBtn, "BOTTOMLEFT", 0, -8)
-	ui.clickNote:SetWidth(ASIDE_W)
+	ui.clickNote:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.clickNote:SetJustifyH("LEFT")
 	ui.clickNote:SetWordWrap(true)
 
 	ui.asideSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.asideSep:SetPoint("TOPLEFT", ui.clickNote, "BOTTOMLEFT", 0, -16)
-	ui.asideSep:SetSize(ASIDE_W, 1)
+	ui.asideSep:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
+	ui.asideSep:SetHeight(1)
 	Theme.Color(ui.asideSep, "line", 1)
 
 	ui.listHdr = Theme.CreateText(aside, "colhead", "muted")
@@ -566,7 +510,8 @@ local function Build()
 
 	ui.sessionSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.sessionSep:SetPoint("TOPLEFT", ui.totalGainL, "BOTTOMLEFT", 0, -16)
-	ui.sessionSep:SetSize(ASIDE_W, 1)
+	ui.sessionSep:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
+	ui.sessionSep:SetHeight(1)
 	Theme.Color(ui.sessionSep, "line", 1)
 
 	ui.sessionHdr = Theme.CreateText(aside, "colhead", "muted")
@@ -575,23 +520,72 @@ local function Build()
 
 	ui.sessionBody = Theme.CreateText(aside, "dim", "text")
 	ui.sessionBody:SetPoint("TOPLEFT", ui.sessionHdr, "BOTTOMLEFT", 0, -8)
-	ui.sessionBody:SetWidth(ASIDE_W)
+	ui.sessionBody:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.sessionBody:SetJustifyH("LEFT")
 	ui.sessionBody:SetWordWrap(true)
+end
 
-	ui.footerCounts = Theme.CreateText(frame, "dim", "muted")
-	ui.footerCounts:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -16, 10)
-	ui.footerCounts:SetJustifyH("RIGHT")
+local function Build()
+	if frame then
+		return
+	end
+	local Theme = Agio.Theme
+	frame = Theme.Window.Create({
+		key = LAYOUT_KEY,
+		name = FRAME_NAME,
+		title = function() return T("de_title") end,
+		sizeKey = "disenchant",
+		aside = BuildAside,
+		status = function()
+			if currentPlan then
+				return T("de_footer_counts", currentPlan.totals.count, currentPlan.hiddenCount)
+			end
+			return T("de_footer_counts", 0, 0)
+		end,
+		relayout = Layout,
+		escape = true,
+		onClose = function()
+			DisenchantWindow.Close()
+		end,
+	})
+	ui.body = frame.content
+
+	ui.tableBox = _G.CreateFrame("Frame", nil, ui.body)
+	Theme.Paint(ui.tableBox, "inset")
+
+	ui.header = _G.CreateFrame("Frame", nil, ui.tableBox)
+	Theme.Paint(ui.header, "header")
+
+	ui.hdrObj = Theme.CreateText(ui.header, "colhead", "muted")
+	ui.hdrObj:SetText(Theme.Text.Upper(T("de_col_item")))
+	ui.hdrMats = Theme.CreateText(ui.header, "colhead", "muted")
+	ui.hdrMats:SetText(Theme.Text.Upper(T("de_col_materials")))
+	ui.hdrMats:SetJustifyH("LEFT")
+	ui.hdrAh = Theme.CreateText(ui.header, "colhead", "muted")
+	ui.hdrAh:SetText(Theme.Text.Upper(T("de_col_auction")))
+	ui.hdrAh:SetJustifyH("RIGHT")
+	ui.hdrVal = Theme.CreateText(ui.header, "colhead", "muted")
+	ui.hdrVal:SetText(Theme.Text.Upper(T("de_col_value")))
+	ui.hdrVal:SetJustifyH("RIGHT")
+	ui.hdrDiff = Theme.CreateText(ui.header, "colhead", "muted")
+	ui.hdrDiff:SetText(Theme.Text.Upper(T("de_col_diff")))
+	ui.hdrDiff:SetJustifyH("RIGHT")
+
+	ui.emptyText = Theme.CreateText(ui.tableBox, "body", "muted")
+	ui.emptyText:SetPoint("CENTER", ui.tableBox, "CENTER", 0, -10)
+	ui.emptyText:SetJustifyH("CENTER")
+	ui.emptyText:SetWordWrap(true)
+	ui.emptyText:SetWidth(360)
+	ui.emptyText:Hide()
+
+	ui.filterNote = Theme.CreateText(ui.body, "dim", "muted")
+	ui.filterNote:SetText(T("de_filter_note"))
+	ui.filterNote:SetJustifyH("LEFT")
 
 	if Theme.Windows and type(Theme.Windows.Register) == "function" then
 		Theme.Windows.Register(LAYOUT_KEY, {
 			frame = frame,
-			relayout = function()
-				Layout()
-				if isOpen then
-					DisenchantWindow.Refresh()
-				end
-			end,
+			relayout = Layout,
 			close = DisenchantWindow.Close,
 		})
 	end
@@ -604,12 +598,17 @@ local function Render(plan)
 	currentPlan = plan
 
 	local count = plan.totals.count
+	local subtitle
 	if count == 0 then
-		ui.subtitle:SetText(BlockedReasonText(plan.blockedReason or "empty", plan.target))
+		subtitle = BlockedReasonText(plan.blockedReason or "empty", plan.target)
 	elseif count == 1 then
-		ui.subtitle:SetText(T("de_subtitle_one"))
+		subtitle = T("de_subtitle_one")
 	else
-		ui.subtitle:SetText(T("de_subtitle", count))
+		subtitle = T("de_subtitle", count)
+	end
+	if frame and frame.SetHeader and subtitle ~= lastSubtitle then
+		lastSubtitle = subtitle
+		frame:SetHeader(T("de_title"), subtitle)
 	end
 
 	local visible = math.min(#plan.items, MAX_ROWS)
@@ -687,7 +686,9 @@ local function Render(plan)
 		ui.sessionBody:SetText(table.concat(lines, "\n"))
 	end
 
-	ui.footerCounts:SetText(T("de_footer_counts", plan.totals.count, plan.hiddenCount))
+	if frame and frame.SetStatus then
+		frame:SetStatus(T("de_footer_counts", plan.totals.count, plan.hiddenCount))
+	end
 
 	local spellName = dataOverride and dataOverride.spellName or Agio.DisenchantPlanner.Reader.DisenchantSpellName()
 	Agio.UI.DisenchantButton.ApplyTarget(secureBtn, target, spellName, plan.canDisenchant)
@@ -733,9 +734,7 @@ function DisenchantWindow.Open()
 	if not dataOverride then
 		RegisterEvents()
 	end
-	if shell and type(shell.Show) == "function" then
-		shell.Show()
-	elseif frame then
+	if frame then
 		frame:Show()
 	end
 	Log("info", "window.open", "Disenchant window opened")
@@ -758,6 +757,7 @@ function DisenchantWindow.Close()
 		frame:Hide()
 	end
 	currentPlan = nil
+	lastSubtitle = nil
 	Log("info", "window.close", "Disenchant window closed")
 end
 

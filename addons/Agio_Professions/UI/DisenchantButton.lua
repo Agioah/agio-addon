@@ -16,6 +16,7 @@ local Planner = Agio.DisenchantPlanner
 
 ---@class DisenchantSecureButton: Button
 ---@field _label FontString
+---@field _variant string|nil
 ---@field _disabled boolean
 ---@field _tooltip string|nil
 ---@field _macro string|nil
@@ -83,10 +84,11 @@ function DisenchantButton.Create(parent, opts)
 	btn._onTooltip = opts.onTooltip
 	btn._onTooltipHide = opts.onTooltipHide
 
-	Theme.Paint(btn, "button", { variant = "primary" })
-	btn._label = Theme.CreateText(btn, "btn", "accentText")
+	btn._variant = "primary"
+	btn._label = Theme.CreateText(btn, "button_on", "btpt")
 	btn._label:SetPoint("CENTER", btn, "CENTER", 0, 0)
 	btn._label:SetText(opts.label or "")
+	Theme.Paint(btn, "button.primary", { label = btn._label })
 	btn:SetAlpha(0.45)
 
 	btn:SetScript("PreClick", function(self)

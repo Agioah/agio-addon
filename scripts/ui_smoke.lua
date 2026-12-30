@@ -760,6 +760,7 @@ local PROF = {
 	"Agio_Professions/Core/ProfessionCooldowns.lua",
 	"Agio_Professions/Core/ProfessionCache.lua",
 	"Agio_Professions/Core/CraftQueue.lua",
+	"Agio_Professions/Core/DisenchantPlanner.lua",
 	"Agio_Professions/Modules/CraftProfit.lua",
 	"Agio_Professions/UI/ProfessionsOverlay.lua",
 	"Agio_Professions/UI/MaterialList.lua",
@@ -768,6 +769,8 @@ local PROF = {
 	"Agio_Professions/UI/AltsTab.lua",
 	"Agio_Professions/UI/RecipesTable.lua",
 	"Agio_Professions/UI/ProfessionMenu.lua",
+	"Agio_Professions/UI/DisenchantButton.lua",
+	"Agio_Professions/UI/DisenchantWindow.lua",
 	"Agio_Professions/UI/Advisor.lua",
 }
 
@@ -3749,13 +3752,19 @@ do
 			if not QA.RunTest(i) then
 				local last = "?"
 				for _, e in ipairs(Agio.GetLogs()) do
-					if e.level == "error" and e.module == "qa" and e.event == "test.run" then
+					if e.level == "error" and e.module == "qa" and (e.event == "test.run" or e.event == "test.open") then
 						last = tostring(e.message)
 					end
 				end
 				error("the test raised an error: " .. last, 0)
 			end
-			assert(QA.active.status ~= "error", "the test ended in error")
+			local openErr = nil
+			for _, e in ipairs(Agio.GetLogs()) do
+				if e.level == "error" and e.module == "qa" and e.event == "test.open" then
+					openErr = tostring(e.message)
+				end
+			end
+			assert(QA.active.status ~= "error", "the test ended in error" .. (openErr and (": " .. openErr) or ""))
 			QA.Close()
 			assert(db.accounting == accounting, "the accounting store was not restored")
 			assert(db.shoppingLists == lists, "the shopping lists were not restored")

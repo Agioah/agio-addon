@@ -95,12 +95,20 @@ local function ItemName(itemID, fallback)
 	local info = Agio.ItemInfo
 	if info and type(info.Name) == "function" then
 		local n = info.Name(itemID)
-		if type(n) == "string" and n ~= "" then
+		if type(n) == "string" and n ~= "" and n ~= ("Item " .. tostring(itemID)) then
 			return n
 		end
 	end
 	if type(fallback) == "string" and fallback ~= "" then
 		return fallback
+	end
+	local known = Agio.DisenchantYields and Agio.DisenchantYields.materialNames and Agio.DisenchantYields.materialNames[itemID]
+	if type(known) == "table" then
+		local lang = Agio.Strings and type(Agio.Strings.Lang) == "function" and Agio.Strings.Lang() or "en"
+		local name = known[lang] or known.en
+		if type(name) == "string" and name ~= "" then
+			return name
+		end
 	end
 	return tostring(itemID)
 end

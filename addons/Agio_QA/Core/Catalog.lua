@@ -1943,38 +1943,39 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession)
 	local origExpected = Agio.Disenchant.ExpectedMaterials
 	local origIsDe = Agio.ItemCatalog.IsDisenchantable
 	local origRef = Agio.PriceEngine.GetReference
+	local DE_ITEM_1, DE_ITEM_2, DE_ITEM_3 = 900004, 10776, 900008
 	ctx.swap(Agio.Disenchant, "Describe", function(id)
-		if id == 900101 then
+		if id == DE_ITEM_1 then
 			return { state = "estimated", value = 68000, count = 0, skill = { required = 150, player = 225 } }
-		elseif id == 900102 then
+		elseif id == DE_ITEM_2 then
 			return { state = "estimated", value = 61000, count = 0, skill = { required = 125, player = 225 } }
-		elseif id == 900103 then
+		elseif id == DE_ITEM_3 then
 			return { state = "estimated", value = 14500, count = 0, skill = { required = 75, player = 225 } }
 		end
 		return origDescribe(id)
 	end)
 	ctx.swap(Agio.Disenchant, "ExpectedMaterials", function(id)
-		if id == 900101 then
-			return { { material = 11175, chance = 0.8, min = 1, max = 2, price = 42000 } }, "estimated"
-		elseif id == 900102 then
-			return { { material = 11178, chance = 1.0, min = 1, max = 1, price = 61000 } }, "estimated"
-		elseif id == 900103 then
-			return { { material = 11137, chance = 0.8, min = 2, max = 3, price = 5800 } }, "estimated"
+		if id == DE_ITEM_1 then
+			return { { material = 16203, chance = 0.8, min = 1, max = 2, price = 42000 } }, "estimated"
+		elseif id == DE_ITEM_2 then
+			return { { material = 900002, chance = 1.0, min = 1, max = 1, price = 61000 } }, "estimated"
+		elseif id == DE_ITEM_3 then
+			return { { material = 16204, chance = 0.8, min = 2, max = 3, price = 5800 } }, "estimated"
 		end
 		return origExpected(id)
 	end)
 	ctx.swap(Agio.ItemCatalog, "IsDisenchantable", function(id)
-		if id == 900101 or id == 900102 or id == 900103 then
-			return true, nil, { quality = id == 900102 and 3 or 2, itemLevel = 45, classID = 4 }
+		if id == DE_ITEM_1 or id == DE_ITEM_2 or id == DE_ITEM_3 then
+			return true, nil, { quality = id == DE_ITEM_2 and 3 or 2, itemLevel = 45, classID = 4 }
 		end
 		return origIsDe(id)
 	end)
 	ctx.swap(Agio.PriceEngine, "GetReference", function(key, opts)
-		if key == "i:900101" then return 31000 end
-		if key == "i:900102" then return 42000 end
-		if key == "i:900103" then return 9000 end
-		if key == "i:11175" then return 42000 end
-		if key == "i:11137" then return 5800 end
+		if key == "i:" .. DE_ITEM_1 then return 31000 end
+		if key == "i:" .. DE_ITEM_2 then return 42000 end
+		if key == "i:" .. DE_ITEM_3 then return 9000 end
+		if key == "i:16203" then return 42000 end
+		if key == "i:16204" then return 5800 end
 		return origRef(key, opts)
 	end)
 	local state = {
@@ -1991,11 +1992,11 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession)
 		end
 	end
 	local bagItems = withItems and {
-		{ bag = 0, slot = 1, itemID = 900101, itemGUID = "QA-GUID-1", link = "item:900101", name = "Sample Mantle of Wrath", quality = 2, icon = 135033, stackCount = 1, isLocked = false },
-		{ bag = 0, slot = 2, itemID = 900102, itemGUID = "QA-GUID-2", link = "item:900102", name = "Sample Spider Silk Cloak", quality = 3, icon = 133768, stackCount = 1, isLocked = false },
-		{ bag = 0, slot = 3, itemID = 900103, itemGUID = "QA-GUID-3", link = "item:900103", name = "Sample Mooncloth Pouch", quality = 2, icon = 133633, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 1, itemID = DE_ITEM_1, itemGUID = "QA-GUID-1", link = "item:" .. DE_ITEM_1, name = Fixtures.ItemNameOf(DE_ITEM_1) or tostring(DE_ITEM_1), quality = 3, icon = 135033, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 2, itemID = DE_ITEM_2, itemGUID = "QA-GUID-2", link = "item:" .. DE_ITEM_2, name = Fixtures.ItemNameOf(DE_ITEM_2) or tostring(DE_ITEM_2), quality = 3, icon = 133768, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 3, itemID = DE_ITEM_3, itemGUID = "QA-GUID-3", link = "item:" .. DE_ITEM_3, name = Fixtures.ItemNameOf(DE_ITEM_3) or tostring(DE_ITEM_3), quality = 2, icon = 133633, stackCount = 1, isLocked = false },
 	} or {}
-	local sampleSession = withSession and { count = 2, materials = { [11175] = 2, [11137] = 3 } } or Agio.DisenchantPlanner.NewSession()
+	local sampleSession = withSession and { count = 2, materials = { [16203] = 2, [16204] = 3 } } or Agio.DisenchantPlanner.NewSession()
 	win.SetDataSource({
 		bagItems = bagItems,
 		state = state,
