@@ -2036,6 +2036,250 @@ function PriceEngine.GetDemand(itemKey)
 	return nil, nil
 end
 
+--- Threshold under which a known sales rate is marked slow (#216).
+PriceEngine.SLOW_SALES_PER_DAY = 1
+
+--- True only when `salesPerDay` is known (positive number) and strictly below SLOW_SALES_PER_DAY (1).
+--- Unknown (`nil` or `<= 0`) is never slow (#216).
+---@param salesPerDay number|nil
+---@return boolean
+function PriceEngine.IsSlowSeller(salesPerDay)
+	local n = tonumber(salesPerDay)
+	return n ~= nil and n > 0 and n < PriceEngine.SLOW_SALES_PER_DAY
+end
+
+--- Minimum distinct days required for best-time weekday and hour recommendations (#217).
+PriceEngine.BEST_TIME_MIN_DAYS = 14
+PriceEngine.BEST_TIME_MIN_HOUR_DAYS = 3
+
+local function BestTimePointPrice(pt)
+	if type(pt) ~= "table" then
+		return nil
+	end
+	if type(pt.typical) == "number" and pt.typical > 0 then
+		return pt.typical
+	end
+	if type(pt.lowest) == "number" and pt.lowest > 0 then
+		return pt.lowest
+	end
+	return nil
+end
+
+local function LocalWeekdayOfDayKey(dayKey)
+	local sec = math.floor(dayKey) * 86400 + 43200
+	if type(_G.date) == "function" then
+		local t = _G.date("*t", sec)
+		if type(t) == "table" and type(t.wday) == "number" then
+			return t.wday
+		end
+	end
+	-- Fallback UTC weekday (1970-01-01 was Thursday = 5 in Lua wday where Sunday = 1).
+	return ((math.floor(dayKey) + 4) % 7) + 1
+end
+
+local function PctDelta(value, avg)
+	if type(avg) ~= "number" or avg <= 0 then
+		return 0
+	end
+	return math.floor(((value - avg) / avg) * 100 + 0.5)
+end
+
+local function LocalHourKeyOf(hourKey)
+	local sec = math.floor(hourKey) * 3600
+	local off = 0
+	if Agio.LocalTime and type(Agio.LocalTime.OffsetSec) == "function" then
+		off = Agio.LocalTime.OffsetSec(sec)
+	end
+	return math.floor((sec + off) / 3600)
+end
+
+--- Best weekday and 6-hour window to buy and sell from real stored prices only (#217).
+--- Stored day and hour keys are UTC; weekdays (1..7, Sunday = 1) and 6-hour buckets (0..3 for 00-06..18-24) use the local clock.
+--- Handles both History365 schema 4 and pricebook_history through GetSeries.
+---@param itemKey string|number|table
+---@param nowDay number|nil
+---@param nowHour number|nil
+---@return table
+function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
+	local result = {
+		hasDays = false,
+		dayCount = 0,
+		minDays = PriceEngine.BEST_TIME_MIN_DAYS,
+		buyDay = nil,
+		buyDayPct = nil,
+		sellDay = nil,
+		sellDayPct = nil,
+		hasHours = false,
+		hourDayCount = 0,
+		minHourDays = PriceEngine.BEST_TIME_MIN_HOUR_DAYS,
+		buyBucket = nil,
+		buyBucketPct = nil,
+		sellBucket = nil,
+		sellBucketPct = nil,
+	}
+	local key = NormalizeKey(itemKey)
+	if not key then
+		return result
+	end
+
+	-- Weekdays from real daily points (90D).
+	local daily = PriceEngine.GetSeries(key, "90D", nowDay, nowHour)
+	local seenDays = {}
+	local daySum, dayCnt = {}, {}
+	local totalSum, totalCnt = 0, 0
+	for i = 1, #daily do
+		local pt = daily[i]
+		local price = BestTimePointPrice(pt)
+		local at = tonumber(pt and pt.at)
+		if price and at then
+			local dayKey = math.floor(at)
+			if not seenDays[dayKey] then
+				seenDays[dayKey] = true
+				result.dayCount = result.dayCount + 1
+				local wday = LocalWeekdayOfDayKey(dayKey)
+				daySum[wday] = (daySum[wday] or 0) + price
+				dayCnt[wday] = (dayCnt[wday] or 0) + 1
+				totalSum = totalSum + price
+				totalCnt = totalCnt + 1
+			end
+		end
+	end
+	if result.dayCount >= PriceEngine.BEST_TIME_MIN_DAYS and totalCnt > 0 then
+		local avg = totalSum / totalCnt
+		local minDay, minAvg, maxDay, maxAvg = nil, nil, nil, nil
+		for wday = 1, 7 do
+			if dayCnt[wday] and dayCnt[wday] > 0 then
+				local wAvg = daySum[wday] / dayCnt[wday]
+				if minAvg == nil or wAvg < minAvg then
+					minAvg, minDay = wAvg, wday
+				end
+				if maxAvg == nil or wAvg > maxAvg then
+					maxAvg, maxDay = wAvg, wday
+				end
+			end
+		end
+		if minDay and maxDay then
+			result.hasDays = true
+			result.buyDay = minDay
+			result.buyDayPct = PctDelta(minAvg, avg)
+			result.sellDay = maxDay
+			result.sellDayPct = PctDelta(maxAvg, avg)
+		end
+	end
+
+	-- 6-hour buckets from real 7D points (each point is one 6-hour bucket).
+	local hourly = PriceEngine.GetSeries(key, "7D", nowDay, nowHour)
+	local seenLocalDays = {}
+	local bucketSum, bucketCnt = {}, {}
+	local hTotalSum, hTotalCnt = 0, 0
+	for i = 1, #hourly do
+		local pt = hourly[i]
+		local price = BestTimePointPrice(pt)
+		local at = tonumber(pt and pt.at)
+		if price and at then
+			local lh = LocalHourKeyOf(at)
+			local lDay = math.floor(lh / 24)
+			if not seenLocalDays[lDay] then
+				seenLocalDays[lDay] = true
+				result.hourDayCount = result.hourDayCount + 1
+			end
+			local bucket = math.floor((lh % 24) / 6)
+			bucketSum[bucket] = (bucketSum[bucket] or 0) + price
+			bucketCnt[bucket] = (bucketCnt[bucket] or 0) + 1
+			hTotalSum = hTotalSum + price
+			hTotalCnt = hTotalCnt + 1
+		end
+	end
+	if result.hourDayCount >= PriceEngine.BEST_TIME_MIN_HOUR_DAYS and hTotalCnt > 0 then
+		local avg = hTotalSum / hTotalCnt
+		local minB, minAvg, maxB, maxAvg = nil, nil, nil, nil
+		for b = 0, 3 do
+			if bucketCnt[b] and bucketCnt[b] > 0 then
+				local bAvg = bucketSum[b] / bucketCnt[b]
+				if minAvg == nil or bAvg < minAvg then
+					minAvg, minB = bAvg, b
+				end
+				if maxAvg == nil or bAvg > maxAvg then
+					maxAvg, maxB = bAvg, b
+				end
+			end
+		end
+		if minB ~= nil and maxB ~= nil then
+			result.hasHours = true
+			result.buyBucket = minB
+			result.buyBucketPct = PctDelta(minAvg, avg)
+			result.sellBucket = maxB
+			result.sellBucketPct = PctDelta(maxAvg, avg)
+		end
+	end
+
+	return result
+end
+
+--- Window and minimum sale count for the player's own sales per day (#224).
+PriceEngine.OWN_SALES_DAYS = 14
+PriceEngine.OWN_SALES_MIN_COUNT = 3
+
+-- Registered lazily by the optional accounting module so the core never names it directly.
+---@type (fun(fromDay: integer, toDay: integer): table[]|nil)|nil
+local ownSalesReader = nil
+
+--- Registers (or clears with nil) the reader that returns sale entries between two local day numbers.
+---@param reader (fun(fromDay: integer, toDay: integer): table[]|nil)|nil
+function PriceEngine.RegisterOwnSalesReader(reader)
+	if reader == nil or type(reader) == "function" then
+		ownSalesReader = reader
+	end
+end
+
+--- The player's own units sold per day over the last 14 local days, from 3 sales up (#224).
+--- Reads only through the registered reader; never loads accounting (#242).
+--- Deduplicates matching (ts, char, qty, total, buyer) sale entries so each sale counts once.
+---@param itemKey string|number|table
+---@param nowSec number|nil
+---@return number|nil salesPerDay
+---@return integer saleCount
+function PriceEngine.GetOwnSalesPerDay(itemKey, nowSec)
+	local key = NormalizeKey(itemKey)
+	if not key or not ownSalesReader then
+		return nil, 0
+	end
+	local now = type(nowSec) == "number" and nowSec or NowSec()
+	local localTime = Agio.LocalTime
+	local today = (localTime and type(localTime.DayOf) == "function")
+		and localTime.DayOf(now)
+		or math.floor(now / 86400)
+	local fromDay = today - (PriceEngine.OWN_SALES_DAYS - 1)
+	local entries = ownSalesReader(fromDay, today)
+	if type(entries) ~= "table" then
+		return nil, 0
+	end
+	local seen = {}
+	local count, units = 0, 0
+	for i = 1, #entries do
+		local e = entries[i]
+		if type(e) == "table" and e.kind == "sale" and NormalizeKey(e.itemKey) == key then
+			local sig = nil
+			local ts = tonumber(e.ts) or 0
+			if ts > 0 then
+				sig = tostring(ts) .. "|" .. tostring(e.char or "") .. "|" .. tostring(e.qty or 0)
+					.. "|" .. tostring(e.total or 0) .. "|" .. tostring(e.buyer or "")
+			end
+			if not sig or not seen[sig] then
+				if sig then
+					seen[sig] = true
+				end
+				count = count + 1
+				units = units + math.max(0, tonumber(e.qty) or 0)
+			end
+		end
+	end
+	if count < PriceEngine.OWN_SALES_MIN_COUNT then
+		return nil, count
+	end
+	return units / PriceEngine.OWN_SALES_DAYS, count
+end
+
 -- The pricebook history points of one chart range, for the history module to fill the hours or days it has no own sample
 -- for: hourly points for 1D and 7D (the market price only, as the stored hourly samples), daily points for 14D to 90D.
 -- Each point has `at` (its hour or day key). Empty when the item has no history.

@@ -242,6 +242,19 @@ provider; its single adapter-access function is `ProviderAdapter`.
   is an extra NPC buy price (a static DB price); the lower positive price wins.
 - `GetVendorInfo(itemKey) -> { sell, buy }`: NPC prices in copper (`sell` from `ItemCatalog` or `C_Item.GetItemInfo`); `0` means unknown.
 - `GetDemand(itemKey) -> salesPerDay|nil, source`: `source` is `"provider"` (when the pricebook has `salesPerDay`).
+- `IsSlowSeller(salesPerDay) -> boolean`: true only when `salesPerDay` is a positive number strictly below `1`
+  (`PriceEngine.SLOW_SALES_PER_DAY = 1`). `nil` or `0` is unknown, never slow (#216).
+- `GetBestTime(itemKey, nowDay, nowHour) -> table`: computes the cheapest and most expensive weekday and 6-hour window from
+  real stored prices only (`GetSeries` for `"90D"` and `"7D"`, handling both `History365` schema 4 and `pricebook_history`
+  formats). Stored day and hour keys are UTC; weekdays (`1..7`, Sunday = 1) and 6-hour buckets (`00–06`, `06–12`, `12–18`,
+  `18–24`) use the **local clock** (`Agio.LocalTime` / `date("*t")`, falling back to UTC when `date` is absent). Weekdays
+  require at least 14 distinct days of data (`BEST_TIME_MIN_DAYS = 14`); hours require at least 3 distinct local days
+  (`BEST_TIME_MIN_HOUR_DAYS = 3`). Returns `{ hasDays, dayCount, minDays, buyDay, buyDayPct, sellDay, sellDayPct, hasHours,
+  hourDayCount, minHourDays, buyBucket, buyBucketPct, sellBucket, sellBucketPct }` (#217).
+- `GetOwnSalesPerDay(itemKey, nowSec) -> number|nil, integer`: the player's own units sold per day over the last 14 local days
+  (`OWN_SALES_DAYS = 14`), reading `Agio.AccountingLedger.EntriesBetween` only when the accounting store is already loaded
+  (never loading `Agio_Accounting` at login or first open, #242). Counts each sale (`kind == "sale"`) once, deduplicating
+  matching `(ts, char, qty, total, buyer)` rows. Returns `nil, count` below 3 sales (`OWN_SALES_MIN_COUNT = 3`) (#224).
 - `GetHousePrices(itemKey) -> { own, open, horde, alliance, neutral }`: the price of the item in each auction house. See
   "Auction House prices by house".
 - `GetHouseStats(itemKey, houseKey) -> table|nil`: the market figures of one house from the houses file.
