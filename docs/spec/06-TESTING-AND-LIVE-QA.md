@@ -42,9 +42,9 @@
 ## Branches and release modules
 
 - Branches: `dev` is the work branch and `prod` is what players get (see `docs/release.md`).
-- The release modules are the folders listed in `scripts/release-modules.txt`: every module except `Agio_QA`. The release ZIP
+- The release modules are the folders listed in `scripts/release-modules.txt`: every module except `Agio_QA` and `Agio_LiveTests`. The release ZIP
   (`mise run package`) and the plain deploy (`mise run deploy:release`) contain exactly these.
-- A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.
+- A dev deploy (`mise run deploy`) installs every module, including `Agio_QA` and `Agio_LiveTests`. Unlike `Agio_QA`, no deploy removes `Agio_LiveTests`: `deploy:release` leaves an installed copy in place.
 
 ## Local Deploy & In-Game Visual QA (real client data)
 
@@ -107,3 +107,53 @@
   repeats it and Close stops it.
 - **Guards.** `tests/qa_tester.lua` covers the tester. The static guard of the unit suite checks that no deployable module
   except `Agio_QA` names fixtures, sample data, `MockData` or `MOCK_MODE`.
+
+## Dev-only live test runner (`Agio_LiveTests`)
+
+- **Separate and never released.** `Agio_LiveTests` lives beside `Agio_QA` with its own TOC (`Dependencies: Agio`) and its own saved variables (`AgioLiveTestsDB`). It is excluded from `scripts/release-modules.txt`, rejected by `scripts/release-modules.ps1`, excluded by `scripts/build-release-zip.ps1` and `scripts/zip-smoke.mjs`, and ignored by `scripts/texts/collect.lua`. It is installed by `mise run deploy` (`scripts/deploy.ps1 -Dev`), and **no deploy removes it** (`deploy:release` leaves an existing copy intact).
+- **Decoupled from production.** No production file and no `Agio_QA` file names `Agio_LiveTests` or `AgioLiveTestsDB`. It registers `/ag qa` (and `/agio qa`) itself through `Agio.RegisterSlashCommand("qa", ...)`. Without `Agio_LiveTests`, `/ag qa` behaves as any unknown command. It looks up every Agio function before calling it; when something is missing in the installed version, the check reports `not available in this version` without error and without passing.
+- **Commands.**
+  - `/ag qa` lists every check and group: 6-hex code, name, one-line description, cost (`free` or `Full Scan turn`), and the last saved result.
+  - `/ag qa all` runs all free checks (`lists-untouched`, `lists-changed`, `config-memory`).
+  - `/ag qa <target> [...]` runs one or more checks or groups separated by spaces, in order. A target may be a 6-hex code, a name, or `name:code`. If `name` and `code` do not belong together, nothing runs and the runner explains the mismatch. An unknown or retired code reports the mismatch and hints the closest current code (`that check has a new code: ...`).
+  - `/ag qa stop` stops the active run and restores `Agio.db`.
+  - `/ag qa report` opens a copyable report window with the latest saved run.
+  - Checks that use the 15-minute Full Scan turn require a second `/ag qa <code>` within 30 seconds before they start.
+- **Codes and revisions.** Every check and group has a stable 6-hex-character code derived from a deterministic hash of its name and revision number. Changing a check's meaning bumps its revision, giving it a new code so an old result cannot be misread as the new check.
+- **Safety invariants.**
+  - Checks that write replace `Agio.db` with a deep copy for the duration of the check and restore the original table on every exit (`xpcall`, stop, combat start, `PLAYER_LOGOUT`). Global `AgioDB` is never replaced or written. A fingerprint of `AgioDB` is compared before and after every run; any change marks the run as `FAIL`.
+  - Never calls buy, bid, post, cancel, mail, sell, disenchant, delete or equip client functions.
+  - Nothing runs in combat; starting combat stops the active run immediately.
+  - Small at login: registers only `/ag qa`; no events are registered until a run starts.
+- **Output and saved shape (`AgioLiveTestsDB`).** Chat output is short (one line per check with its reason plus a total), in `es` (neutral Spanish) and `en`, coloured using `Agio.Theme` palette if available. `AgioLiveTestsDB` keeps the last 20 runs with a plain, stable shape (no character, realm or account name):
+  ```lua
+  AgioLiveTestsDB = {
+    schema = 1,
+    runs = {
+      {
+        date = "YYYY-MM-DD HH:MM:SS", -- UTC or client local ISO-like timestamp
+        agioVersion = "0.19.0",
+        clientBuild = "71037",
+        fingerprintOk = true,
+        totals = { pass = 0, fail = 0, na = 0, skipped = 0 },
+        results = {
+          {
+            name = "lists-untouched",
+            code = "a1b2c3",
+            revision = 1,
+            status = "pass", -- "pass" | "fail" | "na" | "skipped" | "stopped"
+            reason = "...",
+            numbers = {},    -- flat key -> number/string/boolean metrics
+          },
+        },
+      },
+    },
+  }
+  ```
+- **Checks.**
+  - `lists-untouched` (group `lists`, free): in the copied store, loads an untouched ready-made list through Configuration > Auction House and presses Load selected. Pass: no confirmation question appears and the list stays equal.
+  - `lists-changed` (group `lists`, free): in the copied store, loads one ready-made list with an added item, one untouched, and one missing. Pass: the confirmation question names only the changed list, and cancelling leaves everything unchanged.
+  - `config-memory` (group `memory`, free): opens and closes Configuration on the Auction House section 10 times, waits for frames, collects garbage and reads the memory of Agio addons each round. Ignores rounds 1 and 2; fails on steady growth between round 3 and round 10 above the justified noise threshold, and records the longest open frame time.
+  - `scan-close-waiting` (group `scan`, Full Scan turn): requires the Auction House open (waits for it if closed). Starts Full Scan, closes the Auction House before the list arrives, and verifies the 15-minute cooldown counts from the start.
+  - `scan-close-arriving` (group `scan`, Full Scan turn): requires another 15-minute turn; resumes automatically when the player reopens the Auction House. Closes when the first rows arrive and verifies the scan is not marked complete and the previous complete scan keeps its date.
+- **Guards.** `tests/live_tests.lua` verifies the release/deploy barriers, decoupling from production and `Agio_QA`, absence of forbidden client write APIs, unique 6-hex codes and revision digests, `AgioLiveTestsDB` shape and retention, safety restoration, and check behavior against current code, broken copies, and older Agio without `PrebuiltLists.WouldLoseChanges`.

@@ -16,6 +16,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio_Mail = "|cffDCA77FAgio|r Mail",
 		Agio_Prices = "|cffDCA77FAgio|r Prices",
 		Agio_Professions = "|cffDCA77FAgio|r Professions",
+		Agio_LiveTests = "|cffDCA77FAgio|r Live Tests",
 		Agio_QA = "|cffDCA77FAgio|r QA",
 		Agio_Tooltips = "|cffDCA77FAgio|r Tooltips",
 	}

@@ -21,6 +21,9 @@ function Get-AgioReleaseModules {
     if ($modules -contains 'Agio_QA') {
         throw 'Agio_QA is development-only and cannot be listed in scripts/release-modules.txt.'
     }
+    if ($modules -contains 'Agio_LiveTests') {
+        throw 'Agio_LiveTests is development-only and cannot be listed in scripts/release-modules.txt.'
+    }
 
     foreach ($mod in $modules) {
         $toc = Join-Path (Join-Path $AddonRoot $mod) "$mod.toc"

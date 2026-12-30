@@ -6,7 +6,7 @@
   "workspace.ignoreDir": [
     ".git"
   ],
-  "diagnostics.globals": ["AgioDB", "AgioLogDB", "AgioQADB"],
+  "diagnostics.globals": ["AgioDB", "AgioLogDB", "AgioQADB", "AgioLiveTestsDB"],
   "diagnostics.severity": {
     "param-type-mismatch": "Error",
     "assign-type-mismatch": "Error",

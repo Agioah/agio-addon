@@ -27,6 +27,11 @@ function parseReleaseModules(listPath) {
       "Agio_QA is development-only and cannot appear in release-modules.txt",
     );
   }
+  if (modules.includes("Agio_LiveTests")) {
+    throw new Error(
+      "Agio_LiveTests is development-only and cannot appear in release-modules.txt",
+    );
+  }
   return modules;
 }
 
@@ -182,7 +187,11 @@ if (zipArg) {
         }
       }
       for (const entry of entries) {
-        if (entry.startsWith("Agio_QA/") || entry === "Agio/DevMode.lua") {
+        if (
+          entry.startsWith("Agio_QA/") ||
+          entry.startsWith("Agio_LiveTests/") ||
+          entry === "Agio/DevMode.lua"
+        ) {
           errors.push(
             `Forbidden development file in ZIP (${zipArg}): ${entry}`,
           );

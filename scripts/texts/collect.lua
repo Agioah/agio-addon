@@ -21,7 +21,7 @@ local ioOpen, report = io.open, io.stderr
 local Sandbox = assert(loadfile("../scripts/wow_sandbox.lua"))()
 Sandbox.InstallClock()
 
-local EXCLUDED_MODULES = { Agio_QA = true }
+local EXCLUDED_MODULES = { Agio_QA = true, Agio_LiveTests = true }
 local KEYWORD_PREFIX = "cfg_kw_"
 
 ---------------------------------------------------------------------------
