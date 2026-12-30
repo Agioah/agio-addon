@@ -490,6 +490,8 @@ function PriceEngine.VendorVsAuction(itemKey, unitPrice, qty)
 	}
 end
 
+local GetHouseQuoteInternal -- defined below, with the house quotes
+
 --- Every price field with its provenance. Only the player's own house is read here: a reading of another house (the
 --- neutral one, or the other faction) never feeds a field.
 --- lowest is the newest of its candidates, each with the unix time of its value (a tie goes to the earlier one):
@@ -503,8 +505,6 @@ end
 ---   longTerm: provider, local today, local record (<= 14 days)
 --- "stored" marks a market or longTerm value the history store kept from a provider snapshot (RecordSnapshot).
 --- source is "import" only where it would otherwise be "vendor" or "none".
-local GetHouseQuoteInternal
-
 --- lowestFrom and typicalFrom are the name of the auction addon a field was imported from (source "import", Agio.Imports).
 --- ageDays is the age of the reference value: lowest, else market. Fields are nil when no real source has them.
 --- noHistory leaves the pricebook history out (no point is decoded): only for a pass over many items (GetListPrices).
