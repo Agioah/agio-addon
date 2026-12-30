@@ -593,7 +593,7 @@ quantity rule, the unit selector and the price checks are the same in both.
 - **Marking.** Every time the sell list is built (the Sell tab opens, and each rebuild of the bag list), each item is checked
   with the rule of the posting warning below (`PriceEngine.VendorVsAuction`, read through `SellView`'s vendor rule). The
   price is its cheapest offer or the price read in this visit, else the latest lowest known of the open house, else the market
-  price, and the units are those of its default posting. The price is the same for a row that is selected and one that is not: a
+  price, and the units are those of its default posting, at the duration on screen: a change of duration checks the marks again. The price is the same for a row that is selected and one that is not: a
   selection whose answer is still awaited does not change the mark. An item the NPC pays more for is **marked**. The check only reads prices the addon already has: no
   auction house request is sent per row. An item without a known price is not marked.
 - **Red tag.** A marked row shows the red tag `NPC` (en: `NPC`) in the skin's red token, between its name and its held
@@ -616,7 +616,12 @@ quantity rule, the unit selector and the price checks are the same in both.
   the units on screen), the net line under the posting strip ends with the red line `Al vender al NPC ganas <X> más` (en:
   `Selling to the NPC pays you <X> more`), where `<X>` is the difference in money. It shows without a click and goes when the rule no
   longer holds.
-- If an NPC would pay more than the auction nets after the cut (`PriceEngine.VendorVsAuction`), the first click on
+- **What the auction leaves.** The price of the units, minus the fee, minus the deposit of that posting (its units and its
+  duration). A unit price whose fee does not reach 1 copper (under 20c at 5 %) pays no fee, however many units are posted
+  (`Money.PostingNet`); the fee and the net of the posting box follow the same rule. The `Neto` of the box leaves the deposit out:
+  it has its own figure beside it. A deposit the client does not tell counts as nothing and reads `—`. The price is the one
+  that is really posted: a commodity's is rounded up to whole silver when the client takes no copper.
+- If an NPC would pay more than the auction leaves (`PriceEngine.VendorVsAuction`), the first click on
   `Publicar` posts nothing. It shows the warning as a toast (kind `warn`, `ah.sell_npc_pays_more`, es/en, with the vendor
   total and the auction net) and arms the button, whose label becomes `Confirmar` (`post.npc_warn.armed`).
 - The second physical click on the armed button posts exactly what was armed (same item, units, unit price and duration).

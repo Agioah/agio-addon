@@ -4820,7 +4820,20 @@ Test("PriceEngine.VendorVsAuction: the NPC sale wins when it beats the auction p
 	local lose = PE.VendorVsAuction("i:8801", 1200, 5)
 	AssertEq(lose.vendorWins, false, "a higher auction price beats the NPC even after the cut")
 	AssertEq(PE.VendorVsAuction("i:99999", 1000, 1), nil, "no NPC price, no comparison")
-	-- Tooltip line
+	-- The deposit (#259): 6000 minus the 300 fee beats the NPC's 5000 until the deposit takes 701.
+	AssertEq(PE.VendorVsAuction("i:8801", 1200, 5, 700).vendorWins, false, "5000 left: a tie is not a win for the NPC")
+	local deposit = PE.VendorVsAuction("i:8801", 1200, 5, 701)
+	AssertEq(deposit.vendorWins, true, "the deposit makes the NPC pay more")
+	AssertEq(deposit.gain, 1, "by the difference after the deposit")
+	-- The fee of cheap units (#259): it needs 1 copper per unit.
+	local net, cut = Agio.Money.PostingNet(19, 20)
+	AssertEq(net, 380, "20 units at 19c keep it all")
+	AssertEq(cut, 0, "no fee under 20c")
+	net, cut = Agio.Money.PostingNet(20, 20)
+	AssertEq(net, 380, "20 units at 20c pay the fee")
+	AssertEq(cut, 20, "5 % of 4 silver")
+	AssertEq(select(2, Agio.Money.PostingNet(6, 100, 15)), 0, "15 % of 6c does not reach 1 copper")
+	AssertEq(select(2, Agio.Money.PostingNet(7, 100, 15)), 105, "15 % of 7c does")	-- Tooltip line
 	Agio.Config.Set("tooltipShowVendorSell", true)
 	local lines = Agio.MODULES.ItemTooltip.BuildLines(8801)
 	local found = false

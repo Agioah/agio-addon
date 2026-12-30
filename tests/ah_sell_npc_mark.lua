@@ -269,6 +269,62 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("NPC marks: the deposit of the chosen duration counts in the tag and in the warning; an unknown one does not (#259)", function()
+		local realRule, realPrice = Agio.PriceEngine.VendorVsAuction, Agio.PriceEngine.GetPrice
+		local realDeposit, realCopper = Agio.AH.Api.CalculateCommodityDeposit, Agio.AH.Api.SupportsCopperValues
+		WithNpcSell(function(env)
+			-- 5 units at 10s leave 47s 50c after the fee, and the NPC pays 45s: only a deposit above 2s 50c changes who wins.
+			local deposits = { [1] = 100, [2] = 200, [3] = 600 }
+			Agio.PriceEngine.VendorVsAuction = realRule
+			Agio.PriceEngine.GetPrice = function() return { vendorSell = 900 } end
+			Agio.AH.Api.CalculateCommodityDeposit = function(_, durIdx) return deposits[durIdx] end
+			local function Commodity()
+				local item = Ore(301, 5, 1000)
+				item.isCommodity = true
+				return item
+			end
+			local ok, err = pcall(function()
+				local v = Open(env)
+				local function Pick(label)
+					for i = 1, #v.buttons do
+						if v.buttons[i]._testLabel == label then
+							v.buttons[i]:GetScript("OnClick")()
+							return
+						end
+					end
+					error("no duration button " .. label)
+				end
+				v.Show({ Commodity() })
+				Pick("8h")
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, false, "8h: the auction leaves more")
+				Pick("24h")
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, true, "24h: its deposit marks the row at once")
+				v.Publicar()
+				AssertEq(#env.posts, 0, "24h: the first click posts nothing")
+				AssertEq(v.Label(), CONFIRMAR, "and the button asks to confirm")
+				Pick("8h")
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, false, "back to 8h: the mark goes")
+				deposits = {}
+				Pick("24h")
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, false, "a deposit the client does not tell counts as nothing")
+				v.Publicar()
+				AssertEq(#env.posts, 1, "and Publicar posts at the first click")
+				-- Without copper values the client posts 951 as 1000: 4750 left beats the NPC's 4500, where 951 would leave 4518.
+				Agio.AH.Api.SupportsCopperValues = function() return false end
+				Agio.PriceEngine.GetPrice = function() return { vendorSell = 910 } end
+				local rounded = Ore(302, 5, 951) -- another item: the selected one keeps the offers it had
+				rounded.isCommodity = true
+				v.Show({ rounded })
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, false, "the price that is really posted is the one compared")
+				Agio.AH.Api.SupportsCopperValues = function() return true end
+				v.Show({ rounded })
+				AssertEq(v.root:GetBagItems()[1].npcPaysMore, true, "with copper values the typed price counts: 4518 is under 4550")			end)
+			Agio.PriceEngine.GetPrice, Agio.AH.Api.CalculateCommodityDeposit = realPrice, realDeposit
+			Agio.AH.Api.SupportsCopperValues = realCopper
+			AssertTrue(ok, tostring(err))
+		end)
+	end)
+
 	Test("NPC marks: marked items always go last, in their bag order, with no Precio control", function()
 		WithNpcSell(function(env)
 			env.prices = { ["i:201"] = 1000, ["i:203"] = 1000, ["i:204"] = 800, ["i:205"] = 1000 }
