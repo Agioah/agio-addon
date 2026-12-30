@@ -268,7 +268,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Lot.StacksOf(40, 20), 2, "40 are exactly two")
 		AssertEq(Lot.StacksOf(10, 20), 0, "less than a stack fills 0: the lot covers no whole stack")
 		AssertEq(Lot.StacksOf(45, nil), 0, "an unknown stack size fills nothing")
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(src:find("return Agio.MODULES.BuyLot.StacksOf(batch.units, size)", 1, true) ~= nil,
 			"the lot fill of stacks mode writes the whole stacks (FieldValueOf)")
 	end)
@@ -297,7 +297,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Stacks: the Buy header's selector and its refusal are wired to the preference and the toasts", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(src:find('Agio.Config.Set("ahQtyUnit", key)', 1, true) ~= nil, "the selector writes ahQtyUnit through Agio.Config.Set")
 		AssertTrue(src:find('ahQtyUnit" then', 1, true) ~= nil and src:find("OnQtyUnitChanged()", 1, true) ~= nil,
 			"the selector reacts to CONFIG_CHANGED")

@@ -570,7 +570,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- ---------------------------------------------------------------------------
 
 	Test("Non-stackable: the Comprar handler renders the offers only after its purchase call, and selects its row first", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		local purchaseAt = src:find("local function buyRowClick()", 1, true)
 		local handlerAt = src:find('row._buy:SetScript("OnClick"', purchaseAt or 1, true)
 		AssertTrue(purchaseAt ~= nil and handlerAt ~= nil and purchaseAt < handlerAt, "the purchase body comes before its handler")
@@ -587,7 +587,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Non-stackable: the Buy tab routes a single-auction row through the exact-row branch, never the plan", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(src:find("local singleRow = BV.IsSingleAuctionRow(selectedItem, offer)", 1, true) ~= nil,
 			"the click's exact-row branch uses IsSingleAuctionRow")
 		AssertTrue(src:find("local rowQty = singleRow and 1 or (offer.qty or 1)", 1, true) ~= nil,

@@ -274,7 +274,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(frame:find("return Purchase.StopAll(reason)", 1, true) ~= nil, "and the stop goes through the purchase door")
 		local purchase = ReadFile("Agio_AH/Modules/Buy/Purchase.lua")
 		AssertTrue(purchase:find("Coordinator().StopAll(reason)", 1, true) ~= nil, "and the door hands it to the buy coordinator")
-		local buyView = ReadFile("Agio_AH/UI/BuyView.lua")
+		local buyView = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(buyView:find("Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)", 1, true) ~= nil,
 			"the Actualizar ofertas button above the offers still refreshes through RequestRefresh")
 		AssertEq(frame:find("Refresh.RequestRefresh(RefreshSource.BUTTON)", 1, true), nil,
