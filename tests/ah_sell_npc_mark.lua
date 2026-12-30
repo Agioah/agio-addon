@@ -481,19 +481,11 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("NPC marks: the pure rules skip marked rows, keep the stable order and never invent a row", function()
+	Test("NPC marks: the pure rules keep the stable order and never invent a row", function()
 		local function Item(name, marked)
 			return { name = name, npcPaysMore = marked }
 		end
 		local A, B, C, D = Item("A", false), Item("B", true), Item("C", true), Item("D", false)
-
-		AssertEq(PLAN.SkipNpcMarked({ A, B, C, D }, 1), 1, "an unmarked row is its own choice")
-		AssertEq(PLAN.SkipNpcMarked({ A, B, C, D }, 2), 4, "a marked row moves to the next unmarked one")
-		AssertEq(PLAN.SkipNpcMarked({ A, B, C, D }, 4), 4, "an unmarked last row stays")
-		AssertEq(PLAN.SkipNpcMarked({ A, B }, 2), 1, "no unmarked row after it: the nearest one before it")
-		AssertEq(PLAN.SkipNpcMarked({ B, C }, 2), 2, "only marked rows: the row itself")
-		AssertEq(PLAN.SkipNpcMarked({}, 1), nil, "an empty list selects nothing")
-		AssertEq(PLAN.SkipNpcMarked({ A }, nil), nil, "a nil first choice selects nothing")
 
 		AssertEq(PLAN.NpcMarked(nil), false, "no item is not marked")
 		AssertEq(PLAN.NpcMarked(B), true, "a marked item is marked")

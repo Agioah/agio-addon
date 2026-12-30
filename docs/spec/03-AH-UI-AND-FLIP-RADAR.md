@@ -600,14 +600,12 @@ quantity rule, the unit selector and the price checks are the same in both.
   count. Unmarked rows show no tag.
 - **Order.** A marked item keeps its place in the list: the sort toggles order every row, marked or not, as the prototype's
   bag list does (`Polvo ilusorio` with its tag stays where the sort puts it). The mark adds the tag only.
-- **Selection.** An automatic selection never lands on a marked item while an unmarked one is left: the first draw, a
-  selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting
-  (`SellPlanner.SkipNpcMarked`). A marked item is selected only by a click on its row, or when only marked items remain.
+- **Selection.** A marked item is selected only by a click on its row, or when only marked items remain.
   A stack still in the bags keeps its own row.
 - **Still postable.** A marked item can be selected and posted like any other row. Its Publicar click follows the warning
   below: the first click arms `Confirmar`, the second one posts.
 - **Logs.** Each list build writes one `debug` line, `sell.npc_marked` (`ah.sell`), with `marked` and `total`.
-- Pure rules: `SellPlanner.NpcMarked`, `SellPlanner.SkipNpcMarked`. Covered offline by
+- Pure rules: `SellPlanner.NpcMarked`. Covered offline by
   `tests/ah_sell_npc_mark.lua`.
 
 ## Sell tab: publishing when the NPC pays more

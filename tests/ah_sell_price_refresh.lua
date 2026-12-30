@@ -394,22 +394,19 @@ return function(Test, AssertEq, AssertTrue)
 		if Agio.Tour and Agio.Tour.Get then
 			tour = Agio.Tour.Get("ah", "sell")
 		end
-		if tour and tour.steps and tour.steps[1] then
-			local fakeBags = { IsVisible = function() return true end }
-			local fakeRefresh = { IsVisible = function() return true end }
-			local win = {
-				_viewOf = function(tab)
-					if tab == "sell" then
-						return { tourParts = { bags = fakeBags, refresh = fakeRefresh } }
-					end
-					return nil
-				end,
-			}
-			local zones = tour.steps[1].at(win)
-			AssertTrue(type(zones) == "table" and #zones == 2, "step 1 highlights bags and refresh")
-			AssertEq(zones[2], fakeRefresh, "second zone is refresh button")
-		else
-			AssertTrue(true, "tour registry helper not exposed in harness")
-		end
+		AssertTrue(tour ~= nil and tour.steps ~= nil and tour.steps[1] ~= nil, "sell tour step 1 must be registered")
+		local fakeBags = { IsVisible = function() return true end }
+		local fakeRefresh = { IsVisible = function() return true end }
+		local win = {
+			_viewOf = function(tab)
+				if tab == "sell" then
+					return { tourParts = { bags = fakeBags, refresh = fakeRefresh } }
+				end
+				return nil
+			end,
+		}
+		local zones = tour.steps[1].at(win)
+		AssertTrue(type(zones) == "table" and #zones == 2, "step 1 highlights bags and refresh")
+		AssertEq(zones[2], fakeRefresh, "second zone is refresh button")
 	end)
 end
