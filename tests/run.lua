@@ -495,6 +495,7 @@ assert(loadfile("../tests/ah_sell_sniper_texts.lua"))()(Test, AssertEq, AssertTr
 assert(loadfile("../tests/ah_sell_npc_mark.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_offer_hscroll.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_browse_retry.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_gate_busy.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_known_browse.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/category_pages.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/order_fade.lua"))()(Test, AssertEq, AssertTrue)

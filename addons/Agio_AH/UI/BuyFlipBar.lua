@@ -10,6 +10,17 @@ local BuyFlipBar = {}
 Agio.UI.BuyFlipBar = BuyFlipBar
 
 local LEGEND_LINE = 15 -- a line of the 11 px legend (.ah-legend)
+local DIM_DELAY_SEC = 0.35 -- short anti-flicker grace period before dimming refresh/search (#219)
+local DIM_ALPHA = 0.45
+
+if Agio.Strings and Agio.Strings.Register then
+	Agio.Strings.Register("ah", {
+		offers_busy_reason = {
+			es = "La subasta está ocupada. Podrás actualizar en un momento.",
+			en = "The auction house is busy. You can refresh in a moment.",
+		},
+	})
+end
 
 local function Text(key, ...)
 	return Agio.Strings and Agio.Strings.T("ah", key, ...) or tostring(key)
@@ -99,6 +110,8 @@ end
 ---@field LayoutHint fun() fits the legend beside the button
 ---@field SetStale fun(stale: boolean)
 ---@field IsStale fun(): boolean
+---@field SetBusy fun(isBusy: boolean, immediate: boolean|nil)
+---@field IsDimmed fun(): boolean
 
 ---@param center Frame the offers column
 ---@param hint Frame the hint line, already placed by the Buy view
@@ -138,6 +151,14 @@ function BuyFlipBar.Create(center, hint)
 	flipLegend:SetWordWrap(true)
 	flipLegend:SetSpacing(LEGEND_LINE - 11)
 	flipLegend:SetText(Text("buy_legend"))
+
+	-- Reason shown beside the dimmed refresh button while the client is not taking requests (#219).
+	local busyReason = Theme.CreateText(hint, "small", "warn")
+	busyReason:SetPoint("LEFT", hint, "LEFT", 0, 0)
+	busyReason:SetJustifyH("LEFT")
+	busyReason:SetWordWrap(true)
+	busyReason:SetText(Text("offers_busy_reason"))
+	busyReason:Hide()
 
 	-- "Actualizar ofertas" (prototype ah.js): above the offers table, on the click-legend line, right aligned with the
 	-- table. It reloads only the selected item's offers through the same refresh service as the R key (R key hint on the
@@ -195,7 +216,22 @@ function BuyFlipBar.Create(center, hint)
 			tt:Hide()
 		end
 	end)
+	local offersDimmed = false
+	local dimToken = 0
+	local function ApplyDimmed(dim)
+		offersDimmed = dim == true
+		offersRefreshBtn:SetAlpha(offersDimmed and DIM_ALPHA or 1)
+		busyReason:SetShown(offersDimmed)
+		flipLegend:SetShown(not offersDimmed)
+	end
+
 	offersRefreshBtn:SetScript("OnClick", function()
+		-- A click while dimmed (client busy/throttled) must not cancel a parked request or send a duplicate (#219).
+		local Gate = Agio.AH and Agio.AH.Gate
+		if offersDimmed or (Gate and Gate.HasWaitingUser and Gate.HasWaitingUser() and Gate.WaitReason and Gate.WaitReason() ~= nil) then
+			Agio.Log("debug", "ah.buy", "offers_refresh.ignored_busy", "Refresh click ignored while the auction house is busy")
+			return
+		end
 		local Refresh = Agio.AH and Agio.AH.Refresh
 		if Refresh and type(Refresh.RequestRefresh) == "function" then
 			Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)
@@ -210,12 +246,79 @@ function BuyFlipBar.Create(center, hint)
 			return
 		end
 		flipLegend:SetWidth(room)
-		local lines = math.max(1, math.floor((flipLegend:GetStringHeight() or 0) / LEGEND_LINE + 0.5))
+		busyReason:SetWidth(room)
+		local activeText = offersDimmed and busyReason or flipLegend
+		local lines = math.max(1, math.floor((activeText:GetStringHeight() or 0) / LEGEND_LINE + 0.5))
 		hint:SetHeight(math.max(24, lines * LEGEND_LINE + 6))
 	end
 	hint:SetScript("OnSizeChanged", LayoutHint)
 	LayoutHint()
 	local offersStale = false
+
+	local function SetBusy(isBusy, immediate)
+		dimToken = dimToken + 1
+		local myToken = dimToken
+		if not isBusy then
+			if offersDimmed then
+				ApplyDimmed(false)
+				LayoutHint()
+			end
+			return
+		end
+		if offersDimmed then
+			return
+		end
+		if immediate or not (_G.C_Timer and type(_G.C_Timer.After) == "function") then
+			ApplyDimmed(true)
+			LayoutHint()
+			return
+		end
+		_G.C_Timer.After(DIM_DELAY_SEC, function()
+			if myToken ~= dimToken then
+				return
+			end
+			local Gate = Agio.AH and Agio.AH.Gate
+			if not Gate or not Gate.WaitReason or Gate.WaitReason() ~= nil then
+				ApplyDimmed(true)
+				LayoutHint()
+			end
+		end)
+	end
+
+	-- Keep the refresh button in sync with the client readiness while the hint line is shown.
+	if Agio.Events and Agio.Events.On then
+		Agio.Events.On("AH_THROTTLE_READY", function()
+			SetBusy(false)
+		end)
+	end
+	local syncArmed = false
+	local function SyncBusy()
+		if not hint:IsShown() then
+			syncArmed = false
+			SetBusy(false)
+			return
+		end
+		local Gate = Agio.AH and Agio.AH.Gate
+		local waiting = Gate and Gate.WaitReason and Gate.WaitReason() ~= nil
+		SetBusy(waiting == true)
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			syncArmed = true
+			_G.C_Timer.After(0.25, function()
+				if syncArmed then
+					SyncBusy()
+				end
+			end)
+		end
+	end
+	hint:HookScript("OnShow", function()
+		if not syncArmed then
+			SyncBusy()
+		end
+	end)
+	hint:HookScript("OnHide", function()
+		syncArmed = false
+		SetBusy(false)
+	end)
 
 	---@type AHBuyFlipBar
 	local flip = {
@@ -225,6 +328,10 @@ function BuyFlipBar.Create(center, hint)
 		LotSummary = LotSummary,
 		SelectionSummary = SelectionSummary,
 		LayoutHint = LayoutHint,
+		SetBusy = SetBusy,
+		IsDimmed = function()
+			return offersDimmed
+		end,
 		-- Emerald for a normal batch; the whole bar turns red with a warning (the price over the limit, or the wallet share) so
 		-- it is visible without reading the line.
 		Paint = function(warned)

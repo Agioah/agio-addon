@@ -1571,7 +1571,12 @@ with the offers table. It shows the refresh icon, the label and an `R` key badge
 subasta las ofertas de este objeto. Atajo: tecla R" (en: "Ask the auction house again for this item's offers. Shortcut: R
 key"). A click calls `Agio.AH.Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)`, the same path as the `R` key, and
 reloads only the selected item's offers. The title bar has no `R` button. The button is hidden in browse mode and blinks in
-the skin's red while the offers are stale (`BuyView:SetOffersStale`).
+the skin's red while the offers are stale (`BuyView:SetOffersStale`). While the game is not taking requests (busy or
+throttled) for more than a brief moment (0.35 s, so short waits do not flicker), the button dims and the reason shows beside
+it (`La subasta está ocupada. Podrás actualizar en un momento.` / `The auction house is busy. You can refresh in a moment.`).
+Clicking the dimmed button neither loses nor repeats a request. It comes back by itself when the game is ready again, and if
+the game stays throttled for more than 8 s (`Gate.THROTTLE_STUCK_SECONDS`), the gate tries the waiting request once instead
+of waiting without end. Player searches keep their place ahead of background refreshes.
 
 The **header line** sits directly above the item list box (18 px high) and has the width of the rows: its right edge
 follows the rows' right edge, which is 9 px inside the box while the scrollbar is shown and 1 px inside it otherwise.

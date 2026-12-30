@@ -38,6 +38,8 @@ Gate.PARK_POLL_SECONDS = 0.25
 Gate.PARK_TIMEOUT_SECONDS = 8
 --- Seconds a purchase quote may hold the auction throttle while it waits for its Confirmar click (see BeginPurchaseHold).
 Gate.PURCHASE_QUOTE_HOLD_SECONDS = 10
+--- Seconds the client may report busy/throttled continuously before the gate tries one request instead of waiting forever (#219).
+Gate.THROTTLE_STUCK_SECONDS = 8
 
 local ahOpen = false
 local busy = false
@@ -77,6 +79,10 @@ local userPark = nil
 -- The automatic request held behind the parked player request (see ParkAutomatic), or nil.
 local heldRequest = nil
 local resuming = false
+-- Continuous throttle tracking for stuck recovery (#219).
+local throttledSince = nil
+local stuckTried = false
+local stuckRetryActive = false
 
 -- Forward declarations: the busy timer and the poll both resume the waiting request.
 local Resume, ArmPoll, Poll
@@ -161,7 +167,36 @@ end
 --- True when the client can take a request right now (its message system is not throttled).
 ---@return boolean
 function Gate.IsReadyToSend()
-	return Agio.AH.Api.IsMessageSystemReady()
+	local ready = Agio.AH.Api.IsMessageSystemReady()
+	if ready then
+		throttledSince = nil
+		stuckTried = false
+	elseif throttledSince == nil then
+		throttledSince = Now()
+	end
+	return ready
+end
+
+--- Why the gate is currently not taking requests: "busy" (a request or purchase holds it), "throttled" (the client
+--- message system is busy), or nil when ready (#219).
+---@return string|nil
+function Gate.WaitReason()
+	if busy or purchaseHold then
+		return Refusal.BUSY
+	end
+	if not Gate.IsReadyToSend() then
+		return Refusal.THROTTLED
+	end
+	return nil
+end
+
+--- True when the client has been throttled for at least THROTTLE_STUCK_SECONDS and the one recovery try has not run (#219).
+---@return boolean
+function Gate.IsThrottledStuck()
+	if throttledSince == nil or stuckTried then
+		return false
+	end
+	return (Now() - throttledSince) >= Gate.THROTTLE_STUCK_SECONDS
 end
 
 --- True while a purchase in flight holds the auction throttle (its browsing queries are deferred).
@@ -183,7 +218,7 @@ local function Verdict(kind)
 	if userPark and not userPark.automatic and YIELDING_KINDS[kind] then
 		return Refusal.BUSY
 	end
-	if not PURCHASE_KINDS[kind] and not Gate.IsReadyToSend() then
+	if not PURCHASE_KINDS[kind] and not stuckRetryActive and not Gate.IsReadyToSend() then
 		return Refusal.THROTTLED
 	end
 	return nil
@@ -487,6 +522,20 @@ ArmPoll = function()
 end
 
 Poll = function()
+	-- Stuck-throttle recovery (#219): if the client has reported busy for more than THROTTLE_STUCK_SECONDS, try the
+	-- waiting request once before expiring it instead of waiting forever.
+	if userPark and not busy and not purchaseHold and not Gate.IsReadyToSend() and Gate.IsThrottledStuck() then
+		stuckTried = true
+		Agio.Log("warn", LOG, "throttle.stuck_retry", "Client stayed throttled past 8 s: trying waiting request once", {
+			kind = userPark.kind, waitedSec = Since(throttledSince), thresholdSec = Gate.THROTTLE_STUCK_SECONDS,
+		})
+		stuckRetryActive = true
+		local ok, err = pcall(Resume, "stuck_retry")
+		stuckRetryActive = false
+		if not ok then
+			Agio.Log("error", LOG, "throttle.stuck_retry_error", "Stuck throttle retry failed", { err = tostring(err) })
+		end
+	end
 	ExpireWaiting()
 	if userPark and Verdict(userPark.kind) == nil then
 		Agio.Log("info", LOG, "poll.resume", "Safety poll found the auction house ready: sending the waiting request", {
@@ -660,6 +709,9 @@ function Gate.ResetForTests()
 	purchaseHoldToken = purchaseHoldToken + 1
 	lastCallKind = nil
 	lastCallAt = nil
+	throttledSince = nil
+	stuckTried = false
+	stuckRetryActive = false
 end
 
 -- AUCTION_HOUSE_SHOW opens the session. Closing is handled by the buy service (it also ends the pending purchases).
@@ -672,6 +724,8 @@ end
 -- The client's readiness and the end of a purchase (SetBusy) let the waiting request go.
 if Agio.Events and Agio.Events.On then
 	Agio.Events.On("AH_THROTTLE_READY", function()
+		throttledSince = nil
+		stuckTried = false
 		Resume("throttle_ready")
 	end)
 end
