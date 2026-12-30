@@ -3772,6 +3772,34 @@ do
 		end)
 	end
 	-- The auction samples: each test leaves its tab with a sample selection that the window shows (a selected item, its list
+	Check("Disenchant window: table left edge equals title left edge and item column fits normal names", function()
+		local win = Agio.UI and Agio.UI.DisenchantWindow
+		assert(win and win.LayoutMetricsForTests, "DisenchantWindow layout metrics missing")
+		for i = 1, #QA.Catalog do
+			if QA.Catalog[i].id == "disenchant_ready" then
+				assert(QA.RunTest(i), "disenchant_ready failed to open")
+				local m = win.LayoutMetricsForTests()
+				assert(m ~= nil, "layout metrics nil when open")
+				assert(m.tableLeft == m.titleLeft, "tableLeft (" .. tostring(m.tableLeft) .. ") ~= titleLeft (" .. tostring(m.titleLeft) .. ")")
+				assert(m.nameTextWidth >= 180, "item name column too narrow at default size: " .. tostring(m.nameTextWidth))
+				local prevOffset = Agio.Config.Get("uiFontOffset")
+				Agio.Config.Set("uiFontOffset", 4)
+				local f = win.GetFrame()
+				if f and f.SetSize then
+					f:SetSize(760, 440)
+				end
+				if f and f.RelayoutShell then
+					f:RelayoutShell()
+				end
+				local narrow = win.LayoutMetricsForTests()
+				assert(narrow and narrow.nameTextWidth >= 80, "narrow layout collapsed item column")
+				Agio.Config.Set("uiFontOffset", prevOffset)
+				QA.Close()
+				return
+			end
+		end
+		error("disenchant_ready scene not found", 0)
+	end)
 	-- rows and its chart), and Close clears that selection and puts the sources back.
 	local function IndexOfTest(id)
 		for i = 1, #QA.Catalog do

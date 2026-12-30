@@ -15,14 +15,14 @@ local LOG = "disenchant"
 local FRAME_NAME = "AgioDisenchantFrame"
 local LAYOUT_KEY = "disenchant"
 local ASIDE_W = 248
-local PAD_X = 20
-local PAD_TOP = 16
+local PAD_X = 0
 local HEADER_H = 26
 local ROW_H = 34
 local MAX_ROWS = 12
 local ICON_SIZE = 22
 local NEXT_ICON_SIZE = 32
 local ACTION_ICON = 16
+local MAX_SESSION_ROWS = 6
 
 local BLOCKED_TEXT_KEYS = {
 	no_enchanting = "de_blocked_no_enchanting",
@@ -62,6 +62,7 @@ local WATCHED_EVENTS = {
 ---@field _diff FontString
 ---@field _ignore Button
 ---@field _sel Texture
+---@field _sep Texture
 ---@field _item DisenchantRow|nil
 
 local frame = nil ---@type AgioThemeWindowFrame|nil
@@ -76,6 +77,7 @@ local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: Disenc
 local lastSubtitle = nil ---@type string|nil
 local ui = {} ---@type table<string, any>
 local rows = {} ---@type DisenchantRowFrame[]
+local sessionRows = {} ---@type { l: FontString, v: FontString }[]
 
 local function T(key, ...)
 	return Agio.Strings.T("prof", key, ...)
@@ -239,16 +241,16 @@ local function VerifyLiveTarget()
 end
 
 local function LayoutColumns(width)
-	local actionW = 34
-	local diffW = 78
-	local valW = 74
-	local ahW = 74
-	local gap = 10
-	local rightPad = 8
+	local actionW = 26
+	local diffW = 86
+	local valW = 64
+	local ahW = 64
+	local gap = 8
+	local rightPad = 6
 	local diffX = width - rightPad - actionW - diffW
 	local valX = diffX - gap - valW
 	local ahX = valX - gap - ahW
-	local matW = 130
+	local matW = 98
 	local matX = ahX - gap - matW
 	local nameX = 10
 	local nameW = math.max(120, matX - nameX - gap)
@@ -263,13 +265,18 @@ local function LayoutColumns(width)
 		valW = valW,
 		diffX = diffX,
 		diffW = diffW,
-		actionRight = -10,
+		actionRight = -8,
 	}
 end
 
 local function ApplyRowLayout(row, cols)
 	row._sel:ClearAllPoints()
 	row._sel:SetAllPoints(row)
+
+	row._sep:ClearAllPoints()
+	row._sep:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+	row._sep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+	row._sep:SetHeight(1)
 
 	row._iconBox:ClearAllPoints()
 	row._iconBox:SetPoint("LEFT", row, "LEFT", cols.nameX, 0)
@@ -309,6 +316,9 @@ local function EnsureRow(index)
 	row._sel = row:CreateTexture(nil, "BACKGROUND")
 	row._sel:SetAllPoints(row)
 	Theme.Selection(row._sel, 0)
+
+	row._sep = row:CreateTexture(nil, "ARTWORK")
+	Theme.Color(row._sep, "line", 1)
 
 	row._iconBox = _G.CreateFrame("Frame", nil, row)
 	row._iconBox:SetSize(ICON_SIZE, ICON_SIZE)
@@ -350,6 +360,12 @@ local function EnsureRow(index)
 		local item = self._item
 		if item and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
 			Agio.Kit.ShowItemTooltip(self, { itemID = item.itemID, id = item.itemID, link = item.link, name = item.name })
+			if _G.GameTooltip and type(_G.GameTooltip.AddLine) == "function" and item.matSummary and item.matSummary ~= "" then
+				_G.GameTooltip:AddLine(T("de_expected_mat", item.matSummary), 0.78, 0.80, 0.85)
+				if type(_G.GameTooltip.Show) == "function" then
+					_G.GameTooltip:Show()
+				end
+			end
 		end
 	end)
 	row:SetScript("OnLeave", function()
@@ -375,7 +391,7 @@ local function Layout()
 
 	ui.tableBox:ClearAllPoints()
 	ui.tableBox:SetPoint("TOPLEFT", ui.body, "TOPLEFT", PAD_X, -4)
-	ui.tableBox:SetSize(leftW, math.max(120, h - 42))
+	ui.tableBox:SetSize(leftW, math.max(120, h - 38))
 
 	ui.header:ClearAllPoints()
 	ui.header:SetPoint("TOPLEFT", ui.tableBox, "TOPLEFT", 1, -1)
@@ -496,8 +512,7 @@ local function BuildAside(aside)
 
 	ui.asideSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.asideSep:SetPoint("TOPLEFT", ui.clickNote, "BOTTOMLEFT", 0, -16)
-	ui.asideSep:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
-	ui.asideSep:SetHeight(1)
+	ui.asideSep:SetSize(ASIDE_W, 1)
 	Theme.Color(ui.asideSep, "line", 1)
 
 	ui.listHdr = Theme.CreateText(aside, "colhead", "muted")
@@ -510,19 +525,30 @@ local function BuildAside(aside)
 
 	ui.sessionSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.sessionSep:SetPoint("TOPLEFT", ui.totalGainL, "BOTTOMLEFT", 0, -16)
-	ui.sessionSep:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
-	ui.sessionSep:SetHeight(1)
+	ui.sessionSep:SetSize(ASIDE_W, 1)
 	Theme.Color(ui.sessionSep, "line", 1)
 
 	ui.sessionHdr = Theme.CreateText(aside, "colhead", "muted")
 	ui.sessionHdr:SetPoint("TOPLEFT", ui.sessionSep, "BOTTOMLEFT", 0, -14)
 	ui.sessionHdr:SetText(Theme.Text.Upper(T("de_session_header")))
 
-	ui.sessionBody = Theme.CreateText(aside, "dim", "text")
-	ui.sessionBody:SetPoint("TOPLEFT", ui.sessionHdr, "BOTTOMLEFT", 0, -8)
-	ui.sessionBody:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
-	ui.sessionBody:SetJustifyH("LEFT")
-	ui.sessionBody:SetWordWrap(true)
+	sessionRows = {}
+	local anchor = ui.sessionHdr
+	for i = 1, MAX_SESSION_ROWS do
+		local l = Theme.CreateText(aside, "body", "muted")
+		l:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, i == 1 and -10 or -8)
+		l:SetPoint("RIGHT", aside, "RIGHT", -84, 0)
+		l:SetJustifyH("LEFT")
+		l:SetWordWrap(false)
+		local v = Theme.CreateText(aside, "num", "text")
+		v:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
+		v:SetPoint("TOP", l, "TOP", 0, 0)
+		v:SetJustifyH("RIGHT")
+		l:Hide()
+		v:Hide()
+		sessionRows[i] = { l = l, v = v }
+		anchor = l
+	end
 end
 
 local function Build()
@@ -554,7 +580,7 @@ local function Build()
 	Theme.Paint(ui.tableBox, "inset")
 
 	ui.header = _G.CreateFrame("Frame", nil, ui.tableBox)
-	Theme.Paint(ui.header, "header")
+	Theme.Paint(ui.header, "table.header")
 
 	ui.hdrObj = Theme.CreateText(ui.header, "colhead", "muted")
 	ui.hdrObj:SetText(Theme.Text.Upper(T("de_col_item")))
@@ -674,16 +700,32 @@ local function Render(plan)
 	local showSession = summary.count > 0
 	ui.sessionSep:SetShown(showSession)
 	ui.sessionHdr:SetShown(showSession)
-	ui.sessionBody:SetShown(showSession)
+	local usedRows = 0
 	if showSession then
-		local lines = {}
-		for i = 1, #summary.items do
+		local maxItems = math.min(#summary.items, MAX_SESSION_ROWS - 1)
+		for i = 1, maxItems do
 			local e = summary.items[i]
-			local valText = e.totalValue and Money(e.totalValue) or "—"
-			lines[#lines + 1] = string.format("%d× %s (%s)", e.qty, e.name, valText)
+			local sr = sessionRows[i]
+			if sr then
+				sr.l:SetText(string.format("%d× %s", e.qty, e.name))
+				sr.v:SetText(e.totalValue and Money(e.totalValue) or "—")
+				sr.l:Show()
+				sr.v:Show()
+				usedRows = i
+			end
 		end
-		lines[#lines + 1] = T("de_session_total", Money(summary.totalValue))
-		ui.sessionBody:SetText(table.concat(lines, "\n"))
+		local totalRow = sessionRows[usedRows + 1]
+		if totalRow then
+			totalRow.l:SetText(T("de_total_materials"))
+			totalRow.v:SetText(Money(summary.totalValue))
+			totalRow.l:Show()
+			totalRow.v:Show()
+			usedRows = usedRows + 1
+		end
+	end
+	for i = usedRows + 1, #sessionRows do
+		sessionRows[i].l:Hide()
+		sessionRows[i].v:Hide()
 	end
 
 	if frame and frame.SetStatus then
@@ -785,6 +827,25 @@ function DisenchantWindow.SetDataSource(data)
 	if data and data.session then
 		session = data.session
 	end
+end
+
+--- Layout metrics for automated layout assertions (tests).
+---@return table|nil
+function DisenchantWindow.LayoutMetricsForTests()
+	if not frame or not ui.body or not ui.tableBox then
+		return nil
+	end
+	local w = ui.body:GetWidth() or 0
+	local cols = LayoutColumns(math.max(0, w - 2))
+	local titleLeft = frame.headerTitle and frame.headerTitle:GetLeft() or nil
+	local tableLeft = ui.tableBox:GetLeft() or nil
+	return {
+		bodyWidth = w,
+		titleLeft = titleLeft,
+		tableLeft = tableLeft,
+		nameWidth = cols.nameW,
+		nameTextWidth = math.max(60, cols.nameW - ICON_SIZE - 10),
+	}
 end
 
 --- Test hook: resets window state completely.

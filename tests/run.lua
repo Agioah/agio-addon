@@ -606,6 +606,7 @@ assert(loadfile("Agio_Professions/UI/RecipesTable.lua"))()
 assert(loadfile("Agio_Professions/UI/ProfessionMenu.lua"))()
 assert(loadfile("Agio_Professions/UI/DisenchantButton.lua"))()
 assert(loadfile("Agio_Professions/UI/DisenchantWindow.lua"))()
+assert(loadfile("../tests/disenchant_window.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("Agio_Professions/UI/Advisor.lua"))()
 assert(loadfile("Agio_Professions/UI/ConfigProfessionsPage.lua"))()
 -- The arbitrage module (Agio_Deals, in its TOC order): the texts, the rules, the window placeholder and the entry.
