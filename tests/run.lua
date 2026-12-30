@@ -517,6 +517,7 @@ assert(loadfile("../tests/ah_sell_post_pending.lua"))()(Test, AssertEq, AssertTr
 assert(loadfile("../tests/ah_sell_post_row.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_resize.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_view_resize.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/buy_view_limits.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_sell_price_refresh.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/ah_refresh_stop_all.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/full_scan_window.lua"))()(Test, AssertEq, AssertTrue)
