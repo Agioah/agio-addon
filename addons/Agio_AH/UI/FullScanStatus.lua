@@ -95,6 +95,10 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Lectura por páginas terminada: %d objetos actualizados en %ds",
 			en = "Page scan finished: %d items updated in %ds",
 		},
+		notice_page_timeout = {
+			es = "Lectura por páginas detenida: el servidor no respondió. Se guardaron %d objetos (incompleta).",
+			en = "Page scan stopped: the server did not answer. %d items saved (incomplete).",
+		},
 		notice_failed = { es = "No se pudo iniciar el Full Scan", en = "The Full Scan could not be started" },
 		notice_cancelled = {
 			es = "Full Scan cancelado. Quizá debas esperar %d min para otro.",
@@ -286,6 +290,10 @@ function FullScan.FinishNotice(payload)
 	if payload.pageScan == true and payload.outcome == "cancelled" then
 		local items = math.floor(tonumber(payload.items) or 0)
 		message = T("notice_page_stopped", items)
+	elseif payload.pageScan == true and payload.outcome == "failed" then
+		local items = math.floor(tonumber(payload.items) or 0)
+		message = T("notice_page_timeout", items)
+		return message, "warn"
 	elseif payload.pageScan == true and payload.outcome == "done" then
 		local items = math.floor(tonumber(payload.items) or 0)
 		local secs = math.floor((tonumber(payload.durationSec) or 0) + 0.5)

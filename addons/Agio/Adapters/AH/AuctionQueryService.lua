@@ -215,7 +215,7 @@ end
 ---@param queryText string|nil
 ---@param itemClassFilters table[]|nil
 ---@param implicitFilter number|nil
----@param owner string|nil "sniper" for the Sniper's category browses (they yield to a waiting player request); else a player browse
+---@param owner string|nil "sniper" or "pagescan" (yields to waiting player requests); else a player browse
 ---@param byName boolean|nil true to sort the answer by item name; else by price
 ---@return boolean ok
 ---@return TWPurchaseRefusal|nil refusal
@@ -223,7 +223,13 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 	if not Api.Has("SendBrowseQuery") then
 		return false
 	end
-	local gateOk, refusal = Gate.CanSend(owner == "sniper" and "sniper" or "browse")
+	local gateKind = "browse"
+	if owner == "sniper" then
+		gateKind = "sniper"
+	elseif owner == "pagescan" then
+		gateKind = "refresh"
+	end
+	local gateOk, refusal = Gate.CanSend(gateKind)
 	if not gateOk then
 		return false, refusal
 	end
@@ -243,6 +249,27 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 		NoteBrowseSent()
 	end
 	return ok
+end
+
+--- Requests the next page of the current browse results through the gate.
+---@param owner string|nil "sniper" or "pagescan" (yields to waiting player requests); else "browse"
+---@return boolean ok
+---@return TWPurchaseRefusal|nil refusal
+function Query.RequestMoreBrowse(owner)
+	if not Api.Has("RequestMoreBrowseResults") then
+		return false
+	end
+	local gateKind = "browse"
+	if owner == "sniper" then
+		gateKind = "sniper"
+	elseif owner == "pagescan" then
+		gateKind = "refresh"
+	end
+	local gateOk, refusal = Gate.CanSend(gateKind)
+	if not gateOk then
+		return false, refusal
+	end
+	return Api.RequestMoreBrowseResults() == true, nil
 end
 
 --- Item keys one price refresh batch carries: the limit of one SearchForItemKeys request.

@@ -1199,6 +1199,7 @@ Agio = nil
 ---@field Teardown function
 ---@field Text function
 ---@field CompareStackable function
+---@field RunStackableCheck function
 ---@field STACKABLE_ITEMS table
 ---@field StartStackableCapture function
 ---@field StopStackableCapture function

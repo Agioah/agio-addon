@@ -1301,14 +1301,15 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
-		if fullScanStatus and (fullScanStatus.pageScan == "running" or fullScanStatus.pageScan == "paused") then
+		local liveStatus = (Agio.AuctionScanner.GetFullScanStatus and Agio.AuctionScanner.GetFullScanStatus()) or fullScanStatus
+		if liveStatus and (liveStatus.pageScan == "running" or liveStatus.pageScan == "paused") then
 			if Agio.AuctionScanner.StopPageScan then
 				Agio.AuctionScanner.StopPageScan("player_stop")
 			end
 			SyncFullScanButton()
 			return
 		end
-		if fullScanStatus and fullScanStatus.offerPageScan == true then
+		if liveStatus and liveStatus.offerPageScan == true then
 			if Agio.AuctionScanner.StartPageScan then
 				Agio.AuctionScanner.StartPageScan()
 			end

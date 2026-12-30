@@ -2078,64 +2078,215 @@ return function(Test, AssertEq, AssertTrue)
 		Locale("enUS")
 	end)
 
-	Test("Full Scan timeout fallback (#231): offers page scan on click, gives way, stops without marking complete, accepts late full list", function()
+	Test("Full Scan timeout fallback (#231): real button sends browse queries, handles late/lost/empty/player search, never marks complete", function()
 		Locale("enUS")
-		RunScan({ rows = TWO_ITEMS, readable = false }, function(timers)
-			Agio.ClearLog()
-			AssertEq(Scanner.StartFullScan(), true, "scan starts")
-			-- Fire 120 s timeout
-			for _, t in ipairs(timers) do
-				if t.sec == 120 then
-					t.cb()
+		local savedApi = {
+			Has = Agio.AH.Api.Has,
+			SendBrowseQuery = Agio.AH.Api.SendBrowseQuery,
+			RequestMoreBrowseResults = Agio.AH.Api.RequestMoreBrowseResults,
+			GetBrowseResults = Agio.AH.Api.GetBrowseResults,
+			HasFullBrowseResults = Agio.AH.Api.HasFullBrowseResults,
+			KeyString = Agio.AH.Api.KeyString,
+			IsMessageSystemReady = Agio.AH.Api.IsMessageSystemReady,
+		}
+		local savedRecordFor = Agio.HouseLatest and Agio.HouseLatest.RecordFor
+		local savedMarkFull = Agio.HouseLatest and Agio.HouseLatest.MarkFullScan
+		local savedMarkDay = Agio.UsualPrice and Agio.UsualPrice.MarkScanDay
+		local savedOpenHouse = Agio.AH.GetOpenHouseKey
+
+		local browseSent, moreSent = 0, 0
+		local browseResults = {}
+		local hasFull = false
+		local recorded = {}
+		local markFullCalled, markDayCalled = false, false
+
+		local function Restore()
+			Agio.AH.Api.Has = savedApi.Has
+			Agio.AH.Api.SendBrowseQuery = savedApi.SendBrowseQuery
+			Agio.AH.Api.RequestMoreBrowseResults = savedApi.RequestMoreBrowseResults
+			Agio.AH.Api.GetBrowseResults = savedApi.GetBrowseResults
+			Agio.AH.Api.HasFullBrowseResults = savedApi.HasFullBrowseResults
+			Agio.AH.Api.KeyString = savedApi.KeyString
+			Agio.AH.Api.IsMessageSystemReady = savedApi.IsMessageSystemReady
+			if Agio.HouseLatest then
+				Agio.HouseLatest.RecordFor = savedRecordFor
+				Agio.HouseLatest.MarkFullScan = savedMarkFull
+			end
+			if Agio.UsualPrice then
+				Agio.UsualPrice.MarkScanDay = savedMarkDay
+			end
+			Agio.AH.GetOpenHouseKey = savedOpenHouse
+		end
+
+		local ok, err = pcall(function()
+			Agio.AH.Api.Has = function(name)
+				if name == "SendBrowseQuery" or name == "RequestMoreBrowseResults" or name == "HasFullBrowseResults" then
+					return true
+				end
+				return savedApi.Has and savedApi.Has(name) or false
+			end
+			Agio.AH.Api.SendBrowseQuery = function()
+				browseSent = browseSent + 1
+				return true
+			end
+			Agio.AH.Api.RequestMoreBrowseResults = function()
+				moreSent = moreSent + 1
+				return true
+			end
+			Agio.AH.Api.GetBrowseResults = function()
+				return browseResults
+			end
+			Agio.AH.Api.HasFullBrowseResults = function()
+				return hasFull
+			end
+			Agio.AH.Api.IsMessageSystemReady = function()
+				return true
+			end
+			Agio.AH.GetOpenHouseKey = function()
+				return "horde"
+			end
+			Agio.AH.Api.KeyString = function(k)
+				local base = "i:" .. tostring(k.itemID)
+				if (k.itemSuffix or 0) > 0 or (k.itemLevel or 0) > 0 then
+					return base .. ":" .. tostring(k.itemLevel or 0) .. ":" .. tostring(k.itemSuffix or 0)
+				end
+				return base
+			end
+			if Agio.HouseLatest then
+				Agio.HouseLatest.RecordFor = function(house, key, price)
+					recorded[key] = price
+				end
+				Agio.HouseLatest.MarkFullScan = function()
+					markFullCalled = true
 				end
 			end
-			local st = Scanner.GetFullScanStatus()
-			AssertEq(st.state, "idle", "state is idle after timeout")
-			AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout")
-			AssertEq(st.pageScan, "idle", "page scan must never start automatically")
-			AssertEq(FullScanStatus.ButtonLocked(st), false, "button is enabled for page scan offer")
-			AssertEq(FullScanStatus.ButtonLabel(st), "Scan pages", "button offers Scan pages")
-			local offerMsg, offerKind = FullScanStatus.FinishNotice(finished[#finished])
-			AssertEq(offerMsg, "Full Scan: no answer in 120 s. You can scan page by page.", "timeout offer notice text")
-			AssertEq(offerKind, "warn", "timeout offer notice is warn")
-
-			-- Player clicks to start page-by-page fallback
-			local started = Scanner.StartPageScan()
-			AssertEq(started, true, "page scan starts on explicit call")
-			st = Scanner.GetFullScanStatus()
-			AssertEq(st.offerPageScan, false, "offer clears once started")
-			AssertEq(st.pageScan, "running", "page scan is running")
-			AssertEq(FullScanStatus.ButtonLabel(st), "Stop", "button says Stop while running")
-			AssertEq(FullScanStatus.IsRunning(st), true, "IsRunning is true during page scan")
-
-			-- Feed one page of results, then stop early: must never call MarkFullScan
-			local markCalled = false
-			local realMark = Agio.HouseLatest and Agio.HouseLatest.MarkFullScan
-			if Agio.HouseLatest then
-				Agio.HouseLatest.MarkFullScan = function() markCalled = true end
+			if Agio.UsualPrice then
+				Agio.UsualPrice.MarkScanDay = function()
+					markDayCalled = true
+				end
 			end
-			local ok, err = pcall(function()
-				AssertEq(Scanner.HandlePageResultsForTests({ { itemID = 2589, count = 20, buyoutPrice = 2000 } }, true, 3), "running", "page 1 recorded")
-				local stopped, saved = Scanner.StopPageScan("player_stop")
-				AssertEq(stopped, true, "page scan stops")
-				AssertEq(saved, 1, "one item saved from partial page scan")
-				AssertEq(markCalled, false, "partial page scan must never call MarkFullScan")
+
+			RunScan({ rows = TWO_ITEMS, readable = false }, function(timers)
+				local btn = scanBtn
+				-- 1. Trigger 120 s timeout -> offers page scan, never starts automatically
+				AssertEq(Scanner.StartFullScan(), true, "scan starts")
+				for _, t in ipairs(timers) do
+					if t.sec == 120 then t.cb() end
+				end
+				local st = Scanner.GetFullScanStatus()
+				AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout")
+				AssertEq(browseSent, 0, "no browse sent before player click")
+				AssertEq(FullScanStatus.ButtonLocked(st), false, "button unlocked for offer")
+				AssertEq(FullScanStatus.ButtonLabel(st), "Scan pages", "button says Scan pages")
+
+				-- 2. Click the REAL window button -> sends SendBrowseQuery
+				AssertTrue(btn:IsEnabled(), "button is enabled before click")
+				btn:GetScript("OnClick")(btn)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan running")
+				AssertEq(browseSent, 1, "clicking Scan pages sends SendBrowseQuery")
+				AssertEq(FullScanStatus.ButtonLabel(Scanner.GetFullScanStatus()), "Stop", "button says Stop")
+
+				-- 3. Player sends a browse query mid-scan -> its answer MUST NOT be recorded as ours
+				local prevRecorded = 0
+				for _ in pairs(recorded) do prevRecorded = prevRecorded + 1 end
+				Agio.AH.Query.Browse("player search", nil, nil, "browse")
+				browseResults = {
+					{ itemKey = { itemID = 9999, itemLevel = 0, itemSuffix = 0 }, minPrice = 77777, totalQuantity = 5 },
+				}
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				-- The player's BuyView may record its own live reading, but the page scan itself must NOT consume that answer.
+				AssertEq(Scanner.GetFullScanStatus().pageProgress, 0, "player browse answer must NOT advance the page scan")
+				AssertEq(prevRecorded, 0, "nothing recorded before our own answer")
+
+				-- 4. Resume after give-way: sends fresh browse query, returns page 1 with suffix + commodity
+				now = now + 4
+				for i = #timers, 1, -1 do
+					if timers[i].sec == 0.5 then
+						timers[i].cb()
+						break
+					end
+				end
+				AssertEq(browseSent, 3, "page scan re-sent its own browse after player search")
+				browseResults = {
+					{ itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 200 },
+					{ itemKey = { itemID = 1234, itemLevel = 10, itemSuffix = 42 }, minPrice = 5000, totalQuantity = 2 },
+				}
+				hasFull = false
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				-- minPrice MUST NOT be divided by totalQuantity!
+				AssertEq(recorded["i:2589"], 100, "commodity minPrice kept as unit price (not divided by 200)")
+				AssertEq(recorded["i:1234:10:42"], 5000, "suffix/level key kept distinct and unit price intact")
+				AssertEq(moreSent, 1, "requested next page with RequestMoreBrowseResults")
+
+				-- 5. Page 2 arrives with HasFullBrowseResults == true -> finishes without MarkFullScan
+				browseResults = {
+					{ itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 200 },
+					{ itemKey = { itemID = 1234, itemLevel = 10, itemSuffix = 42 }, minPrice = 5000, totalQuantity = 2 },
+					{ itemKey = { itemID = 10620, itemLevel = 0, itemSuffix = 0 }, minPrice = 800, totalQuantity = 40 },
+				}
+				hasFull = true
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+				AssertEq(recorded["i:10620"], 800, "page 2 item recorded")
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "page scan ended on last page")
+				AssertEq(markFullCalled, false, "page scan must never call MarkFullScan")
+				AssertEq(markDayCalled, false, "page scan must never call MarkScanDay")
+
+				-- 6. Empty initial browse ends cleanly as empty
+				Scanner.SetOfferPageScanForTests(true)
+				btn:GetScript("OnClick")(btn)
+				browseResults = {}
+				hasFull = true
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "empty browse ends cleanly")
+				AssertEq(finished[#finished].outcome, "empty", "empty outcome emitted")
+
+				-- 7. Lost answer retries twice (bounded) then ends with failed + warning notice
+				local beforeLost = browseSent
+				Scanner.SetOfferPageScanForTests(true)
+				btn:GetScript("OnClick")(btn)
+				for _ = 1, 3 do
+					for i = #timers, 1, -1 do
+						if timers[i].sec == 10 then
+							local cb = timers[i].cb
+							timers[i].sec = -1
+							cb()
+							break
+						end
+					end
+				end
+				AssertEq(browseSent - beforeLost, 3, "1 initial + 2 retries = 3 attempts")
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "stopped cleanly after bounded retries")
+				AssertEq(finished[#finished].outcome, "failed", "failed outcome on lost answers")
+				local timeoutMsg, timeoutKind = FullScanStatus.FinishNotice(finished[#finished])
+				AssertEq(timeoutKind, "warn", "lost-answer notice is warn")
+				AssertTrue(timeoutMsg:find("did not answer", 1, true) ~= nil, "clear lost-answer notice")
+
+				-- 8. Stop button stops cleanly without marking complete
+				Scanner.SetOfferPageScanForTests(true)
+				btn:GetScript("OnClick")(btn)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan started")
+				btn:GetScript("OnClick")(btn)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "Stop button stops page scan")
+				AssertEq(finished[#finished].outcome, "cancelled", "Stop emits cancelled")
+				AssertEq(markFullCalled, false, "Stop never calls MarkFullScan")
+
+				-- 9. Late full list clears offer / stops page scan
+				Scanner.SetOfferPageScanForTests(true)
+				btn:GetScript("OnClick")(btn)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan active")
+				Scanner.HandleReplicateListForTests()
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "late full list stops page scan")
+				AssertEq(Scanner.GetFullScanStatus().offerPageScan, false, "late full list clears offer")
 			end)
-			if Agio.HouseLatest then
-				Agio.HouseLatest.MarkFullScan = realMark
-			end
-			if not ok then error(err, 0) end
-
-			-- Late full list arriving while offer is pending clears the offer
-			Scanner.SetOfferPageScanForTests(true)
-			AssertEq(Scanner.GetFullScanStatus().offerPageScan, true, "offer armed")
-			Scanner.HandleReplicateListForTests()
-			AssertEq(Scanner.GetFullScanStatus().offerPageScan, false, "late replicate list clears page scan offer")
 		end)
+		Restore()
 		Locale("esES")
 		local esMsg = FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
 		AssertEq(esMsg, "Full Scan sin respuesta en 120 s. Puedes buscar por páginas.", "timeout offer notice in Spanish")
 		Locale("enUS")
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	-- Put the client back for the tests that run after this file.

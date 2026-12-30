@@ -121,4 +121,16 @@ function QA.CompareStackable(searchRows, fullRows)
 	return out, report
 end
 
+--- Single entry point for dev tools (including a future /ag qa command).
+---@param searchRows table<number, table>|nil
+---@param fullRows table<number, table>|nil
+---@return table[] rows, string report
+function QA.RunStackableCheck(searchRows, fullRows)
+	local rows, report = QA.CompareStackable(searchRows, fullRows)
+	if Agio.Print then
+		Agio.Print(report)
+	end
+	return rows, report
+end
+
 QA.STACKABLE_ITEMS = DEFAULT_ITEMS
