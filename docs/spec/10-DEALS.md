@@ -140,10 +140,14 @@ Each row is one item and one direction.
   the item in the Auction House window when `Agio_AH` is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast asks the player to
   open the Auction House. The window never buys. A new route clears the selection; a filter that hides the row leaves the aside empty.
 - **Aside** (the shell's side panel): without a selection it says "Elige un objeto para ver su detalle"; with one it shows the item
-  (icon and name), the profit (`GANANCIA`, signed) with the margin and the sales per day (`sin ventas` when unknown), a chart of the
+  (icon and name), the profit (`GANANCIA`, signed) with the margin and the sales per day (`sin ventas` when unknown), a slow-seller
+  line ("Lento: vende menos de una unidad al día" / "Slow: sells less than one unit a day") when `PriceEngine.IsSlowSeller(salesPerDay)`
+  is true (never in the table rows, and nothing when sales data is missing, #216), a chart of the
   lowest published price over the last 7 days (`GetSeries`, the price engine's real series), the buy price in the source house with
   its age, the sell price in the destination house with its age (the sell line says whether it is the lowest or the typical price),
-  the net after the house cut (`Money.CutPctFor`), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
+  the net after the house cut (`Money.CutPctFor`), the estimated deposit line (`Depósito (8 h)` / `Deposit (8 h)`) for the
+  destination house reusing Sell's deposit rule (`Agio.AH.Post.CalculateDeposit`, #259) without changing the profit or the order
+  (`sin dato` / `no data` when unknown, #215), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
   the lowest price of each house (`GetHousePrices`, `Sin precio` when a house has none). Its buttons: "Buscar en la Subasta" (the
   same as a second click on the row) and "Ignorar" (the same as the row's icon; the selection clears). Nothing in the aside is
   estimated: every value is a price or a count the addon holds.

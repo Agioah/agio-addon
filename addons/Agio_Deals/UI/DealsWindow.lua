@@ -1038,6 +1038,9 @@ local function BuildAside(body)
     y = y + 26
     A.gainSub = AddLine(detail, y, "dim", 11)
     y = y + 20
+    A.slowLine = AddLine(detail, y, "warn", 11)
+    A.slowLine:Hide()
+    A.slowTop = y
     A.chart = Agio.UI.ChartWidget.Create(detail)
     A.chart:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, -y)
     A.chart:SetPoint("TOPRIGHT", detail, "TOPRIGHT", 0, -y)
@@ -1052,6 +1055,8 @@ local function BuildAside(body)
     A.sell = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H
     A.net = AddPair(detail, below, "dim", "text", 11, A.chart)
+    below = below + ASIDE_ROW_H
+    A.deposit = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H
     A.seen = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H + 2
@@ -1139,6 +1144,22 @@ UpdateAside = function()
     A.gainSub:SetText(Strings.T("aside_margin", FormatMargin(row.margin), sales))
 
     local PE = Agio.PriceEngine
+    local isSlow = PE and type(PE.IsSlowSeller) == "function" and PE.IsSlowSeller(row.salesPerDay) == true
+    local chartTop = A.slowTop
+    if isSlow then
+        A.slowLine:SetText(Strings.T("aside_slow"))
+        A.slowLine:Show()
+        chartTop = A.slowTop + ASIDE_ROW_H
+    else
+        A.slowLine:SetText("")
+        A.slowLine:Hide()
+    end
+    if A.chartTop ~= chartTop then
+        A.chartTop = chartTop
+        A.chart:ClearAllPoints()
+        A.chart:SetPoint("TOPLEFT", A.detail, "TOPLEFT", 0, -chartTop)
+        A.chart:SetPoint("TOPRIGHT", A.detail, "TOPRIGHT", 0, -chartTop)
+    end
     local itemId = row.id
     S.chartDrawSeq = (S.chartDrawSeq or 0) + 1
     local mySeq = S.chartDrawSeq
@@ -1174,6 +1195,15 @@ UpdateAside = function()
     Text.Apply(A.sell.value, row.sellStale and "warn" or "text", 11)
     A.net.label:SetText(Strings.T("aside_net", Agio.Money.CutPctFor(dir.to)))
     A.net.value:SetText(Agio.Money.FormatCompact(row.net))
+    local dep = Model.EstimateDeposit(row)
+    A.deposit.label:SetText(Strings.T("aside_deposit", Model.DEPOSIT_HOURS))
+    if dep ~= nil then
+        A.deposit.value:SetText(Agio.Money.FormatCompact(dep))
+        Text.Apply(A.deposit.value, "text", 11)
+    else
+        A.deposit.value:SetText(Strings.T("aside_no_data"))
+        Text.Apply(A.deposit.value, "dim", 11)
+    end
     A.seen.label:SetText(Strings.T("aside_seen"))
     A.seen.value:SetText(FormatAge(row))
     Text.Apply(A.seen.value, row.stale and "warn" or "text", 11)

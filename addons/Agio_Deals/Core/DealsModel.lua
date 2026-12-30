@@ -107,6 +107,30 @@ end
 
 -- A row is listed only while both of its prices are current: at most 10 hours old, each one.
 Model.MAX_AGE_SEC = 10 * 3600
+-- Duration shown for the estimated destination-house deposit line in the detail aside (#215).
+Model.DEPOSIT_HOURS = 8
+
+--- Estimated deposit in copper for posting 1 unit at the destination house for DEPOSIT_HOURS (8 h),
+--- reusing Sell's deposit rule (Agio.AH.Post.CalculateDeposit, #259). Returns nil when unknown or when
+--- Agio_AH is not loaded. Never changes profit or sort order (#215).
+---@param row DealsRow|nil
+---@return number|nil copper
+function Model.EstimateDeposit(row)
+	if type(row) ~= "table" or not row.id then
+		return nil
+	end
+	local post = Agio.AH and Agio.AH.Post
+	if not post or type(post.CalculateDeposit) ~= "function" then
+		return nil
+	end
+	local maxStack = Agio.ItemInfo and type(Agio.ItemInfo.MaxStack) == "function" and Agio.ItemInfo.MaxStack(row.id) or nil
+	local isCommodity = type(maxStack) == "number" and maxStack > 1
+	local deposit, known = post.CalculateDeposit(nil, isCommodity, row.id, Model.DEPOSIT_HOURS, 1)
+	if known == true and type(deposit) == "number" and deposit >= 0 then
+		return deposit
+	end
+	return nil
+end
 
 --- True when a house quote is a current listing: its lowest is a positive price, seen within MAX_AGE_SEC (10 h) with an exact
 --- age, the house has not been seen without the item since (noListings), and a provider row does not report 0 listings.
