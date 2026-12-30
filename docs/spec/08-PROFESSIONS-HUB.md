@@ -502,7 +502,7 @@ Design rules:
   Weak-key tables and scripts on Blizzard buttons only.
 - Shared event `PROFESSION_REAGENTS_SEARCH`: payload `{ recipeID, name, reagents = { { itemID, itemKey, name, qty } } }`.
   `Agio_AH` owns the rest: `AHFrame` forwards it to `BuyView:SearchReagents` while our AH window is shown (refusing with its
-  toast when closed); `BuyView` builds the queue (every reagent with a positive item ID, payload order), lists every
+  toast when closed); `BuyQueries` builds the queue (every reagent with a positive item ID, payload order), lists every
   reagent, searches by `Bridge.MakeItemKey(id, 0, 0)` and advances on item or commodity result events with an `awaiting`
   flag and a 1.5 s timeout. A single reagent opens automatically; a closed-AH payload is parked and replayed on the next Buy
   refresh; the search is cancelled when the view hides.

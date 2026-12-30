@@ -18,11 +18,11 @@ return function(Test, AssertEq, AssertTrue)
 		return src:sub(s, (e or (#src + 1)) - 1)
 	end
 
-	local BUY = "Agio_AH/UI/BuyView.lua"
+	local BUY = assert(loadfile("../tests/buy_view_source.lua"))() -- the source
 	local SNIPER = "Agio_AH/UI/SniperView.lua"
 
 	Test("Item drag sources: the Buy item rows bind the core ItemDrag service once, in CreateItemRow", function()
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		local body = Between(buy, "local function CreateItemRow(slot)", "local function ItemsEmptyText(")
 		AssertTrue(body ~= nil, "CreateItemRow is found")
 		AssertTrue(body:find("Agio.UI.ItemDrag.BindSource(btn,", 1, true) ~= nil, "each item row is bound as a drag source")
@@ -31,7 +31,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: the Buy offer rows bind the selected item, in the pooled row creation of RenderOffers", function()
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		local body = Between(buy, "RenderOffers = function()", "offerRows[slot] = row")
 		AssertTrue(body ~= nil, "the offer row creation in RenderOffers is found")
 		AssertTrue(body:find("Agio.UI.ItemDrag.BindSource(row,", 1, true) ~= nil, "each offer row is bound as a drag source")
@@ -39,7 +39,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: both views bind the core ItemDrag service directly, with no copy of its helpers", function()
-		for _, pair in ipairs({ { "BuyView", ReadSource(BUY) }, { "SniperView", ReadSource(SNIPER) } }) do
+		for _, pair in ipairs({ { "BuyView", BUY }, { "SniperView", ReadSource(SNIPER) } }) do
 			local name, src = pair[1], pair[2]
 			AssertEq(src:find("BindItemDragSource", 1, true), nil, name .. " has no local bind wrapper")
 			AssertEq(src:find("_itemDragBound", 1, true), nil, name .. " keeps no flag: ItemDrag.BindSource rebinds in place")
@@ -66,7 +66,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: the Buy item row's icon-and-name overlay is a drag source reading the row's item", function()
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		local body = Between(buy, "local function CreateItemRow(slot)", "local function ItemsEmptyText(")
 		AssertTrue(body ~= nil, "CreateItemRow is found")
 		local overlay = Between(body, 'btn._tipHit:SetScript("OnMouseUp"', "btn._price = ")
@@ -86,11 +86,11 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: a mouse-up that ends a drag never selects a row, in the Buy and Sniper overlays", function()
-		for _, pair in ipairs({ { "BuyView", ReadSource(BUY) }, { "SniperView", ReadSource(SNIPER) } }) do
+		for _, pair in ipairs({ { "BuyView", BUY }, { "SniperView", ReadSource(SNIPER) } }) do
 			local name, src = pair[1], pair[2]
 			AssertTrue(src:find("Agio.UI.ItemDrag.JustDragged()", 1, true) ~= nil, name .. " asks the core whether a drag is on or just ended")
 		end
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		local up = Between(buy, 'btn._tipHit:SetScript("OnMouseUp"', "Agio.UI.ItemDrag.BindSource(btn._tipHit,")
 		AssertTrue(up ~= nil and up:find("and not Agio.UI.ItemDrag.JustDragged() then", 1, true) ~= nil, "the Buy overlay's mouse-up checks it")
 		local sniper = ReadSource(SNIPER)
@@ -99,14 +99,14 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: the favorite star and the hide icon of a Buy row are never drag sources", function()
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		AssertEq(buy:find("Agio.UI.ItemDrag.BindSource(btn._favBtn", 1, true), nil, "the star stays a click-only control")
 		AssertEq(buy:find("Agio.UI.ItemDrag.BindSource(btn._hideBtn", 1, true), nil, "the hide icon stays a click-only control")
 		AssertEq(buy:find("ItemDrag.BindSource(btn._favBtn", 1, true), nil, "the star is not bound directly either")
 	end)
 
 	Test("Item drag sources: the browse answer goes to PriceRefresh.Dispatch before it can become the Categories list", function()
-		local buy = ReadSource(BUY)
+		local buy = BUY
 		local body = Between(buy, "local function HandleBrowseResults()", "local function HandleSearchResults()")
 		AssertTrue(body ~= nil, "HandleBrowseResults is found")
 		AssertTrue(body:find("local now = _G.GetTime and _G.GetTime() or nil", 1, true) ~= nil, "the clock is read once for the frame")
@@ -125,7 +125,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Item drag sources: neither view touches the game cursor item (bag items are never dragged)", function()
-		for _, pair in ipairs({ { "BuyView", ReadSource(BUY) }, { "SniperView", ReadSource(SNIPER) } }) do
+		for _, pair in ipairs({ { "BuyView", BUY }, { "SniperView", ReadSource(SNIPER) } }) do
 			local name, src = pair[1], pair[2]
 			AssertEq(src:find("GetCursorInfo", 1, true), nil, name .. " never reads GetCursorInfo")
 			AssertEq(src:find("PickupItem", 1, true), nil, name .. " never calls PickupItem")

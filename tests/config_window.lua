@@ -865,7 +865,8 @@ Test("Versionamiento: Major.Minor.Fix, igual en los seis .toc y visible solo en 
 	-- The exact quoted key (not its prefix: the section and the hint keys start with it too), and Agio.VERSION once in the page.
 	AssertEq(select(2, about:gsub('"cfg_about_version"', "")), 1, "the version has a single use: the About page")
 	AssertEq(select(2, about:gsub("Agio%.VERSION", "")), 1, "the About page reads Agio.VERSION exactly once")
-	for _, path in ipairs({ "Agio_AH/UI/AHFrame.lua", "Agio_AH/UI/BuyView.lua", "Agio/UI/MinimapButton.lua",
+	for _, path in ipairs({ "Agio_AH/UI/AHFrame.lua", "Agio_AH/UI/BuyView.lua", "Agio_AH/UI/BuyHeader.lua",
+		"Agio_AH/UI/BuyFlipBar.lua", "Agio_AH/Modules/Buy/BuyQueries.lua", "Agio/UI/MinimapButton.lua",
 		"Agio/UI/DashboardFrame.lua", "Agio_Tooltips/Tooltips/ItemTooltip.lua", "Agio_Mail/UI/MailPanel.lua" }) do
 		AssertEq(ReadSource(path):find("Agio.VERSION", 1, true), nil, path .. " does not show the version")
 	end

@@ -102,9 +102,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("BuyView: the Auction House buy list price label uses FormatCompact", function()
-		local fh = assert(io.open("Agio_AH/UI/BuyView.lua", "r"), "cannot open BuyView.lua")
-		local src = fh:read("*a")
-		fh:close()
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 
 		local line
 		for candidate in (src .. "\n"):gmatch("([^\n]*)\n") do
