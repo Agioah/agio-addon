@@ -1435,10 +1435,11 @@ The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`
   client for it. Ranking: units sold per day, descending, with no price filter (the list is literally the most traded items;
   the player hides the ones that are not wanted). Items without sales data are left out. At the neutral house the ranking
   uses the neutral house's own units sold per day (never regional sales) and keeps the best 1,000 entries. Each house has
-  its own cache (per provider data version) and its own warm-up job, never recomputed on every render. After login, the
-  post-login prewarm of the Auction House (`Agio.Prewarm`, one step per frame) builds the own-house ranking in the
-  background, a chunk of at most 300 items per frame, and then requests the item data (icon, name) of its first 50 rows.
-  Opening the Auction House warms the open house's ranking (including the neutral one), which does nothing while it is
+  its own cache (per provider data version) and its own warm-up job, never recomputed on every render. The own-house
+  ranking and the browse index are not built at login: the first opening of the Auction House or Browse Auction House
+  prepares them (with the history addon) in small steps per frame (`Agio.Prewarm.Run`), building the ranking in chunks
+  of at most 300 items per frame and then requesting the item data (icon, name) of its first 50 rows. Opening the
+  Auction House again warms the open house's ranking (including the neutral one), which does nothing while it is
   cached. Only when the ranking is still missing at the first read is it built at once, synchronously.
 - **Hiding:** each row has a discreet eye-off icon (`Agio.Kit.CreateIgnoreButton`, the `eyeoff` glyph of
   `UI/Theme/Icons.lua`) at its right edge that hides that item from the mode; its tooltip is `Ocultar de Más vendidos` /

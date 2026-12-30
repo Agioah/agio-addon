@@ -173,6 +173,34 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Prewarm trigger: login prewarm omits history, browse index and top sellers", function()
+		WithAHFrame(false, function(captured)
+			captured.handlers.PLAYER_LOGIN[1]("PLAYER_LOGIN")
+			AssertEq(#captured.runs, 1, "login prewarm runs once")
+			local names = {}
+			for i = 1, #captured.runs[1] do
+				names[captured.runs[1][i].name] = true
+			end
+			AssertEq(names.history, nil, "history is not loaded at login")
+			AssertEq(names["browse.index"], nil, "browse index is not built at login")
+			AssertEq(names.topsellers, nil, "top sellers ranking is not built at login")
+		end)
+	end)
+
+	Test("Prewarm trigger: first AUCTION_HOUSE_SHOW and OpenBrowse share a once-per-session data prewarm", function()
+		local f = assert(io.open("Agio_AH/UI/AHFrame.lua", "r"))
+		local src = f:read("*a")
+		f:close()
+		AssertTrue(src:find("local dataPrewarmStarted = false", 1, true) ~= nil, "has once-per-session flag")
+		AssertTrue(src:find("if dataPrewarmStarted then return false end", 1, true) ~= nil, "guards against running twice")
+		AssertTrue(src:find('StartDataPrewarm("ah.open", openHouse)', 1, true) ~= nil, "AUCTION_HOUSE_SHOW starts data prewarm")
+		AssertTrue(src:find('StartDataPrewarm("ah.browse", nil)', 1, true) ~= nil, "OpenBrowse starts data prewarm")
+		AssertTrue(src:find("Agio.Prewarm.Run(DataPrewarmSteps(reason, openHouse))", 1, true) ~= nil, "uses Agio.Prewarm.Run for per-frame steps")
+		AssertTrue(src:find('{ name = "history",', 1, true) ~= nil, "includes history step")
+		AssertTrue(src:find('{ name = "browse.index",', 1, true) ~= nil, "includes browse.index step")
+		AssertTrue(src:find('{ name = "topsellers",', 1, true) ~= nil, "includes topsellers step")
+	end)
+
 	-- ---------------------------------------------------------------- the ranking is built in memory, never saved
 	Test("Top sellers: built in memory when the Auction House opens, never written to the saved data", function()
 		local db = Agio.History365.EnsureDB() or {}

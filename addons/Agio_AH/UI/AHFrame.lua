@@ -1720,6 +1720,8 @@ local function AttachReturnIcon()
 	end)
 end
 
+local StartDataPrewarm
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	-- Same behaviour as the game: when the player walks away from the auctioneer the client
 	-- closes AuctionHouseFrame. It is only alpha-hidden by us, so hooking its OnHide mirrors
@@ -1777,15 +1779,27 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		-- The window and its buy lists open through the one function the return icon also uses (ShowHouseWindow); the
 		-- buy lists window opens with the Auction House, docked beside it, on every opening.
 		ShowHouseWindow(Timing)
-		-- The price history (the past series and the scans) loads with the first opening of the Auction House.
-		Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
+		-- The data (price history, browse index and top sellers) is prepared on the first opening in small steps per frame,
+		-- out of combat (Agio.Prewarm.Run); later openings only ensure the open house's ranking and any cancelled browse index.
+		local openHouse = Agio.AH and type(Agio.AH.GetOpenHouseKey) == "function" and Agio.AH.GetOpenHouseKey() or nil
+		local startedNow = StartDataPrewarm("ah.open", openHouse)
 		Timing.Mark("history")
-		Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
-		-- The Top sellers ranking of the open house is rebuilt here, in chunks, for the Más vendidos view (cached while
-		-- the data is unchanged). At the neutral house it uses the neutral house's own sales data.
-		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
-			local openHouse = Agio.AH and type(Agio.AH.GetOpenHouseKey) == "function" and Agio.AH.GetOpenHouseKey() or nil
-			Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+		if not startedNow then
+			Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
+			Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+			-- The Top sellers ranking of the open house is rebuilt here, in chunks, for the Más vendidos view (cached while
+			-- the data is unchanged). At the neutral house it uses the neutral house's own sales data.
+			if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
+				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+			end
+			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+			if BI and type(BI.StartPrewarm) == "function" and not BI.Peek() and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				BI.StartPrewarm(function()
+					if Agio.Events and Agio.Events.Emit then
+						Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
+					end
+				end)
+			end
 		end
 		Timing.Mark("ranking")
 		Timing.Finish()
@@ -1826,8 +1840,9 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 end
 
 -- Post-login prewarm (Agio.Prewarm runs the steps, one per frame, out of combat). Cheap and visible first: the window
--- shell, the item data (icons, names) of the favorites, the three views, QuickBuyList, Agio_History, BrowseIndex and
--- Top sellers. Live queries of the Auction House are never sent here.
+-- shell, the item data (icons, names) of the favorites, the three views and QuickBuyList. The heavy data (Agio_History,
+-- BrowseIndex and Top sellers) is prepared on the first opening of the Auction House or Browse Auction House so a player
+-- who never opens either pays nothing. Live queries of the Auction House are never sent here.
 local function PrewarmSteps()
 	local steps = {
 		{ name = "frame", run = function(done)
@@ -1873,41 +1888,75 @@ local function PrewarmSteps()
 		end
 		done()
 	end }
-	steps[#steps + 1] = { name = "history", run = function(done)
-		if Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
-			Agio.SafeCall("ah", "history.prewarm", Agio.HistoryStore.Ensure, "prewarm")
-		end
-		done()
-	end }
+	return steps
+end
+
+-- First-opening data prewarm (Agio.Prewarm runs the steps, one per frame, out of combat): Agio_History, BrowseIndex and
+-- Top sellers. Runs at most once per session when the Auction House or Browse Auction House opens for the first time.
+local function DataPrewarmSteps(reason, openHouse)
+	local steps = {
+		{ name = "history", run = function(done)
+			if Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
+				Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, reason or "ah.open")
+			end
+			if reason == "ah.open" and Agio.AuctionScanner and type(Agio.AuctionScanner.StartPassiveScan) == "function" then
+				Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+			end
+			done()
+		end },
+	}
 	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
 		steps[#steps + 1] = { name = "browse.index", run = function(done)
 			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
-			if BI and type(BI.StartPrewarm) == "function" then
-				BI.StartPrewarm(done)
+			if BI and type(BI.StartPrewarm) == "function" and not BI.Peek() then
+				BI.StartPrewarm(function()
+					if Agio.Events and Agio.Events.Emit then
+						Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
+					end
+					done()
+				end)
 			else
 				done()
 			end
 		end }
-		steps[#steps + 1] = { name = "topsellers", run = function(done)
-			if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers and not Agio.IsNeutralAH() then
-				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows)
-			end
-			done()
-		end }
 	end
+	steps[#steps + 1] = { name = "topsellers", run = function(done)
+		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
+			if openHouse ~= nil or not Agio.IsNeutralAH() then
+				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+			end
+		end
+		done()
+	end }
 	return steps
+end
+
+local dataPrewarmStarted = false
+StartDataPrewarm = function(reason, openHouse)
+	if dataPrewarmStarted then return false end
+	dataPrewarmStarted = true
+	local function Run()
+		Agio.Prewarm.Run(DataPrewarmSteps(reason, openHouse))
+	end
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, Run)
+	else
+		Run()
+	end
+	return true
 end
 
 -- The prewarm starts during the loading screen: on PLAYER_LOGIN, or at once when this addon loads after the login
 -- (IsLoggedIn). No fixed wait: every step runs on its own frame (Agio.Prewarm.Run) and is never sent in combat.
--- No step waits for PLAYER_ENTERING_WORLD: the window shell, the item requests, the views and the ranking need no
--- world state (the bag capture reads again on PLAYER_ENTERING_WORLD, and the sell view redraws on that change).
+-- No step waits for PLAYER_ENTERING_WORLD: the window shell, the item requests and the views need no world state
+-- (the bag capture reads again on PLAYER_ENTERING_WORLD, and the sell view redraws on that change).
 local prewarmStarted = false
 local function StartPrewarm()
 	if prewarmStarted then return end
 	prewarmStarted = true
 	Agio.Prewarm.Run(PrewarmSteps())
 end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	if _G.IsLoggedIn and _G.IsLoggedIn() then
 		StartPrewarm()
@@ -1976,16 +2025,20 @@ function AHFrame.OpenBrowse()
 		end, { browse = true })
 	end
 	Timing.Mark("index")
-	-- The price history loads after the window is shown: the chart of a selected item reads it, and it waits for no frame here.
-	local function LoadHistory()
-		if Agio.AH.IsBrowse() then
-			Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.browse")
+	-- The data (price history, browse index and top sellers) is prepared on the first opening in small steps per frame,
+	-- out of combat (Agio.Prewarm.Run). The browse index build starts immediately if missing so loading rows show right away.
+	-- If a previous opening already started the data prewarm, Ensure is a no-op once loaded and retries otherwise.
+	if not StartDataPrewarm("ah.browse", nil) then
+		local function LoadHistory()
+			if Agio.AH.IsBrowse() and Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
+				Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.browse")
+			end
 		end
-	end
-	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
-		_G.C_Timer.After(0, LoadHistory)
-	else
-		LoadHistory()
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0, LoadHistory)
+		else
+			LoadHistory()
+		end
 	end
 	Timing.Mark("history")
 	Timing.Finish()

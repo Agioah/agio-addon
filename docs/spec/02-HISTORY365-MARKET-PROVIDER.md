@@ -23,7 +23,7 @@ each folder hands its tables to the core through a registry:
 | Folder                            | Files                                                                  | When it is loaded                      |
 | --------------------------------- | ---------------------------------------------------------------------- | -------------------------------------- |
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
-| `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
+| `Agio_History`                    | `pricebook_history.lua`                                                | on first AH or Browse open, then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
 | `Agio_Realms`                     | `pricebook_realm_1.lua`..`pricebook_realm_3.lua`                       | on demand, see "Other realms on demand"|
 
@@ -462,11 +462,11 @@ item is selected (owner decision, 2026-12-29, #201):
 
 ### History (`AgioHistoryStore`, addon `Agio_History`)
 
-- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is loaded at login: the Auction House
-  post-login prewarm calls it with the reason `prewarm` (`AHFrame.lua`, `history` step), so the history is in memory before the
-  player opens a window. Later calls return at once once it is loaded. The load is logged as `load.start` (info, with its
-  reason). The other reasons are `ah.open` (the Auction House window opens), `ah.browse`, `dashboard.open` (the Dashboard
-  opens) and `chart.series` (a price chart asks for a series).
+- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is not loaded at login: the
+  first opening of the Auction House or Browse Auction House prepares it in small steps per frame (`Agio.Prewarm.Run`),
+  with the reason `ah.open` or `ah.browse`, so a player who never opens them pays nothing for it. Later calls return at
+  once once it is loaded. The load is logged as `load.start` (info, with its reason). The other reasons are
+  `dashboard.open` (the Dashboard opens) and `chart.series` (a price chart asks for a series).
 - **When the store is bound.** The client runs the addon's files, then sets the saved global `AgioHistoryStore` (a fresh table
   from the account's saved data, or nothing when the account has none), then fires `ADDON_LOADED` for `Agio_History`. The
   store is bound at that `ADDON_LOADED`, once per session, and `Load` runs right after the bind (it rebuilds the core latest
