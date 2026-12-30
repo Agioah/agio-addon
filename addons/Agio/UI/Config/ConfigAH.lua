@@ -215,16 +215,18 @@ function Page.Create(ctx)
 	end
 
 	-- =========================================================================
-	-- Ready-made lists (#260): the cards of the lists step of the Welcome (UI/ListCards.lua) and one button that loads the ticked
+	-- Ready-made lists (#260): the body of the lists step of the Welcome (UI/ListCards.lua) and one button that loads the ticked
 	-- lists. They act on the player's shopping lists, they are not preferences: they apply at once, so they are outside Save and
 	-- Cancel, and no reset hook (PageReset) is registered: a reset of the page or of every setting never touches them.
 	-- =========================================================================
 	local Prebuilt = Agio.PrebuiltLists
-	local LIST_COL_GAP = 10     -- between the two cards, side by side
-	local LIST_MIN_W = 300      -- a card narrower than this goes under the other
-	local LIST_FOOT_GAP = 8     -- between the cards and the line under them
+	local ListCards = Agio.UI.ListCards
+	local LIST_FOOT_GAP = 10    -- between the columns and the line under them
 	local LIST_FOOT_X = 2       -- that line starts where the section's title does
 	local LIST_BUTTON_GAP = 16  -- between the help text and the button
+	local LIST_BASE_GAP = 14    -- Welcome's reference --gap
+	local LIST_NOTE_GAP = 28    -- Welcome's NOTE_TEXT_GAP (between the cards and the agioah.com line)
+	local LIST_NOTE_LINE_H = 15.4 -- one line of the 11 px dim note (1.4)
 
 	-- The ticked lists, by key: one set for the page and the search results. It lasts while the page is open.
 	local tickedLists = {}
@@ -281,21 +283,35 @@ function Page.Create(ctx)
 		end)
 	end
 
-	-- The section's block: the cards, side by side when each has room, and under them the help text and the button.
+	-- The section's block: the Welcome step 7 body (cards + agioah.com line on the left, scrollable "Que trae (N)" panel on the
+	-- right at the left column's height, stacked when narrow) and under them the help text and the button.
 	local function CreateListsBlock(page, api)
 		local Cards = Theme.Cards
+		local catalog = Prebuilt.Catalog()
 		local block = _G.CreateFrame("Frame", nil, page)
-		local cards = Agio.UI.ListCards.Create(block, {
+		local itemsPanel = ListCards.CreateItemsPanel(block, {
+			initialKey = catalog[1] and catalog[1].key or nil,
+		})
+		local cards = ListCards.Create(block, {
 			isPicked = function(key) return tickedLists[key] == true end,
 			onPick = function(preset)
 				tickedLists[preset.key] = not tickedLists[preset.key] or nil
+				itemsPanel:SetFocus(preset.key)
 				SyncLists()
 			end,
+			counter = true,
 		})
+		for _, item in ipairs(cards.singles) do
+			if item.preset.recommended then
+				item.card.badge = ListCards.AddBadge(item.card, Agio.Strings.T("welcome", "s_lists_badge"))
+			end
+		end
+		local more = Cards.Label(block, "dim", 11, Agio.Strings.T("welcome", "s_lists_more"))
 		local help = Cards.Label(block, "small", "muted", CT("cfg_lists_help"))
 		local button = ctx.SmallButton(block, CT("cfg_lists_load"), LoadTicked)
 		-- The QA scenes and the tests find the controls by these marks: a label is not unique in the window.
 		button._readyLists = "load"
+		itemsPanel.panel._readyLists = "items"
 		for _, item in ipairs(cards.singles) do item.card._readyLists = item.preset.key end
 		for _, role in ipairs(cards.roles) do role.chip._readyLists = role.preset.key end
 
@@ -305,30 +321,50 @@ function Page.Create(ctx)
 			local w = block:GetWidth() or 0
 			if w <= 0 then return end
 			laidW = w
-			local placed = {}
+			local gap = Theme.Num("gap")
+			local gapShift = gap - LIST_BASE_GAP
+			local leftW, rightW = ListCards.SplitWidths(w, gap)
+			local stacked = leftW < ListCards.MIN_LEFT_W or rightW < ListCards.MIN_RIGHT_W
+			if stacked then
+				leftW, rightW = w, w
+			end
+
+			local cy = 0
+			local cardGap = ListCards.ROW_GAP
 			for _, item in ipairs(cards.singles) do
-				placed[#placed + 1] = { card = item.card, place = function(cardW) return cards:PlaceSingle(item, cardW) end }
+				if item.card.badge then
+					ListCards.SizeBadge(item.card.badge)
+				end
+				Cards.Slot(item.card, block, 0, cy)
+				cy = cy + cards:PlaceSingle(item, leftW) + cardGap
 			end
 			if cards.dungeon then
-				placed[#placed + 1] = { card = cards.dungeon, place = function(cardW) return cards:PlaceDungeon(cardW) end }
+				Cards.Slot(cards.dungeon, block, 0, cy)
+				cy = cy + cards:PlaceDungeon(leftW) + cardGap
 			end
-			local colW = math.floor((w - LIST_COL_GAP) / 2)
-			local cols = colW >= LIST_MIN_W and 2 or 1
-			if cols == 1 then colW = w end
-			local y = 0
-			for first = 1, #placed, cols do
-				local rowH = 0
-				for i = first, math.min(first + cols - 1, #placed) do
-					Cards.Slot(placed[i].card, block, (i - first) * (colW + LIST_COL_GAP), y)
-					rowH = math.max(rowH, placed[i].place(colW))
-				end
-				-- Two cards side by side end at the same height.
-				for i = first, math.min(first + cols - 1, #placed) do
-					Cards.SetHeight(placed[i].card, rowH)
-				end
-				y = y + rowH + Agio.UI.ListCards.ROW_GAP
+			local moreY = cy - cardGap + LIST_NOTE_GAP + gapShift
+			Cards.At(more, block, 0, moreY, leftW)
+			local moreH = more.GetStringHeight and more:GetStringHeight() or 0
+			if type(moreH) ~= "number" or moreH <= 0 then
+				moreH = Cards.Lines(more) * LIST_NOTE_LINE_H
 			end
-			y = y - Agio.UI.ListCards.ROW_GAP + LIST_FOOT_GAP
+			local leftH = math.ceil(moreY + moreH)
+
+			local bodyH
+			if stacked then
+				local panelH = ListCards.STACKED_PANEL_H
+				itemsPanel.panel:ClearAllPoints()
+				itemsPanel.panel:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -(leftH + cardGap))
+				itemsPanel:Layout(rightW, panelH)
+				bodyH = leftH + cardGap + panelH
+			else
+				itemsPanel.panel:ClearAllPoints()
+				itemsPanel.panel:SetPoint("TOPLEFT", block, "TOPLEFT", leftW + gap, 0)
+				itemsPanel:Layout(rightW, leftH)
+				bodyH = leftH
+			end
+
+			local y = bodyH + LIST_FOOT_GAP
 			local buttonW, buttonH = button:GetWidth(), button:GetHeight()
 			help:SetWidth(math.max(80, w - LIST_FOOT_X - LIST_BUTTON_GAP - buttonW))
 			local helpH = Cards.Lines(help) * Cards.DESC_LINE_H
@@ -341,6 +377,8 @@ function Page.Create(ctx)
 		end
 		local function Sync()
 			cards:Refresh()
+			local focus = itemsPanel:GetFocus()
+			itemsPanel:ShowItems(focus ~= nil and tickedLists[focus] == true)
 			button:SetEnabled(next(tickedLists) ~= nil)
 			button:Restyle()
 		end
@@ -354,8 +392,11 @@ function Page.Create(ctx)
 				Theme.Window.Resized(block, "config.lists", Layout)
 			end
 		end)
-		-- Nothing is ticked when the page opens.
-		block:SetScript("OnShow", ClearTicks)
+		-- Nothing is ticked when the page opens, and missing items fill in when shown.
+		block:SetScript("OnShow", function()
+			ClearTicks()
+			itemsPanel:RefreshItems()
+		end)
 		-- The fonts, the language and the look change the width of the texts. A block that was replaced does nothing.
 		ConfigColumns.OnLookChange(function()
 			if listSyncs[api.LayoutKey] == Sync then Layout() end

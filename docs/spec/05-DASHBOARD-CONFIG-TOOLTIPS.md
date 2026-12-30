@@ -611,14 +611,21 @@ One column of sections:
 - **Ready-made lists** (es: Listas prehechas, `cfg_sec_ah_lists`), the last section of the page: loads again the shopping lists that
   Agio delivers (the catalogue of `Agio.PrebuiltLists`, see "Shopping lists" in the Welcome). Built only while `Agio_AH` runs, as
   Columns.
-  - Look: the cards of the lists step of the Welcome, drawn by the same component (`Agio.UI.ListCards`), standing on the page with
-    no box around them. **Raid consumables (23)** has its description and its tick box; **Cheap dungeons** has its description and
-    the five role chips. The "Recommended" badge, the count of the picked lists, the hint and the panel of items stay in the
-    Welcome. The two cards are side by side, with the same height, while each one has 300 px; else one goes under the other. The
-    chips wrap.
-  - Under the cards, one line: the help text at the left ("The ones you already have go back to their original items. Favorites and
-    your lists are not touched."; it wraps in a narrow window) and the button **Load selected** (es: Cargar elegidas) at the right,
-    disabled while nothing is ticked.
+  - Look: the body of the lists step of the Welcome (step 7), without repeating its kicker, title or subtitle (the section heading
+    does that job). Drawn by the shared `Agio.UI.ListCards` component (cards and items panel), with the same two-column proportion
+    (`1fr` / `0.9fr`, separated by the look's `gap`).
+    - Left column: **Raid consumables (23)** with its description, the "Recommended" badge and its tick box; under it **Cheap
+      dungeons** with its description, the count of picked lists, the hint and the five role chips; under them the line about more
+      lists on agioah.com. Same order, texts, sizes, gaps and picked state as the Welcome.
+    - Right column: the **Que trae (N)** (`s_lists_has`) panel with the icons and names of the items of the list clicked last, its
+      own scroll, item tooltips, dimmed while that list is not ticked. Its height matches the left column height (never taller), so
+      the items scroll inside it. When the window is too narrow for two readable columns, the items panel stacks under the left
+      column with a fixed height.
+    - Names and icons not yet loaded fill in when the client answers (`GET_ITEM_INFO_RECEIVED`); nothing is requested while the
+      section is not on screen. Each window owns its own panel state (rows, clicked list and events).
+  - Under both columns, one line: the help text at the left ("The ones you already have go back to their original items. Favorites
+    and your lists are not touched."; it wraps in a narrow window) and the button **Load selected** (es: Cargar elegidas) at the
+    right, disabled while nothing is ticked.
   - **Load selected** loads every ticked list. A list that is missing (never imported, or deleted) comes back complete, with the
     items the player had removed from it, at the end of the lists. A list that is there holds its original items again, in their
     order: the items the player added, the changes and the groups are gone; it keeps its place and its name.

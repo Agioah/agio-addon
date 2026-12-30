@@ -1,8 +1,9 @@
--- Cards of the ready-made shopping lists (Agio.PrebuiltLists): one card with a tick box per single list, and the card of the
--- dungeon lists with one chip per role. One component for the two windows that offer the lists: the lists step of the Welcome
--- (UI/Welcome.lua) and the Ready-made lists section of the settings (UI/Config/ConfigAH.lua).
--- The owner keeps which lists are picked (`isPicked`, `onPick`) and sets the cards in its page; this file draws them, lays out
--- their inside and shows their state. Texts: UI/WelcomeStrings.lua (namespace `welcome`).
+-- Cards and items panel of the ready-made shopping lists (Agio.PrebuiltLists): one card with a tick box per single list, the
+-- card of the dungeon lists with one chip per role, and the scrollable panel of items for the list clicked last. One component
+-- for the two windows that offer the lists: the lists step of the Welcome (UI/Welcome.lua) and the Ready-made lists section of
+-- the settings (UI/Config/ConfigAH.lua).
+-- The owner keeps which lists are picked (`isPicked`, `onPick`) and places the cards and panel in its page; this file draws
+-- them, lays out their inside and shows their state. Texts: UI/WelcomeStrings.lua (namespace `welcome`).
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
@@ -16,9 +17,76 @@ local CHIP_H = 26               -- a role chip's height (the prototype's .chip)
 local CHIP_GAP = 6              -- between two chips, across and down
 local LIST_CARD_X = 13          -- the text x of a list card (1 px border + 12 px)
 local LABEL_LINE_H = 15.4       -- the 11 px label line of the prototype's .wl (1.4)
+local LABEL_GAP = 8             -- .wl margin-bottom
 local ROW_TOP = 9
+local BADGE_H = 17.4            -- the 11 px badge line with its 1 px padding
+local BADGE_PAD_X = 14          -- 7 px on each side of the badge's text
+local ITEM_ROW_H = 21           -- one item line
+local ITEM_ICON = 16            -- the item's icon, at the start of its line
+local ITEM_TEXT_X = 22          -- the name starts after the icon
+local ITEM_COL_GAP = 12         -- between two columns of items
+local ITEM_MIN_COL_W = 150      -- a column needs this width for its names; a narrower panel lists one column
+local ITEM_PANEL_DIM = 0.4      -- the panel's alpha while its list is not ticked
 -- Between two cards, one under the other.
 ListCards.ROW_GAP = 6
+-- Height of the items panel when stacked under the cards in a narrow window.
+ListCards.STACKED_PANEL_H = 200
+-- Minimum column widths for placing the cards and the items panel side by side.
+ListCards.MIN_LEFT_W = 260
+ListCards.MIN_RIGHT_W = 240
+
+-- Weak registry of live items panels so one GET_ITEM_INFO_RECEIVED listener refreshes every visible panel with no leaked
+-- references and no shared row/focus state.
+local livePanels = setmetatable({}, { __mode = "k" })
+local itemEventsWired = false
+
+local function WireItemEvents()
+	if itemEventsWired or not (Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function") then
+		return
+	end
+	itemEventsWired = true
+	Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
+		for p in pairs(livePanels) do
+			if p.panel and p.panel.IsVisible and p.panel:IsVisible() then
+				p:RefreshItems()
+			end
+		end
+	end)
+end
+
+--- Two-column split matching the Welcome step (.wsplit: 1fr and .9fr separated by the look's gap).
+---@param totalW number
+---@param gap number
+---@return number leftW, number rightW
+function ListCards.SplitWidths(totalW, gap)
+	local leftW = (totalW - gap) / 1.9
+	return leftW, totalW - gap - leftW
+end
+
+---@class AgioListCardBadge: Frame
+---@field text FontString
+
+--- Adds a small badge (the prototype's .badge.acc) to `card`.
+---@param card Frame
+---@param text string
+---@return AgioListCardBadge badge
+function ListCards.AddBadge(card, text)
+	local badge = _G.CreateFrame("Frame", nil, card, "BackdropTemplate")
+	---@cast badge AgioListCardBadge
+	Theme.Paint(badge, "badge.acc", {})
+	local label = Text.Create(badge, "accent", 10)
+	label:SetPoint("CENTER", badge, "CENTER", 0, 0)
+	label:SetText(text)
+	badge.text = label
+	badge:SetHeight(BADGE_H)
+	return badge
+end
+
+--- Sizes a badge to its text.
+---@param badge AgioListCardBadge
+function ListCards.SizeBadge(badge)
+	badge:SetWidth((badge.text:GetStringWidth() or 0) + BADGE_PAD_X)
+end
 
 local function T(key, ...)
 	return Agio.Strings.T("welcome", key, ...)
@@ -152,4 +220,184 @@ function Methods:Refresh()
 			role.chip:Restyle()
 		end
 	end
+end
+
+-- ---------------------------------------------------------------------------
+-- Items panel ("Qué trae (N)") with its own state, row pool and scroll frame.
+-- ---------------------------------------------------------------------------
+
+---@class AgioListItemsPanel
+---@field panel Frame
+---@field title FontString
+---@field container AgioKitScrollContainer
+---@field scrollChild Frame
+---@field rows table[]
+---@field focusKey string|nil
+---@field visibleCount number
+---@field itemCols number
+local PanelMethods = {}
+PanelMethods.__index = PanelMethods
+
+--- Creates an items panel as a child of `parent`. Each instance owns its rows, focus key and scroll frame.
+---@param parent Frame
+---@param opts { initialKey: string|nil }|nil
+---@return AgioListItemsPanel
+function ListCards.CreateItemsPanel(parent, opts)
+	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
+	local maxItems = 0
+	for _, preset in ipairs(catalog) do
+		maxItems = math.max(maxItems, #preset.items)
+	end
+	local initialKey = (opts and opts.initialKey) or (catalog[1] and catalog[1].key) or nil
+
+	local panel = _G.CreateFrame("Frame", nil, parent, "BackdropTemplate")
+	Theme.Paint(panel, "popup", { kind = "inset" })
+	local panelTitle = Text.Create(panel, "section", 10)
+	panelTitle:SetJustifyH("LEFT")
+	panelTitle:SetWordWrap(false)
+	local container, _, scrollChild = Agio.Kit.CreateSlimScrollFrame(panel, {})
+	local rows = {}
+	for i = 1, maxItems do
+		local row = _G.CreateFrame("Frame", nil, scrollChild)
+		row:EnableMouse(true)
+		local icon = row:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(ITEM_ICON, ITEM_ICON)
+		icon:SetPoint("LEFT", row, "LEFT", 0, 0)
+		icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
+		local name = Text.Create(row, "text", 11)
+		name:SetJustifyH("LEFT")
+		name:SetWordWrap(false)
+		name:SetPoint("LEFT", row, "LEFT", ITEM_TEXT_X, 0)
+		local entry = { id = nil, frame = row, icon = icon, name = name, textW = 0, named = false, iconKnown = false }
+		row:SetScript("OnEnter", function()
+			if entry.id then
+				Agio.Kit.ShowItemTooltip(row, { itemID = entry.id })
+			end
+		end)
+		row:SetScript("OnLeave", function()
+			Agio.Kit.HideItemTooltip()
+		end)
+		rows[i] = entry
+	end
+
+	local self = setmetatable({
+		panel = panel,
+		title = panelTitle,
+		container = container,
+		scrollChild = scrollChild,
+		rows = rows,
+		focusKey = initialKey,
+		visibleCount = 0,
+		itemCols = 1,
+	}, PanelMethods)
+	livePanels[self] = true
+	WireItemEvents()
+	return self
+end
+
+function PanelMethods:ListShown()
+	return Agio.PrebuiltLists and Agio.PrebuiltLists.ByKey(self.focusKey) or nil
+end
+
+function PanelMethods:SetFocus(key)
+	self.focusKey = key
+end
+
+function PanelMethods:GetFocus()
+	return self.focusKey
+end
+
+--- Fills the names and icons the rows still lack (only when visible, or called explicitly during layout/refresh).
+function PanelMethods:RefreshItems()
+	if self.panel.IsVisible and not self.panel:IsVisible() then
+		return
+	end
+	for _, row in ipairs(self.rows) do
+		if row.id then
+			if not row.iconKnown then
+				local icon = Agio.ItemInfo.InstantIcon(row.id)
+				if icon then
+					row.icon:SetTexture(icon)
+					row.iconKnown = true
+				end
+			end
+			if not row.named then
+				local name, shipped = Agio.ItemInfo.Shown(row.id)
+				if name then
+					row.named = not shipped
+					row.fullName = (not shipped) and name or nil
+					row.name:SetTextColor(Theme.QualityColor(Agio.ItemInfo.Quality(row.id)))
+					if row.textW > 0 then
+						Text.Fit(row.name, name, row.textW)
+					else
+						row.name:SetText(name)
+					end
+				end
+			end
+		end
+	end
+end
+
+--- Updates the panel rows, title and dimmed state for the current focus list.
+---@param isTicked boolean
+function PanelMethods:ShowItems(isTicked)
+	local list = self:ListShown()
+	local items = list and list.items or {}
+	self.visibleCount = #items
+	for i, entry in ipairs(self.rows) do
+		local id = items[i]
+		if id then
+			if entry.id ~= id then
+				entry.id = id
+				entry.named = false
+				entry.fullName = nil
+				entry.iconKnown = false
+				entry.icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
+				entry.name:SetText("")
+			end
+			entry.frame:Show()
+		else
+			entry.id = nil
+			entry.frame:Hide()
+		end
+	end
+	self.container:UpdateScroll(math.ceil(self.visibleCount / self.itemCols) * ITEM_ROW_H)
+	Text.SetComposed(self.title, function()
+		local current = self:ListShown()
+		return Text.Upper(string.format(T("s_lists_has"), current and #current.items or 0))
+	end)
+	self.panel:SetAlpha(isTicked and 1 or ITEM_PANEL_DIM)
+	self:RefreshItems()
+end
+
+--- Lays out the panel at width `w` and height `h` and arranges the item rows in 1 or 2 columns.
+---@param w number
+---@param h number
+function PanelMethods:Layout(w, h)
+	local padX, padTop, padBottom = Cards.PAD_X, Cards.PAD_TOP, Cards.PAD_BOTTOM
+	self.panel:SetSize(w, h)
+	local labelW = w - 2 * padX
+	Cards.At(self.title, self.panel, padX, padTop, labelW)
+	local listTop = padTop + Cards.Lines(self.title) * LABEL_LINE_H + LABEL_GAP
+	self.container:ClearAllPoints()
+	self.container:SetPoint("TOPLEFT", self.panel, "TOPLEFT", padX, -listTop)
+	self.container:SetPoint("BOTTOMRIGHT", self.panel, "BOTTOMRIGHT", -padX, padBottom)
+
+	local childW = labelW - 6
+	local cols = (childW - ITEM_COL_GAP) / 2 >= ITEM_MIN_COL_W and 2 or 1
+	local colW = cols == 2 and (childW - ITEM_COL_GAP) / 2 or childW
+	self.itemCols = cols
+	for i, entry in ipairs(self.rows) do
+		local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
+		entry.frame:ClearAllPoints()
+		entry.frame:SetPoint("TOPLEFT", self.scrollChild, "TOPLEFT", col * (colW + ITEM_COL_GAP), -line * ITEM_ROW_H)
+		entry.frame:SetSize(colW, ITEM_ROW_H)
+		entry.textW = colW - ITEM_TEXT_X
+		entry.name:SetWidth(entry.textW)
+		if entry.named then
+			Text.Fit(entry.name, entry.fullName, entry.textW)
+		end
+	end
+	self.container:UpdateScroll(math.ceil(self.visibleCount / cols) * ITEM_ROW_H)
+	self:RefreshItems()
 end

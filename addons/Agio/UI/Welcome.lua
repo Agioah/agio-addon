@@ -1053,81 +1053,24 @@ end
 local SHOW_MORE_LISTS_LINK = true
 
 --- The prebuilt lists step: toggle cards on the left (the dungeon lists share one card of role chips), the items of the list
---- the player clicked last on the right (dimmed while that list is not ticked).
-local ITEM_ROW_H = 21          -- one item line
-local ITEM_ICON = 16           -- the item's icon, at the start of its line
-local ITEM_TEXT_X = 22         -- the name starts after the icon
-local ITEM_COL_GAP = 12        -- between two columns of items
-local ITEM_MIN_COL_W = 150     -- a column needs this width for its names; a narrower panel lists one column
+--- the player clicked last on the right (dimmed while that list is not ticked). Both windows share UI/ListCards.lua.
 local ITEM_PANEL_BOTTOM = 14   -- room kept under the items panel, above the footer
-local ITEM_PANEL_DIM = 0.4     -- the panel's alpha while its list is not ticked
-local listItemRows = {}        -- the item rows of the lists step: { id, name, icon, textW, named, iconKnown }
 local listRoleChips = {}       -- the dungeon role chips of the lists step: { preset, chip }
-local listItemEvents = false
-
---- Sets the names and icons the rows still lack. The client is asked once per item (ItemInfo.Request), and the answer
---- arrives as GET_ITEM_INFO_RECEIVED, so a row with no name yet shows its icon and fills in when the name comes.
-local function RefreshItemRows()
-	for _, row in ipairs(listItemRows) do
-		if not row.iconKnown then
-			local icon = Agio.ItemInfo.InstantIcon(row.id)
-			if icon then
-				row.icon:SetTexture(icon)
-				row.iconKnown = true
-			end
-		end		if not row.named then
-			-- The name Agio ships shows while the client has none (the item is requested), and only the client's name is kept on
-			-- the row (row.named): the shipped one is read again on the next answer.
-			local name, shipped = Agio.ItemInfo.Shown(row.id)
-			if name then
-				row.named = not shipped
-				row.fullName = (not shipped) and name or nil
-				row.name:SetTextColor(Theme.QualityColor(Agio.ItemInfo.Quality(row.id)))
-				if row.textW > 0 then
-					Text.Fit(row.name, name, row.textW)
-				else
-					row.name:SetText(name)
-				end
-			end
-		end
-	end
-end
-
-local function WireListItemEvents()
-	if listItemEvents or not (Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function") then
-		return
-	end
-	listItemEvents = true
-	Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
-		if state.frame and state.frame:IsShown() then
-			RefreshItemRows()
-		end
-	end)
-end
-
-local LABEL_LINE_H = 15.4       -- the 11 px label line of the prototype's .wl (1.4)
-local LABEL_GAP = 8             -- .wl margin-bottom
 
 local function BuildLists(page)
 	local header = Header(page, "s_lists_kicker", "s_lists_title", "s_lists_sub")
 	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
 	local cardGap = Agio.UI.ListCards.ROW_GAP
-	local maxItems = 0
-	for _, preset in ipairs(catalog) do
-		maxItems = math.max(maxItems, #preset.items)
-	end
 
-	-- The list the items panel shows: the one the player clicked last (a session choice, not a preference). At the start it
-	-- is the first list of the catalog. visibleCount and itemCols are the panel's own state: the items shown now and the
-	-- columns of the last layout.
-	local focusKey = catalog[1] and catalog[1].key or nil
-	local visibleCount = 0
-	local itemCols = 1
+	-- The items panel: owns its own focusKey, rows, scroll frame and GET_ITEM_INFO_RECEIVED refresh.
+	local itemsPanel = Agio.UI.ListCards.CreateItemsPanel(page, {
+		initialKey = catalog[1] and catalog[1].key or nil,
+	})
 
 	--- Ticks or unticks a list of the draft, makes it the one the panel shows, and repaints the window.
 	local function PickList(preset)
 		Current().lists[preset.key] = not Current().lists[preset.key]
-		focusKey = preset.key
+		itemsPanel:SetFocus(preset.key)
 		ChooseDraft("list:" .. preset.key, Current().lists[preset.key])
 	end
 
@@ -1143,70 +1086,6 @@ local function BuildLists(page)
 		if item.preset.recommended then
 			item.card.badge = NewBadge(item.card, "s_lists_badge")
 		end
-	end
-
-	-- The items panel: its title, then the items of the list it shows, in a pool of rows as long as the longest list.
-	local function ListShown()
-		return Agio.PrebuiltLists and Agio.PrebuiltLists.ByKey(focusKey) or nil
-	end
-	local function PanelTitleText()
-		local list = ListShown()
-		return Text.Upper(string.format(T("s_lists_has"), list and #list.items or 0))
-	end
-	local panel = CreateFrame("Frame", nil, page, "BackdropTemplate")
-	Theme.Paint(panel, "popup", { kind = "inset" })
-	local panelTitle = Text.Create(panel, "section", 10)
-	panelTitle:SetJustifyH("LEFT")
-	panelTitle:SetWordWrap(false)
-	local container, _, scrollChild = Agio.Kit.CreateSlimScrollFrame(panel, {})
-	listItemRows = {}
-	for i = 1, maxItems do
-		local row = CreateFrame("Frame", nil, scrollChild)
-		row:EnableMouse(true)
-		local icon = row:CreateTexture(nil, "ARTWORK")
-		icon:SetSize(ITEM_ICON, ITEM_ICON)
-		icon:SetPoint("LEFT", row, "LEFT", 0, 0)
-		icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
-		local name = Text.Create(row, "text", 11)
-		name:SetJustifyH("LEFT")
-		name:SetWordWrap(false)
-		name:SetPoint("LEFT", row, "LEFT", ITEM_TEXT_X, 0)
-		local entry = { id = nil, frame = row, icon = icon, name = name, textW = 0, named = false, iconKnown = false }
-		row:SetScript("OnEnter", function()
-			if entry.id then
-				Agio.Kit.ShowItemTooltip(row, { itemID = entry.id })
-			end
-		end)
-		row:SetScript("OnLeave", function()
-			Agio.Kit.HideItemTooltip()
-		end)
-		listItemRows[i] = entry
-	end
-	WireListItemEvents()
-
-	--- Fills the item rows with the items of the list the panel shows; the rows past its end are hidden.
-	local function ShowFocusItems()
-		local list = ListShown()
-		local items = list and list.items or {}
-		visibleCount = #items
-		for i, entry in ipairs(listItemRows) do
-			local id = items[i]
-			if id then
-				if entry.id ~= id then
-					entry.id = id
-					entry.named = false
-					entry.fullName = nil
-					entry.iconKnown = false
-					entry.icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
-					entry.name:SetText("")
-				end
-				entry.frame:Show()
-			else
-				entry.id = nil
-				entry.frame:Hide()
-			end
-		end
-		container:UpdateScroll(math.ceil(visibleCount / itemCols) * ITEM_ROW_H)
 	end
 
 	-- The pointer to the rest of the lists, under the cards. It stays off until the page on the website exists.
@@ -1234,42 +1113,15 @@ local function BuildLists(page)
 			-- The panel runs from the cards' top down to the footer: the free height of the step.
 			local view = state.clip and (state.clip:GetHeight() - KICKER_BLEED) or 400
 			local panelH = math.max(160, view - y - ITEM_PANEL_BOTTOM)
-			panel:ClearAllPoints()
-			panel:SetPoint("TOPLEFT", page, "TOPLEFT", LeftWidth() + SplitGap(), -y)
-			panel:SetSize(RightWidth(), panelH)
-			local labelW = RightWidth() - 2 * CARD_X
-			At(panelTitle, panel, CARD_X, CARD_TOP, labelW)
-			local listTop = CARD_TOP + Lines(panelTitle) * LABEL_LINE_H + LABEL_GAP
-			container:ClearAllPoints()
-			container:SetPoint("TOPLEFT", panel, "TOPLEFT", CARD_X, -listTop)
-			container:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -CARD_X, CARD_BOTTOM)
-
-			-- One column when the panel is narrow, two when the names have room; the list scrolls past the panel's height.
-			local childW = labelW - 6
-			local cols = (childW - ITEM_COL_GAP) / 2 >= ITEM_MIN_COL_W and 2 or 1
-			local colW = cols == 2 and (childW - ITEM_COL_GAP) / 2 or childW
-			itemCols = cols
-			for i, entry in ipairs(listItemRows) do
-				local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
-				entry.frame:ClearAllPoints()
-				entry.frame:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", col * (colW + ITEM_COL_GAP), -line * ITEM_ROW_H)
-				entry.frame:SetSize(colW, ITEM_ROW_H)
-				entry.textW = colW - ITEM_TEXT_X
-				entry.name:SetWidth(entry.textW)
-				if entry.named then
-					Text.Fit(entry.name, entry.fullName, entry.textW)
-				end
-			end
-			container:UpdateScroll(math.ceil(visibleCount / cols) * ITEM_ROW_H)
-			RefreshItemRows()
+			itemsPanel.panel:ClearAllPoints()
+			itemsPanel.panel:SetPoint("TOPLEFT", page, "TOPLEFT", LeftWidth() + SplitGap(), -y)
+			itemsPanel:Layout(RightWidth(), panelH)
 		end,
 		refresh = function()
 			cards:Refresh()
-			ShowFocusItems()
-			Text.SetComposed(panelTitle, PanelTitleText)
-			local ticked = focusKey ~= nil and Current().lists[focusKey] == true
-			panel:SetAlpha(ticked and 1 or ITEM_PANEL_DIM)
-			RefreshItemRows()
+			local focus = itemsPanel:GetFocus()
+			local ticked = focus ~= nil and Current().lists[focus] == true
+			itemsPanel:ShowItems(ticked)
 		end,
 	}
 end
