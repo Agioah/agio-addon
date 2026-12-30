@@ -672,7 +672,7 @@ function TitleBar.Place(frame, bar, title, closeBtn, opts)
   Theme.Parts.TitleBar(frame, bar, title, closeBtn, {
     closeInset = o.closeInset,
     titleInset = o.titleInset,
-    logo = o.logo == nil and "minimap" or o.logo,
+    logo = o.logo == nil and true or o.logo,
     logoSize = o.logoSize or 18,
   })
 end

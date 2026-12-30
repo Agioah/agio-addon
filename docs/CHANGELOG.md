@@ -38,8 +38,11 @@ What changed for players in each version. The section of a version is also its t
 - Sell: the comparison with the NPC now counts the deposit, for the duration you choose. Units under 20 copper show no fee, since
   5 % of one does not reach 1 copper (#259).
 - If the game blocks a posting or a cancellation, Agio says so at once and does not count it as done (#244).
-- Settings > Auction House has a new section, **Ready-made lists**: tick the lists you want, as in the welcome, and load them. One
-  you deleted comes back, and one you have goes back to its original items. Favorites and your own lists are never touched (#260).
+- Settings > Auction House has a new section, **Ready-made lists**: the same cards, role chips, item preview panel and agioah.com
+  link as step 7 of the welcome. Tick the lists you want and load them. One you deleted comes back, and one you have goes back to
+  its original items. Favorites and your own lists are never touched (#260).
+- Question and message boxes now show the **(A)** mark of the windows instead of the old grey icon, and follow changes of look and
+  accent colour. The addon list icon also uses the **(A)** mark in copper (#261).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).
 - The price history and the item lists are prepared the first time you open the Auction House, no longer at every login (#242).
 

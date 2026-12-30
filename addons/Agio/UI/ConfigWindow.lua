@@ -807,6 +807,12 @@ local function BuildConfigContent(parent)
 	local confirmTitle = Agio.Theme.Text.Create(confirmBar, "bar_title", Agio.Theme.TitleBar.Value("title_size", 12))
 	confirmTitle:SetWordWrap(false)
 	Agio.Theme.TitleBar.Place(confirmBox, confirmBar, confirmTitle, confirmClose, { titleInset = 10, closeInset = 4 })
+	if Theme.OnChange then
+		Theme.OnChange(function()
+			confirmBar:SetHeight(Agio.Theme.TitleBar.Height())
+			Agio.Theme.TitleBar.Place(confirmBox, confirmBar, confirmTitle, confirmClose, { titleInset = 10, closeInset = 4 })
+		end)
+	end
 
 	local confirmMsg = Theme.CreateText(confirmContent, "text", 11)
 	confirmMsg:SetPoint("TOPLEFT", confirmBar, "BOTTOMLEFT", 13, -10)
