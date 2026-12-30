@@ -1,6 +1,7 @@
 -- The Sell view's price hints: the player's price line ("Tu precio") in the competition list, which marks where the posting
--- lands, and the reason a disabled Publicar gives on hover. The price box opens on the lowest price for sale
--- (SellPlanner.OpeningPrice, #160); nothing here chooses a price or posts an auction.
+-- lands, and the tooltip of Publicar on hover: its action name when the label is hidden, then the reason it is disabled.
+-- The price box opens on the lowest price for sale (SellPlanner.OpeningPrice, #160); nothing here chooses a price or
+-- posts an auction.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
@@ -37,10 +38,10 @@ if Agio.Strings and Agio.Strings.Register then
 	})
 end
 
--- The reason tooltip in use: the frame that shows it. Its reader gives the reason now, or nil when the frame is enabled. A
--- frame that is hidden, or that the pointer leaves, drops it.
+-- The tooltip in use: the frame that shows it. Its readers give its lines now (action name, then reason), or none.
+-- A frame that is hidden, or that the pointer leaves, drops it.
 local reasonOwner = nil
--- The reader of each frame that shows a reason (weak keys: a frame that is gone takes its reader with it).
+-- The readers of each frame that shows a tooltip (weak keys: a frame that is gone takes its readers with it).
 local reasonStates = setmetatable({}, { __mode = "k" })
 
 local function DropReason(frame)
@@ -51,22 +52,32 @@ local function DropReason(frame)
 end
 
 local function ShowReasonFor(frame)
-	local reader = reasonStates[frame]
-	local reason = reader and reader() or nil
-	if not reason then
+	local state = reasonStates[frame]
+	local lines = {}
+	local name = state and state.name and state.name() or nil
+	if name then
+		lines[#lines + 1] = name
+	end
+	local reason = state and state.reason and state.reason() or nil
+	if reason then
+		lines[#lines + 1] = reason
+	end
+	if #lines == 0 then
 		DropReason(frame)
 		return
 	end
 	reasonOwner = frame
-	Agio.Theme.Tooltip.ShowLines(frame, { reason })
+	Agio.Theme.Tooltip.ShowLines(frame, lines)
 end
 
 --- Makes `frame` show the reason it is disabled while the pointer is over it; enabled, it shows nothing. `reason` is a function
---- returning the reason text or nil, read at each show. Hooks only: the frame keeps its own scripts (a button keeps its look).
+--- returning the reason text or nil, read at each show. `name` (optional) returns the action name, shown first, or nil
+--- when there is none to show (the frame keeps its visible label). Hooks only: the frame keeps its own scripts.
 ---@param frame Frame
 ---@param reason fun(): string|nil
-function SellPriceHint.BindReason(frame, reason)
-	reasonStates[frame] = reason
+---@param name (fun(): string|nil)|nil
+function SellPriceHint.BindReason(frame, reason, name)
+	reasonStates[frame] = { reason = reason, name = name }
 	frame:HookScript("OnEnter", function(self)
 		ShowReasonFor(self)
 	end)
