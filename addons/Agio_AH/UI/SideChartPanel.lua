@@ -77,6 +77,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Horas: faltan datos (%d/%d d)",
 			en = "Hours: need more data (%d/%d d)",
 		},
+		best_time_flat_days = {
+			es = "Días: sin diferencia clara",
+			en = "Weekdays: no clear difference",
+		},
+		best_time_flat_hours = {
+			es = "Horas: sin diferencia clara",
+			en = "Hours: no clear difference",
+		},
 		wday_1 = { es = "domingo", en = "Sunday" },
 		wday_2 = { es = "lunes", en = "Monday" },
 		wday_3 = { es = "martes", en = "Tuesday" },
@@ -820,10 +828,10 @@ function SideChart.Create(parent)
 	-- Best time to buy and sell (#217): inset box right under the legend, shown while the chart is shown.
 	local bestTimeBox = CreateFrame("Frame", nil, content)
 	Theme.Paint(bestTimeBox, "inset")
-	local bestTimeTitle = Theme.CreateText(bestTimeBox, "tiny_caps", "muted")
+	local bestTimeTitle = Theme.CreateText(bestTimeBox, "caps", "muted")
 	bestTimeTitle:SetPoint("TOPLEFT", bestTimeBox, "TOPLEFT", 10, -7)
 	bestTimeTitle:SetWordWrap(false)
-	bestTimeTitle:SetText(Text("best_time_title"))
+	Theme.Text.SetComposed(bestTimeTitle, function() return Theme.Text.Caps(Text("best_time_title")) end)
 	local bestTimeRows = {}
 	for i = 1, 3 do
 		local lbl = Theme.CreateText(bestTimeBox, "small", "muted")
@@ -832,11 +840,16 @@ function SideChart.Create(parent)
 		local val = Theme.CreateText(bestTimeBox, "small", "good")
 		val:SetJustifyH("RIGHT")
 		val:SetWordWrap(false)
-		bestTimeRows[i] = { label = lbl, value = val }
+		local rule = bestTimeBox:CreateTexture(nil, "OVERLAY")
+		rule:SetHeight(1)
+		local ruleTok = Theme.Token("rule")
+		Theme.Color(rule, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
+		rule:Hide()
+		bestTimeRows[i] = { label = lbl, value = val, rule = rule }
 	end
 	local shownBestTimeRows = 0
 	local function LayoutBestTime(w)
-		local y = 22
+		local y = 24
 		for i = 1, 3 do
 			local r = bestTimeRows[i]
 			if i <= shownBestTimeRows then
@@ -847,13 +860,22 @@ function SideChart.Create(parent)
 				r.value:SetPoint("TOPRIGHT", bestTimeBox, "TOPRIGHT", -10, -y)
 				r.label:Show()
 				r.value:Show()
-				y = y + 16
+				y = y + 18
+				if i < shownBestTimeRows then
+					r.rule:ClearAllPoints()
+					r.rule:SetPoint("TOPLEFT", bestTimeBox, "TOPLEFT", 10, -(y - 3))
+					r.rule:SetPoint("TOPRIGHT", bestTimeBox, "TOPRIGHT", -10, -(y - 3))
+					r.rule:Show()
+				else
+					r.rule:Hide()
+				end
 			else
 				r.label:Hide()
 				r.value:Hide()
+				r.rule:Hide()
 			end
 		end
-		local h = y + 6
+		local h = y + 4
 		bestTimeBox:SetSize(math.max(1, w), h)
 		return h
 	end
@@ -870,10 +892,11 @@ function SideChart.Create(parent)
 				value = string.format("%+d %%", bt.buyDayPct or 0),
 				tone = "good",
 			}
+		elseif bt.daysFlat then
 			lines[#lines + 1] = {
-				label = Text("best_time_sell", Text("wday_" .. tostring(bt.sellDay))),
-				value = string.format("%+d %%", bt.sellDayPct or 0),
-				tone = "good",
+				label = Text("best_time_flat_days"),
+				value = "",
+				tone = "muted",
 			}
 		else
 			lines[#lines + 1] = {
@@ -889,11 +912,24 @@ function SideChart.Create(parent)
 				value = string.format("%+d %%", bt.buyBucketPct or 0),
 				tone = "good",
 			}
+		elseif bt.hoursFlat then
+			lines[#lines + 1] = {
+				label = Text("best_time_flat_hours"),
+				value = "",
+				tone = "muted",
+			}
 		else
 			lines[#lines + 1] = {
 				label = Text("best_time_need_hours", bt.hourDayCount or 0, bt.minHourDays or 3),
 				value = "",
 				tone = "muted",
+			}
+		end
+		if bt.hasDays then
+			lines[#lines + 1] = {
+				label = Text("best_time_sell", Text("wday_" .. tostring(bt.sellDay))),
+				value = string.format("%+d %%", bt.sellDayPct or 0),
+				tone = "good",
 			}
 		end
 		shownBestTimeRows = math.min(3, #lines)

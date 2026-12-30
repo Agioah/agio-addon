@@ -246,15 +246,19 @@ provider; its single adapter-access function is `ProviderAdapter`.
   (`PriceEngine.SLOW_SALES_PER_DAY = 1`). `nil` or `0` is unknown, never slow (#216).
 - `GetBestTime(itemKey, nowDay, nowHour) -> table`: computes the cheapest and most expensive weekday and 6-hour window from
   real stored prices only (`GetSeries` for `"90D"` and `"7D"`, handling both `History365` schema 4 and `pricebook_history`
-  formats). Stored day and hour keys are UTC; weekdays (`1..7`, Sunday = 1) and 6-hour buckets (`00–06`, `06–12`, `12–18`,
-  `18–24`) use the **local clock** (`Agio.LocalTime` / `date("*t")`, falling back to UTC when `date` is absent). Weekdays
-  require at least 14 distinct days of data (`BEST_TIME_MIN_DAYS = 14`); hours require at least 3 distinct local days
-  (`BEST_TIME_MIN_HOUR_DAYS = 3`). Returns `{ hasDays, dayCount, minDays, buyDay, buyDayPct, sellDay, sellDayPct, hasHours,
-  hourDayCount, minHourDays, buyBucket, buyBucketPct, sellBucket, sellBucketPct }` (#217).
+  formats). Daily points keep the weekday of their **stored UTC day key** (`1..7`, Sunday = 1) so daily comparisons never
+  shift across time zones; each weekday requires at least 2 distinct dates (`BEST_TIME_MIN_WEEKDAY_DATES = 2`) before it can
+  win. 6-hour buckets (`00–06`, `06–12`, `12–18`, `18–24`) use the **local clock** (`Agio.LocalTime`). Weekdays require at
+  least 14 distinct days of data (`BEST_TIME_MIN_DAYS = 14`); hours require at least 3 distinct local days
+  (`BEST_TIME_MIN_HOUR_DAYS = 3`). When the best and worst differ by less than 3 % of the average (`BEST_TIME_MIN_SPREAD_PCT
+  = 3`), `daysFlat` or `hoursFlat` is true and no recommendation is shown. Returns `{ hasDays, daysFlat, dayCount, minDays,
+  buyDay, buyDayPct, sellDay, sellDayPct, hasHours, hoursFlat, hourDayCount, minHourDays, buyBucket, buyBucketPct, sellBucket,
+  sellBucketPct }` (#217).
 - `GetOwnSalesPerDay(itemKey, nowSec) -> number|nil, integer`: the player's own units sold per day over the last 14 local days
-  (`OWN_SALES_DAYS = 14`), reading `Agio.AccountingLedger.EntriesBetween` only when the accounting store is already loaded
-  (never loading `Agio_Accounting` at login or first open, #242). Counts each sale (`kind == "sale"`) once, deduplicating
-  matching `(ts, char, qty, total, buyer)` rows. Returns `nil, count` below 3 sales (`OWN_SALES_MIN_COUNT = 3`) (#224).
+  (`OWN_SALES_DAYS = 14`), reading through the lazy reader registered by `Agio_Accounting` (`RegisterOwnSalesReader`; never
+  loading accounting at login or first open, #242). `AccountingLedger` has no per-sale unique id (mail deduplication happens
+  upstream in `acc.soldMails`), so every `kind == "sale"` row is counted (including two real sales of the same item, amount
+  and buyer in the same second). Returns `nil, count` below 3 sales (`OWN_SALES_MIN_COUNT = 3`) (#224).
 - `GetHousePrices(itemKey) -> { own, open, horde, alliance, neutral }`: the price of the item in each auction house. See
   "Auction House prices by house".
 - `GetHouseStats(itemKey, houseKey) -> table|nil`: the market figures of one house from the houses file.

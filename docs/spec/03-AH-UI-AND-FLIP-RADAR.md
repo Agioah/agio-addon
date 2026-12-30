@@ -1749,12 +1749,14 @@ The owned counts of this window are read through `Agio.Inventory` only (`docs/sp
 
 ## Market marks (#216, #217, #224)
 
-- **Sniper slow label (#216):** a group row shows the label `Lento` / `Slow` (warning tone) right after its lot count when
-  `PriceEngine.IsSlowSeller(salesPerDay)` is true (`0 < salesPerDay < 1`). With no sales data nothing is shown.
+- **Sniper slow label (#216):** a group row shows the core warning badge (`badge.warn`) `Lento` / `Slow` right after its lot
+  count when `PriceEngine.IsSlowSeller(salesPerDay)` is true (`0 < salesPerDay < 1`). With no sales data nothing is shown.
 - **Side chart best time (#217):** below the legend and above the request button (while the chart is shown), an inset box
-  titled `MEJOR MOMENTO` / `BEST TIME` shows the cheapest weekday and 6-hour window to buy and the most expensive weekday to
-  sell, with their percentage difference from the average, from `PriceEngine.GetBestTime`. When there are fewer than 14 days
-  for weekdays or fewer than 3 local days for hours, the box says so instead of showing a recommendation.
+  titled `MEJOR MOMENTO` / `BEST TIME` (same caps role as the house section title) shows, with rule lines between rows, the
+  cheapest weekday, the cheapest 6-hour window and the most expensive weekday, with their percentage difference from the average
+  (negative when buying, positive when selling), from `PriceEngine.GetBestTime`. When there are fewer than 14 days for weekdays
+  or fewer than 3 local days for hours, the box says so; when best and worst differ by less than 3 % of the average, it says
+  there is no clear difference.
 - **Side chart own sales and empty sales (#224):** in the first stats box, right below `Ventas/día` / `Sales/day`, a row
   `Tus ventas/día` / `Your sales/day` shows the player's own units sold per day over the last 14 local days from 3 sales up
   (`PriceEngine.GetOwnSalesPerDay`), or `—` otherwise. When `Ventas/día` has no sales data, it shows `Sin datos de ventas` /

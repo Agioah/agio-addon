@@ -2048,9 +2048,11 @@ function PriceEngine.IsSlowSeller(salesPerDay)
 	return n ~= nil and n > 0 and n < PriceEngine.SLOW_SALES_PER_DAY
 end
 
---- Minimum distinct days required for best-time weekday and hour recommendations (#217).
+--- Minimum distinct days, dates per weekday, and spread (% of average) for best-time recommendations (#217).
 PriceEngine.BEST_TIME_MIN_DAYS = 14
 PriceEngine.BEST_TIME_MIN_HOUR_DAYS = 3
+PriceEngine.BEST_TIME_MIN_WEEKDAY_DATES = 2
+PriceEngine.BEST_TIME_MIN_SPREAD_PCT = 3
 
 local function BestTimePointPrice(pt)
 	if type(pt) ~= "table" then
@@ -2065,15 +2067,9 @@ local function BestTimePointPrice(pt)
 	return nil
 end
 
-local function LocalWeekdayOfDayKey(dayKey)
-	local sec = math.floor(dayKey) * 86400 + 43200
-	if type(_G.date) == "function" then
-		local t = _G.date("*t", sec)
-		if type(t) == "table" and type(t.wday) == "number" then
-			return t.wday
-		end
-	end
-	-- Fallback UTC weekday (1970-01-01 was Thursday = 5 in Lua wday where Sunday = 1).
+-- Exact weekday of a stored UTC day key (1970-01-01 was Thursday = 5 in Lua wday where Sunday = 1).
+-- Keeps the stored UTC day's weekday so daily points never shift across time zones (#217).
+local function StoredWeekdayOfDayKey(dayKey)
 	return ((math.floor(dayKey) + 4) % 7) + 1
 end
 
@@ -2094,7 +2090,9 @@ local function LocalHourKeyOf(hourKey)
 end
 
 --- Best weekday and 6-hour window to buy and sell from real stored prices only (#217).
---- Stored day and hour keys are UTC; weekdays (1..7, Sunday = 1) and 6-hour buckets (0..3 for 00-06..18-24) use the local clock.
+--- Daily points keep the weekday of their stored UTC day key (1..7, Sunday = 1) and require at least 2 distinct dates per
+--- weekday to compete. 6-hour buckets (0..3 for 00-06..18-24) use the local clock. When best and worst differ by less than
+--- BEST_TIME_MIN_SPREAD_PCT (3%) of the average, the corresponding *Flat flag is set instead of recommending a time.
 --- Handles both History365 schema 4 and pricebook_history through GetSeries.
 ---@param itemKey string|number|table
 ---@param nowDay number|nil
@@ -2103,6 +2101,7 @@ end
 function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 	local result = {
 		hasDays = false,
+		daysFlat = false,
 		dayCount = 0,
 		minDays = PriceEngine.BEST_TIME_MIN_DAYS,
 		buyDay = nil,
@@ -2110,6 +2109,7 @@ function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 		sellDay = nil,
 		sellDayPct = nil,
 		hasHours = false,
+		hoursFlat = false,
 		hourDayCount = 0,
 		minHourDays = PriceEngine.BEST_TIME_MIN_HOUR_DAYS,
 		buyBucket = nil,
@@ -2136,7 +2136,7 @@ function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 			if not seenDays[dayKey] then
 				seenDays[dayKey] = true
 				result.dayCount = result.dayCount + 1
-				local wday = LocalWeekdayOfDayKey(dayKey)
+				local wday = StoredWeekdayOfDayKey(dayKey)
 				daySum[wday] = (daySum[wday] or 0) + price
 				dayCnt[wday] = (dayCnt[wday] or 0) + 1
 				totalSum = totalSum + price
@@ -2148,7 +2148,7 @@ function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 		local avg = totalSum / totalCnt
 		local minDay, minAvg, maxDay, maxAvg = nil, nil, nil, nil
 		for wday = 1, 7 do
-			if dayCnt[wday] and dayCnt[wday] > 0 then
+			if dayCnt[wday] and dayCnt[wday] >= PriceEngine.BEST_TIME_MIN_WEEKDAY_DATES then
 				local wAvg = daySum[wday] / dayCnt[wday]
 				if minAvg == nil or wAvg < minAvg then
 					minAvg, minDay = wAvg, wday
@@ -2159,11 +2159,16 @@ function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 			end
 		end
 		if minDay and maxDay then
-			result.hasDays = true
-			result.buyDay = minDay
-			result.buyDayPct = PctDelta(minAvg, avg)
-			result.sellDay = maxDay
-			result.sellDayPct = PctDelta(maxAvg, avg)
+			local spreadPct = (avg > 0) and (((maxAvg - minAvg) / avg) * 100) or 0
+			if spreadPct < PriceEngine.BEST_TIME_MIN_SPREAD_PCT then
+				result.daysFlat = true
+			else
+				result.hasDays = true
+				result.buyDay = minDay
+				result.buyDayPct = PctDelta(minAvg, avg)
+				result.sellDay = maxDay
+				result.sellDayPct = PctDelta(maxAvg, avg)
+			end
 		end
 	end
 
@@ -2205,11 +2210,16 @@ function PriceEngine.GetBestTime(itemKey, nowDay, nowHour)
 			end
 		end
 		if minB ~= nil and maxB ~= nil then
-			result.hasHours = true
-			result.buyBucket = minB
-			result.buyBucketPct = PctDelta(minAvg, avg)
-			result.sellBucket = maxB
-			result.sellBucketPct = PctDelta(maxAvg, avg)
+			local spreadPct = (avg > 0) and (((maxAvg - minAvg) / avg) * 100) or 0
+			if spreadPct < PriceEngine.BEST_TIME_MIN_SPREAD_PCT then
+				result.hoursFlat = true
+			else
+				result.hasHours = true
+				result.buyBucket = minB
+				result.buyBucketPct = PctDelta(minAvg, avg)
+				result.sellBucket = maxB
+				result.sellBucketPct = PctDelta(maxAvg, avg)
+			end
 		end
 	end
 
@@ -2234,7 +2244,8 @@ end
 
 --- The player's own units sold per day over the last 14 local days, from 3 sales up (#224).
 --- Reads only through the registered reader; never loads accounting (#242).
---- Deduplicates matching (ts, char, qty, total, buyer) sale entries so each sale counts once.
+--- AccountingLedger has no per-sale unique ID (mail deduplication runs upstream in acc.soldMails), so every
+--- `kind == "sale"` ledger row is counted, including two real sales of the same item, amount and buyer in the same second.
 ---@param itemKey string|number|table
 ---@param nowSec number|nil
 ---@return number|nil salesPerDay
@@ -2254,24 +2265,12 @@ function PriceEngine.GetOwnSalesPerDay(itemKey, nowSec)
 	if type(entries) ~= "table" then
 		return nil, 0
 	end
-	local seen = {}
 	local count, units = 0, 0
 	for i = 1, #entries do
 		local e = entries[i]
 		if type(e) == "table" and e.kind == "sale" and NormalizeKey(e.itemKey) == key then
-			local sig = nil
-			local ts = tonumber(e.ts) or 0
-			if ts > 0 then
-				sig = tostring(ts) .. "|" .. tostring(e.char or "") .. "|" .. tostring(e.qty or 0)
-					.. "|" .. tostring(e.total or 0) .. "|" .. tostring(e.buyer or "")
-			end
-			if not sig or not seen[sig] then
-				if sig then
-					seen[sig] = true
-				end
-				count = count + 1
-				units = units + math.max(0, tonumber(e.qty) or 0)
-			end
+			count = count + 1
+			units = units + math.max(0, tonumber(e.qty) or 0)
 		end
 	end
 	if count < PriceEngine.OWN_SALES_MIN_COUNT then
