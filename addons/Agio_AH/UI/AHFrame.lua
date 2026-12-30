@@ -1242,7 +1242,7 @@ local function BuildFrame()
 		if Agio.Motion and type(Agio.Motion.SetPulse) == "function" then
 			Agio.Motion.SetPulse(fullScanBtn, running)
 		end
-		Theme.FitText(fullScanBtn._label, FullScanStatus.ButtonLabel(), FULL_SCAN_W - 12)
+		Theme.FitText(fullScanBtn._label, FullScanStatus.ButtonLabel(status), FULL_SCAN_W - 12)
 		-- An open tooltip follows the wait: the minutes left change each second, and it changes when the wait ends.
 		if fullScanHovered then
 			Theme.Tooltip.Show(fullScanBtn, FullScanTipText(status))
@@ -1299,6 +1299,20 @@ local function BuildFrame()
 		if sniper and sniper.IsActive and sniper.IsActive() then
 			Agio.Log("info", "ah", "fullscan.press.refused", "Full Scan press refused: the Sniper is active", { reason = "sniper" })
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
+			return
+		end
+		if fullScanStatus and (fullScanStatus.pageScan == "running" or fullScanStatus.pageScan == "paused") then
+			if Agio.AuctionScanner.StopPageScan then
+				Agio.AuctionScanner.StopPageScan("player_stop")
+			end
+			SyncFullScanButton()
+			return
+		end
+		if fullScanStatus and fullScanStatus.offerPageScan == true then
+			if Agio.AuctionScanner.StartPageScan then
+				Agio.AuctionScanner.StartPageScan()
+			end
+			SyncFullScanButton()
 			return
 		end
 		-- Every refusal of the scanner is logged there (fullscan.blocked, with the busy, throttle and Sniper state).

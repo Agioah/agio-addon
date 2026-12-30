@@ -853,9 +853,9 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - When a scan ends (`FULL_SCAN_FINISHED`) the window shows one toast through `Agio.Kit.Notify`, so the toast preferences
   of the configuration module apply (master switch and per-kind switches): `done` is `success`
   (`Full Scan terminado: N objetos actualizados en Xs`), `empty` is `info` (`... el servidor no devolvió subastas`),
-  `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
+  `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`, or with `offerPageScan` true: `Full Scan sin respuesta en 120 s. Puedes buscar por páginas.`, en: `Full Scan: no answer in 120 s. You can scan page by page.`) and `failed` is `error`
   (`No se pudo iniciar el Full Scan`). `cancelled` is `warn` (`Full Scan cancelado. Quizá debas esperar %d min para otro.`, en: `Full
-  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. All these texts are in the `fullscan` namespace, es and en.
+  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. When `offerPageScan` is true the Full Scan button stays enabled and reads `Buscar por páginas` (en: `Scan pages`); clicking it starts the page-by-page fallback. While the page scan runs, the button reads `Detener` (en: `Stop`) and clicking it stops the scan without marking it complete. All these texts are in the `fullscan` namespace, es and en.
 - After a `done` scan, the Buy lists refresh without any list query: the session's live minimums are dropped, `Más vendidos`
   and Categorías re-render with the latest stored price and % Mkt, and the selected item's offers are searched once (the
   player's request). The hourly samples of the scan were already stored at that point.

@@ -32,7 +32,10 @@ if Agio.Strings and Agio.Strings.Register then
 		phase_writing = { es = "Guardando precios", en = "Saving prices" },
 		phase_paused = { es = "En pausa (combate u operación)", en = "Paused (combat or an operation)" },
 		phase_no_answer = { es = "Sin respuesta del servidor, esperando", en = "No answer from the server, waiting" },
+		phase_page_scan = { es = "Leyendo por páginas...", en = "Reading page by page..." },
 		button_idle = { es = "Full Scan", en = "Full Scan" },
+		button_page_scan = { es = "Buscar por páginas", en = "Scan pages" },
+		button_page_stop = { es = "Detener", en = "Stop" },
 		tip_scan = {
 			es = "Lee todas las subastas de la casa abierta. Se puede repetir cada %d minutos.",
 			en = "Reads every auction of the open house. It can be repeated every %d minutes.",
@@ -80,6 +83,18 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Full Scan sin respuesta en %d s. Inténtalo más tarde.",
 			en = "Full Scan: no answer in %d s. Try again later.",
 		},
+		notice_timeout_offer = {
+			es = "Full Scan sin respuesta en %d s. Puedes buscar por páginas.",
+			en = "Full Scan: no answer in %d s. You can scan page by page.",
+		},
+		notice_page_stopped = {
+			es = "Lectura por páginas detenida. Se guardaron %d objetos (incompleta).",
+			en = "Page scan stopped. %d items saved (incomplete).",
+		},
+		notice_page_done = {
+			es = "Lectura por páginas terminada: %d objetos actualizados en %ds",
+			en = "Page scan finished: %d items updated in %ds",
+		},
 		notice_failed = { es = "No se pudo iniciar el Full Scan", en = "The Full Scan could not be started" },
 		notice_cancelled = {
 			es = "Full Scan cancelado. Quizá debas esperar %d min para otro.",
@@ -122,7 +137,16 @@ end
 ---@param status table|nil {state, source, slow, progress, total} as Scanner.GetFullScanStatus returns it
 ---@return table|nil view {indeterminate, label, progress, total}
 function FullScan.BarView(status)
-	if type(status) ~= "table" or not PHASE_KEYS[status.state] then
+	if type(status) ~= "table" then
+		return nil
+	end
+	if status.pageScan == "running" or status.pageScan == "paused" then
+		local phase = status.pageScan == "paused" and T("phase_paused") or T("phase_page_scan")
+		local total = math.max(0, tonumber(status.pageTotal) or 0)
+		local progress = math.min(total, math.max(0, tonumber(status.pageProgress) or 0))
+		return { indeterminate = total == 0, label = phase, progress = progress, total = total }
+	end
+	if not PHASE_KEYS[status.state] then
 		return nil
 	end
 	local phase = T(PhaseKey(status))
@@ -139,24 +163,39 @@ end
 ---@param status table|nil
 ---@return boolean
 function FullScan.IsRunning(status)
-	return type(status) == "table" and Running(status)
+	if type(status) ~= "table" then
+		return false
+	end
+	return Running(status) or status.pageScan == "running" or status.pageScan == "paused"
 end
 
 -- True while the bottom Full Scan button is disabled: a scan runs in any phase, another addon's list is on
 -- its way, or the cooldown has not ended yet. A nil status (no scanner) leaves it enabled.
+-- When offerPageScan or an active page scan is set, the button stays enabled so the player can start or stop it.
 ---@param status table|nil
 ---@return boolean
 function FullScan.ButtonLocked(status)
 	if type(status) ~= "table" then
 		return false
 	end
+	if status.offerPageScan == true or status.pageScan == "running" or status.pageScan == "paused" then
+		return false
+	end
 	return Running(status) or status.otherAddon == true or (status.remainingCooldown or 0) > 0
 end
 
--- Label of the bottom Full Scan button: always the plain "Full Scan". The minutes of a wait are not in the label: the
--- button's tooltip says why it cannot scan and how long is left (FullScan.TooltipText).
+-- Label of the bottom Full Scan button: "Full Scan", or "Scan pages" when offered after timeout, or "Stop" while reading pages.
+---@param status table|nil
 ---@return string
-function FullScan.ButtonLabel()
+function FullScan.ButtonLabel(status)
+	if type(status) == "table" then
+		if status.pageScan == "running" or status.pageScan == "paused" then
+			return T("button_page_stop")
+		end
+		if status.offerPageScan == true then
+			return T("button_page_scan")
+		end
+	end
 	return T("button_idle")
 end
 
@@ -244,12 +283,20 @@ function FullScan.FinishNotice(payload)
 		return nil, nil
 	end
 	local message
-	if payload.outcome == "done" then
+	if payload.pageScan == true and payload.outcome == "cancelled" then
+		local items = math.floor(tonumber(payload.items) or 0)
+		message = T("notice_page_stopped", items)
+	elseif payload.pageScan == true and payload.outcome == "done" then
+		local items = math.floor(tonumber(payload.items) or 0)
+		local secs = math.floor((tonumber(payload.durationSec) or 0) + 0.5)
+		message = T("notice_page_done", items, secs)
+	elseif payload.outcome == "done" then
 		local items = math.floor(tonumber(payload.items) or 0)
 		local secs = math.floor((tonumber(payload.durationSec) or 0) + 0.5)
 		message = T(spec.key, items, secs)
 	elseif payload.outcome == "timeout" then
-		message = T("notice_timeout", (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120)
+		local secs = (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120
+		message = T(payload.offerPageScan == true and "notice_timeout_offer" or "notice_timeout", secs)
 	elseif payload.outcome == "cancelled" then
 		local leftSec = tonumber(payload.remainingCooldown)
 		local mins = (leftSec and leftSec > 0) and math.ceil(leftSec / 60) or CooldownMinutes()

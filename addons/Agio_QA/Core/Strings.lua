@@ -244,5 +244,9 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Not reachable from these roots (file-local caches, closures, code): n/a",
 		},
 		mem_r_na = { es = "sin datos", en = "n/a" },
+		t_fullscan_timeout = {
+			es = "Full Scan: sin respuesta (ofrece buscar por páginas)",
+			en = "Full Scan: timeout (offers page-by-page scan)",
+		},
 	})
 end

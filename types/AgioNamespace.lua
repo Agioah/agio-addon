@@ -291,6 +291,10 @@ Agio = nil
 ---@field COOLDOWN_SEC unknown
 ---@field GetFullScanStatus function
 ---@field StartFullScan function
+---@field StartPageScan function
+---@field StopPageScan function
+---@field SetDebugRowHook function
+---@field SetOfferPageScanForTests function
 ---@field StartPassiveScan unknown
 ---@field TIMEOUT_SEC unknown
 
@@ -1194,6 +1198,10 @@ Agio = nil
 ---@field Step function
 ---@field Teardown function
 ---@field Text function
+---@field CompareStackable function
+---@field STACKABLE_ITEMS table
+---@field StartStackableCapture function
+---@field StopStackableCapture function
 ---@field Window unknown
 
 ---@class AgioQAFlatColours

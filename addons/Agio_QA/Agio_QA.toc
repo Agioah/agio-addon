@@ -20,6 +20,7 @@ Core\Fixtures.lua
 Core\ClientItems.lua
 Core\ClientClock.lua
 Core\ClientProfessions.lua
+Core\StackableCompare.lua
 Core\Catalog.lua
 Core\CaptureFrame.lua
 Core\CaptureCode.lua

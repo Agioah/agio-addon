@@ -1160,7 +1160,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(finished[1].outcome, "timeout", "outcome timeout")
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle")
 			AssertEq(toasts[1].kind, "warn", "timeout is a warning")
-			AssertEq(toasts[1].message, "Full Scan: no answer in 120 s. Try again later.", "the timeout notice")
+			AssertEq(toasts[1].message, "Full Scan: no answer in 120 s. You can scan page by page.", "the timeout notice")
 		end)
 	end)
 
@@ -1830,7 +1830,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle")
 			AssertEq(Scanner.GetFullScanStatus().slow, false, "an ended scan carries no slow notice")
 			AssertEq(#SlowLogs(), 1, "the slow notice is logged once")
-			AssertEq(toasts[#toasts].message, "Full Scan: no answer in 120 s. Try again later.", "the timeout notice is the new text")
+			AssertEq(toasts[#toasts].message, "Full Scan: no answer in 120 s. You can scan page by page.", "the timeout notice is the new text")
 			AssertEq(toasts[#toasts].kind, "warn", "the timeout is a warning")
 			AssertEq(BarShowsScan(), false, "the bar returns to the idle label after the timeout")
 			AssertEq(fits.last.text, IdleBarText(), "with the last scan text")
@@ -2075,6 +2075,66 @@ return function(Test, AssertEq, AssertTrue)
 		msg, kind = FullScanStatus.FinishNotice({ outcome = "cancelled", items = 0, durationSec = 12, source = "own" })
 		AssertEq(msg, "Full Scan cancelado. Quizá debas esperar 15 min para otro.", "cancelled notice in Spanish")
 		AssertEq(kind, "warn", "a warning in Spanish")
+		Locale("enUS")
+	end)
+
+	Test("Full Scan timeout fallback (#231): offers page scan on click, gives way, stops without marking complete, accepts late full list", function()
+		Locale("enUS")
+		RunScan({ rows = TWO_ITEMS, readable = false }, function(timers)
+			Agio.ClearLog()
+			AssertEq(Scanner.StartFullScan(), true, "scan starts")
+			-- Fire 120 s timeout
+			for _, t in ipairs(timers) do
+				if t.sec == 120 then
+					t.cb()
+				end
+			end
+			local st = Scanner.GetFullScanStatus()
+			AssertEq(st.state, "idle", "state is idle after timeout")
+			AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout")
+			AssertEq(st.pageScan, "idle", "page scan must never start automatically")
+			AssertEq(FullScanStatus.ButtonLocked(st), false, "button is enabled for page scan offer")
+			AssertEq(FullScanStatus.ButtonLabel(st), "Scan pages", "button offers Scan pages")
+			local offerMsg, offerKind = FullScanStatus.FinishNotice(finished[#finished])
+			AssertEq(offerMsg, "Full Scan: no answer in 120 s. You can scan page by page.", "timeout offer notice text")
+			AssertEq(offerKind, "warn", "timeout offer notice is warn")
+
+			-- Player clicks to start page-by-page fallback
+			local started = Scanner.StartPageScan()
+			AssertEq(started, true, "page scan starts on explicit call")
+			st = Scanner.GetFullScanStatus()
+			AssertEq(st.offerPageScan, false, "offer clears once started")
+			AssertEq(st.pageScan, "running", "page scan is running")
+			AssertEq(FullScanStatus.ButtonLabel(st), "Stop", "button says Stop while running")
+			AssertEq(FullScanStatus.IsRunning(st), true, "IsRunning is true during page scan")
+
+			-- Feed one page of results, then stop early: must never call MarkFullScan
+			local markCalled = false
+			local realMark = Agio.HouseLatest and Agio.HouseLatest.MarkFullScan
+			if Agio.HouseLatest then
+				Agio.HouseLatest.MarkFullScan = function() markCalled = true end
+			end
+			local ok, err = pcall(function()
+				AssertEq(Scanner.HandlePageResultsForTests({ { itemID = 2589, count = 20, buyoutPrice = 2000 } }, true, 3), "running", "page 1 recorded")
+				local stopped, saved = Scanner.StopPageScan("player_stop")
+				AssertEq(stopped, true, "page scan stops")
+				AssertEq(saved, 1, "one item saved from partial page scan")
+				AssertEq(markCalled, false, "partial page scan must never call MarkFullScan")
+			end)
+			if Agio.HouseLatest then
+				Agio.HouseLatest.MarkFullScan = realMark
+			end
+			if not ok then error(err, 0) end
+
+			-- Late full list arriving while offer is pending clears the offer
+			Scanner.SetOfferPageScanForTests(true)
+			AssertEq(Scanner.GetFullScanStatus().offerPageScan, true, "offer armed")
+			Scanner.HandleReplicateListForTests()
+			AssertEq(Scanner.GetFullScanStatus().offerPageScan, false, "late replicate list clears page scan offer")
+		end)
+		Locale("esES")
+		local esMsg = FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
+		AssertEq(esMsg, "Full Scan sin respuesta en 120 s. Puedes buscar por páginas.", "timeout offer notice in Spanish")
 		Locale("enUS")
 	end)
 

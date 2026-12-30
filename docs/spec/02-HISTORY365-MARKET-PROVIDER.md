@@ -193,10 +193,11 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 - **A reader that fails** (an error, or a saved format it does not know) is turned off for the session with one `warn` log
   record. The rest of Agio goes on without it.
 
-| Addon (folder)            | What is read                                                                              | House                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------- |
-| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days   | each house by its name, neutral included    |
-| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                           | the player's faction only (see below)       |
+| Addon (folder)            | What is read                                                                                                   | House                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days                        | each house by its name, neutral included    |
+| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                                                | the player's faction only (see below)       |
+| TradeSkillMaster (`TradeSkillMaster`) | lowest, market, recent, historical, auction count; region average sale price, sale rate and sold per day | active house via adapter public API; region data apart |
 
 - **AHDB** saves `AuctionDBForeverSaved.houses["<region>-forever-<ruleset> <House>"]`. Only the house of the character's region
   and ruleset is read. A price of 0 is no price. An item with a random suffix has no imported price, because AHDB's plain item
@@ -204,6 +205,22 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 - **Auctionator** saves by the player's faction even while the neutral house is open, so its price may come from the neutral
   house. It answers for the own house only, and the row is marked `houseUncertain`. Its day starts at local midnight; the
   point is dated with the UTC day of its middle.
+- **TradeSkillMaster** is read by `Agio_Import/Readers/TradeSkillMaster.lua` through `Agio.MarketProvider` (which holds the
+  external provider boundary guarded by `tests/source_guard.lua`) using the documented public `GetCustomPriceValue` function
+  with no code copied from TradeSkillMaster:
+  - House prices (own house only): `DBMinBuyout` (`lowest`), `DBMarket` (`typical`), `DBRecent` (`recent`),
+    `DBHistorical` (`longTerm`) and `DBNumAuctions` (`listings`, the count of individual auctions rather than total stack
+    quantity, introduced in version 4.15).
+  - Region data only (`Agio.Imports.GetRegion` / `Agio.PriceEngine.GetRegionMarketData`): `DBRegionSaleAvg`,
+    `DBRegionSaleRate` (0 to 1) and `DBRegionSoldPerDay`. Region values are never returned as the price of a house.
+  - Forever region names follow `Forever-<PORTAL>` and `Forever-HC-<PORTAL>` for Hardcore (uppercase portal, e.g.
+    `Forever-US`, `Forever-HC-US`).
+  - TradeSkillMaster gives averages only and no daily price series: it does not fill days of the chart.
+  - Agio's own compatibility surface (`_isAgioBridge`) is never read as TradeSkillMaster.
+  - When TradeSkillMaster is installed and enabled but has no data (`HasData("tradeskillmaster")` is false), the Data page of the
+    configuration window shows a read-only notice saying that its desktop app is needed.
+  - Source documentation: TradeSkillMaster Support Articles for AuctionDB price sources (`DBMarket`, `DBRecent`, `DBRegionSaleAvg`,
+    `DBRegionSaleRate`, `DBNumAuctions`) and `GetCustomPriceValue` (see `docs/third-party-notices.md`).
 
 ### When an imported value is used
 
@@ -587,7 +604,13 @@ file. Its names are a contract with Agio Sync:
 - Per item the scan keeps: the lowest unit price, the total units (sum of `count`) and the number of listings.
   Those facts are written to the day with `RecordScan`. The scan writes no market value.
 - While the neutral house is open, the scan is a reading of that house: it is routed to `Agio.HouseLatest` (see "Auction House prices by house").
-- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`).
+- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`). On `timeout`, the scanner offers a page-by-page fallback (`offerPageScan = true`) that starts only when the player clicks the Full Scan button; it never starts automatically.
+- **Page-by-page fallback after timeout** (#231). When started by the player's click (`StartPageScan`), the scanner reads normal search pages instead of ending with no data:
+  - It gives way to the player's actions using the same rules as the Full Scan (`ShouldPauseFullScan`, #220).
+  - It can be stopped at any time (`StopPageScan`).
+  - If a replicate list arrives late while the offer is pending or while pages are being read, the fallback ends and the scanner processes the replicate list normally.
+  - A partial reading (stopped early or closed before finishing) keeps the prices already read, emits `cancelled`, and never marks the scan as complete (`HouseLatest.MarkFullScan` / `UsualPrice.MarkScanDay`, #246).
+- **Stackable item comparison (QA only)** (#231). The claim that the game's replicate list misses auctions of stackable items is not proved and no prices are corrected yet. `Agio_QA` provides `Agio.QA.CompareStackable` (using an optional `AuctionScanner.SetDebugRowHook` that is `nil` in normal play) to compare the last Full Scan with a follow-up search across 10 stackable items and print both numbers per item.
 - **Another addon's request** (#212). A secure hook on `C_AuctionHouse.ReplicateItems` notes every request while the Auction House
   is open; Agio's own is told apart by a flag raised around its call. From another addon's request until a list is read or
   120 s pass, the status carries `otherAddon = true`; its list is read by the `external` source above. The 15 minutes count from that

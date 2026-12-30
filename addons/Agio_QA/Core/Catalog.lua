@@ -1938,3 +1938,21 @@ end)
 Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
+
+Add("fullscan_timeout_offer", "t_fullscan_timeout", function(ctx)
+	local scanner = Agio.AuctionScanner
+	local f = AHWindow(ctx)
+	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
+		return
+	end
+	scanner.SetOfferPageScanForTests(true)
+	if Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
+		local msg, kind = Agio.UI.FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
+		if msg then
+			Agio.Kit.Notify(msg, kind)
+		end
+	end
+	ctx.onClose(function()
+		scanner.SetOfferPageScanForTests(false)
+	end)
+end)
