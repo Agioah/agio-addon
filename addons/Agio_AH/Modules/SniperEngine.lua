@@ -68,6 +68,7 @@ local currentCat = nil
 local candidates = {}
 local candidateIdx = 0
 local currentCandidate = nil
+local deferredCandidate = nil
 local moreBrowseRequests = 0
 local keyBatches = nil
 local keyBatchIdx = 0
@@ -605,6 +606,11 @@ local function RemoveAuction(auction)
 	end
 end
 
+local function FinishCandidate()
+	currentCandidate = deferredCandidate
+	deferredCandidate = nil
+end
+
 local function NextCategory()
 	if #catQueue == 0 then
 		BuildCategoryQueue()
@@ -619,6 +625,7 @@ local function NextCategory()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	ResetKeyBatchState()
 end
@@ -897,7 +904,7 @@ local function ProcessSearchResults()
 			end
 		end
 	end
-	currentCandidate = nil
+	FinishCandidate()
 	SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_reviewed", candidateIdx, #candidates, #results))
 end
 
@@ -925,7 +932,7 @@ local function Watchdog(myToken, what)
 				retryAt = 0
 				-- No answer in time confirms nothing: the item's rows go (a refused send never gets here, it keeps them).
 				RetireItemRows(currentCandidate and currentCandidate.item.key, "no_answer")
-				currentCandidate = nil
+				FinishCandidate()
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
 			end
 		end)
@@ -1182,7 +1189,7 @@ local function OnSearchResults(_, answer)
 			if not ok then
 				-- An answer that could not be read confirms nothing: the item's rows go.
 				RetireItemRows(waited and waited.item.key, "no_answer")
-				currentCandidate = nil
+				FinishCandidate()
 				retryAt = 0
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
 			end
@@ -1224,6 +1231,7 @@ local function RestartRun()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	cycleWaitUntil = 0
 	retryAt = 0
@@ -1283,6 +1291,9 @@ local function Step()
 	-- other candidate so a sold lot stays gone and a lot still for sale comes back.
 	if #recheckQueue > 0 then
 		local cand = table.remove(recheckQueue, 1)
+		if currentCandidate and not currentCandidate.isRecheck then
+			deferredCandidate = currentCandidate
+		end
 		currentCandidate = cand
 		queryToken = queryToken + 1
 		local myToken = queryToken
@@ -1290,7 +1301,7 @@ local function Step()
 		local sent, reason = Agio.AH.Query.SearchItem(cand.item.itemKey, "sniper")
 		if not sent then
 			table.insert(recheckQueue, 1, cand)
-			currentCandidate = nil
+			FinishCandidate()
 			Agio.Log("warn", "ah.sniper", "search.refused", "Sniper item search refused: the scan waits and sends it again", {
 				reason = reason, item = cand.item.name,
 			})
@@ -1411,6 +1422,9 @@ local function EnsureRuntimeHooks()
 				return true
 			end, "house_closed")
 			recheckQueue = {}
+			if currentCandidate and currentCandidate.isRecheck then
+				FinishCandidate()
+			end
 			-- A paused scan stays paused: closing the house never turns it into a scan that resumes by itself.
 			if state ~= STATE_IDLE and state ~= STATE_PAUSED and not suspended then
 				-- The scan keeps its place: a step in flight is ignored and the next one waits for the house to open.
@@ -1574,6 +1588,7 @@ function SniperEngine.Start()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	ResetKeyBatchState()
 	cycleWaitUntil = 0
@@ -1588,6 +1603,10 @@ end
 function SniperEngine.Pause(reason)
 	if state == STATE_IDLE then
 		return
+	end
+	if state == STATE_SEARCHING and currentCandidate and currentCandidate.isRecheck then
+		table.insert(recheckQueue, 1, currentCandidate)
+		FinishCandidate()
 	end
 	queryToken = queryToken + 1
 	CancelParkedPage()
@@ -1612,6 +1631,7 @@ function SniperEngine.Stop(reason)
 	CancelParkedPage()
 	currentCat = nil
 	currentCandidate = nil
+	deferredCandidate = nil
 	candidates = {}
 	candidateIdx = 0
 	phase = "browse"
@@ -1650,6 +1670,7 @@ function SniperEngine.ResetForTests()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	phase = "browse"
 	cycleWaitUntil = 0
@@ -1913,7 +1934,7 @@ local function QueueRecheck(item, typical, category)
 	if market <= 0 then
 		market = tonumber(typical) or 0
 	end
-	recheckQueue[#recheckQueue + 1] = { item = item, typical = market, category = category }
+	recheckQueue[#recheckQueue + 1] = { item = item, typical = market, category = category, isRecheck = true }
 	Agio.Log("info", "ah.sniper", "recheck.queued", "Sniper item queued for priority live recheck after game error", {
 		itemID = item.id, category = category,
 	})

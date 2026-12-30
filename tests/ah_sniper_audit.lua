@@ -1221,4 +1221,129 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#shown, 1, "exactly one toast is shown across buy service and AHModals")
 			AssertEq(shown[1], "offer_gone", "the toast uses the existing offer_gone key")
 		end)
+
+		Test("Sniper recheck: waiting normal candidate is searched right after recheck ends in every way", function()
+			local modes = { "answer", "empty", "watchdog", "refused", "pause_resume", "ah_closed" }
+			for _, mode in ipairs(modes) do
+				local itemA = Item(981, 30, false)
+				local itemB = Item(982, 30, false)
+				local itemR = Item(983, 30, false)
+				local opts = {
+					browseItems = { itemA, itemB },
+					offers = {},
+					offerCommodity = false,
+					fullItem = true,
+					maxCrowdLots = 0,
+					clock = 1000,
+					ahOpen = true,
+				}
+				WithEngineStub(opts, function(env)
+					local seededR = RowOf(itemR, 3, 30, "Recheck")
+					Engine.SetResultsForTests({ seededR })
+					AssertEq(Engine.Start(), true, mode .. ": Sniper starts")
+					BrowseAndAnswer(env)
+					-- First search for itemA is refused: itemA stays in currentCandidate and candidateIdx moved past it.
+					local origSearch = Query.SearchItem
+					Query.SearchItem = function()
+						return false, "throttled"
+					end
+					env.tick(nil, 1)
+					AssertEq(select(1, Engine.GetState()), "WAIT_READY", mode .. ": refused itemA waits")
+					Query.SearchItem = origSearch
+					opts.clock = opts.clock + 5
+
+					-- Queue a priority recheck for itemR while itemA waits.
+					Engine.BeginBuy()
+					Engine.EndBuy(seededR, false, Agio.Enums.PurchaseRefusal.GAME_ERROR)
+					AssertEq(#Engine.GetGroups(), 0, mode .. ": itemR removed until confirmed")
+
+					if mode == "refused" then
+						-- Recheck send refused: stays queued and keeps itemA waiting; next send runs itemR then itemA.
+						Query.SearchItem = function()
+							return false, "throttled"
+						end
+						env.tick(nil, 1)
+						Query.SearchItem = origSearch
+						opts.clock = opts.clock + 5
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR retried first")
+						env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, itemR.itemKey)
+					elseif mode == "pause_resume" then
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR sent first")
+						Engine.Pause("test")
+						Engine.Resume()
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": paused itemR resent on resume")
+						env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, itemR.itemKey)
+					elseif mode == "ah_closed" then
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR sent first")
+						env.handlers["AUCTION_HOUSE_CLOSED"]()
+						opts.ahOpen = true
+					elseif mode == "watchdog" then
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR sent first")
+						env.timers[#env.timers].fn()
+					elseif mode == "answer" then
+						opts.offers = { Lot(3, 30, 1) }
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR sent first")
+						env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, itemR.itemKey)
+						AssertEq(#Engine.GetGroups(), 1, mode .. ": live itemR restored")
+					else
+						env.tick(nil, 1)
+						AssertEq(env.searchCalls[#env.searchCalls].itemID, 983, mode .. ": itemR sent first")
+						env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, itemR.itemKey)
+						AssertEq(#Engine.GetGroups(), 0, mode .. ": empty itemR stays gone")
+					end
+
+					-- Next step MUST search waiting itemA, never skip to itemB.
+					env.tick(nil, 1)
+					AssertEq(env.searchCalls[#env.searchCalls].itemID, 981, mode .. ": waiting candidate itemA searched right after recheck")
+				end)
+			end
+		end)
+
+		Test("Sniper recheck: queued between BiS item-key batches does not disturb batch order or phase", function()
+			local ids = {}
+			for i = 1, 60 do
+				ids[i] = 10000 + i
+			end
+			local itemR = Item(990, 30, false)
+			WithEngineStub({ browseItems = {}, offers = {}, offerCommodity = false, fullItem = true, maxCrowdLots = 0, enabledCategories = { bis_leveling = true } }, function(env)
+				Agio.PriceEngine.GetBisLevelingItemIds = function() return ids end
+				Agio.PriceEngine.GetBisLevelingClasses = function() return { { token = "WARRIOR", id = 1, itemCount = #ids } } end
+				Agio.PriceEngine.GetBisLevelingItemIdsForClasses = function() return ids end
+				Agio.PriceEngine.HasBisSyncList = function() return false end
+
+				local seededR = RowOf(itemR, 1, 30, "BiSDeal")
+				Engine.SetResultsForTests({ seededR })
+				local keyBatches = {}
+				local origSearchKeys = Query.SearchItemKeys
+				Query.SearchItemKeys = function(batch)
+					keyBatches[#keyBatches + 1] = #batch
+					return true
+				end
+				local okCall, err = pcall(function()
+					AssertEq(Engine.Start(), true, "BiS Sniper starts")
+					env.tick(nil, 1)
+					AssertEq(#keyBatches, 1, "first BiS batch sent")
+					env.handlers["AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"]("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+					-- Between batch 1 and batch 2: queue a GAME_ERROR recheck.
+					Engine.BeginBuy()
+					Engine.EndBuy(seededR, false, Agio.Enums.PurchaseRefusal.GAME_ERROR)
+					env.tick(nil, 1)
+					AssertEq(env.searchCalls[#env.searchCalls].itemID, 990, "recheck runs before batch 2")
+					env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, itemR.itemKey)
+					env.tick(nil, 1)
+					AssertEq(#keyBatches, 2, "second BiS batch runs right after recheck without losing browse phase")
+					AssertEq(keyBatches[2], 10, "second BiS batch keeps the remaining 10 keys")
+				end)
+				Query.SearchItemKeys = origSearchKeys
+				if not okCall then
+					error(err, 0)
+				end
+			end)
+		end)
 end
