@@ -479,8 +479,12 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 			liveBuyout = live and live.buyoutAmount or nil,
 			liveQuantity = live and live.quantity or nil,
 		})
-		-- A lot the house no longer lists is an offer gone, as a commodity that vanished is: its Sniper row leaves the list.
+		-- A lot the house no longer lists is an offer gone, as a commodity that vanished is: its Sniper row leaves the list
+		-- and the buy service shows the one offer_gone toast (AHModals.ShowRefusal skips OFFER_GONE).
 		if reason == "no_live_row" then
+			if Agio.Kit and type(Agio.Kit.ShowRefusal) == "function" then
+				Agio.Kit.ShowRefusal(Refusal.OFFER_GONE)
+			end
 			return false, Refusal.OFFER_GONE
 		end
 		return false, Refusal.ABORTED

@@ -68,6 +68,7 @@ local currentCat = nil
 local candidates = {}
 local candidateIdx = 0
 local currentCandidate = nil
+local deferredCandidate = nil
 local moreBrowseRequests = 0
 local keyBatches = nil
 local keyBatchIdx = 0
@@ -76,6 +77,8 @@ local keyBatchIdx = 0
 local keyBatchPending = false
 local batchBrowseItems = nil
 local batchBrowseSeen = nil
+-- Priority live rechecks queued after a purchase GAME_ERROR: drained before any browse or normal candidate.
+local recheckQueue = {}
 
 -- The items the sniper holds as candidates keep their price history (Agio.HistoryStore.IsRelevant). The sniper's configuration
 -- holds categories, not items, so its relevant items are the ones it is looking at now.
@@ -326,7 +329,7 @@ end
 -- Removes the rows that `drop` selects and logs how many went, per item, with the reason. Returns how
 -- many rows went; nothing is logged when none did.
 ---@param drop fun(row: table): boolean
----@param reason string no_answer | not_offered | other_view | house_closed | category_off | offer_gone
+---@param reason string no_answer | not_offered | other_view | house_closed | category_off | offer_gone | game_error
 ---@return integer
 local function RetireRows(drop, reason)
 	local perItem, items = {}, {}
@@ -603,6 +606,11 @@ local function RemoveAuction(auction)
 	end
 end
 
+local function FinishCandidate()
+	currentCandidate = deferredCandidate
+	deferredCandidate = nil
+end
+
 local function NextCategory()
 	if #catQueue == 0 then
 		BuildCategoryQueue()
@@ -617,6 +625,7 @@ local function NextCategory()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	ResetKeyBatchState()
 end
@@ -750,7 +759,7 @@ local function ProcessSearchResults()
 	local maxFactor = th.maxPct / 100
 	local market = cand.typical
 	local keyStr = it.key
-	local catName = currentCat and currentCat.name or "Global"
+	local catName = cand.category or (currentCat and currentCat.name or "Global")
 
 	-- The offer limit counts, for every kind of item, the offers of other players that are under the max % of market or
 	-- within CROWD_BAND_PCT points of the best offer, the lots over the max % included: an item whose cheapest lot is
@@ -895,7 +904,7 @@ local function ProcessSearchResults()
 			end
 		end
 	end
-	currentCandidate = nil
+	FinishCandidate()
 	SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_reviewed", candidateIdx, #candidates, #results))
 end
 
@@ -906,10 +915,15 @@ local function Watchdog(myToken, what)
 				return
 			end
 			if state == STATE_QUERYING then
+				local catName = (currentCat and currentCat.name) or "Global"
 				Agio.Log("warn", "ah.sniper", "browse.watchdog", "Sniper browse timed out", { category = currentCat and currentCat.name })
 				queryToken = queryToken + 1
 				retryAt = 0
 				keyBatchPending = false
+				-- No answer in time confirms nothing: the rows of the timed-out category go until a live browse confirms them.
+				RetireRows(function(row)
+					return row.category == catName
+				end, "no_answer")
 				NextCategory()
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_category"))
 			elseif state == STATE_SEARCHING then
@@ -918,7 +932,7 @@ local function Watchdog(myToken, what)
 				retryAt = 0
 				-- No answer in time confirms nothing: the item's rows go (a refused send never gets here, it keeps them).
 				RetireItemRows(currentCandidate and currentCandidate.item.key, "no_answer")
-				currentCandidate = nil
+				FinishCandidate()
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
 			end
 		end)
@@ -1175,7 +1189,7 @@ local function OnSearchResults(_, answer)
 			if not ok then
 				-- An answer that could not be read confirms nothing: the item's rows go.
 				RetireItemRows(waited and waited.item.key, "no_answer")
-				currentCandidate = nil
+				FinishCandidate()
 				retryAt = 0
 				SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_no_answer_item"))
 			end
@@ -1217,6 +1231,7 @@ local function RestartRun()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	cycleWaitUntil = 0
 	retryAt = 0
@@ -1269,6 +1284,32 @@ local function Step()
 		return
 	end
 	if Now() < retryAt or Now() < cycleWaitUntil then
+		return
+	end
+
+	-- A purchase refused with a game error queues its item ahead of everything else: search it live before any browse or
+	-- other candidate so a sold lot stays gone and a lot still for sale comes back.
+	if #recheckQueue > 0 then
+		local cand = table.remove(recheckQueue, 1)
+		if currentCandidate and not currentCandidate.isRecheck then
+			deferredCandidate = currentCandidate
+		end
+		currentCandidate = cand
+		queryToken = queryToken + 1
+		local myToken = queryToken
+		SetState(STATE_SEARCHING, Agio.Strings.T("ah_sniper", "status_reviewing_item", cand.item.name or "?", 1, 1))
+		local sent, reason = Agio.AH.Query.SearchItem(cand.item.itemKey, "sniper")
+		if not sent then
+			table.insert(recheckQueue, 1, cand)
+			FinishCandidate()
+			Agio.Log("warn", "ah.sniper", "search.refused", "Sniper item search refused: the scan waits and sends it again", {
+				reason = reason, item = cand.item.name,
+			})
+			WaitTurn()
+			return
+		end
+		retryAt = 0
+		Watchdog(myToken, cand.item.name)
 		return
 	end
 
@@ -1380,6 +1421,10 @@ local function EnsureRuntimeHooks()
 			RetireRows(function()
 				return true
 			end, "house_closed")
+			recheckQueue = {}
+			if currentCandidate and currentCandidate.isRecheck then
+				FinishCandidate()
+			end
 			-- A paused scan stays paused: closing the house never turns it into a scan that resumes by itself.
 			if state ~= STATE_IDLE and state ~= STATE_PAUSED and not suspended then
 				-- The scan keeps its place: a step in flight is ignored and the next one waits for the house to open.
@@ -1543,6 +1588,7 @@ function SniperEngine.Start()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	ResetKeyBatchState()
 	cycleWaitUntil = 0
@@ -1557,6 +1603,10 @@ end
 function SniperEngine.Pause(reason)
 	if state == STATE_IDLE then
 		return
+	end
+	if state == STATE_SEARCHING and currentCandidate and currentCandidate.isRecheck then
+		table.insert(recheckQueue, 1, currentCandidate)
+		FinishCandidate()
 	end
 	queryToken = queryToken + 1
 	CancelParkedPage()
@@ -1581,11 +1631,13 @@ function SniperEngine.Stop(reason)
 	CancelParkedPage()
 	currentCat = nil
 	currentCandidate = nil
+	deferredCandidate = nil
 	candidates = {}
 	candidateIdx = 0
 	phase = "browse"
 	retryAt = 0
 	suspended = false
+	recheckQueue = {}
 	ResetKeyBatchState()
 	Agio.Log("info", "ah.sniper", "stop", "Sniper stopped", { reason = reason })
 	SetState(STATE_IDLE, reason or Agio.Strings.T("ah", "sniper_status_idle"))
@@ -1618,11 +1670,13 @@ function SniperEngine.ResetForTests()
 	candidates = {}
 	candidateIdx = 0
 	currentCandidate = nil
+	deferredCandidate = nil
 	moreBrowseRequests = 0
 	phase = "browse"
 	cycleWaitUntil = 0
 	retryAt = 0
 	suspended = false
+	recheckQueue = {}
 	ResetKeyBatchState()
 end
 
@@ -1867,9 +1921,30 @@ function SniperEngine.BeginBuy()
 	})
 end
 
+local function QueueRecheck(item, typical, category)
+	if not item or not item.key or type(item.itemKey) ~= "table" then
+		return
+	end
+	for i = 1, #recheckQueue do
+		if recheckQueue[i].item.key == item.key then
+			return
+		end
+	end
+	local market = ResolveMarket(item)
+	if market <= 0 then
+		market = tonumber(typical) or 0
+	end
+	recheckQueue[#recheckQueue + 1] = { item = item, typical = market, category = category, isRecheck = true }
+	Agio.Log("info", "ah.sniper", "recheck.queued", "Sniper item queued for priority live recheck after game error", {
+		itemID = item.id, category = category,
+	})
+end
+
 --- Called when a purchase attempt ends for any reason (confirmed, refused, failed, cancelled, the Auction House closed,
 --- or waiting for the client). The bought auction leaves the list when `ok`; a lot the house no longer offers (`reason` is
---- OFFER_GONE) leaves it too. Any other failure keeps the row. The scan was never waiting for this call.
+--- OFFER_GONE) leaves it too. A purchase refused with a game error (`reason` is GAME_ERROR) removes the item's unconfirmed
+--- rows and queues a live recheck ahead of everything else so a lot still for sale comes back. Any other failure keeps the
+--- row. The scan was never waiting for this call.
 ---@param auction table
 ---@param ok boolean
 ---@param reason string|nil the refusal of a failed attempt (PurchaseRefusal)
@@ -1882,6 +1957,19 @@ function SniperEngine.EndBuy(auction, ok, reason)
 			return row == auction or row.key == auction.key
 		end, "offer_gone")
 		if removed > 0 then
+			EmitUpdate()
+		end
+	elseif auction and reason == Agio.Enums.PurchaseRefusal.GAME_ERROR then
+		local keyStr = auction.itemKeyStr or (auction.itemID and ("i:" .. tostring(auction.itemID))) or nil
+		local itemKey = auction.itemKey or (auction.itemID and { itemID = auction.itemID, itemLevel = 0, itemSuffix = 0 }) or nil
+		local item = {
+			key = keyStr, itemKey = itemKey, id = auction.itemID or auction.id,
+			name = auction.name, quality = auction.quality, icon = auction.icon,
+			isCommodity = auction.isCommodity, maxStack = auction.maxStack,
+		}
+		if keyStr then
+			RetireItemRows(keyStr, "game_error")
+			QueueRecheck(item, tonumber(auction.typical) or 0, auction.category)
 			EmitUpdate()
 		end
 	end
