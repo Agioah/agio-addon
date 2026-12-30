@@ -93,7 +93,7 @@ description = "Writes locales/<lang>.json from a translator's answer: mise run t
 run = "node scripts/texts/import.mjs"
 
 [tasks.check]
-description = "Every check, the same as CI"
+description = "The checks of CI, except the package and the git history"
 depends = ["check:syntax", "check:lint", "check:files", "check:release", "check:format", "check:privacy", "check:secrets", "texts:check", "test", "test:scripts", "smoke:all"]
 
 [tasks.package]
