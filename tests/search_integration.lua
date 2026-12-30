@@ -208,6 +208,334 @@ return function(Test, AssertEq, AssertTrue)
 		Finder.SetOwnedForTests({})
 	end)
 
+	local function WithMultiSearchHarness(fn)
+		local AH = assert(Agio.AH, "Agio.AH must be loaded")
+		local Api = assert(AH.Api, "Agio.AH.Api must be loaded")
+		local Query = assert(AH.Query, "Agio.AH.Query must be loaded")
+		local Gate = assert(AH.Gate, "Agio.AH.Gate must be loaded")
+		local AHFrame = assert(Agio.UI.AHFrame, "Agio.UI.AHFrame must be loaded")
+		local f = AHFrame.BuildForTests()
+		local buy = f and f._viewOf and f._viewOf("buy")
+		assert(buy, "BuyView must be available")
+
+		local savedBrowseMode = AH.IsBrowse()
+		local savedKeys = Agio.PriceEngine.GetKnownItemKeys
+		local savedRead = BrowseIndex.ReadKnown
+		local savedRef = Agio.PriceEngine.GetReference
+		local savedQueryBrowse = Query.Browse
+		local savedSearchKeys = Api.SearchForItemKeys
+		local savedGetBrowse = Api.GetBrowseResults
+		local savedHasFull = Api.HasFullBrowseResults
+		local savedReqMore = Api.RequestMoreBrowseResults
+		local savedApiHas = Api.Has
+		local savedTimer = _G.C_Timer
+		local savedCanSend = Gate.CanSend
+		local savedGetOpenHouse = AH.GetOpenHouse
+		local savedGetOpenHouseKey = AH.GetOpenHouseKey
+		local savedIsAvail = Api.IsAvailable
+		local savedItemInfo = _G.C_Item
+
+		-- Build 120 matching items (60 "lino" + 60 "cobre") + 1 full comma item name.
+		local items = {}
+		local keys = {}
+		for i = 1, 60 do
+			local id = 997000 + i
+			items[id] = { name = "Lino prueba " .. i, classID = 7, subClassID = 5 }
+			keys[#keys + 1] = "i:" .. id
+		end
+		for i = 1, 60 do
+			local id = 997100 + i
+			items[id] = { name = "Cobre prueba " .. i, classID = 7, subClassID = 7 }
+			keys[#keys + 1] = "i:" .. id
+		end
+		local tfId = 997999
+		local tfName = "Thunderfury, Blessed Blade of the Windseeker"
+		items[tfId] = { name = tfName, classID = 2, subClassID = 7 }
+		keys[#keys + 1] = "i:" .. tfId
+
+		local env = {
+			AH = AH, Api = Api, Query = Query, Gate = Gate, buy = buy,
+			tfId = tfId, tfName = tfName,
+			savedQueryBrowse = savedQueryBrowse, savedApiHas = savedApiHas,
+			clientResults = {}, clientFull = true,
+			batchCalls = {}, browseCalls = {},
+			moreHandler = nil, batchHandler = nil,
+			gateTurns = 0, moreCalls = 0,
+		}
+		local queue = {}
+		local function MakeRow(id)
+			return {
+				itemKey = { itemID = id, itemLevel = 0, itemSuffix = 0 },
+				minPrice = 1000 + (id % 100),
+				totalQuantity = 5,
+			}
+		end
+		env.MakeRow = MakeRow
+
+		local savedCreateFrame = _G.CreateFrame
+		local savedIsShown = rawget(buy, "IsShown")
+		local ROW_READS = { GetWidth = 200, GetHeight = 200, GetStringWidth = 200, GetFrameLevel = 1, GetScale = 1, GetEffectiveScale = 1, GetAlpha = 1 }
+		local function NewRow()
+			local row = { _shown = true }
+			return setmetatable(row, { __index = function(_, k)
+				if type(k) ~= "string" or not k:match("^%u") then return nil end
+				if k:match("^Create") then return function() return NewRow() end end
+				if k == "IsShown" or k == "IsVisible" then return function(self) return self._shown end end
+				if k == "Show" then return function(self) self._shown = true end end
+				if k == "Hide" then return function(self) self._shown = false end end
+				if k == "SetShown" then return function(self, v) self._shown = v and true or false end end
+				return function() return ROW_READS[k] end
+			end })
+		end
+
+		local now, order = 0, 0
+		local function After(seconds, cb)
+			order = order + 1
+			queue[#queue + 1] = { at = now + (seconds or 0), order = order, fn = cb }
+		end
+		env.EmitBrowseUpdated = function()
+			After(0.3, function()
+				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			end)
+		end
+		env.RunTimers = function(limit)
+			local guard = 0
+			while #queue > 0 and guard < 5000 do
+				guard = guard + 1
+				local first = 1
+				for i = 2, #queue do
+					local a, b = queue[i], queue[first]
+					if a.at < b.at or (a.at == b.at and a.order < b.order) then
+						first = i
+					end
+				end
+				if limit and queue[first].at > limit then
+					break
+				end
+				local timer = table.remove(queue, first)
+				now = math.max(now, timer.at)
+				timer.fn()
+			end
+		end
+		env.Now = function() return now end
+		env.DrainTimers = function()
+			env.RunTimers()
+			for _ = 1, 20 do
+				local before = #env.batchCalls + env.moreCalls
+				buy:BrowseLoadStateForTests().wheel(nil, -1000)
+				env.RunTimers()
+				if #env.batchCalls + env.moreCalls == before then
+					break
+				end
+			end
+		end
+		env.CountByKind = function()
+			local live, unsold = 0, 0
+			local list = buy:GetBrowseItems() or {}
+			for i = 1, #list do
+				if list[i].listPage == "known" then
+					unsold = unsold + 1
+				else
+					live = live + 1
+				end
+			end
+			return live, unsold
+		end
+
+		local ok, err = pcall(function()
+			AH.SetBrowse(false)
+			buy:ApplyBrowseMode(false)
+			buy:SelectModeForTests("categories")
+			AH.GetOpenHouse = function() return "alliance" end
+			AH.GetOpenHouseKey = function() return "alliance" end
+			Api.IsAvailable = function() return true end
+			Api.Has = function(name)
+				if name == "SearchForItemKeys" or name == "GetBrowseResults" or name == "HasFullBrowseResults" or name == "RequestMoreBrowseResults" then
+					return true
+				end
+				return savedApiHas(name)
+			end
+			Gate.CanSend = function()
+				env.gateTurns = env.gateTurns + 1
+				return true
+			end
+			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
+			Agio.PriceEngine.GetReference = function() return 500, 0, "typical" end
+			BrowseIndex.ReadKnown = function(id)
+				local it = items[id]
+				if not it then return nil end
+				return it.name, it.classID, it.subClassID
+			end
+			_G.C_Item = {
+				GetItemInfo = function(id)
+					local it = items[id]
+					if not it then return nil end
+					return it.name, nil, 1, 1, 1, "Trade", "Cloth", 20, "", 134400
+				end,
+				GetItemNameByID = function(id)
+					local it = items[id]
+					return it and it.name or nil
+				end,
+				GetItemIconByID = function() return 134400 end,
+				GetItemClassInfo = function(c) return "Class " .. tostring(c) end,
+				GetItemSubClassInfo = function(c, s) return "Sub " .. c .. "." .. s end,
+			}
+			_G.C_Timer = { After = After }
+			_G.CreateFrame = NewRow
+			rawset(buy, "IsShown", function() return true end)
+			Api.GetBrowseResults = function() return env.clientResults end
+			Api.HasFullBrowseResults = function() return env.clientFull end
+			Api.SearchForItemKeys = function(itemKeys)
+				env.batchCalls[#env.batchCalls + 1] = itemKeys
+				env.clientResults = {}
+				env.clientFull = true
+				if env.batchHandler then
+					env.batchHandler(#env.batchCalls, itemKeys)
+				end
+				return true
+			end
+			Api.RequestMoreBrowseResults = function()
+				env.moreCalls = env.moreCalls + 1
+				if env.moreHandler then
+					env.moreHandler()
+				end
+				return true
+			end
+			Query.Browse = function(text)
+				env.browseCalls[#env.browseCalls + 1] = text
+				return true
+			end
+
+			BrowseIndex.Invalidate("test_258")
+			BrowseIndex.Get()
+			env.DrainTimers()
+			assert(BrowseIndex.Peek() ~= nil, "BrowseIndex must be ready")
+			fn(env)
+		end)
+
+		AH.SetBrowse(savedBrowseMode)
+		buy:ApplyBrowseMode(savedBrowseMode)
+		Agio.PriceEngine.GetKnownItemKeys = savedKeys
+		Agio.PriceEngine.GetReference = savedRef
+		BrowseIndex.ReadKnown = savedRead
+		Query.Browse = savedQueryBrowse
+		Api.SearchForItemKeys = savedSearchKeys
+		Api.GetBrowseResults = savedGetBrowse
+		Api.HasFullBrowseResults = savedHasFull
+		Api.RequestMoreBrowseResults = savedReqMore
+		Api.Has = savedApiHas
+		_G.C_Timer = savedTimer
+		_G.CreateFrame = savedCreateFrame
+		rawset(buy, "IsShown", savedIsShown)
+		Gate.CanSend = savedCanSend
+		AH.GetOpenHouse = savedGetOpenHouse
+		AH.GetOpenHouseKey = savedGetOpenHouseKey
+		Api.IsAvailable = savedIsAvail
+		_G.C_Item = savedItemInfo
+		BrowseIndex.Invalidate("test_258_done")
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	Test("Search integration #258 (finding 2): several searches matching nothing stop loading", function()
+		WithMultiSearchHarness(function(env)
+			env.batchCalls, env.browseCalls = {}, {}
+			env.buy:SearchText("zzzqqq; wwwkkk")
+			env.DrainTimers()
+			AssertEq(env.buy:IsListLoadingForTests(), false, "finding 2: several searches matching nothing stop loading")
+			local liveF2, unsoldF2 = env.CountByKind()
+			AssertEq(liveF2 + unsoldF2, 0, "finding 2: list is empty")
+		end)
+	end)
+
+	Test("Search integration #258 (finding 3): lost batch is retried including after an empty first batch", function()
+		WithMultiSearchHarness(function(env)
+			-- 3a: batch 2 lost once, retried, batches 2 and 3 listed.
+			env.batchCalls, env.browseCalls, env.moreCalls = {}, {}, 0
+			local batch2Dropped = false
+			env.batchHandler = function(_, itemKeys)
+				if not batch2Dropped and #env.batchCalls == 2 then
+					batch2Dropped = true
+					return
+				end
+				for i = 1, #itemKeys do
+					env.clientResults[#env.clientResults + 1] = env.MakeRow(itemKeys[i].itemID)
+				end
+				env.clientFull = true
+				env.EmitBrowseUpdated()
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			local liveF3a, unsoldF3a = env.CountByKind()
+			AssertEq(liveF3a, 120, "finding 3a: retried batch 2 and batch 3 list all 120 live items")
+			AssertEq(unsoldF3a, 0, "finding 3a: no item is listed as unsold")
+
+			-- 3b: batch 1 empty (full), batch 2 lost once, retried automatically.
+			env.batchCalls, env.browseCalls, env.moreCalls = {}, {}, 0
+			local batch1EmptyDone = false
+			local batch2EmptyDropped = false
+			env.batchHandler = function(_, itemKeys)
+				if not batch1EmptyDone then
+					batch1EmptyDone = true
+					env.clientFull = true
+					env.EmitBrowseUpdated()
+					return
+				end
+				if not batch2EmptyDropped and #env.batchCalls == 2 then
+					batch2EmptyDropped = true
+					return
+				end
+				for i = 1, #itemKeys do
+					env.clientResults[#env.clientResults + 1] = env.MakeRow(itemKeys[i].itemID)
+				end
+				env.clientFull = true
+				env.EmitBrowseUpdated()
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			local liveF3b, unsoldF3b = env.CountByKind()
+			AssertEq(liveF3b, 70, "finding 3b: after empty batch 1 and lost batch 2, batches 2 and 3 list 70 live items")
+			AssertEq(unsoldF3b, 50, "finding 3b: 50 items from empty batch 1 join as unsold")
+		end)
+	end)
+
+	Test("Search integration #251 (finding 11): comma search normalizes at most SEARCH_SLICE names per frame", function()
+		WithMultiSearchHarness(function(env)
+			local normCalls = 0
+			local savedNormWide = Agio.ItemMatch.NormalizeWide
+			local idx = BrowseIndex.Peek()
+			local savedKeysOnEntries = {}
+			for i = 1, #idx.entries do
+				savedKeysOnEntries[i] = idx.entries[i].searchKey
+				idx.entries[i].searchKey = nil
+			end
+			local origLen = #idx.entries
+			local targetLen = (BrowseIndex.SEARCH_SLICE or 400) + 50
+			for i = origLen + 1, targetLen do
+				idx.entries[i] = { id = 880000 + i, name = "Dummy item " .. i, classID = 7, subClassID = 1 }
+			end
+			Agio.ItemMatch.NormalizeWide = function(s)
+				if type(s) == "string" and (s:match("^Dummy") or s:match("^Lino") or s:match("^Cobre") or s:match("^Thunderfury")) then
+					normCalls = normCalls + 1
+				end
+				return savedNormWide(s)
+			end
+			env.buy:SearchText("nope, nada")
+			local firstFrameNorms = normCalls
+			Agio.ItemMatch.NormalizeWide = savedNormWide
+			for i = targetLen, origLen + 1, -1 do
+				idx.entries[i] = nil
+			end
+			for i = 1, origLen do
+				idx.entries[i].searchKey = savedKeysOnEntries[i]
+			end
+			env.DrainTimers()
+			AssertTrue(firstFrameNorms <= (BrowseIndex.SEARCH_SLICE or 400),
+				"finding 11: comma search normalizes at most SEARCH_SLICE names in its first frame (got " .. firstFrameNorms .. ")")
+		end)
+	end)
+
 	Test("Search integration #258: 120-item multi-batch live search uses real Query functions across full, empty, unanswered and partial batches", function()
 		local AH = assert(Agio.AH, "Agio.AH must be loaded")
 		local Api = assert(AH.Api, "Agio.AH.Api must be loaded")
@@ -742,95 +1070,6 @@ return function(Test, AssertEq, AssertTrue)
 			Query.Browse = mockBrowse
 			Api.SendBrowseQuery = savedSendBrowse
 			Api.CanReadBrowse = savedCanReadBrowse
-
-			-- #258 Finding 2: several searches that match nothing stop loading.
-			batchCalls, browseCalls = {}, {}
-			buy:SearchText("zzzqqq; wwwkkk")
-			DrainTimers()
-			AssertEq(buy:IsListLoadingForTests(), false, "finding 2: several searches matching nothing stop loading")
-			local liveF2, unsoldF2 = CountByKind()
-			AssertEq(liveF2 + unsoldF2, 0, "finding 2: list is empty")
-
-			-- #258 Finding 3a: batch 2 lost once, retried, batches 2 and 3 listed.
-			batchCalls, browseCalls, moreCalls = {}, {}, 0
-			local batch2Dropped = false
-			batchHandler = function(_, itemKeys)
-				if not batch2Dropped and #batchCalls == 2 then
-					batch2Dropped = true
-					return -- drop first attempt of batch 2
-				end
-				for i = 1, #itemKeys do
-					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
-				end
-				clientFull = true
-				EmitBrowseUpdated()
-			end
-			buy:SearchText("lino, cobre")
-			DrainTimers()
-			local liveF3a, unsoldF3a = CountByKind()
-			AssertEq(liveF3a, 120, "finding 3a: retried batch 2 and batch 3 list all 120 live items")
-			AssertEq(unsoldF3a, 0, "finding 3a: no item is listed as unsold")
-
-			-- #258 Finding 3b: batch 1 empty (full), batch 2 lost once, retried automatically.
-			batchCalls, browseCalls, moreCalls = {}, {}, 0
-			local batch1EmptyDone = false
-			local batch2EmptyDropped = false
-			batchHandler = function(_, itemKeys)
-				if not batch1EmptyDone then
-					batch1EmptyDone = true
-					clientFull = true
-					EmitBrowseUpdated()
-					return
-				end
-				if not batch2EmptyDropped and #batchCalls == 2 then
-					batch2EmptyDropped = true
-					return
-				end
-				for i = 1, #itemKeys do
-					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
-				end
-				clientFull = true
-				EmitBrowseUpdated()
-			end
-			buy:SearchText("lino, cobre")
-			DrainTimers()
-			local liveF3b, unsoldF3b = CountByKind()
-			AssertEq(liveF3b, 70, "finding 3b: after empty batch 1 and lost batch 2, batches 2 and 3 list 70 live items")
-			AssertEq(unsoldF3b, 50, "finding 3b: 50 items from empty batch 1 join as unsold")
-
-			-- #251 Finding 11: comma search normalizes at most BrowseIndex.SEARCH_SLICE names in the frame of the search.
-			local normCalls = 0
-			local savedNormWide = Agio.ItemMatch.NormalizeWide
-			local idx = BrowseIndex.Peek()
-			local savedKeysOnEntries = {}
-			for i = 1, #idx.entries do
-				savedKeysOnEntries[i] = idx.entries[i].searchKey
-				idx.entries[i].searchKey = nil
-			end
-			-- Add enough dummy entries to exceed SEARCH_SLICE.
-			local origLen = #idx.entries
-			local targetLen = (BrowseIndex.SEARCH_SLICE or 400) + 50
-			for i = origLen + 1, targetLen do
-				idx.entries[i] = { id = 880000 + i, name = "Dummy item " .. i, classID = 7, subClassID = 1 }
-			end
-			Agio.ItemMatch.NormalizeWide = function(s)
-				if type(s) == "string" and (s:match("^Dummy") or s:match("^Lino") or s:match("^Cobre") or s:match("^Thunderfury")) then
-					normCalls = normCalls + 1
-				end
-				return savedNormWide(s)
-			end
-			buy:SearchText("nope, nada")
-			local firstFrameNorms = normCalls
-			Agio.ItemMatch.NormalizeWide = savedNormWide
-			for i = targetLen, origLen + 1, -1 do
-				idx.entries[i] = nil
-			end
-			for i = 1, origLen do
-				idx.entries[i].searchKey = savedKeysOnEntries[i]
-			end
-			DrainTimers()
-			AssertTrue(firstFrameNorms <= (BrowseIndex.SEARCH_SLICE or 400),
-				"finding 11: comma search normalizes at most SEARCH_SLICE names in its first frame (got " .. firstFrameNorms .. ")")
 		end)
 
 		AH.SetBrowse(savedBrowseMode)
