@@ -783,7 +783,8 @@ local function BuildConfigContent(parent)
 	---@class AgioThemeConfirmBox: Frame
 	---@field titleBar Frame
 	local confirmBox = CreateFrame("Frame", nil, confirmOverlay) --[[@as AgioThemeConfirmBox]]
-	confirmBox:SetSize(380, 128)
+	local CONFIRM_W, CONFIRM_H = 380, 128
+	confirmBox:SetSize(CONFIRM_W, CONFIRM_H)
 	confirmBox:SetPoint("CENTER")
 
 	local pendingConfirmFn = nil
@@ -809,7 +810,7 @@ local function BuildConfigContent(parent)
 
 	local confirmMsg = Theme.CreateText(confirmContent, "text", 11)
 	confirmMsg:SetPoint("TOPLEFT", confirmBar, "BOTTOMLEFT", 13, -10)
-	confirmMsg:SetPoint("RIGHT", confirmContent, "RIGHT", -14, 0)
+	confirmMsg:SetWidth(CONFIRM_W - 2 * 14)
 	confirmMsg:SetJustifyH("LEFT")
 	confirmMsg:SetWordWrap(true)
 
@@ -831,6 +832,7 @@ local function BuildConfigContent(parent)
 		confirmOverlay:Hide()
 	end })
 	confirmCancelBtn:SetPoint("RIGHT", confirmOkBtn, "LEFT", -8, 0)
+	confirmCancelBtn._agioConfirmCancel = true
 	Theme.Paint(confirmBox, "popup", { kind = "modal" })
 
 	-- The buttons size to their labels (the OK label is set per prompt) and are measured again on a font change.
@@ -838,9 +840,22 @@ local function BuildConfigContent(parent)
 		Theme.FitButton(confirmOkBtn, 150)
 		Theme.FitButton(confirmCancelBtn, 92)
 	end
-	FitConfirmButtons()
+	-- The message is centred in the room of the usual box, between the bar (and its 11 px) and the buttons. When it needs more
+	-- lines than that room holds (a long text, a large text size) the box grows by the difference, so it is never cut.
+	local function FitConfirmBox()
+		local room = CONFIRM_H - 2 * (confirmBar:GetHeight() + 11)
+		confirmMsg:SetHeight(0)
+		local textH = math.max(room, MeasureText(confirmMsg, "GetStringHeight", 14))
+		confirmMsg:SetHeight(textH)
+		confirmBox:SetHeight(CONFIRM_H + textH - room)
+	end
+	local function FitConfirm()
+		FitConfirmButtons()
+		FitConfirmBox()
+	end
+	FitConfirm()
 	if Theme.OnFontsChanged then
-		Theme.OnFontsChanged(FitConfirmButtons)
+		Theme.OnFontsChanged(FitConfirm)
 	end
 
 	-- Shows the modal inside this window; `onOk` runs only when the player confirms (Cancel discards it).
@@ -848,10 +863,10 @@ local function BuildConfigContent(parent)
 		confirmTitle:SetText(title)
 		confirmMsg:SetText(message)
 		confirmOkBtn._label:SetText(okLabel)
-		FitConfirmButtons()
 		pendingConfirmFn = onOk
 		confirmOverlay:Show()
 		Agio.Theme.Text.OnContainerShown(confirmOverlay)
+		FitConfirm()
 	end
 
 	-- Bottom fixed action bar

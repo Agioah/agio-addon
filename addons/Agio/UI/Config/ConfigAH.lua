@@ -1,5 +1,6 @@
 -- Configuration window: the Auction House page ("ah"), one column of sections: Comprar (the purchase preferences and the
--- layout reset), Vender (the sell duration) and Columnas (the offer columns grid).
+-- layout reset), Vender (the sell duration), Listas prehechas (import and reset of the lists Agio delivers) and Columnas (the
+-- offer columns grid).
 -- The Sniper's settings are not here: its window sets them (AGENTS.md, the Sniper exception).
 -- Built by ConfigWindow through ConfigPages.AH.Create(ctx): `ctx` carries the window helpers (theme,
 -- texts, the page builder, the control syncers); `Create` returns the page builders by page key.
@@ -161,9 +162,9 @@ function Page.Create(ctx)
 
 	local pages = {}
 
-	-- The Auction House page is one column of three sections, in the order of the former tabs: Comprar (the purchase
-	-- confirmation, the safe-buy ceiling, the refresh key and the layout reset), Vender (the default duration) and Columnas
-	-- (the offer grid, built only while Agio_AH runs).
+	-- The Auction House page is one column of sections: Comprar (the purchase confirmation, the safe-buy ceiling, the refresh key
+	-- and the layout reset), Vender (the default duration), Listas prehechas (the ready-made lists) and Columnas (the offer grid);
+	-- the last two are built only while Agio_AH runs.
 	local function BuySection(b)
 		b.Section(CT("cfg_sec_ah_buy"), nil, "cfg_sec_ah_buy")
 		b.Seg(CT("cfg_ah_confirm"), { "ahAskMode", "ahGoblinMode" },
@@ -201,6 +202,109 @@ function Page.Create(ctx)
 			function(v) Agio.Config.Set("defaultSellDuration", v) end, { hint = CT("cfg_sell_duration_help"), kw = "cfg_kw_duration" })
 	end
 
+	-- =========================================================================
+	-- Ready-made lists (#260): actions on the player's shopping lists, not preferences. They apply at once, so they are outside
+	-- Save and Cancel, and no reset hook (PageReset) is registered: a reset of the page or of every setting never touches them.
+	-- =========================================================================
+	local Prebuilt = Agio.PrebuiltLists
+
+	-- The live rows of the section, by page (the page itself, or the search results) and row: a rebuilt page replaces its rows.
+	local listRowSyncs = {}
+
+	local function SyncListRows()
+		for _, sync in pairs(listRowSyncs) do sync() end
+	end
+
+	-- The name of a ready-made list as the shopping lists window shows it (the player may have renamed it), or the name it is
+	-- delivered with while the player does not have it.
+	local function ReadyListName(preset)
+		local list = Prebuilt.FindList(Agio.db, preset.key)
+		local BuyLists = Agio.MODULES and Agio.MODULES.BuyLists
+		if list and BuyLists then return BuyLists.LabelOf(list) end
+		return Agio.Strings.T("welcome", preset.nameKey)
+	end
+
+	-- An action changed the lists: every open window that shows them follows at once (these rows listen too).
+	local function ListsChanged(text, kind)
+		if Agio.Events and Agio.Events.Emit then Agio.Events.Emit("AH_LISTS_CHANGED") end
+		Agio.Kit.Notify(text, kind)
+	end
+
+	local function ImportMissingLists()
+		local created = Prebuilt.Import(Agio.db, Prebuilt.MissingKeys(Agio.db))
+		if created == 0 then
+			Agio.Kit.Notify(CT("cfg_lists_none_missing"), "info")
+			return
+		end
+		ListsChanged(CT("cfg_lists_imported_all", created), "success")
+	end
+
+	-- The button of a row: a missing list is imported; a list the player has is reset, once the player confirms what is lost.
+	local function ImportOrReset(preset)
+		if not Prebuilt.IsPresent(Agio.db, preset.key) then
+			Prebuilt.Import(Agio.db, { preset.key })
+			ListsChanged(CT("cfg_lists_imported", ReadyListName(preset)), "success")
+			return
+		end
+		ctx.Confirm(CT("cfg_lists_reset_title"), CT("cfg_lists_reset_msg", ReadyListName(preset)), CT("cfg_reset"), function()
+			Prebuilt.Reset(Agio.db, preset.key)
+			ListsChanged(CT("cfg_lists_reset_toast", ReadyListName(preset)), "success")
+		end)
+	end
+
+	-- A row with one button whose texts follow the lists. `spec`: { id, label, hintFn, buttonFn, onClick, nameFn?, dimFn? }.
+	local function ListRow(b, spec)
+		local rowOpts = { hintFn = spec.hintFn, kw = "cfg_kw_lists" }
+		b.Custom(function(api)
+			local button
+			local r = api.ControlRow(spec.label, function(row)
+				button = ctx.SmallButton(row, spec.buttonFn(), spec.onClick)
+				button._readyList = spec.id
+				return { button }
+			end, rowOpts)
+			local function Sync()
+				if spec.nameFn then r.txt:SetText(spec.nameFn()) end
+				button._label:SetText(spec.buttonFn())
+				button:Fit()
+				button:SetAlpha(spec.dimFn and spec.dimFn() and 0.45 or 1)
+				r.Refit()
+			end
+			listRowSyncs[api.LayoutKey .. ":" .. spec.id] = Sync
+			api.AddSync(Sync)
+		end, spec.label, nil, rowOpts)
+	end
+
+	-- Built only while Agio_AH runs: the shopping lists are its own.
+	local function ReadyListsSection(b)
+		if not Agio.Modules.Has("ah") then return end
+		b.Section(CT("cfg_sec_ah_lists"), nil, "cfg_sec_ah_lists")
+		ListRow(b, {
+			id = "all",
+			label = CT("cfg_lists_all"),
+			hintFn = function() return CT("cfg_lists_all_help") end,
+			buttonFn = function() return CT("cfg_lists_import_missing") end,
+			dimFn = function() return #Prebuilt.MissingKeys(Agio.db) == 0 end,
+			onClick = ImportMissingLists,
+		})
+		local catalog = Prebuilt.Catalog()
+		for i = 1, #catalog do
+			local preset = catalog[i]
+			local function Present() return Prebuilt.IsPresent(Agio.db, preset.key) end
+			ListRow(b, {
+				id = preset.key,
+				label = Agio.Strings.T("welcome", preset.nameKey),
+				nameFn = function() return ReadyListName(preset) end,
+				hintFn = function() return CT(Present() and "cfg_lists_present" or "cfg_lists_absent") end,
+				buttonFn = function() return CT(Present() and "cfg_reset" or "cfg_lists_import") end,
+				onClick = function() ImportOrReset(preset) end,
+			})
+		end
+	end
+
+	if Agio.Events and Agio.Events.On then
+		Agio.Events.On("AH_LISTS_CHANGED", SyncListRows)
+	end
+
 	-- Built only while Agio_AH runs: its OfferColumns module is the one source of the columns (no copy here). The page reset and
 	-- Reset every setting also reset the grid (its columns, order and Buy split are not schema fields): the page hook is
 	-- registered here, next to the grid it resets.
@@ -216,6 +320,7 @@ function Page.Create(ctx)
 	pages["ah"] = function(b, page)
 		BuySection(b)
 		SellSection(b)
+		ReadyListsSection(b)
 		ColumnsSection(b, page)
 	end
 

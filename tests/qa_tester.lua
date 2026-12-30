@@ -1122,4 +1122,21 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Agio.FarmWidget.StateForTests().mode, "compact", "the widget is compact")
 		QA.Close()
 	end)
+
+	Test("QA scenes: config_ready_lists shows present and missing ready-made lists over throwaway stores, and its reset asks first", function()
+		local Prebuilt = Agio.PrebuiltLists
+		local lists, presets = Agio.db.shoppingLists, Agio.db.shoppingListPresets
+		-- The settings window comes from the configuration tests, which run before this file in the full run.
+		for _, id in ipairs({ "config_ready_lists", "config_ready_lists_reset" }) do
+			QA.RunTest(IndexOfScene(id))
+			AssertEq(QA.active.status, "shown", id .. " shows its window: " .. tostring(QA.active.message))
+			AssertEq(Agio.UI.ConfigWindow.GetPageKey(), "ah", "the Auction House page is on screen")
+			AssertEq(table.concat(Prebuilt.MissingKeys(Agio.db), ","), "dungeon_tank,dungeon_caster,dungeon_ranged,dungeon_melee",
+				"one list was deleted and three were never imported")
+			AssertTrue(Prebuilt.IsPresent(Agio.db, "dungeon_healer"), "the healer list is there, to reset")
+			QA.Close()
+			AssertEq(Agio.db.shoppingLists, lists, "the player's lists are back")
+			AssertEq(Agio.db.shoppingListPresets, presets, "and what the player deleted")
+		end
+	end)
 end

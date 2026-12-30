@@ -1861,3 +1861,59 @@ for i = 1, #CONFIG_PAGE_KEYS do
 		end
 	end, { pageKey })
 end
+
+-- The Ready-made lists section of the Auction House page (#260), over throwaway lists: the raid list and the healer list are
+-- there, the tank list was deleted, and the others were never imported. With `ask`, the reset of the healer list is waiting for
+-- its confirmation.
+local function ReadyListsScreen(ctx, ask)
+	local CW = Agio.UI and Agio.UI.ConfigWindow
+	local Prebuilt = Agio.PrebuiltLists
+	if not Need(ctx, "Agio", Agio.db and Prebuilt and CW and CW.RevealZone) then
+		return
+	end
+	if not Need(ctx, "Agio_AH", Agio.MODULES and Agio.MODULES.BuyLists) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	ctx.swap(Agio.db, "shoppingListPresets", {})
+	Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_healer", "dungeon_tank" })
+	Agio.MODULES.BuyLists.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_tank"))
+	-- The rows follow the lists: they are read again for the sample now, and for the player's own lists at the end.
+	local function Follow()
+		Agio.Events.Emit("AH_LISTS_CHANGED")
+	end
+	ctx.onRestored(Follow)
+	ctx.open("AgioConfigFrame", function()
+		Agio.UI.OpenConfig("qa")
+	end)
+	if not CW.SelectPage("ah", "qa") then
+		ctx.notice("n_no_page", "ah")
+		return
+	end
+	Follow()
+	CW.RevealZone("ah", { section = "cfg_sec_ah_lists" })
+	if not ask then
+		return
+	end
+	local frame = CW.GetFrame()
+	-- The row's button carries the key of its list (ConfigAH.lua): a label is not unique in the window.
+	local row = FindFrames(frame, function(f)
+		return f._readyList == "dungeon_healer"
+	end)[1]
+	Click(row)
+	-- The question closes by its own Cancel, so nothing is reset.
+	ctx.onClose(function()
+		local box = FindFrames(frame, function(f)
+			return f._agioConfirmCancel == true
+		end)[1]
+		Click(box)
+	end)
+end
+
+Add("config_ready_lists", "t_config_lists", function(ctx)
+	ReadyListsScreen(ctx, false)
+end)
+
+Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
+	ReadyListsScreen(ctx, true)
+end)

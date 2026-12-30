@@ -1140,6 +1140,11 @@ auction house.
   takes both names when Agio creates it; a list stored before keeps its plain name (no migration). A list or group the player
   creates or renames has no `names`, so its name is never translated: a player's "Pociones" or "Consumibles de raid" stays as
   written. Favorites and the unresolved group keep their own translated labels.
+- **Deleted ready-made lists (#260).** Agio remembers which prebuilt lists the player deleted, and which items the player removed
+  from one (`Agio.db.shoppingListPresets`), so neither a reload nor an update brings them back. Only the player does: with the
+  Welcome, or with **Import** in Configuration > Auction House > Ready-made lists, where **Reset** also puts a prebuilt list back to
+  its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). A prebuilt list created while another list
+  holds its name takes a suffix, as the next rule says.
 - **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either
   language. A name a sibling holds, in its plain name or in either `names` entry, is taken, for a create, a rename, an import
   and a text edit alike; the fixed Favorites name and the unresolved name are reserved in both languages. A repeated name takes

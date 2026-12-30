@@ -310,6 +310,27 @@ local function FindListById(raw, id)
 	return nil
 end
 
+--- The name a prebuilt list takes when it is created: its own name in both languages, with one suffix when another list already
+--- shows that name (BuyLists.FreeNames, one label per name). Without Agio_AH there is no window that shows the lists.
+---@param raw table[]
+---@param preset table
+---@return string name
+---@return { es: string, en: string }|nil names
+local function NewNamesOf(raw, preset)
+	local name, names = T(preset.nameKey), NamesOf(preset.nameKey)
+	local BuyLists = Agio.MODULES and Agio.MODULES.BuyLists
+	if not (BuyLists and type(BuyLists.FreeNames) == "function") then
+		return name, names
+	end
+	local siblings = {}
+	for i = 1, #raw do
+		if type(raw[i]) == "table" then
+			siblings[#siblings + 1] = raw[i]
+		end
+	end
+	return BuyLists.FreeNames(siblings, name, names)
+end
+
 --- Silently creates missing enabled preset lists and merges new preset items not blocked by tombstones.
 ---@param store table|nil
 ---@return table { created = integer, merged = integer }
@@ -328,10 +349,11 @@ function PrebuiltLists.Sync(store)
 			local listId = PrebuiltLists.PRESET_PREFIX .. key
 			local list = FindListById(raw, listId)
 			if not list then
+				local name, names = NewNamesOf(raw, preset)
 				list = {
 					id = listId,
-					name = T(preset.nameKey),
-					names = NamesOf(preset.nameKey),
+					name = name,
+					names = names,
 					items = {},
 					groups = {},
 				}
@@ -393,6 +415,94 @@ function PrebuiltLists.CreatedSelection(store)
 		sel[key] = enabled and not deleted
 	end
 	return sel
+end
+
+--- The stored list of a prebuilt key, or nil when the player does not have it. Reads the store only.
+---@param store table|nil
+---@param key string
+---@return table|nil
+function PrebuiltLists.FindList(store, key)
+	if type(store) ~= "table" or type(store.shoppingLists) ~= "table" or not BY_KEY[key] then
+		return nil
+	end
+	return FindListById(store.shoppingLists, PrebuiltLists.PRESET_PREFIX .. key)
+end
+
+--- True when the player has the prebuilt list: it is stored (an undo can bring back a list that was recorded as deleted), or it
+--- is ticked and not deleted, so the next Sync creates it.
+---@param store table|nil
+---@param key string
+---@return boolean
+function PrebuiltLists.IsPresent(store, key)
+	return PrebuiltLists.FindList(store, key) ~= nil or PrebuiltLists.CreatedSelection(store)[key] == true
+end
+
+--- The keys of the prebuilt lists the player does not have (never imported, or deleted), in the order of the catalog.
+---@param store table|nil
+---@return string[]
+function PrebuiltLists.MissingKeys(store)
+	local keys = {}
+	for i = 1, #CATALOG do
+		local key = CATALOG[i].key
+		if not PrebuiltLists.IsPresent(store, key) then
+			keys[#keys + 1] = key
+		end
+	end
+	return keys
+end
+
+--- Imports the given prebuilt lists, complete, on the player's request. A list the player has is left as it is: only Reset
+--- changes it.
+---@param store table|nil
+---@param keys string[]
+---@return integer created
+function PrebuiltLists.Import(store, keys)
+	local selection = {}
+	for i = 1, #keys do
+		if not PrebuiltLists.IsPresent(store, keys[i]) then
+			selection[keys[i]] = true
+		end
+	end
+	local created = PrebuiltLists.ApplySelection(store, selection).created
+	if Agio.Log then
+		Agio.Log("info", LOG, "import.done", "Imported prebuilt shopping lists", { requested = #keys, created = created })
+	end
+	return created
+end
+
+--- Puts a prebuilt list back to its original items, in their order, on the player's request: the items the player added, the
+--- changes and the groups are gone, and the removed items are no longer recorded. The list keeps its table, its place and its
+--- name; no other list is read or written.
+---@param store table|nil
+---@param key string
+---@return boolean ok false when the key is not in the catalog or there is no store
+function PrebuiltLists.Reset(store, key)
+	local preset = BY_KEY[key]
+	if type(store) ~= "table" or not preset then
+		return false
+	end
+	local state = PrebuiltLists.EnsureState(store)
+	state.enabled[key] = true
+	state.deletedPresets[key] = nil
+	state.deletedItems[key] = nil
+	local list = PrebuiltLists.FindList(store, key)
+	if list then
+		local items = {}
+		for i = 1, #preset.items do
+			items[i] = { id = preset.items[i] }
+		end
+		list.items = items
+		list.groups = {}
+	else
+		PrebuiltLists.Sync(store)
+	end
+	if Agio.Log then
+		Agio.Log("info", LOG, "reset.done", "Prebuilt shopping list reset to its original items", {
+			preset = key,
+			items = #preset.items,
+		})
+	end
+	return true
 end
 
 ---@param key string

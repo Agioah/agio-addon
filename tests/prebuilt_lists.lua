@@ -333,4 +333,90 @@ return function(Test, AssertEq, AssertTrue)
 
 		Agio.db = savedDb
 	end)
+
+	-- Import and Reset of Configuration > Auction House (#260).
+	local function Ids(list)
+		local ids = {}
+		for i, rec in ipairs(list.items) do
+			ids[i] = rec.id
+		end
+		return Join(ids)
+	end
+
+	-- A store with Favorites, a list of the player, the tank list deleted and the healer list changed: an item removed, one added
+	-- and a group.
+	local function ChangedStore()
+		local store = {
+			shoppingLists = {
+				{ id = "favorites", items = { { id = 2589 } }, groups = {} },
+				{ id = "list-1", name = "Mine", items = { { id = 929 } }, groups = {} },
+			},
+		}
+		Prebuilt.ApplySelection(store, { dungeon_healer = true, dungeon_tank = true })
+		local healer = FindById(store, "preset:dungeon_healer")
+		table.remove(healer.items, 2)
+		Prebuilt.RecordDeletedItem(store, "dungeon_healer", 6149)
+		healer.items[#healer.items + 1] = { id = 2592 }
+		healer.groups[1] = { name = "Extra", items = { { id = 4306 } }, groups = {} }
+		table.remove(store.shoppingLists, 4)
+		Prebuilt.RecordDeletedItem(store, "dungeon_tank", 12404)
+		Prebuilt.RecordDeletedPreset(store, "dungeon_tank")
+		return store, healer
+	end
+
+	Test("PrebuiltLists: Import brings a deleted list back complete and leaves every list that is there as it is", function()
+		local store, healer = ChangedStore()
+		AssertEq(Join(Prebuilt.MissingKeys(store)), "raid_consumes,dungeon_tank,dungeon_caster,dungeon_ranged,dungeon_melee", "the missing lists")
+		local before = Ids(healer)
+		AssertEq(Prebuilt.Import(store, { "dungeon_tank", "dungeon_healer" }), 1, "only the missing list is created")
+		AssertEq(Ids(FindById(store, "preset:dungeon_tank")), Join(EXPECTED.dungeon_tank), "every item, the one removed before too")
+		AssertEq(Ids(healer), before, "the list that was there is not merged nor reset")
+		AssertEq(#healer.groups, 1, "and keeps its group")
+		AssertEq(store.shoppingListPresets.deletedItems.dungeon_healer[6149], true, "its removed item stays removed")
+		AssertEq(Ids(store.shoppingLists[1]), "2589", "Favorites is the same")
+		AssertEq(Ids(store.shoppingLists[2]), "929", "the player's list is the same")
+	end)
+
+	Test("PrebuiltLists: after Import or Reset of one list, a reload does not bring the deleted ones back", function()
+		local store = ChangedStore()
+		Prebuilt.Import(store, { "dungeon_caster" })
+		Prebuilt.Reset(store, "dungeon_healer")
+		AssertEq(Prebuilt.Sync(store).created, 0, "the next Sync creates nothing")
+		AssertEq(FindById(store, "preset:dungeon_tank"), nil, "the deleted list stays deleted")
+		AssertEq(Prebuilt.IsPresent(store, "dungeon_tank"), false, "and it reads as missing")
+	end)
+
+	Test("PrebuiltLists: Reset puts the original items back in the same list and touches no other", function()
+		local store, healer = ChangedStore()
+		healer.name, healer.names = "My healer", nil
+		AssertEq(Prebuilt.Reset(store, "dungeon_healer"), true, "the reset is done")
+		AssertEq(FindById(store, "preset:dungeon_healer"), healer, "the same list, for a window that holds it")
+		AssertEq(Ids(healer), Join(EXPECTED.dungeon_healer), "the original items in their order")
+		AssertEq(#healer.groups, 0, "without the player's group")
+		AssertEq(healer.name, "My healer", "with the player's name")
+		AssertEq(Prebuilt.Sync(store).merged, 0, "and nothing left to merge")
+		AssertEq(#store.shoppingLists, 3, "no list is added")
+		AssertEq(Ids(store.shoppingLists[1]), "2589", "Favorites is the same")
+		AssertEq(Ids(store.shoppingLists[2]), "929", "the player's list is the same")
+		AssertEq(Prebuilt.Reset(store, "craft_mats"), false, "a list the addon does not ship is refused")
+	end)
+
+	Test("PrebuiltLists: a list that an undo brought back counts as there, and Reset keeps it after a reload", function()
+		local store, healer = ChangedStore()
+		Prebuilt.RecordDeletedPreset(store, "dungeon_healer")
+		AssertEq(Prebuilt.IsPresent(store, "dungeon_healer"), true, "the list is in the store")
+		Prebuilt.Reset(store, "dungeon_healer")
+		AssertEq(Ids(healer), Join(EXPECTED.dungeon_healer), "it resets")
+		AssertEq(Prebuilt.CreatedSelection(store).dungeon_healer, true, "and is no longer recorded as deleted")
+	end)
+
+	Test("PrebuiltLists: an imported list whose name the player used for a list of their own takes a suffix in both languages", function()
+		local store = ChangedStore()
+		store.shoppingLists[2].name = "Dungeon: tank"
+		Prebuilt.Import(store, { "dungeon_tank" })
+		local tank = FindById(store, "preset:dungeon_tank")
+		AssertEq(tank.names.es, "Mazmorra: tanque 2", "the Spanish name")
+		AssertEq(tank.names.en, "Dungeon: tank 2", "the English name")
+		AssertEq(store.shoppingLists[2].name, "Dungeon: tank", "the player's list keeps its name")
+	end)
 end
