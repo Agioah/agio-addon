@@ -58,6 +58,15 @@ if Agio.Strings and Agio.Strings.Register then
 		},
 		buy_catalog_count = { es = "%d objetos en el catálogo", en = "%d items in the catalogue" },
 		buy_offer_mine = { es = "Tuya", en = "Yours" },
+		price_far_below_title = { es = "Precio muy por debajo", en = "Price far below" },
+		price_far_below_buy = {
+			es = "Cuesta menos de la mitad de lo normal entre las cinco primeras ofertas. No lo copies al vender.",
+			en = "Costs less than half of what is normal among the first five offers. Do not copy it when selling.",
+		},
+		price_far_below_sell = {
+			es = "Cuesta menos de la mitad de lo normal entre las cinco primeras ofertas. Tu precio se puso en la siguiente: %s.",
+			en = "Costs less than half of what is normal among the first five offers. Your price was set to the next one: %s.",
+		},
 		buy_pick_item = { es = "Selecciona un objeto para ver sus ofertas", en = "Select an item to see its offers" },
 		buy_pick_title = { es = "Selecciona un objeto", en = "Select an item" },
 		buy_goblin_no_margin = {
@@ -2509,6 +2518,10 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local targetPrice = targetOffer and math.floor(tonumber(targetOffer.unitPrice or targetOffer.price) or 0) or 0
 
 		local totalOffers = #offers
+		local SP = Agio.MODULES.SellPlanner
+		local farBelowMedian = SP and SP.FarBelowMedian and SP.FarBelowMedian(offers, Agio.AH.Query.VariantOf(selectedItem.itemKey)) or nil
+		local warnTitle = farBelowMedian and Text("price_far_below_title") or nil
+		local warnBody = farBelowMedian and Text("price_far_below_buy") or nil
 		N.syncOfferNote(totalOffers)
 		OFFER_ROW_H = Theme.Num("rowh") or 30
 		visibleOfferRows = math.max(1, math.floor((rowsBox:GetHeight() or 280) / OFFER_ROW_H))
@@ -2622,6 +2635,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				targetPrice = activeBatch and activeBatch.targetPrice or nil,
 			}
 			local profit = (idx <= profitLast) and RowProfit(offer, targetPrice) or nil
+			local priceCell = nil
 			for j = 1, #visibleCols do
 				local cell = row._cells[j]
 				if not cell then
@@ -2630,7 +2644,13 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					row._cells[j] = cell
 				end
 				cell:SetText(OfferCellText(visibleCols[j].key, offer, ctx, profit))
+				if visibleCols[j].key == "price" then
+					priceCell = cell
+				end
 			end
+			local unitVal = tonumber(offer.unitPrice or offer.price) or 0
+			local isFarBelow = farBelowMedian ~= nil and SP.IsFarBelow(unitVal, farBelowMedian)
+			Agio.UI.OfferGrid.PlacePriceWarning(row, priceCell, isFarBelow, warnTitle, warnBody)
 
 			row:SetScript("OnClick", function(_, btn)
 				if not selectedItem then

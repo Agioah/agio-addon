@@ -72,6 +72,7 @@ local CONTENT = {
 	agio_mark = MEDIA .. "agio_mark.png",
 	chart_line = MEDIA .. "line_soft.png",
 	chevron_right = MEDIA .. "chevron_right.png",
+	warning = MEDIA .. "warning.png",
 }
 
 -- The alpha of an icon's "off" state, by icon name. The favorite needs none: its off state is another icon, favorite_off.

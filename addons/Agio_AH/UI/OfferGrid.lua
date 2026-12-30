@@ -366,6 +366,66 @@ function OfferGrid.CreateListSkeleton(box)
 	return skeleton
 end
 
+-- Warning triangle shown directly before a unit price that is far below the median of the first five offers (#221).
+-- It sits inside the price column immediately left of the right-aligned price text, never moving the column.
+local PRICE_WARN_SIZE = 12
+local PRICE_WARN_GAP = 4
+
+---@param row table the offer or competition row
+---@param cell FontString|nil the price cell FontString (nil hides the triangle)
+---@param show boolean
+---@param tipTitle string|nil
+---@param tipBody string|nil
+function OfferGrid.PlacePriceWarning(row, cell, show, tipTitle, tipBody)
+	local hit = row._priceWarn
+	if not show or not cell then
+		if hit then
+			hit:Hide()
+		end
+		return
+	end
+	if not hit then
+		hit = CreateFrame("Frame", nil, cell:GetParent() or row)
+		hit:SetSize(PRICE_WARN_SIZE + 2, PRICE_WARN_SIZE + 2)
+		hit:EnableMouse(true)
+		if hit.SetPropagateMouseClicks then
+			hit:SetPropagateMouseClicks(true)
+		end
+		local tex = hit:CreateTexture(nil, "OVERLAY")
+		tex:SetSize(PRICE_WARN_SIZE, PRICE_WARN_SIZE)
+		tex:SetPoint("CENTER", hit, "CENTER", 0, 0)
+		Agio.Theme.Icons.Bind(tex, "warning", "warn")
+		hit._tex = tex
+		hit:SetScript("OnEnter", function(self)
+			local tt = _G.GameTooltip
+			if not tt or not self._tipTitle then
+				return
+			end
+			tt:SetOwner(self, "ANCHOR_RIGHT")
+			tt:SetText(self._tipTitle, 1, 0.82, 0.2)
+			if self._tipBody and self._tipBody ~= "" then
+				tt:AddLine(self._tipBody, 0.9, 0.9, 0.9, true)
+			end
+			tt:Show()
+		end)
+		hit:SetScript("OnLeave", function()
+			if _G.GameTooltip and _G.GameTooltip.Hide then
+				_G.GameTooltip:Hide()
+			end
+		end)
+		row._priceWarn = hit
+	end
+	hit._tipTitle = tipTitle
+	hit._tipBody = tipBody
+	local textW = (cell.GetStringWidth and tonumber(cell:GetStringWidth())) or 0
+	if textW <= 0 then
+		textW = Agio.Theme.MeasureText(cell, 24) or 24
+	end
+	hit:ClearAllPoints()
+	hit:SetPoint("RIGHT", cell, "RIGHT", -(textW + PRICE_WARN_GAP), 0)
+	hit:Show()
+end
+
 -- Advisor bar palette: emerald for a normal Goblin batch, red when a warning applies.
 local ADVISOR_BAR_OK = { bg = { 0.047, 0.824, 0.616, 0.13 }, edge = { 0.047, 0.824, 0.616, 0.85 } }
 local ADVISOR_BAR_WARN = { bg = { 1.0, 0.302, 0.302, 0.13 }, edge = { 1.0, 0.302, 0.302, 0.85 } }

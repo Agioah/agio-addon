@@ -162,6 +162,93 @@ function SellPlanner.SkipNpcMarked(list, index)
 	return nil
 end
 
+--- Maximum number of cheapest offers of the item's variant considered for the far-below median (#221).
+SellPlanner.FAR_BELOW_SAMPLE = 5
+--- Minimum number of offers of the item's variant required to flag a far-below offer or step Sell up (#221).
+SellPlanner.FAR_BELOW_MIN = 3
+
+local function OfferUnit(o)
+	local p = math.floor(tonumber(o.unitPrice) or tonumber(o.price) or 0)
+	return p > 0 and p or 0
+end
+
+local function SameVariant(o, variant)
+	return variant == nil or o.variant == nil or o.variant == variant
+end
+
+--- Median unit price of the first FAR_BELOW_SAMPLE offers of `variant`, sorted ascending by unit price (#221).
+--- Returns nil when fewer than FAR_BELOW_MIN positive offers of that variant exist.
+---@param offers table[]|nil
+---@param variant string|nil
+---@return number|nil median
+function SellPlanner.FarBelowMedian(offers, variant)
+	local items = type(offers) == "table" and offers or {}
+	local prices = {}
+	for i = 1, #items do
+		local o = items[i]
+		if SameVariant(o, variant) then
+			local p = OfferUnit(o)
+			if p > 0 then
+				prices[#prices + 1] = p
+			end
+		end
+	end
+	if #prices < SellPlanner.FAR_BELOW_MIN then
+		return nil
+	end
+	table.sort(prices)
+	local n = math.min(#prices, SellPlanner.FAR_BELOW_SAMPLE)
+	if n % 2 == 1 then
+		return prices[(n + 1) / 2]
+	end
+	local mid = n / 2
+	return (prices[mid] + prices[mid + 1]) / 2
+end
+
+--- True when `unitPrice` is strictly under 50 % of `median` (#221). Exactly 50 % is not far below.
+---@param unitPrice number|nil
+---@param median number|nil
+---@return boolean
+function SellPlanner.IsFarBelow(unitPrice, median)
+	if median == nil or median <= 0 then
+		return false
+	end
+	local p = math.floor(tonumber(unitPrice) or 0)
+	return p > 0 and (p * 2) < median
+end
+
+--- The lowest offer of `variant` that is not far below the median of the first five offers (#221).
+--- Returns `price, stepped` (true when a cheaper offer was skipped because it was far below). Nil with no offers.
+---@param offers table[]|nil
+---@param variant string|nil
+---@return integer|nil price
+---@return boolean stepped
+function SellPlanner.SteppedPrice(offers, variant)
+	local cheapest = SellPlanner.CheapestUnit(offers, variant)
+	if not cheapest then
+		return nil, false
+	end
+	local median = SellPlanner.FarBelowMedian(offers, variant)
+	if not median or not SellPlanner.IsFarBelow(cheapest, median) then
+		return cheapest, false
+	end
+	local items = type(offers) == "table" and offers or {}
+	local best = nil
+	for i = 1, #items do
+		local o = items[i]
+		if SameVariant(o, variant) then
+			local p = OfferUnit(o)
+			if p > 0 and not SellPlanner.IsFarBelow(p, median) and (best == nil or p < best) then
+				best = p
+			end
+		end
+	end
+	if best then
+		return best, best > cheapest
+	end
+	return cheapest, false
+end
+
 --- The lowest price for sale of an item (#160): the lowest unit price of its offers, the player's own included. An offer
 --- of another variant (level and suffix, when both carry one) is not the item's, so it does not count. Nil with no offer.
 ---@param offers table[]|nil
@@ -172,18 +259,18 @@ function SellPlanner.CheapestUnit(offers, variant)
 	local items = type(offers) == "table" and offers or {}
 	for i = 1, #items do
 		local o = items[i]
-		local sameVariant = variant == nil or o.variant == nil or o.variant == variant
 		local price = math.floor(tonumber(o.unitPrice) or 0)
-		if sameVariant and price > 0 and (best == nil or price < best) then
+		if SameVariant(o, variant) and price > 0 and (best == nil or price < best) then
 			best = price
 		end
 	end
 	return best
 end
 
---- The unit price the Sell box opens on (#160): the lowest price for sale (SellPlanner.CheapestUnit). With the answer in and
---- no offer, the market price. Otherwise the last lowest price known in this visit, then the market price, then `fallback`
---- (the list's own price). `offers` is nil while the answer is not in: the lowest known price is shown until it arrives.
+--- The unit price the Sell box opens on (#160, #221): the lowest offer of the item's variant that is not far below the
+--- median of the first five offers, at its exact price (no undercut, no rounding). With no offer far below, it opens on
+--- the lowest price as before. With the answer in and no offer, the market price. Otherwise the last lowest price known
+--- in this visit, then the market price, then `fallback`. `offers` is nil while the answer is not in.
 ---@param offers table[]|nil
 ---@param variant string|nil
 ---@param market number|nil the market price (0 when unknown)
@@ -191,9 +278,9 @@ end
 ---@param fallback number|nil
 ---@return integer copper
 function SellPlanner.OpeningPrice(offers, variant, market, remembered, fallback)
-	local cheapest = SellPlanner.CheapestUnit(offers, variant)
-	if cheapest then
-		return cheapest
+	local opening = SellPlanner.SteppedPrice(offers, variant)
+	if opening then
+		return opening
 	end
 	local m = math.floor(tonumber(market) or 0)
 	if offers ~= nil and m > 0 then

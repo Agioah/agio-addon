@@ -343,6 +343,19 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   shows the lot buyout itself as the unit price: it is never divided by the quantity the client reports. The
   reported quantity stays as is (the live buyout validation compares it). Stackable item auctions keep
   `buyout / quantity`.
+- **Far-below offer notice and Sell opening price (#221).** The rule is shared once by `SellPlanner.FarBelowMedian`,
+  `SellPlanner.IsFarBelow` and `SellPlanner.SteppedPrice`:
+  - Take the first 5 offers of the item's own variant, sorted by unit price. With fewer than 3 there is no notice and no step.
+  - An offer is far below when its unit price is strictly under 50 % of the median unit price of those first 5 offers.
+  - In Buy offers and in Sell competition, a warning triangle appears immediately before the unit price inside the price
+    column (it takes no column and never moves the price column), with a tooltip explaining why. With Flip on, nothing else
+    changes: the marked offer stays green when profitable, counts in the batch, and keeps the triangle if chosen as target.
+  - Sell opens its price box on the lowest offer of that variant that is not far below, at its exact price (no undercut, no
+    rounding, always a real price of the list). With no offer far below it opens on the lowest price as before. A price typed
+    by the player is never replaced, and clicking any row still copies its exact price. In Sell, the triangle tooltip names
+    the price the box was set to.
+  - Flip, the batch, purchase guards, `ListPrices`, history, scans, the left list and `Mínimo actual` keep using the real
+    lowest price. The NPC comparison and `% del mercado` of Sell follow the price in the box.
 - **No silent purchase failures.** `BuyCoordinator` logs `buy.route` for every attempt (item, `isCommodity`,
   `auctionID`, quantity, price, `maxStack`). A non-commodity row without `auctionID` logs
   `ah/buy.no_auction_id` plus `ah.buy/buy.item.no_auction_id` and shows a toast instead of doing

@@ -1887,6 +1887,17 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local offers = selectedItem.offers
 		local totalOffers = hint.displayCount
 		local hereAt = hint.hereAt
+		local itemVariant = Agio.AH.Query.VariantOf(selectedItem.itemKey)
+		local farBelowMedian = SP.FarBelowMedian(offers, itemVariant)
+		local stepPrice, stepped = nil, false
+		if farBelowMedian then
+			stepPrice, stepped = SP.SteppedPrice(offers, itemVariant)
+		end
+		local warnTitle = farBelowMedian and Text("price_far_below_title") or nil
+		local warnBody = farBelowMedian and (
+			(stepped and stepPrice) and string.format(Text("price_far_below_sell"), Agio.Money.FormatCompact(stepPrice))
+			or Text("price_far_below_buy")
+		) or nil
 
 		COMP_ROW_H = Theme.Num("rowh") or 30
 		visibleCompRows = math.max(1, math.floor((compBox:GetHeight() or 280) / COMP_ROW_H))
@@ -1965,6 +1976,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			if not offer then
 				-- The player's price line takes this slot: the pooled row stays hidden and the line sits in its place.
 				row:Hide()
+				Agio.UI.OfferGrid.PlacePriceWarning(row, nil, false)
 				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox, COMP_ROW_H)
 				hint.hereLine:SetHeight(COMP_ROW_H)
 				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, (slot - 1) * COMP_ROW_H, rightPad, hint.slideNext)
@@ -2002,6 +2014,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 					flipMark = flipMark,
 					targetPrice = radar and radar.targetPrice or nil,
 				}
+				local priceCell = nil
 				for j = 1, #visibleCols do
 					local cell = row._cells[j]
 					if not cell then
@@ -2010,7 +2023,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 						row._cells[j] = cell
 					end
 					cell:SetText(CompCellText(visibleCols[j].key, offer, ctx, (oi <= profitLast) and CompRowProfit(offer, targetNet) or nil))
+					if visibleCols[j].key == "price" then
+						priceCell = cell
+					end
 				end
+				local unitVal = tonumber(offer.unitPrice or offer.price) or 0
+				local isFarBelow = farBelowMedian ~= nil and SP.IsFarBelow(unitVal, farBelowMedian)
+				Agio.UI.OfferGrid.PlacePriceWarning(row, priceCell, isFarBelow, warnTitle, warnBody)
 
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;
 				-- MiddleClick (green) toggles the Flip Radar target exactly like in Buy.
