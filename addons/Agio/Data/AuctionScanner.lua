@@ -1011,7 +1011,7 @@ local function OnAuctionHouseClosed()
 	end
 	if ownListSettling then
 		local quietMs = lastEventMs and math.max(0, NowMs() - lastEventMs) or 0
-		local thresholdMs = maxEventGapMs * 1.5
+		local thresholdMs = math.max(REPLICATE_SETTLE_SEC * 1000, maxEventGapMs * 1.5)
 		local finished = (replicateEvents >= 2) and (quietMs >= thresholdMs)
 		fullPartial = not finished
 		local caseName = finished and "finished" or (replicateEvents < 2 and "single_event" or "short_quiet")
