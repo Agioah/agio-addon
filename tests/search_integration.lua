@@ -437,10 +437,14 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(liveB, 70, "70 live items from batches 1 and 3 appear")
 			AssertEq(unsoldB, 50, "50 items from empty full batch join as unsold")
 
-			-- Scenario C: batch 2 never answers (timeout).
+			-- Scenario C: batch 2 never answers (timeout), even on retries.
 			batchCalls, browseCalls = {}, {}
+			local batch2FirstId = nil
 			batchHandler = function(n, itemKeys)
-				if n == 2 then
+				if n == 2 and itemKeys[1] then
+					batch2FirstId = itemKeys[1].itemID
+				end
+				if batch2FirstId and itemKeys[1] and itemKeys[1].itemID == batch2FirstId then
 					return -- unanswered
 				end
 				for i = 1, #itemKeys do
@@ -622,6 +626,194 @@ return function(Test, AssertEq, AssertTrue)
 			local liveG6, unsoldG6 = CountByKind()
 			AssertEq(liveG6, 40, "an answer that may be of either text gives its live quotes")
 			AssertEq(unsoldG6, 0, "and lists nothing as unsold")
+
+			-- #258 Finding 1: late answer of first text ("lino prueba 1") arriving after "lino prueba 1; cobre prueba 1"
+			-- Use the real Query.Browse so BrowseLedger().clean reflects the unanswered first query.
+			local mockBrowse = Query.Browse
+			local savedSendBrowse = Api.SendBrowseQuery
+			local savedCanReadBrowse = Api.CanReadBrowse
+			Query.Browse = savedQueryBrowse
+			Api.SendBrowseQuery = function() return true end
+			Api.Has = function(name)
+				if name == "SearchForItemKeys" or name == "GetBrowseResults" or name == "HasFullBrowseResults"
+					or name == "RequestMoreBrowseResults" or name == "SendBrowseQuery" then
+					return true
+				end
+				return savedApiHas(name)
+			end
+
+			-- Case 1a: full late answer whose items (997001 and 997010..997019) are all in the new batch.
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end
+			buy:SearchText("lino prueba 1")
+			RunTimers(now + 1)
+			buy:SearchText("lino prueba 1; cobre prueba 1")
+			RunTimers(now + 1)
+			-- Late answer of first text (all 11 items of "lino prueba 1" are in the new batch):
+			clientResults = { MakeRow(997001) }
+			for i = 10, 19 do
+				clientResults[#clientResults + 1] = MakeRow(997000 + i)
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			RunTimers(now + 1)
+			local _, unsoldF1aBefore = CountByKind()
+			AssertEq(unsoldF1aBefore, 0, "finding 1a: full late answer lists no item as unsold")
+			-- Now real answer of second search arrives (all 30 items for sale):
+			clientResults = {}
+			local b1 = batchCalls[#batchCalls]
+			for i = 1, #b1 do
+				clientResults[#clientResults + 1] = MakeRow(b1[i].itemID)
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveF1a, unsoldF1a = CountByKind()
+			AssertEq(liveF1a, #b1, "finding 1a: every live item is listed after the second answer")
+			AssertEq(unsoldF1a, 0, "finding 1a: no item is listed as unsold after the second answer")
+
+			-- Case 1b: empty late answer arriving after batch was sent.
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end
+			buy:SearchText("lino prueba 1")
+			RunTimers(now + 1)
+			buy:SearchText("lino prueba 1; cobre prueba 1")
+			RunTimers(now + 1)
+			clientResults = {}
+			clientFull = true
+			EmitBrowseUpdated()
+			RunTimers(now + 1)
+			local _, unsoldF1bBefore = CountByKind()
+			AssertEq(unsoldF1bBefore, 0, "finding 1b: empty late answer lists no item as unsold")
+			clientResults = {}
+			local b1b = batchCalls[#batchCalls]
+			for i = 1, #b1b do
+				clientResults[#clientResults + 1] = MakeRow(b1b[i].itemID)
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveF1b, unsoldF1b = CountByKind()
+			AssertEq(liveF1b, #b1b, "finding 1b: every live item is listed after the second answer")
+			AssertEq(unsoldF1b, 0, "finding 1b: no item is listed as unsold after the second answer")
+
+			-- Case 1c: old answer arriving BEFORE the new batch is sent (during the sliced name search).
+			batchCalls, browseCalls = {}, {}
+			batchHandler = function() end
+			buy:SearchText("lino prueba 1")
+			RunTimers(now + 1)
+			buy:SearchText("lino prueba 1; cobre prueba 1")
+			-- Do NOT drain name search yet; deliver old answer immediately.
+			clientResults = { MakeRow(997001) }
+			clientFull = true
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			RunTimers(now + 1)
+			-- Now real answer for the new batch arrives:
+			local b1c = batchCalls[#batchCalls]
+			AssertTrue(b1c ~= nil and #b1c > 1, "finding 1c: batch was sent after the name search")
+			clientResults = {}
+			for i = 1, #b1c do
+				clientResults[#clientResults + 1] = MakeRow(b1c[i].itemID)
+			end
+			clientFull = true
+			EmitBrowseUpdated()
+			DrainTimers()
+			local liveF1c, unsoldF1c = CountByKind()
+			AssertEq(liveF1c, #b1c, "finding 1c: every live item is listed after the second answer")
+			AssertEq(unsoldF1c, 0, "finding 1c: no item is listed as unsold")
+
+			Query.Browse = mockBrowse
+			Api.SendBrowseQuery = savedSendBrowse
+			Api.CanReadBrowse = savedCanReadBrowse
+
+			-- #258 Finding 2: several searches that match nothing stop loading.
+			batchCalls, browseCalls = {}, {}
+			buy:SearchText("zzzqqq; wwwkkk")
+			DrainTimers()
+			AssertEq(buy:IsListLoadingForTests(), false, "finding 2: several searches matching nothing stop loading")
+			local liveF2, unsoldF2 = CountByKind()
+			AssertEq(liveF2 + unsoldF2, 0, "finding 2: list is empty")
+
+			-- #258 Finding 3a: batch 2 lost once, retried, batches 2 and 3 listed.
+			batchCalls, browseCalls, moreCalls = {}, {}, 0
+			local batch2Dropped = false
+			batchHandler = function(_, itemKeys)
+				if not batch2Dropped and #batchCalls == 2 then
+					batch2Dropped = true
+					return -- drop first attempt of batch 2
+				end
+				for i = 1, #itemKeys do
+					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+				end
+				clientFull = true
+				EmitBrowseUpdated()
+			end
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			local liveF3a, unsoldF3a = CountByKind()
+			AssertEq(liveF3a, 120, "finding 3a: retried batch 2 and batch 3 list all 120 live items")
+			AssertEq(unsoldF3a, 0, "finding 3a: no item is listed as unsold")
+
+			-- #258 Finding 3b: batch 1 empty (full), batch 2 lost once, retried automatically.
+			batchCalls, browseCalls, moreCalls = {}, {}, 0
+			local batch1EmptyDone = false
+			local batch2EmptyDropped = false
+			batchHandler = function(_, itemKeys)
+				if not batch1EmptyDone then
+					batch1EmptyDone = true
+					clientFull = true
+					EmitBrowseUpdated()
+					return
+				end
+				if not batch2EmptyDropped and #batchCalls == 2 then
+					batch2EmptyDropped = true
+					return
+				end
+				for i = 1, #itemKeys do
+					clientResults[#clientResults + 1] = MakeRow(itemKeys[i].itemID)
+				end
+				clientFull = true
+				EmitBrowseUpdated()
+			end
+			buy:SearchText("lino, cobre")
+			DrainTimers()
+			local liveF3b, unsoldF3b = CountByKind()
+			AssertEq(liveF3b, 70, "finding 3b: after empty batch 1 and lost batch 2, batches 2 and 3 list 70 live items")
+			AssertEq(unsoldF3b, 50, "finding 3b: 50 items from empty batch 1 join as unsold")
+
+			-- #251 Finding 11: comma search normalizes at most BrowseIndex.SEARCH_SLICE names in the frame of the search.
+			local normCalls = 0
+			local savedNormWide = Agio.ItemMatch.NormalizeWide
+			local idx = BrowseIndex.Peek()
+			local savedKeysOnEntries = {}
+			for i = 1, #idx.entries do
+				savedKeysOnEntries[i] = idx.entries[i].searchKey
+				idx.entries[i].searchKey = nil
+			end
+			-- Add enough dummy entries to exceed SEARCH_SLICE.
+			local origLen = #idx.entries
+			local targetLen = (BrowseIndex.SEARCH_SLICE or 400) + 50
+			for i = origLen + 1, targetLen do
+				idx.entries[i] = { id = 880000 + i, name = "Dummy item " .. i, classID = 7, subClassID = 1 }
+			end
+			Agio.ItemMatch.NormalizeWide = function(s)
+				if type(s) == "string" and (s:match("^Dummy") or s:match("^Lino") or s:match("^Cobre") or s:match("^Thunderfury")) then
+					normCalls = normCalls + 1
+				end
+				return savedNormWide(s)
+			end
+			buy:SearchText("nope, nada")
+			local firstFrameNorms = normCalls
+			Agio.ItemMatch.NormalizeWide = savedNormWide
+			for i = targetLen, origLen + 1, -1 do
+				idx.entries[i] = nil
+			end
+			for i = 1, origLen do
+				idx.entries[i].searchKey = savedKeysOnEntries[i]
+			end
+			DrainTimers()
+			AssertTrue(firstFrameNorms <= (BrowseIndex.SEARCH_SLICE or 400),
+				"finding 11: comma search normalizes at most SEARCH_SLICE names in its first frame (got " .. firstFrameNorms .. ")")
 		end)
 
 		AH.SetBrowse(savedBrowseMode)

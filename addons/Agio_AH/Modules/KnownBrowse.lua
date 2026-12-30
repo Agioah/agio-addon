@@ -103,6 +103,9 @@ local function Settle(job)
 	job.deps.after(KnownBrowse.MORE_WAIT_SEC, function()
 		if job.coolId == id and not job.cancelled then
 			job.cooling = false
+			if job.deps.onCooldownEnd then
+				job.deps.onCooldownEnd()
+			end
 		end
 	end)
 end
