@@ -4978,5 +4978,9 @@ print(string.format("time: %.1fs in tests, %.1fs total", inTests, osClock() - ru
 if Parts.part then
 	print(string.format("part %d: %d slow tests run in the other parts", Parts.part, Parts.skipped))
 end
+if (TEST_FILTER or TEST_FILES) and passed == 0 and failed == 0 then
+	print(string.format("ERROR: no test matched (AGIO_TEST_FILTER=%q, AGIO_TEST_FILES=%q)", TEST_FILTER or "", TEST_FILES_RAW or ""))
+	osExit(1)
+end
 print(string.format("\ntests: %d passed, %d failed", passed, failed))
 osExit(failed == 0 and 0 or 1)

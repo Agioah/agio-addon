@@ -27,8 +27,8 @@ mise run dev            # syntax check and development build into the game (AGIO
 ```
 
 One area: set `AGIO_TEST_FILES` (file names in `tests/`, with `.lua`) or `AGIO_TEST_FILTER` (part of a test name) and run
-`mise exec -- luajit ../tests/run.lua` from `addons/`. A run that says `0 passed` matched nothing and still exits without an
-error: it proves nothing. Never filter `mise run test:serial`: it rewrites `tests/slow_tests.txt` with what it ran.
+`mise exec -- luajit ../tests/run.lua` from `addons/`. A filter or file list that matches no test exits with an error. Never
+filter `mise run test:serial`: it rewrites `tests/slow_tests.txt` with what it ran.
 
 The AddOns folder of the game is only a place to copy to: no script reads game data from it.
 
@@ -236,8 +236,8 @@ The only exceptions, all decided by the owner. No other window may follow their 
 - The configuration window shows neither `ahQtyUnit` nor the Sniper's five: they are marked there as not edited and are not in
   its Save and Cancel snapshot.
 
-Checked by: `tests/config_window_writes.lua` for the writes, which does not scan `Agio_Deals`, `Agio_Houses`, `Agio_Import`,
-`Agio_Prices` or `Agio_Realms`; review for those, the controls and the links.
+Checked by: `tests/config_window_writes.lua` for the writes across all deployable modules; review for the controls and the
+links.
 
 ## Strict rule: Auction House action buttons are plain text
 

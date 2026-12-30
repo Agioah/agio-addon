@@ -1268,22 +1268,24 @@ return function(Test, AssertEq, AssertTrue)
 	local BIG = 12000
 	local SLICE_ITEMS = 150 -- BrowseIndex's PREWARM_KEYS: the most items a frame reads
 
-	-- Runs body with the big catalogue and a queue of timers; every change is put back, also when body fails.
+	-- Runs body with the big catalogue, a queue of timers and a controlled frame clock; every change is put back, also when body fails.
 	local function WithBigCatalogue(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
 		local realHasSales = Agio.PriceEngine.HasSalesData
-		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
-		-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
-		-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
-		Agio.PriceEngine.HasSalesData = function() return true end
-		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
+		local realRef = Agio.PriceEngine.GetReference
+		local realItemApi, realTimer, realClock = _G.C_Item, _G.C_Timer, _G.debugprofilestop
 		local keys, classes = {}, { 7, 2, 4, 0, 9, 15, 8, 1 }
 		for i = 1, BIG do
 			keys[i] = "i:" .. tostring(900000 + i)
 		end
-		local env = { keys = keys, reads = 0, queue = {}, hidden = {} }
-		local realRef = Agio.PriceEngine.GetReference
+		local env = { keys = keys, reads = 0, queue = {}, hidden = {}, clockMs = 0 }
 		local ok, err = pcall(function()
+			-- Controlled frame clock: BrowseIndex's 4 ms budget never flakes on a loaded machine.
+			_G.debugprofilestop = function() return env.clockMs end
+			-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
+			-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
+			Agio.PriceEngine.HasSalesData = function() return true end
+			Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
 			Agio.PriceEngine.GetReference = function(key)
 				local id = Agio.ItemKey.ToID(key)
@@ -1311,7 +1313,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
 		Agio.PriceEngine.GetReference = realRef
 		Agio.PriceEngine.HasSalesData = realHasSales
-		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.C_Item, _G.C_Timer, _G.debugprofilestop = realItemApi, realTimer, realClock
 		BI.Invalidate("test")
 		if not ok then
 			error(err, 0)

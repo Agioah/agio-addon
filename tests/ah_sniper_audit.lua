@@ -826,8 +826,13 @@ return function(Test, AssertEq, AssertTrue)
 				opts.fullItem = false
 				groups = AnswerWith(env, item)
 				AssertEq(#groups, 0, "a partial answer that makes it normal supply removes the row: it confirms no lot of it")
+				-- Re-populate the row before testing that a complete normal-supply answer removes it too.
+				opts.offers = { Off(1, 50), Off(2, 95, 30) }
 				opts.fullItem = true
-				AssertEq(#AnswerWith(env, item), 0, "a complete answer that makes it normal supply keeps it removed")
+				AssertEq(#AnswerWith(env, item), 1, "a complete scarce answer lists the row again")
+				opts.offers = { Off(1, 50, 10), Off(3, 90, 1) }
+				opts.fullItem = true
+				AssertEq(#AnswerWith(env, item), 0, "a complete answer that makes it normal supply removes the row")
 			end)
 		end)
 
