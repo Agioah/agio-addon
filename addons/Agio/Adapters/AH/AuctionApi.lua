@@ -281,6 +281,11 @@ function Api.SortOrderPrice()
 	return (_G.Enum and _G.Enum.AuctionHouseSortOrder and _G.Enum.AuctionHouseSortOrder.Price) or 0
 end
 
+---@return number name sort order of the browse list (by item name)
+function Api.SortOrderName()
+	return (_G.Enum and _G.Enum.AuctionHouseSortOrder and _G.Enum.AuctionHouseSortOrder.Name) or 1
+end
+
 ---@return number buyout sort order of an item's offers
 function Api.SortOrderBuyout()
 	return (_G.Enum and _G.Enum.AuctionHouseSortOrder and _G.Enum.AuctionHouseSortOrder.Buyout) or 4

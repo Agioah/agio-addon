@@ -240,7 +240,28 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		local typical = (tag == "typical") and market or nil
 		local remembered = it.key and livePrices[it.key] or nil
-		return Agio.MODULES.SellPlanner.OpeningPrice(it.offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))
+		-- An empty list drawn while the answer is awaited is not an answer (offersAwaited, set by the competition list).
+		local offers = it.offers
+		if it.offersAwaited then
+			offers = nil
+		end
+		return Agio.MODULES.SellPlanner.OpeningPrice(offers, Agio.AH.Query.VariantOf(it.itemKey), typical, remembered, BagPrice(it))
+	end
+	-- The unit price the NPC mark of a row compares: the cheapest offer or the price read in this visit, else the latest lowest
+	-- Agio knows of the open house, else the price the item opens on. The same for a row that is selected and one that is not.
+	local function MarkUnitPrice(it)
+		local live = it.key and livePrices[it.key] or nil
+		if (it.offers and #it.offers > 0) or (it.offers and not it.offersAwaited) or (live and live > 0) then
+			return InitialUnitPrice(it)
+		end
+		local PE = Agio.PriceEngine
+		if PE then
+			local lowest, _, tag = PE.GetReference(it.key or it.id, { house = Agio.AH.GetOpenHouseKey() })
+			if tag == "lowest" and lowest and lowest > 0 then
+				return lowest
+			end
+		end
+		return InitialUnitPrice(it)
 	end
 	-- The posting of this view, one at a time: { key, name, index, at, advance, awaitingConfirm, qty, unitPrice, duration }.
 	-- Two phases. awaitingConfirm = true: the client holds the posting for the player's confirmation, nothing is in flight
@@ -1130,7 +1151,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	end
 
 	-- Marks every item of the sell list that the NPC pays more for: the same rule as the posting warning, at the unit price
-	-- the item opens on and the units its default posting carries. It reads prices the addon already has (no auction house
+	-- MarkUnitPrice gives and the units its default posting carries. It reads prices the addon already has (no auction house
 	-- request per row); an item without a known price is not marked.
 	-- The marks last logged: RenderBags runs several times for one list build (a selection redraws the list), so the debug
 	-- line is written once per list build, that is when the marked set or the list size changed.
@@ -1139,7 +1160,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local keys = {}
 		for i = 1, #list do
 			local it = list[i]
-			local cmp = VendorBeatsAuctionFor(it, Agio.MODULES.SellPlanner.PostDefaultQty(it), InitialUnitPrice(it))
+			local cmp = VendorBeatsAuctionFor(it, Agio.MODULES.SellPlanner.PostDefaultQty(it), MarkUnitPrice(it))
 			it.npcPaysMore = cmp ~= nil
 			if cmp then
 				keys[#keys + 1] = tostring(it.key or it.id)
@@ -1738,7 +1759,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		ShowEmptyState(false)
-		selectedItem.offers = selectedItem.offers or {}
+		if selectedItem.offers == nil then
+			selectedItem.offers, selectedItem.offersAwaited = {}, true
+		end
 		-- The player's price line is one more row of the list: where it lands follows the price box, and the rows
 		-- the list draws (offers and the line) are counted here, before the layout reads them.
 		local SP = Agio.MODULES.SellPlanner
@@ -1998,7 +2021,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			ClearUpdating()
 			return false
 		end
-		item.offers = offers
+		item.offers, item.offersAwaited = offers, nil
 		item.isCommodity = isComm
 		-- The price box takes the cheapest known offer, as it does when the answer arrives (unless the player typed one).
 		if not userEditedPrice then
@@ -2208,7 +2231,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 					if not bagItems[i].bagLocked then
 						matched = bagItems[i]
 						if selectedItem and selectedItem.offers then
-							matched.offers = selectedItem.offers
+							matched.offers, matched.offersAwaited = selectedItem.offers, selectedItem.offersAwaited
 						end
 					end
 					break
@@ -2227,15 +2250,34 @@ function SellView.Create(parent, sideChart, executePurchase)
 					return (p and p > 0) and p or nil
 				end
 				if sellOrder == "mkt" then
-					local p = BagPrice(it)
-					local pe = Agio.PriceEngine
-					local ref = pe and pe.GetReference and pe.GetReference(it.key or it.id, { market = true, house = Agio.AH.GetOpenHouseKey() }) or nil
-					local base = ref and ref.tag == "typical" and ref.price or nil
-					return Agio.MODULES.OfferColumns.PctOf(p, base)
+					-- The price read in this visit, else the latest lowest: the market value itself is never the price compared, or
+					-- every item with no quote would count as 100 %. An item with no price goes last.
+					local p = it.key and livePrices[it.key] or nil ---@type number|nil
+					if p == nil then
+						local lowest, _, lowestTag = Agio.PriceEngine.GetReference(it.key or it.id, { house = Agio.AH.GetOpenHouseKey() })
+						p = lowestTag == "lowest" and lowest or nil
+					end
+					local market, _, tag = Agio.PriceEngine.GetReference(it.key or it.id, { market = true, house = Agio.AH.GetOpenHouseKey() })
+					return Agio.MODULES.OfferColumns.PctOf(p, tag == "typical" and market or nil)
 				end
 				return nil
 			end
-			bagItems = Agio.MODULES.ItemListSort.SortByOrder(bagItems, sellOrder, SellOrderValue)
+			-- While a price refresh runs the prices change in place; the list is ordered once, when it ends.
+			local kept = N.orderKept
+			local holding = kept ~= nil and kept.order == sellOrder and N.refresh ~= nil and N.refresh.IsRunning()
+			local values = {}
+			bagItems = Agio.MODULES.ItemListSort.SortByOrder(bagItems, sellOrder, function(it)
+				local value = nil
+				if holding then
+					value = kept.values[it.key]
+				end
+				if value == nil then
+					value = SellOrderValue(it) or false
+				end
+				values[it.key] = value
+				return value or nil
+			end)
+			N.orderKept = { order = sellOrder, values = values }
 			bagItems = Agio.MODULES.SellPlanner.MarkedLast(bagItems)
 			N.SyncSellOrder(sellOrder)
 			if matched then
@@ -2301,6 +2343,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		N.bagsEmpty:Set(nil)
 
+		local drawn = {}
 		-- One row more than the ones that fit whole: the box cuts it, as the prototype's scrolled list does.
 		for slot = 1, math.min(visibleBagRows + 1, total - bagScrollOffset) do
 			local idx = slot + bagScrollOffset
@@ -2456,7 +2499,12 @@ function SellView.Create(parent, sideChart, executePurchase)
 					end)
 				end
 				row:Show()
+				drawn[slot] = { row = row, key = it.key, still = it.bagLocked == true }
 			end
+		end
+		if not showHidden then
+			N.orderFade = N.orderFade or Agio.UI.OfferGrid.NewOrderFade()
+			N.orderFade.Drawn(table.concat({ "bags", sellOrder, bagScrollOffset }, "|"), drawn)
 		end
 		SyncPostQtyMax()
 	end
@@ -2896,7 +2944,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 			ClearUpdating()
 			local offers, isComm = Agio.AH.Query.GetSearchOffers(selectedItem.itemKey, selectedItem.isCommodity)
-			selectedItem.offers = offers
+			selectedItem.offers, selectedItem.offersAwaited = offers, nil
 			selectedItem.isCommodity = isComm
 			-- The answer is kept for the rest of this visit: the next select of the item paints it at once (KnownOffers).
 			Agio.AH.Query.RememberOffers(selectedItem.itemKey, offers, isComm)

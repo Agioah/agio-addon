@@ -877,6 +877,7 @@ local function BuildFrame()
 	---@field SetIndeterminate fun(self: AgioAHFooterBar, enabled: boolean)
 	---@field SetValue fun(self: AgioAHFooterBar, current: number, max?: number)
 	---@field SetLabelFitted fun(self: AgioAHFooterBar, text: string, maxWidth: number): string, number|nil
+	---@field SetSyncLevel fun(self: AgioAHFooterBar, level: string|nil): number
 	---@field Reset fun(self: AgioAHFooterBar)
 	local ahLoadingBar = CreateFrame("Frame", nil, bottom) --[[@as AgioAHFooterBar]]
 	ahLoadingBar:SetSize(BAR_SLOT_W, TRACK_H)
@@ -965,6 +966,40 @@ local function BuildFrame()
 		ahLoadingBar._shownText = shown
 		return shown, full
 	end
+	-- The "SYNC" word before the label, on its own frame so that it alone blinks. `level` is nil (hidden), "good", "warn" or "bad":
+	-- green stays still, yellow and red blink.
+	local syncTag = CreateFrame("Frame", nil, ahLoadingBar)
+	syncTag:SetPoint("LEFT", barTrack, "RIGHT", TRACK_LABEL_GAP, 0)
+	syncTag:SetSize(1, 14)
+	local syncText = Theme.CreateText(syncTag, "body", "good")
+	syncText:SetPoint("LEFT", syncTag, "LEFT", 0, 0)
+	syncTag:Hide()
+	local syncLevel = nil
+	local SYNC_GAP = 6
+	---@param level string|nil
+	---@return number width  the room the word takes from the label
+	function ahLoadingBar:SetSyncLevel(level)
+		local width = 0
+		if level then
+			syncText:SetText(Agio.Strings.T("ah", "menu_tag_sync"))
+			local color = Theme.Token(level)
+			syncText:SetTextColor(color[1], color[2], color[3], 1)
+			width = (Theme.MeasureText(syncText, 34) or 34) + SYNC_GAP
+			syncTag:SetWidth(width)
+		end
+		barLabel:SetPoint("LEFT", barTrack, "RIGHT", TRACK_LABEL_GAP + width, 0)
+		if level ~= syncLevel then
+			syncLevel = level
+			Agio.Motion.Stop(syncTag)
+			syncTag:SetShown(level ~= nil)
+			syncTag:SetAlpha(1)
+			if level == "warn" or level == "bad" then
+				Agio.Motion.Pulse(syncTag, 0.25, 1, 1.2)
+			end
+		end
+		ahLoadingBar._syncLevel = level
+		return width
+	end
 	function ahLoadingBar:Reset()
 		barState.indeterminate = false
 		barState.ratio = 0
@@ -1048,6 +1083,7 @@ local function BuildFrame()
 	local searchLoadingProgress = nil -- { current, max } when the loading shows a count (the price refresh), else nil
 	local scanView = nil -- the bar view of a running Full Scan (FullScanStatus.BarView), nil while the scan is idle
 
+	local barSync = nil -- the colour of the SYNC word, nil while the bar shows something else
 	local barText = nil -- the label the bar shows (the scan, the search or the last scan)
 	-- The label of the progress slot when nothing is loading: the last Full Scan's age (prototype "Último escaneo: ...").
 	local function LastScanLabel()
@@ -1065,18 +1101,51 @@ local function BuildFrame()
 		return Agio.Strings.T("ah", "footer_last_scan", age or Agio.Strings.T("ah", "browse_scan_never"))
 	end
 
+	-- The seconds since the Agio Sync prices of the open house (the player's own while browsing) were read, nil without them. A
+	-- price names only its hour, so the prices of the hour of the last sync are as old as that sync.
+	local function SyncPriceSeconds()
+		local sync = Agio.Sync and Agio.Sync.State() or nil
+		if not sync or not sync.present then
+			return nil
+		end
+		local at, dayOnly = Agio.PriceEngine.GetHousePricesAt(Agio.AH.GetOpenHouseKey() or Agio.AH.PlayerHouseKey())
+		if not at then
+			return nil
+		end
+		if sync.lastSyncAt then
+			at = math.min(sync.lastSyncAt, at + (dayOnly and 86400 or 3600))
+		end
+		return math.max(0, (_G.time and _G.time() or 0) - at), sync.running
+	end
+
+	-- What the bar says at rest: with the Agio Sync app running, the age of its prices and the colour of the SYNC word (green
+	-- under 30 minutes, yellow up to 40, red after that); else the last Full Scan's age.
+	local SYNC_FRESH_SEC, SYNC_LATE_SEC = 30 * 60, 40 * 60
+	---@return string text
+	---@return string|nil level
+	local function RestLabel()
+		local sec, running = SyncPriceSeconds()
+		local age = sec and running and Agio.UI.SideChartPanel.FormatAge({ ageSec = sec }) or nil
+		if not age then
+			return LastScanLabel(), nil
+		end
+		return age, sec < SYNC_FRESH_SEC and "good" or (sec <= SYNC_LATE_SEC and "warn" or "bad")
+	end
+
 	local function LayoutLoadingBar()
 		if InBrowse() then
 			ahLoadingBar:Hide()
 			return
 		end
-		ahLoadingBar:SetLabelFitted(barText or "", LABEL_W)
+		local taken = ahLoadingBar:SetSyncLevel(barSync)
+		ahLoadingBar:SetLabelFitted(barText or "", LABEL_W - taken)
 		ahLoadingBar:Show()
 	end
 
 	-- Shows what the bar is for now: the Full Scan while it runs (it takes precedence), else the search loading, else the
 	-- last scan's age, with an empty track (prototype .ah-prog).
 	local function RenderBar()
+		barSync = nil
 		if scanView then
 			barText = scanView.label
 			if not scanView.indeterminate then
@@ -1094,12 +1163,34 @@ local function BuildFrame()
 				ahLoadingBar:SetIndeterminate(true)
 			end
 		else
-			barText = LastScanLabel()
+			barText, barSync = RestLabel()
 			ahLoadingBar:SetIndeterminate(false)
 			ahLoadingBar:SetValue(0, 1)
 		end
 		LayoutLoadingBar()
 	end
+
+	-- The age at rest moves on while the window is open: one look every 30 seconds, none while it is shut.
+	local REST_TICK_SEC = 30
+	local restTick = 0
+	ahLoadingBar:HookScript("OnShow", function()
+		restTick = restTick + 1
+		local token = restTick
+		local timer = _G.C_Timer
+		if not (timer and type(timer.After) == "function") then
+			return
+		end
+		local function Tick()
+			if token ~= restTick or not ahLoadingBar:IsVisible() then
+				return
+			end
+			if not scanView and not searchLoadingText then
+				RenderBar()
+			end
+			timer.After(REST_TICK_SEC, Tick)
+		end
+		timer.After(REST_TICK_SEC, Tick)
+	end)
 
 	-- The bar follows the window: its room changes with the strip's width, and its label is re-cut with the text scale.
 	bottom:HookScript("OnSizeChanged", LayoutLoadingBar)
@@ -1416,7 +1507,8 @@ local function BuildFrame()
 			return
 		end
 		local FormatAge = Agio.UI.SideChartPanel.FormatAge
-		local syncAge = FormatAge({ ageDays = Agio.PriceEngine.ProviderAgeDays() })
+		local syncSec = SyncPriceSeconds()
+		local syncAge = syncSec and FormatAge({ ageSec = syncSec }) or FormatAge({ ageDays = Agio.PriceEngine.ProviderAgeDays() })
 			or Agio.Strings.T("ah", "browse_age_unknown")
 		local houseKey = Agio.AH.PlayerHouseKey()
 		local scanAt = houseKey and Agio.HouseLatest.GetFullScanAt(houseKey) or nil

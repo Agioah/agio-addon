@@ -743,19 +743,35 @@ function Coordinator.Click(item, offer, radar, onDone, requestedQty, onEnd)
 			})
 			EndClick(onEnd, false)
 		end
-		local handle = presenter.ConfirmPrompt(decision.prompt, function()
-			if askModal and askModal.quote == itemModal then
-				askModal = nil
+		-- `notice` is one line above the question, for a confirm refused for now (a purchase or request still in flight): the
+		-- dialog stays and the next Confirmar sends it, as for a commodity quote.
+		local function ShowItemPrompt(notice)
+			local prompt = decision.prompt
+			if notice then
+				prompt = { severity = prompt.severity, title = prompt.title, message = notice .. "\n" .. prompt.message }
 			end
-			if itemModal.declined or itemModal.confirmed then
-				return
+			local handle = presenter.ConfirmPrompt(prompt, function()
+				if askModal and askModal.quote == itemModal then
+					askModal = nil
+				end
+				if itemModal.declined or itemModal.confirmed then
+					return
+				end
+				if Agio.AH.Gate.IsBusy() then
+					Agio.Log("info", LOG, "confirm.busy", "Confirm refused for now: the modal stays open, the next Confirmar sends it", {
+						reason = Refusal.BUSY, itemID = item and item.id, qty = qty, total = decision.totalPrice,
+					})
+					ShowItemPrompt(BV.Text("confirm_busy"))
+					return
+				end
+				itemModal.confirmed = true
+				BuyNow(item, offer, onDone, qty, onEnd)
+			end, Decline)
+			if handle and not itemModal.confirmed and not itemModal.declined then
+				askModal = { handle = handle, quote = itemModal, onDismiss = Decline }
 			end
-			itemModal.confirmed = true
-			BuyNow(item, offer, onDone, qty, onEnd)
-		end, Decline)
-		if handle and not itemModal.confirmed and not itemModal.declined then
-			askModal = { handle = handle, quote = itemModal, onDismiss = Decline }
 		end
+		ShowItemPrompt(nil)
 		return
 	end
 	-- Quick: the row's Confirmar click is the confirmation of every purchase, with or without a warning.

@@ -99,6 +99,7 @@ Agio.Strings.Register("ahnav", {
 	empty_hidden = { es = "No hay objetos ignorados.", en = "No ignored items." },
 	empty_pick_category = { es = "Elige una categoría para ver sus objetos.", en = "Pick a category to see its items." },
 	empty_category_none = { es = "No hay objetos de esta categoría en subasta", en = "Nothing in this category is for sale" },
+	empty_no_answer = { es = "La casa de subastas no respondió. Vuelve a elegir la categoría.", en = "The Auction House did not answer. Pick the category again." },
 	empty_search_none = { es = "Ningún objeto coincide con la búsqueda.", en = "No item matches the search." },
 })
 
@@ -357,7 +358,7 @@ function BuyNavPanel.Create(root, S)
 
 	-- Sizes the button to its text (measured, so a larger text scale never cuts it) and shows the current order.
 	local function SetOrderText()
-		orderBtn._label:SetText(Agio.MODULES.ItemListSort.OrderText(orderKey))
+		orderBtn._label:SetText(Agio.MODULES.ItemListSort.OrderText(orderKey, S.NavMode() == "topsellers"))
 		local labelW = Theme.MeasureText(orderBtn._label, MEASURE_FALLBACK)
 		orderBtn:SetWidth(labelW + ORDER_GAP + ORDER_CHEV + ORDER_PAD)
 	end
@@ -365,11 +366,13 @@ function BuyNavPanel.Create(root, S)
 	local function OpenOrderMenu()
 		---@type any[]
 		local items = { { header = Agio.Strings.T("ahorder", "order_header") } }
-		local keys = Agio.MODULES.ItemListSort.ORDERS
+		-- The categories have no Manual order (theirs is the name order); the ranking calls its own order "Ventas".
+		local mode = S.NavMode()
+		local keys = mode == "categories" and Agio.MODULES.ItemListSort.NAMED_ORDERS or Agio.MODULES.ItemListSort.ORDERS
 		for i = 1, #keys do
 			local key = keys[i]
 			items[#items + 1] = {
-				label = Agio.MODULES.ItemListSort.OrderText(key),
+				label = Agio.MODULES.ItemListSort.OrderText(key, mode == "topsellers"),
 				active = orderKey == key,
 				onClick = function() S.SetItemOrder(key) end,
 			}
@@ -450,6 +453,13 @@ function BuyNavPanel.Create(root, S)
 	---@param icon string|nil
 	function N.SetItemsEmpty(text, icon)
 		itemsEmpty:Set(text, icon)
+	end
+
+	-- Loading state of the item list: rows with no text that breathe while the list is prepared.
+	local itemsSkeleton = Agio.UI.OfferGrid.CreateListSkeleton(N.itemsBox)
+	---@param loading boolean
+	function N.SetItemsLoading(loading)
+		itemsSkeleton:Set(loading, BuyNavPanel.ItemRowH())
 	end
 
 	local function CreateBoxScrollAdapter(box, onScrollOffset)

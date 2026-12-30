@@ -13,6 +13,7 @@ if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("ahorder", {
 		order_header = { es = "Ordenar por", en = "Sort by" },
 		order_manual = { es = "Manual", en = "Manual" },
+		order_sales = { es = "Ventas", en = "Sales" },
 		order_name = { es = "Nombre", en = "Name" },
 		order_price = { es = "Precio", en = "Price" },
 		order_mkt = { es = "% del mercado", en = "% of market" },
@@ -204,12 +205,19 @@ end
 
 -- The order menu of the Buy lists: the keys in the menu's order ("" is Manual) and the text key of each.
 ItemListSort.ORDERS = { "", "name", "price", "mkt" }
+-- The menu of a list whose own order is the name order (the categories): it has no Manual entry.
+ItemListSort.NAMED_ORDERS = { "name", "price", "mkt" }
 local ORDER_TEXT_KEYS = { [""] = "order_manual", name = "order_name", price = "order_price", mkt = "order_mkt" }
 
 --- The text of an order's menu entry (and of the button that shows the current order). An unknown key reads as Manual.
+--- In a sales ranking (`ranking`) the list's own order is the sales, so it reads "Ventas".
 ---@param key string|nil
+---@param ranking boolean|nil
 ---@return string
-function ItemListSort.OrderText(key)
+function ItemListSort.OrderText(key, ranking)
+	if ranking and ORDER_TEXT_KEYS[key or ""] == ORDER_TEXT_KEYS[""] then
+		return Agio.Strings.T("ahorder", "order_sales")
+	end
 	return Agio.Strings.T("ahorder", ORDER_TEXT_KEYS[key or ""] or "order_manual")
 end
 
@@ -256,6 +264,78 @@ function ItemListSort.SortByOrder(items, key, valueOf)
 		out[i] = entries[i].item
 	end
 	return out
+end
+
+-- How many items a job reads or merges between two looks at the clock.
+local JOB_READS, JOB_MERGES = 25, 250
+
+--- The same order as SortByOrder (ascending, items without a value last, ties in their position), done in parts: Step(over)
+--- works until `over()` says the frame's time is up, and returns true once `job.out` holds the ordered list. A big list never
+--- stops the game: a merge sort, one run at a time. The input list is not changed.
+---@param items table[]
+---@param valueOf fun(item: table): number|string|nil
+---@return table job  Step(over), out
+function ItemListSort.NewJob(items, valueOf)
+	local job = { out = nil } ---@type table
+	local list, values, tail = {}, {}, {}
+	local read = 0
+	local toList, toValues = {}, {}
+	local width, lo, since = 1, 1, 0
+
+	local function MergeRun()
+		local n = #list
+		local a, aEnd = lo, math.min(lo + width - 1, n)
+		local b, bEnd = lo + width, math.min(lo + 2 * width - 1, n)
+		for at = lo, math.max(aEnd, bEnd) do
+			if b > bEnd or (a <= aEnd and values[a] <= values[b]) then
+				toList[at], toValues[at] = list[a], values[a]
+				a = a + 1
+			else
+				toList[at], toValues[at] = list[b], values[b]
+				b = b + 1
+			end
+		end
+	end
+
+	---@param over fun(): boolean
+	---@return boolean done
+	function job.Step(over)
+		while read < #items do
+			read = read + 1
+			local item = items[read]
+			local value = valueOf(item)
+			if value == nil or value == "" then
+				tail[#tail + 1] = item
+			else
+				list[#list + 1], values[#values + 1] = item, value
+			end
+			if read % JOB_READS == 0 and read < #items and over() then
+				return false
+			end
+		end
+		while width < #list do
+			while lo <= #list do
+				MergeRun()
+				lo, since = lo + 2 * width, since + 2 * width
+				if since >= JOB_MERGES then
+					since = 0
+					if over() then
+						return false
+					end
+				end
+			end
+			list, toList = toList, list
+			values, toValues = toValues, values
+			width, lo = width * 2, 1
+		end
+		for i = 1, #tail do
+			list[#list + 1] = tail[i]
+		end
+		job.out, tail = list, {}
+		return true
+	end
+
+	return job
 end
 
 return ItemListSort
