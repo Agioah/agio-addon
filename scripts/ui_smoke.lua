@@ -3540,9 +3540,9 @@ do
 			assert(not cells.horde.current and not cells.alliance.current, "a faction cell is marked current")
 			local rows = panel:GetStatsBlock()
 			assert(rows[1].label:GetText() == Agio.Strings.T("ah", "stat_lowest"), "the first stat label is not the lowest price")
-			assert(rows[8].label:GetText() == Agio.Strings.T("ah", "stat_net", Agio.Money.CutPctFor("neutral")),
+			assert(rows[9].label:GetText() == Agio.Strings.T("ah", "stat_net", Agio.Money.CutPctFor("neutral")),
 				"the net row does not name the neutral cut")
-			assert(rows[9].label:GetText() == Agio.Strings.T("ah", "stat_breakeven"), "the last row is not the break-even")
+			assert(rows[10].label:GetText() == Agio.Strings.T("ah", "stat_breakeven"), "the last row is not the break-even")
 		end) end)
 	end)
 
@@ -3569,7 +3569,8 @@ do
 			end
 			local rows = panel:GetStatsBlock()
 			for i = 1, STAT_ROWS do
-				assert(rows[i].value:GetText() == "--", "stat row " .. i .. " without data does not read --")
+				local want = (i == 5) and Agio.Strings.T("ah", "stat_no_sales_data") or "--"
+				assert(rows[i].value:GetText() == want, "stat row " .. i .. " without data does not read " .. want)
 			end
 		end)
 	end)
@@ -3644,7 +3645,7 @@ do
 			WithAuctionHouse("neutral", function()
 				panel:SetItem(FACTION_ITEM)
 				local want = date(Agio.Strings.T("ah", "date_short"), day * 86400 + 43200)
-				assert(panel:GetStatsBlock()[7].value:GetText() == want, "the data date is not in the short format of the language")
+				assert(panel:GetStatsBlock()[8].value:GetText() == want, "the data date is not in the short format of the language")
 			end)
 		end)
 		PE.GetHouseStats = savedStats

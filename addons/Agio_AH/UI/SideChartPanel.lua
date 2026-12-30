@@ -63,6 +63,27 @@ if Agio.Strings and Agio.Strings.Register then
 		stat_median60 = { es = "Mediana 60 d", en = "60-day median" },
 		stat_recent = { es = "Últimas 3 h", en = "Last 3 hours" },
 		stat_sales = { es = "Ventas/día", en = "Sales/day" },
+		stat_own_sales = { es = "Tus ventas/día", en = "Your sales/day" },
+		stat_no_sales_data = { es = "Sin datos de ventas", en = "No sales data" },
+		best_time_title = { es = "MEJOR MOMENTO", en = "BEST TIME" },
+		best_time_buy = { es = "Mejor compra: %s", en = "Best buy: %s" },
+		best_time_sell = { es = "Mejor venta: %s", en = "Best sell: %s" },
+		best_time_hours = { es = "%02d–%02d h", en = "%02d–%02d h" },
+		best_time_need_days = {
+			es = "Días: faltan datos (%d/%d d)",
+			en = "Weekdays: need more data (%d/%d d)",
+		},
+		best_time_need_hours = {
+			es = "Horas: faltan datos (%d/%d d)",
+			en = "Hours: need more data (%d/%d d)",
+		},
+		wday_1 = { es = "domingo", en = "Sunday" },
+		wday_2 = { es = "lunes", en = "Monday" },
+		wday_3 = { es = "martes", en = "Tuesday" },
+		wday_4 = { es = "miércoles", en = "Wednesday" },
+		wday_5 = { es = "jueves", en = "Thursday" },
+		wday_6 = { es = "viernes", en = "Friday" },
+		wday_7 = { es = "sábado", en = "Saturday" },
 		stat_listings = { es = "Subastas", en = "Listings" },
 		stat_as_of = { es = "Fecha del dato", en = "Data date" },
 		stat_net = { es = "Neto tras %d%%", en = "Net after %d%%" },
@@ -120,8 +141,8 @@ local STAT_PAD_X = 11 -- the stats box padding and its border (.ah-stats)
 local STAT_PAD_Y = 5
 local ROW_PAD = 2 -- the padding above and below a stats row (.ah-stat)
 local CARD_ROW_GAP = 1 -- the rule line between two stats rows (1 px border)
-local FIRST_CARD_ROWS = 7 -- the first stats box holds the market figures; the second the net and the break-even
-local STAT_ROW_COUNT = 9 -- the stats of the open house: 7 figures, then the 2 figures of the cut
+local FIRST_CARD_ROWS = 8 -- the first stats box holds the market figures (plus your sales/day); the second the net and the break-even
+local STAT_ROW_COUNT = 10 -- the stats of the open house: 8 figures, then the 2 figures of the cut
 local METRIC_GAP = 4
 local METRIC_H = 40
 local METRIC_PAD_X = 7
@@ -796,6 +817,95 @@ function SideChart.Create(parent)
 		Theme.OnChange(RefreshLegend)
 	end
 
+	-- Best time to buy and sell (#217): inset box right under the legend, shown while the chart is shown.
+	local bestTimeBox = CreateFrame("Frame", nil, content)
+	Theme.Paint(bestTimeBox, "inset")
+	local bestTimeTitle = Theme.CreateText(bestTimeBox, "tiny_caps", "muted")
+	bestTimeTitle:SetPoint("TOPLEFT", bestTimeBox, "TOPLEFT", 10, -7)
+	bestTimeTitle:SetWordWrap(false)
+	bestTimeTitle:SetText(Text("best_time_title"))
+	local bestTimeRows = {}
+	for i = 1, 3 do
+		local lbl = Theme.CreateText(bestTimeBox, "small", "muted")
+		lbl:SetJustifyH("LEFT")
+		lbl:SetWordWrap(false)
+		local val = Theme.CreateText(bestTimeBox, "small", "good")
+		val:SetJustifyH("RIGHT")
+		val:SetWordWrap(false)
+		bestTimeRows[i] = { label = lbl, value = val }
+	end
+	local shownBestTimeRows = 0
+	local function LayoutBestTime(w)
+		local y = 22
+		for i = 1, 3 do
+			local r = bestTimeRows[i]
+			if i <= shownBestTimeRows then
+				r.label:ClearAllPoints()
+				r.label:SetPoint("TOPLEFT", bestTimeBox, "TOPLEFT", 10, -y)
+				r.label:SetPoint("RIGHT", r.value, "LEFT", -8, 0)
+				r.value:ClearAllPoints()
+				r.value:SetPoint("TOPRIGHT", bestTimeBox, "TOPRIGHT", -10, -y)
+				r.label:Show()
+				r.value:Show()
+				y = y + 16
+			else
+				r.label:Hide()
+				r.value:Hide()
+			end
+		end
+		local h = y + 6
+		bestTimeBox:SetSize(math.max(1, w), h)
+		return h
+	end
+	local function UpdateBestTime(bt)
+		if type(bt) ~= "table" then
+			shownBestTimeRows = 0
+			bestTimeBox:Hide()
+			return
+		end
+		local lines = {}
+		if bt.hasDays then
+			lines[#lines + 1] = {
+				label = Text("best_time_buy", Text("wday_" .. tostring(bt.buyDay))),
+				value = string.format("%+d %%", bt.buyDayPct or 0),
+				tone = "good",
+			}
+			lines[#lines + 1] = {
+				label = Text("best_time_sell", Text("wday_" .. tostring(bt.sellDay))),
+				value = string.format("%+d %%", bt.sellDayPct or 0),
+				tone = "good",
+			}
+		else
+			lines[#lines + 1] = {
+				label = Text("best_time_need_days", bt.dayCount or 0, bt.minDays or 14),
+				value = "",
+				tone = "muted",
+			}
+		end
+		if bt.hasHours then
+			local startH = (bt.buyBucket or 0) * 6
+			lines[#lines + 1] = {
+				label = Text("best_time_buy", Text("best_time_hours", startH, startH + 6)),
+				value = string.format("%+d %%", bt.buyBucketPct or 0),
+				tone = "good",
+			}
+		else
+			lines[#lines + 1] = {
+				label = Text("best_time_need_hours", bt.hourDayCount or 0, bt.minHourDays or 3),
+				value = "",
+				tone = "muted",
+			}
+		end
+		shownBestTimeRows = math.min(3, #lines)
+		for i = 1, shownBestTimeRows do
+			bestTimeRows[i].label:SetText(lines[i].label)
+			bestTimeRows[i].value:SetText(lines[i].value)
+			Theme.Text.Apply(bestTimeRows[i].value, lines[i].tone, 11)
+		end
+		bestTimeBox:Show()
+	end
+	bestTimeBox:Hide()
+
 	-- The section title of the house prices, with the SYNC badge (the prototype's .lb and .badge.sync).
 	local titleRow = CreateFrame("Button", nil, content)
 	local houseTitle = Theme.CreateText(titleRow, "caps", "muted")
@@ -1181,6 +1291,14 @@ function SideChart.Create(parent)
 			y = y + chartH + LAYOUT.LEGEND_TOP_GAP
 			Place(legend, 0, y, w)
 			y = y + RefreshLegend() + LAYOUT.BLOCK_GAP
+			if shownBestTimeRows > 0 then
+				Place(bestTimeBox, 0, y, w)
+				y = y + LayoutBestTime(w) + LAYOUT.BLOCK_GAP
+			else
+				bestTimeBox:Hide()
+			end
+		else
+			bestTimeBox:Hide()
 		end
 		if shownStatsSlot then
 			Place(statsFrame, 0, y, w)
@@ -1251,6 +1369,7 @@ function SideChart.Create(parent)
 
 	-- Sets the stats boxes' texts for the item and the house the stats block reads (StatsHouseFor).
 	local function UpdateStats(key)
+		local PE = Agio.PriceEngine
 		local f = SideChart.FiguresOf(key, StatsHouseFor(key))
 		local s = f.stats or {}
 		-- The offers listed beside the panel are newer than the stored figures: the minimum and the count follow them.
@@ -1259,17 +1378,36 @@ function SideChart.Create(parent)
 		if type(offers) == "table" and #offers > 0 then
 			lowest, listings = LowestUnitPrice(offers), #offers
 		end
+		local ownSales, ownSalesCount = nil, 0
+		if PE and type(PE.GetOwnSalesPerDay) == "function" then
+			ownSales, ownSalesCount = PE.GetOwnSalesPerDay(key)
+		end
+		local salesText = (type(s.salesPerDay) == "number" and s.salesPerDay > 0)
+			and RateOrMissing(s.salesPerDay)
+			or Text("stat_no_sales_data")
 		local figures = {
 			{ Text("stat_lowest"), MoneyOrMissing(lowest) },
 			{ Text("stat_median14"), MoneyOrMissing(s.typical) },
 			{ Text("stat_median60"), MoneyOrMissing(s.longTerm) },
 			{ Text("stat_recent"), MoneyOrMissing(s.recent) },
-			{ Text("stat_sales"), RateOrMissing(s.salesPerDay) },
+			{ Text("stat_sales"), salesText },
+			{ Text("stat_own_sales"), RateOrMissing(ownSales) },
 			{ Text("stat_listings"), CountOrMissing(listings) },
 			{ Text("stat_as_of"), DateOrMissing(s.asOfDay) },
 			{ Text("stat_net", f.pct), MoneyOrMissing(f.net) },
 			{ Text("stat_breakeven"), MoneyOrMissing(f.breakEven) },
 		}
+		if type(Agio.Log) == "function" then
+			local _, demSource = nil, nil
+			if PE and type(PE.GetDemand) == "function" then
+				_, demSource = PE.GetDemand(key)
+			end
+			Agio.Log("debug", "ah.sidechart", "demand.resolved", "Side chart sales source resolved", {
+				source = demSource or "none",
+				hasOwnSales = ownSales ~= nil,
+				ownSalesCount = ownSalesCount or 0,
+			})
+		end
 		for i = 1, LAYOUT.STAT_ROW_COUNT do
 			statRows[i].label:SetText(figures[i][1])
 			statRows[i].value:SetText(figures[i][2])
@@ -1349,6 +1487,12 @@ function SideChart.Create(parent)
 			if chart.SetVisibleSeries then
 				chart:SetVisibleSeries(visibleSeries)
 			end
+			if Agio.PriceEngine.GetBestTime then
+				UpdateBestTime(Agio.PriceEngine.GetBestTime(key))
+			else
+				UpdateBestTime(nil)
+			end
+			Layout()
 		end
 		if _G.C_Timer and _G.C_Timer.After then
 			_G.C_Timer.After(0, function()
@@ -1394,6 +1538,8 @@ function SideChart.Create(parent)
 			drawSeq = drawSeq + 1
 			modeNeutral = false
 			shownRange, shownChart, shownStats, shownStatsSlot, shownStatsColumn, shownRequest = false, false, false, false, false, false
+			shownBestTimeRows = 0
+			bestTimeBox:Hide()
 			iconTex:SetTexture(nil)
 			itemName:SetText("")
 			npcLine:SetText("")

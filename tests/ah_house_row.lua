@@ -308,11 +308,11 @@ return function(Test, AssertEq, AssertTrue)
 			listed.offers = { { unitPrice = 5000, price = 5000 }, { unitPrice = 4000, price = 40000 } }
 			panel:SetItem(listed)
 			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(4000), "the cheapest unit")
-			AssertEq(statRows[6].value:GetText(), "2", "the offers listed")
+			AssertEq(statRows[7].value:GetText(), "2", "the offers listed")
 			listed.offers = {}
 			panel:Refresh()
 			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(5555), "no offers: the stored minimum")
-			AssertEq(statRows[6].value:GetText(), "3", "no offers: the stored count")
+			AssertEq(statRows[7].value:GetText(), "3", "no offers: the stored count")
 		end)
 	end)
 

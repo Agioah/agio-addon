@@ -11,6 +11,15 @@ What changed for players in each version. The section of a version is also its t
   days of the price chart (#100).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
+- Item chart: shows the best weekday and 6-hour window to buy and sell from real stored prices (needs 14 days for weekdays and
+  3 days for hours) (#217).
+- Item chart: shows **Your sales/day** from the last 14 days when you have at least 3 sales, and explains when there is no sales
+  data instead of showing a dash (#224).
+
+### Deals
+
+- Detail shows an estimated **Deposit (8 h)** line for the destination house without changing the profit or the order (#215).
+- Detail shows a **Slow** note when an item sells less than one unit a day; nothing is shown without sales data (#216).
 
 ### Full Scan
 
@@ -30,6 +39,7 @@ What changed for players in each version. The section of a version is also its t
   leaves the list, and closing the Auction House empties it (#252).
 - The list holds at most the 200 most profitable lots, so it stays quick to read and to check (#255).
 - When Agio cannot tell whether a lot is still for sale, it says so and asks again, instead of saying that it is gone (#255).
+- Rows show a **Slow** label when an item sells less than one unit a day; nothing is shown without sales data (#216).
 
 ### Auction House
 
