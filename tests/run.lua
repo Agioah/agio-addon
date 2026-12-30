@@ -4955,6 +4955,7 @@ end
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
 assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
+assert(loadFile("../tests/search_integration.lua"))()(Test, AssertEq, AssertTrue)
 -- The references are resolved against the core as it loads: no history store left by a test.
 _G.AgioHistoryStore = nil
 assert(loadFile("../tests/core_api_refs.lua"))()(Test, AssertEq, AssertTrue, ioOpen, ioPopen)
