@@ -20,3 +20,15 @@
 ---@class AccountingChartFrame: Frame
 ---@field SetData fun(self: AccountingChartFrame, points: table, minPoints: integer, opts?: table)
 
+---@class AgioDisenchant
+---@field ExpectedMaterials fun(itemId: number): table[], string
+
+---@class AgioNS
+---@field DisenchantPlanner table
+
+---@class AgioDb
+---@field disenchantHidden table<number, boolean>|nil
+
+---@class AgioInventoryCapture
+---@field ReadBagSlot fun(bag: number, slot: number): ContainerItemInfo|nil
+

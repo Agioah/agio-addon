@@ -244,5 +244,14 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Not reachable from these roots (file-local caches, closures, code): n/a",
 		},
 		mem_r_na = { es = "sin datos", en = "n/a" },
+		t_disenchant_ready = { es = "Desencantar: lista con objetos", en = "Disenchant: list with items" },
+		t_disenchant_session = { es = "Desencantar: sesión con materiales", en = "Disenchant: session with materials" },
+		t_disenchant_empty = { es = "Desencantar: vacía", en = "Disenchant: empty" },
+		t_disenchant_no_enchanting = { es = "Desencantar: sin Encantamiento", en = "Disenchant: no Enchanting" },
+		t_disenchant_low_skill = { es = "Desencantar: habilidad insuficiente", en = "Disenchant: insufficient skill" },
+		t_disenchant_combat = { es = "Desencantar: en combate", en = "Disenchant: in combat" },
+		t_disenchant_bags_full = { es = "Desencantar: bolsas llenas", en = "Disenchant: bags full" },
+		t_disenchant_loot_open = { es = "Desencantar: botín abierto", en = "Disenchant: loot open" },
+		t_disenchant_casting = { es = "Desencantar: lanzando hechizo", en = "Disenchant: cast in progress" },
 	})
 end

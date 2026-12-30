@@ -1,0 +1,665 @@
+local Agio = _G.Agio or {}
+_G.Agio = Agio
+
+-- Disenchant planner (Agio.DisenchantPlanner): pure planning, safety filtering, strict bag-slot verification and
+-- session material tracking for the Disenchant window (#203). No frames, no timers, no event registration at load.
+-- Every client read lives in the Reader table so offline tests can substitute bag and state snapshots cleanly.
+-- Spec: docs/spec/08-PROFESSIONS-HUB.md section 13.
+
+local Planner = {}
+Agio.DisenchantPlanner = Planner
+
+local LOG = "disenchant"
+local ENCHANTING_SKILL_LINE = 333
+local SPELL_DISENCHANT = 13262
+local EPIC_QUALITY = 4
+local BACKPACK_BAG = 0
+local MAX_CARRIED_BAG = 4
+
+---@class DisenchantBagItem
+---@field bag number
+---@field slot number
+---@field itemID number
+---@field itemGUID string|nil
+---@field link string|nil
+---@field name string
+---@field quality number|nil
+---@field icon number|string|nil
+---@field stackCount number
+---@field isLocked boolean
+---@field itemLevel number|nil
+---@field classID number|nil
+---@field equipLoc string|nil
+
+---@class DisenchantRow
+---@field bag number
+---@field slot number
+---@field itemID number
+---@field itemGUID string|nil
+---@field link string|nil
+---@field name string
+---@field quality number|nil
+---@field icon number|string|nil
+---@field stackCount number
+---@field isLocked boolean
+---@field ahValue number
+---@field deValue number
+---@field diff number
+---@field matSummary string
+---@field requiredSkill number|nil
+---@field playerSkill number|nil
+---@field skillOk boolean
+
+---@class DisenchantState
+---@field hasEnchanting boolean
+---@field skillRank number|nil
+---@field inCombat boolean
+---@field bagsFull boolean
+---@field lootOpen boolean
+---@field isCasting boolean
+
+---@class DisenchantPlan
+---@field items DisenchantRow[]
+---@field target DisenchantRow|nil
+---@field blockedReason string|nil
+---@field canDisenchant boolean
+---@field excluded { ahHigher: number, epic: number, equipmentSet: number, hidden: number, ineligible: number, noValue: number }
+---@field totals { count: number, deValue: number, totalGain: number }
+---@field hiddenCount number
+
+---@class DisenchantSessionEntry
+---@field itemID number
+---@field name string
+---@field icon number|string|nil
+---@field qty number
+---@field unitPrice number|nil
+---@field totalValue number|nil
+
+---@class DisenchantSessionSummary
+---@field count number
+---@field items DisenchantSessionEntry[]
+---@field totalValue number
+---@field hasUnpriced boolean
+
+-- ---------------------------------------------------------------------------
+-- Pure helpers
+-- ---------------------------------------------------------------------------
+
+local function Log(level, event, msg, data)
+	if Agio.Log then
+		Agio.Log(level, LOG, event, msg, data)
+	end
+end
+
+local function ItemName(itemID, fallback)
+	local info = Agio.ItemInfo
+	if info and type(info.Name) == "function" then
+		local n = info.Name(itemID)
+		if type(n) == "string" and n ~= "" then
+			return n
+		end
+	end
+	if type(fallback) == "string" and fallback ~= "" then
+		return fallback
+	end
+	return tostring(itemID)
+end
+
+local function ItemIcon(itemID, fallback)
+	local info = Agio.ItemInfo
+	if info and type(info.InstantIcon) == "function" then
+		local ic = info.InstantIcon(itemID)
+		if ic and ic ~= 0 then
+			return ic
+		end
+	end
+	if fallback and fallback ~= 0 then
+		return fallback
+	end
+	return 134400
+end
+
+local function MarketPrice(itemID)
+	local engine = Agio.PriceEngine
+	if not (engine and type(engine.GetReference) == "function") then
+		return nil
+	end
+	local price = engine.GetReference("i:" .. tostring(itemID), { market = true })
+	if type(price) == "number" and price > 0 then
+		return price
+	end
+	return nil
+end
+
+--- Builds the single-line summary of the most likely expected material (e.g. "1–2 Essence").
+---@param itemID number
+---@return string
+function Planner.MaterialSummary(itemID)
+	local de = Agio.Disenchant
+	if not (de and type(de.ExpectedMaterials) == "function") then
+		return "—"
+	end
+	local rows = de.ExpectedMaterials(itemID)
+	if type(rows) ~= "table" or #rows == 0 then
+		return "—"
+	end
+	local best = rows[1]
+	for i = 2, #rows do
+		if (rows[i].chance or 0) > (best.chance or 0) then
+			best = rows[i]
+		end
+	end
+	local minQ = tonumber(best.min) or 1
+	local maxQ = tonumber(best.max) or minQ
+	local range = minQ == maxQ and tostring(minQ) or (tostring(minQ) .. "–" .. tostring(maxQ))
+	local name = ItemName(best.material)
+	return range .. " " .. name
+end
+
+--- Formats the secure macro text that casts Disenchant on exactly one bag slot.
+---@param spellName string|nil
+---@param bag number|nil
+---@param slot number|nil
+---@return string|nil
+function Planner.MacroText(spellName, bag, slot)
+	if type(spellName) ~= "string" or spellName == "" then
+		return nil
+	end
+	if type(bag) ~= "number" or type(slot) ~= "number" then
+		return nil
+	end
+	if bag < 0 or slot < 1 or math.floor(bag) ~= bag or math.floor(slot) ~= slot then
+		return nil
+	end
+	return "/cast " .. spellName .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+end
+
+--- Strictly verifies that the live bag slot still holds the exact item planned for the click.
+--- Checks slot coordinates, itemID, unique itemGUID (when present on the planned target), link, stackCount and lock state.
+---@param live DisenchantBagItem|nil
+---@param planned DisenchantRow|DisenchantBagItem|nil
+---@return boolean ok
+---@return string|nil reason
+function Planner.VerifyTarget(live, planned)
+	if type(planned) ~= "table" then
+		return false, "no_target"
+	end
+	if type(live) ~= "table" then
+		return false, "missing"
+	end
+	if live.bag ~= planned.bag or live.slot ~= planned.slot then
+		return false, "moved"
+	end
+	if live.itemID ~= planned.itemID then
+		return false, "item_changed"
+	end
+	if planned.itemGUID ~= nil and planned.itemGUID ~= "" then
+		if live.itemGUID == nil or live.itemGUID == "" or live.itemGUID ~= planned.itemGUID then
+			return false, "guid_mismatch"
+		end
+	elseif live.itemGUID ~= nil and live.itemGUID ~= "" then
+		-- The planned target lacked a GUID while the live slot has one: do not guess equality.
+		return false, "guid_mismatch"
+	end
+	if planned.link ~= nil and live.link ~= planned.link then
+		return false, "link_changed"
+	end
+	if (tonumber(live.stackCount) or 1) ~= (tonumber(planned.stackCount) or 1) then
+		return false, "stack_changed"
+	end
+	if live.isLocked == true then
+		return false, "locked"
+	end
+	return true, nil
+end
+
+local function CountHidden(hidden)
+	if type(hidden) ~= "table" then
+		return 0
+	end
+	local count = 0
+	for _, flag in pairs(hidden) do
+		if flag == true then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local function SortRows(a, b)
+	if a.diff ~= b.diff then
+		return a.diff > b.diff
+	end
+	if a.deValue ~= b.deValue then
+		return a.deValue > b.deValue
+	end
+	if a.name ~= b.name then
+		return a.name < b.name
+	end
+	if a.bag ~= b.bag then
+		return a.bag < b.bag
+	end
+	return a.slot < b.slot
+end
+
+--- Resolves the single highest-priority blocked reason, or nil when disenchanting is allowed.
+---@param state DisenchantState
+---@param target DisenchantRow|nil
+---@param targetUncertain boolean
+---@return string|nil
+local function ResolveBlockedReason(state, target, targetUncertain)
+	if not state.hasEnchanting then
+		return "no_enchanting"
+	end
+	if state.inCombat then
+		return "in_combat"
+	end
+	if state.isCasting then
+		return "casting"
+	end
+	if state.lootOpen then
+		return "loot_open"
+	end
+	if state.bagsFull then
+		return "bags_full"
+	end
+	if targetUncertain then
+		return "target_uncertain"
+	end
+	if not target then
+		return "empty"
+	end
+	if target.isLocked then
+		return "target_uncertain"
+	end
+	if not target.skillOk then
+		return "low_skill"
+	end
+	return nil
+end
+
+--- Pure planner: filters, prices, sorts the bag snapshot and picks the single next safe target.
+---@param bagItems DisenchantBagItem[]
+---@param opts? { state?: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, previousTarget?: DisenchantRow|nil, uncertain?: boolean }
+---@return DisenchantPlan
+function Planner.BuildPlan(bagItems, opts)
+	local o = type(opts) == "table" and opts or {}
+	local state = o.state or {
+		hasEnchanting = false,
+		skillRank = nil,
+		inCombat = false,
+		bagsFull = false,
+		lootOpen = false,
+		isCasting = false,
+	}
+	local equipSet = type(o.equipmentSet) == "table" and o.equipmentSet or {}
+	local hidden = type(o.hidden) == "table" and o.hidden or {}
+	local catalog = Agio.ItemCatalog
+	local de = Agio.Disenchant
+
+	local excluded = {
+		ahHigher = 0,
+		epic = 0,
+		equipmentSet = 0,
+		hidden = 0,
+		ineligible = 0,
+		noValue = 0,
+	}
+	local rows = {}
+	local totalDeValue = 0
+	local totalGain = 0
+
+	for i = 1, #bagItems do
+		local entry = bagItems[i]
+		local itemID = entry.itemID
+		local slotKey = tostring(entry.bag) .. ":" .. tostring(entry.slot)
+		local guidKey = entry.itemGUID and entry.itemGUID ~= "" and entry.itemGUID or nil
+		local isEquipSet = (guidKey ~= nil and equipSet[guidKey] == true) or equipSet[slotKey] == true
+		if isEquipSet then
+			excluded.equipmentSet = excluded.equipmentSet + 1
+		elseif hidden[itemID] == true then
+			excluded.hidden = excluded.hidden + 1
+		else
+			local disenchantable, _, rec = nil, nil, nil
+			if catalog and type(catalog.IsDisenchantable) == "function" then
+				disenchantable, _, rec = catalog.IsDisenchantable(itemID)
+			end
+			if not disenchantable then
+				excluded.ineligible = excluded.ineligible + 1
+			else
+				local quality = entry.quality or (rec and rec.quality) or nil
+				if quality == EPIC_QUALITY then
+					excluded.epic = excluded.epic + 1
+				else
+					local desc = de and type(de.Describe) == "function" and de.Describe(itemID) or nil
+					local deValue = desc and type(desc.value) == "number" and desc.value > 0 and desc.value or nil
+					if not deValue then
+						excluded.noValue = excluded.noValue + 1
+					else
+						local ahValue = MarketPrice(itemID) or 0
+						local diff = deValue - ahValue
+						if diff <= 0 then
+							excluded.ahHigher = excluded.ahHigher + 1
+						else
+							local requiredSkill = desc and desc.skill and desc.skill.required or nil
+							local playerSkill = state.skillRank
+							local skillOk = (requiredSkill == nil) or (type(playerSkill) == "number" and playerSkill >= requiredSkill)
+							rows[#rows + 1] = {
+								bag = entry.bag,
+								slot = entry.slot,
+								itemID = itemID,
+								itemGUID = entry.itemGUID,
+								link = entry.link,
+								name = ItemName(itemID, entry.name),
+								quality = quality,
+								icon = ItemIcon(itemID, entry.icon),
+								stackCount = tonumber(entry.stackCount) or 1,
+								isLocked = entry.isLocked == true,
+								ahValue = ahValue,
+								deValue = deValue,
+								diff = diff,
+								matSummary = Planner.MaterialSummary(itemID),
+								requiredSkill = requiredSkill,
+								playerSkill = playerSkill,
+								skillOk = skillOk,
+							}
+							totalDeValue = totalDeValue + deValue
+							totalGain = totalGain + diff
+						end
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(rows, SortRows)
+
+	local target = rows[1]
+	local uncertain = o.uncertain == true
+	if target and o.previousTarget and o.previousTarget.itemID == target.itemID and o.previousTarget.bag == target.bag and o.previousTarget.slot == target.slot then
+		local ok = Planner.VerifyTarget(target, o.previousTarget)
+		if not ok then
+			uncertain = true
+		end
+	end
+
+	local blockedReason = ResolveBlockedReason(state, target, uncertain)
+	return {
+		items = rows,
+		target = target,
+		blockedReason = blockedReason,
+		canDisenchant = blockedReason == nil and target ~= nil,
+		excluded = excluded,
+		totals = {
+			count = #rows,
+			deValue = totalDeValue,
+			totalGain = totalGain,
+		},
+		hiddenCount = CountHidden(hidden),
+	}
+end
+
+-- ---------------------------------------------------------------------------
+-- Session material tracker
+-- ---------------------------------------------------------------------------
+
+--- Creates a fresh session material accumulator for one open window session.
+---@return { count: number, materials: table<number, number> }
+function Planner.NewSession()
+	return { count = 0, materials = {} }
+end
+
+--- Records one completed disenchant's material quantities into the session tracker.
+---@param session { count: number, materials: table<number, number> }|nil
+---@param quantities table<number, number>|nil
+function Planner.RecordSession(session, quantities)
+	if type(session) ~= "table" or type(quantities) ~= "table" then
+		return
+	end
+	local any = false
+	for materialID, qty in pairs(quantities) do
+		local id = tonumber(materialID)
+		local amount = tonumber(qty)
+		if id and amount and amount > 0 then
+			session.materials[id] = (session.materials[id] or 0) + amount
+			any = true
+		end
+	end
+	if any then
+		session.count = (session.count or 0) + 1
+	end
+end
+
+--- Summarizes obtained session materials and their current market value.
+---@param session { count: number, materials: table<number, number> }|nil
+---@return DisenchantSessionSummary
+function Planner.SummarizeSession(session)
+	local out = { count = 0, items = {}, totalValue = 0, hasUnpriced = false }
+	if type(session) ~= "table" or type(session.materials) ~= "table" then
+		return out
+	end
+	out.count = tonumber(session.count) or 0
+	for materialID, qty in pairs(session.materials) do
+		if qty > 0 then
+			local unitPrice = MarketPrice(materialID)
+			local totalValue = unitPrice and (unitPrice * qty) or nil
+			if totalValue then
+				out.totalValue = out.totalValue + totalValue
+			else
+				out.hasUnpriced = true
+			end
+			out.items[#out.items + 1] = {
+				itemID = materialID,
+				name = ItemName(materialID),
+				icon = ItemIcon(materialID),
+				qty = qty,
+				unitPrice = unitPrice,
+				totalValue = totalValue,
+			}
+		end
+	end
+	table.sort(out.items, function(a, b)
+		if (a.totalValue or 0) ~= (b.totalValue or 0) then
+			return (a.totalValue or 0) > (b.totalValue or 0)
+		end
+		return a.itemID < b.itemID
+	end)
+	return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Client reader (guarded, zero side effects when window is closed)
+-- ---------------------------------------------------------------------------
+
+local Reader = {}
+Planner.Reader = Reader
+
+local function GlobalAPI(name)
+	return _G[name]
+end
+
+local function UnpackSetLocation(location)
+	local getData = GlobalAPI("EquipmentManager_GetLocationData")
+	if type(getData) == "function" then
+		local ok, data = Agio.SafeCall(LOG, "equip.location_data", getData, location)
+		if ok and type(data) == "table" and data.isBags and type(data.bag) == "number" and type(data.slot) == "number" then
+			return data.bag, data.slot
+		end
+	end
+	local unpackLoc = GlobalAPI("EquipmentManager_UnpackLocation")
+	if type(unpackLoc) == "function" then
+		local ok, _, _, bags, slot, bag = Agio.SafeCall(LOG, "equip.unpack", unpackLoc, location)
+		if ok and bags and type(bag) == "number" and type(slot) == "number" then
+			return bag, slot
+		end
+	end
+	return nil, nil
+end
+
+--- Reads saved equipment set bag locations as a lookup table of "bag:slot" -> true.
+---@return table<string, boolean>
+function Reader.EquipmentSetSlots()
+	local out = {}
+	local eq = GlobalAPI("C_EquipmentSet")
+	if not (eq and type(eq.GetEquipmentSetIDs) == "function" and type(eq.GetItemLocations) == "function") then
+		return out
+	end
+	local okIds, ids = Agio.SafeCall(LOG, "equip.ids", eq.GetEquipmentSetIDs)
+	if not (okIds and type(ids) == "table") then
+		return out
+	end
+	for i = 1, #ids do
+		local okLoc, locs = Agio.SafeCall(LOG, "equip.locs", eq.GetItemLocations, ids[i])
+		if okLoc and type(locs) == "table" then
+			for _, location in pairs(locs) do
+				if type(location) == "number" and location > 0 then
+					local bag, slot = UnpackSetLocation(location)
+					if bag ~= nil and slot ~= nil then
+						out[tostring(bag) .. ":" .. tostring(slot)] = true
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function BagSlotGUID(bag, slot)
+	local locCls = _G.ItemLocation
+	local ci = _G.C_Item
+	if not (locCls and type(locCls.CreateFromBagAndSlot) == "function" and ci and type(ci.GetItemGUID) == "function") then
+		return nil
+	end
+	local okLoc, loc = Agio.SafeCall(LOG, "bag.loc", locCls.CreateFromBagAndSlot, locCls, bag, slot)
+	if not (okLoc and loc) then
+		return nil
+	end
+	local okGuid, guid = Agio.SafeCall(LOG, "bag.guid", ci.GetItemGUID, loc)
+	if okGuid and type(guid) == "string" and guid ~= "" then
+		return guid
+	end
+	return nil
+end
+
+--- Reads one bag slot directly from the client via InventoryCapture for last-instant verification.
+---@param bag number
+---@param slot number
+---@return DisenchantBagItem|nil
+function Reader.ReadSlot(bag, slot)
+	local capture = Agio.InventoryCapture
+	if not (capture and type(capture.ReadBagSlot) == "function") then
+		return nil
+	end
+	local slotInfo = capture.ReadBagSlot(bag, slot)
+	if not (type(slotInfo) == "table" and type(slotInfo.itemID) == "number") then
+		return nil
+	end
+	return {
+		bag = bag,
+		slot = slot,
+		itemID = slotInfo.itemID,
+		itemGUID = BagSlotGUID(bag, slot),
+		link = type(slotInfo.hyperlink) == "string" and slotInfo.hyperlink or nil,
+		name = type(slotInfo.itemName) == "string" and slotInfo.itemName or tostring(slotInfo.itemID),
+		quality = tonumber(slotInfo.quality),
+		icon = slotInfo.iconFileID,
+		stackCount = tonumber(slotInfo.stackCount) or 1,
+		isLocked = slotInfo.isLocked == true,
+	}
+end
+
+--- Scans carried bags (0..4) for items. Only called while the Disenchant window is open.
+---@return DisenchantBagItem[]
+function Reader.ScanBags()
+	local cont = _G.C_Container
+	if not (cont and type(cont.GetContainerNumSlots) == "function") then
+		return {}
+	end
+	local items = {}
+	for bag = BACKPACK_BAG, MAX_CARRIED_BAG do
+		local okSlots, numSlots = Agio.SafeCall(LOG, "bag.slots", cont.GetContainerNumSlots, bag)
+		if okSlots and type(numSlots) == "number" and numSlots > 0 then
+			for slot = 1, numSlots do
+				local entry = Reader.ReadSlot(bag, slot)
+				if entry then
+					items[#items + 1] = entry
+				end
+			end
+		end
+	end
+	return items
+end
+
+--- True when no normal bag slot is free (bags 0..4).
+---@return boolean
+function Reader.BagsFull()
+	local cont = _G.C_Container
+	if not (cont and type(cont.GetContainerNumFreeSlots) == "function") then
+		return false
+	end
+	local free = 0
+	for bag = BACKPACK_BAG, MAX_CARRIED_BAG do
+		local ok, count, family = Agio.SafeCall(LOG, "bag.free", cont.GetContainerNumFreeSlots, bag)
+		if ok and type(count) == "number" and (family == nil or family == 0) then
+			free = free + count
+		end
+	end
+	return free <= 0
+end
+
+--- Localized name of Disenchant (spell ID 13262), or nil if the client cannot resolve it.
+---@return string|nil
+function Reader.DisenchantSpellName()
+	local cs = _G.C_Spell
+	if cs and type(cs.GetSpellInfo) == "function" then
+		local ok, spellInfo = Agio.SafeCall(LOG, "spell.info", cs.GetSpellInfo, SPELL_DISENCHANT)
+		if ok and type(spellInfo) == "table" and type(spellInfo.name) == "string" and spellInfo.name ~= "" then
+			return spellInfo.name
+		end
+	end
+	local legacySpellInfo = GlobalAPI("GetSpellInfo")
+	if type(legacySpellInfo) == "function" then
+		local ok, name = Agio.SafeCall(LOG, "spell.name", legacySpellInfo, SPELL_DISENCHANT)
+		if ok and type(name) == "string" and name ~= "" then
+			return name
+		end
+	end
+	return nil
+end
+
+--- Reads the current player state relevant to blocking disenchants.
+---@param flags? { lootOpen?: boolean, isCasting?: boolean }
+---@return DisenchantState
+function Reader.PlayerState(flags)
+	local f = type(flags) == "table" and flags or {}
+	local rank = Agio.PlayerSkills and type(Agio.PlayerSkills.Rank) == "function"
+		and Agio.PlayerSkills.Rank(ENCHANTING_SKILL_LINE) or nil
+	local inCombat = type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() == true
+	local numLoot = type(_G.GetNumLootItems) == "function" and _G.GetNumLootItems() or 0
+	local lootOpen = f.lootOpen == true or (type(numLoot) == "number" and numLoot > 0)
+	local casting = f.isCasting == true
+	local castingInfoFn = GlobalAPI("UnitCastingInfo")
+	if not casting and type(castingInfoFn) == "function" then
+		local ok, name = Agio.SafeCall(LOG, "state.casting", castingInfoFn, "player")
+		if ok and name ~= nil then
+			casting = true
+		end
+	end
+	local channelInfoFn = GlobalAPI("UnitChannelInfo")
+	if not casting and type(channelInfoFn) == "function" then
+		local ok, name = Agio.SafeCall(LOG, "state.channel", channelInfoFn, "player")
+		if ok and name ~= nil then
+			casting = true
+		end
+	end
+	return {
+		hasEnchanting = rank ~= nil,
+		skillRank = rank,
+		inCombat = inCombat,
+		bagsFull = Reader.BagsFull(),
+		lootOpen = lootOpen,
+		isCasting = casting,
+	}
+end
+
+return Planner

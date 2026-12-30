@@ -552,7 +552,47 @@ The Professions page of the configuration window is built from `Core/HubSettings
   profession window appears in the Cooldowns section, and test the overlay profit labels, craft summary and shift-click reagent
   search with the AH open and closed.
 
-## 13. Pending pieces
+## 13. Disenchant window (`UI/DisenchantWindow.lua`, `UI/DisenchantButton.lua`, `Core/DisenchantPlanner.lua`, #203)
+
+Opened with `/ag disenchant` (registered through `Agio_Professions` in `Agio.Modules.Register`). With the window closed it
+registers no bag, loot, lock, cast, equipment or combat events and allocates no frame or planner state at login beyond the
+slash command.
+
+- **Layout (two blocks, as in Professions):** a `Theme.Window.Create` shell (`disenchant`, layout key `disenchant`, frame
+  `AgioDisenchantFrame`, size 920×540, min 760×440, max 1300×860).
+  - Left block: title (**Desencantar** / **Disenchant**), subtitle with the count of profitable items, a grid of bag slots
+    with columns **OBJECT**, **MATERIALS**, **AUCTION**, **VALUE**, **DIFFERENCE** and an icon-only hide button
+    (`Agio.Kit.CreateIgnoreButton`), and a footer note explaining the default exclusions. There are no action buttons in
+    the rows. The first (next) row is highlighted.
+  - Right aside: **NEXT** block with the item icon and name, AH value, expected materials value, net gain, expected
+    material summary (e.g. `1–2 Essence`), the single secure button **Disenchant next** / **Desencantar siguiente**, and a
+    one-line note (`One click per item in the list.` or the active blocked reason). Below it, **WHOLE LIST** totals
+    (items, expected materials value, total gain), and **SESSION** materials obtained during the current open session with
+    quantities and market value once at least one disenchant records materials.
+  - Window footer: `<N> items · <M> hidden`.
+- **Reused core pieces:** `Agio.ItemCatalog.IsDisenchantable`, `Agio.Disenchant.Describe`,
+  `Agio.Disenchant.ExpectedMaterials` (reuses the reference and measured tables), `Agio.DisenchantLearning` (emits optional
+  `quantities, itemId` on `DISENCHANT_RECORDED`), `Agio.PriceEngine` (market reference only), `Agio.PlayerSkills`
+  (Enchanting skill line 333), `Agio.Money`, `Agio.Theme` and `Agio.Kit`.
+- **Default exclusions (safety):** items worth more at auction than in expected disenchant materials (`diff <= 0` or no
+  value), epics (`quality == 4`), items belonging to a saved equipment set (`C_EquipmentSet`), and items permanently hidden
+  by the player (`Agio.db.disenchantHidden[itemID]`).
+- **Sorting:** highest gain (`deValue - ahValue`) first, then `deValue` descending, name ascending, bag and slot ascending.
+  Each bag slot is its own entry so equal items are disenchanted one at a time.
+- **Target verification:** before arming the button and when bags, locks, equipment or stacks change, the planner verifies
+  the exact bag slot against the planned target (`bag`, `slot`, `itemID`, `itemGUID`, `link`, `stackCount`, and not locked).
+  Any mismatch (moved, sold, equipped, locked, mailed, replaced by another copy, or changed stack count) disables the button
+  and marks the target uncertain until re-verified.
+- **Blocked states (each with its reason):** no Enchanting (`no_enchanting`), not enough Enchanting skill for the item
+  (`low_skill`), in combat (`in_combat`), bags full (`bags_full`), loot window open (`loot_open`), cast in progress
+  (`casting`), uncertain target (`target_uncertain`), or empty list (`empty`).
+- **Secure action button (`UI/DisenchantButton.lua`):** uses `SecureActionButtonTemplate` with `RegisterForClicks("LeftButtonUp")`,
+  `useOnKeyDown = false`, `type = "macro"` and `macrotext = "/cast <spellName>\n/use <bag> <slot>"` (one click disenchants
+  one item). Protected attributes are never modified in combat (`InCombatLockdown()`), and the button is disarmed on
+  `PLAYER_REGEN_DISABLED` and when the window closes. Exact macro behaviour on client build 16001 must be verified in game.
+- **Preferences and state:** `disenchantHidden` is stored as a state table (`Page.STATE`) in `Agio_Professions`'s schema.
+
+## 14. Pending pieces
 
 `Agio.PROF_DB` is not shipped in any TOC yet: `CraftProfit.ExtractSchematic`, `BuildCraftTree` and
 `AdvisorModel.GetQueueMaterials` use it as the fallback when the profession window is closed, and otherwise return no data

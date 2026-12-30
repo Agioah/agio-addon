@@ -43,6 +43,12 @@ What changed for players in each version. The section of a version is also its t
   its original items. Favorites and your own lists are never touched (#260).
 - Question and message boxes now show the **(A)** mark of the windows instead of the old grey icon, and follow changes of look and
   accent colour. The addon list icon also uses the **(A)** mark in copper (#261).
+
+### Professions
+
+- New Disenchant window (`/ag disenchant`): lists the bag items worth more in disenchant materials than at auction, leaving
+  out epics, saved equipment set items and items you hide. One click on **Disenchant next** disenchants one verified bag slot
+  at a time, shows the blocked reason when unavailable, and summarizes the materials obtained during the session (#203).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).
 - The price history and the item lists are prepared the first time you open the Auction House, no longer at every login (#242).
 

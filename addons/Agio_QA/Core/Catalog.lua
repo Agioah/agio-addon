@@ -1932,3 +1932,93 @@ end)
 Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
+
+-- Disenchant window scenes (#203): invented sample data on throwaway stores only.
+local function DisenchantScene(ctx, stateOverrides, withItems, withSession)
+	local win = Agio.UI and Agio.UI.DisenchantWindow
+	if not Need(ctx, "Agio_Professions", win and Agio.DisenchantPlanner) then
+		return
+	end
+	local origDescribe = Agio.Disenchant.Describe
+	local origExpected = Agio.Disenchant.ExpectedMaterials
+	local origIsDe = Agio.ItemCatalog.IsDisenchantable
+	local origRef = Agio.PriceEngine.GetReference
+	ctx.swap(Agio.Disenchant, "Describe", function(id)
+		if id == 900101 then
+			return { state = "estimated", value = 68000, count = 0, skill = { required = 150, player = 225 } }
+		elseif id == 900102 then
+			return { state = "estimated", value = 61000, count = 0, skill = { required = 125, player = 225 } }
+		elseif id == 900103 then
+			return { state = "estimated", value = 14500, count = 0, skill = { required = 75, player = 225 } }
+		end
+		return origDescribe(id)
+	end)
+	ctx.swap(Agio.Disenchant, "ExpectedMaterials", function(id)
+		if id == 900101 then
+			return { { material = 11175, chance = 0.8, min = 1, max = 2, price = 42000 } }, "estimated"
+		elseif id == 900102 then
+			return { { material = 11178, chance = 1.0, min = 1, max = 1, price = 61000 } }, "estimated"
+		elseif id == 900103 then
+			return { { material = 11137, chance = 0.8, min = 2, max = 3, price = 5800 } }, "estimated"
+		end
+		return origExpected(id)
+	end)
+	ctx.swap(Agio.ItemCatalog, "IsDisenchantable", function(id)
+		if id == 900101 or id == 900102 or id == 900103 then
+			return true, nil, { quality = id == 900102 and 3 or 2, itemLevel = 45, classID = 4 }
+		end
+		return origIsDe(id)
+	end)
+	ctx.swap(Agio.PriceEngine, "GetReference", function(key, opts)
+		if key == "i:900101" then return 31000 end
+		if key == "i:900102" then return 42000 end
+		if key == "i:900103" then return 9000 end
+		if key == "i:11175" then return 42000 end
+		if key == "i:11137" then return 5800 end
+		return origRef(key, opts)
+	end)
+	local state = {
+		hasEnchanting = true,
+		skillRank = 225,
+		inCombat = false,
+		bagsFull = false,
+		lootOpen = false,
+		isCasting = false,
+	}
+	if type(stateOverrides) == "table" then
+		for k, v in pairs(stateOverrides) do
+			state[k] = v
+		end
+	end
+	local bagItems = withItems and {
+		{ bag = 0, slot = 1, itemID = 900101, itemGUID = "QA-GUID-1", link = "item:900101", name = "Sample Mantle of Wrath", quality = 2, icon = 135033, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 2, itemID = 900102, itemGUID = "QA-GUID-2", link = "item:900102", name = "Sample Spider Silk Cloak", quality = 3, icon = 133768, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 3, itemID = 900103, itemGUID = "QA-GUID-3", link = "item:900103", name = "Sample Mooncloth Pouch", quality = 2, icon = 133633, stackCount = 1, isLocked = false },
+	} or {}
+	local sampleSession = withSession and { count = 2, materials = { [11175] = 2, [11137] = 3 } } or Agio.DisenchantPlanner.NewSession()
+	win.SetDataSource({
+		bagItems = bagItems,
+		state = state,
+		equipmentSet = {},
+		hidden = {},
+		spellName = "Disenchant",
+		session = sampleSession,
+	})
+	ctx.onClose(function()
+		win.SetDataSource(nil)
+		win.Close()
+	end)
+	ctx.open("AgioDisenchantFrame", function()
+		win.Open()
+	end)
+end
+
+Add("disenchant_ready", "t_disenchant_ready", function(ctx) DisenchantScene(ctx, nil, true, false) end)
+Add("disenchant_session", "t_disenchant_session", function(ctx) DisenchantScene(ctx, nil, true, true) end)
+Add("disenchant_empty", "t_disenchant_empty", function(ctx) DisenchantScene(ctx, nil, false, false) end)
+Add("disenchant_no_enchanting", "t_disenchant_no_enchanting", function(ctx) DisenchantScene(ctx, { hasEnchanting = false }, true, false) end)
+Add("disenchant_low_skill", "t_disenchant_low_skill", function(ctx) DisenchantScene(ctx, { skillRank = 50 }, true, false) end)
+Add("disenchant_combat", "t_disenchant_combat", function(ctx) DisenchantScene(ctx, { inCombat = true }, true, false) end)
+Add("disenchant_bags_full", "t_disenchant_bags_full", function(ctx) DisenchantScene(ctx, { bagsFull = true }, true, false) end)
+Add("disenchant_loot_open", "t_disenchant_loot_open", function(ctx) DisenchantScene(ctx, { lootOpen = true }, true, false) end)
+Add("disenchant_casting", "t_disenchant_casting", function(ctx) DisenchantScene(ctx, { isCasting = true }, true, false) end)
