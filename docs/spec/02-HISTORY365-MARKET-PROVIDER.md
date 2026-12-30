@@ -466,7 +466,9 @@ item is selected (owner decision, 2026-12-29, #201):
   first opening of the Auction House or Browse Auction House prepares it in small steps per frame (`Agio.Prewarm.Run`),
   with the reason `ah.open` or `ah.browse`, so a player who never opens them pays nothing for it. Later calls return at
   once once it is loaded. The load is logged as `load.start` (info, with its reason). The other reasons are
-  `dashboard.open` (the Dashboard opens) and `chart.series` (a price chart asks for a series).
+  `dashboard.open` (the Dashboard opens), `chart.series` (an Auction House price chart asks for a series) and
+  `deals.chart` (the Deals aside chart asks for a series, deferred to the next frame and repainted on
+  `PRICE_HISTORY_CHANGED`).
 - **When the store is bound.** The client runs the addon's files, then sets the saved global `AgioHistoryStore` (a fresh table
   from the account's saved data, or nothing when the account has none), then fires `ADDON_LOADED` for `Agio_History`. The
   store is bound at that `ADDON_LOADED`, once per session, and `Load` runs right after the bind (it rebuilds the core latest

@@ -199,6 +199,52 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(src:find('{ name = "history",', 1, true) ~= nil, "includes history step")
 		AssertTrue(src:find('{ name = "browse.index",', 1, true) ~= nil, "includes browse.index step")
 		AssertTrue(src:find('{ name = "topsellers",', 1, true) ~= nil, "includes topsellers step")
+		AssertTrue(src:find("if ahOpen then", 1, true) ~= nil, "passive scan step checks whether AH is still open")
+		AssertTrue(src:find("if BI.Peek() and Agio.Events and Agio.Events.Emit then", 1, true) ~= nil, "browse.index step emits BROWSE_INDEX_CHANGED only when index exists")
+	end)
+
+	Test("BrowseIndex: cancelling a browse build calls onDone once immediately so Prewarm advances", function()
+		local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+		AssertTrue(BI ~= nil and type(BI.StartPrewarm) == "function", "BrowseIndex.StartPrewarm exists")
+		local realTimer = _G.C_Timer
+		local realKeys = PE.GetKnownItemKeys
+		local queue = {}
+		_G.C_Timer = { After = function(_, fn) queue[#queue + 1] = fn end }
+		PE.GetKnownItemKeys = function()
+			return { "i:950001", "i:950002", "i:950003" }
+		end
+		local ok, err = pcall(function()
+			BI.Invalidate("test")
+			local doneCalls = 0
+			BI.StartPrewarm(function()
+				doneCalls = doneCalls + 1
+			end, { browse = true })
+			AssertEq(doneCalls, 0, "not done yet while queued")
+			AssertEq(BI.CancelBrowseWork("window_closed"), 1, "cancels the browse build")
+			AssertEq(doneCalls, 1, "onDone fires immediately on cancel so Prewarm does not stall")
+			AssertEq(BI.Peek(), nil, "index is not built after cancel")
+			-- Running the stale queued Step() must not fire onDone a second time.
+			local stale = table.remove(queue, 1)
+			if stale then stale() end
+			AssertEq(doneCalls, 1, "onDone does not fire twice")
+			-- Opening again restarts and completes the build cleanly.
+			BI.StartPrewarm(function()
+				doneCalls = doneCalls + 1
+			end, { browse = true })
+			local guard = 0
+			while #queue > 0 and guard < 20 do
+				guard = guard + 1
+				table.remove(queue, 1)()
+			end
+			AssertEq(doneCalls, 2, "second build finishes once")
+			AssertTrue(BI.Peek() ~= nil, "index is ready after second build")
+		end)
+		_G.C_Timer = realTimer
+		PE.GetKnownItemKeys = realKeys
+		BI.Invalidate("test")
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	-- ---------------------------------------------------------------- the ranking is built in memory, never saved
