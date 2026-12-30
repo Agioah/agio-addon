@@ -382,6 +382,7 @@ end
 ---@field hasFuzzy boolean
 ---@field plural boolean
 ---@field fuzzy boolean
+---@field fullQuery string|nil
 
 ---@param query string|nil
 ---@param opts? { plural?: boolean, fuzzy?: boolean }
@@ -395,11 +396,11 @@ function ItemMatch.ParseWide(query, opts)
   if opts and opts.fuzzy ~= nil then
     useFuzzy = opts.fuzzy
   end
-  local parts = { hasFuzzy = false, plural = usePlural == true, fuzzy = useFuzzy == true } ---@cast parts AgioWideQuery
+  local parts = { hasFuzzy = false, plural = usePlural == true, fuzzy = useFuzzy == true, fullQuery = nil } ---@cast parts AgioWideQuery
   if type(query) ~= "string" or query == "" then
     return parts
   end
-  for rawPart in query:gmatch("[^;]+") do
+  for rawPart in query:gmatch("[^;,]+") do
     local norm = ItemMatch.NormalizeWide(rawPart)
     if norm ~= "" then
       local allWords = {}
@@ -433,6 +434,14 @@ function ItemMatch.ParseWide(query, opts)
         words[#words + 1] = { w = w, variants = variants, fuzzy = allowF, isAscii = isAscii }
       end
       parts[#parts + 1] = { raw = norm, words = words }
+    end
+  end
+  -- Preserve the full normalised text when the query contains a comma so an item whose name contains that comma
+  -- (e.g. "Thunderfury, Blessed Blade of the Windseeker") ranks ahead of matches of each comma-separated half.
+  if #parts > 0 and sfind(query, ",", 1, true) then
+    local fullNorm = ItemMatch.NormalizeWide(query)
+    if fullNorm ~= "" then
+      parts.fullQuery = fullNorm
     end
   end
   return parts
@@ -487,8 +496,8 @@ local function MatchWordClass(hay, wordEntry, allowFuzzy)
 end
 
 --- Ranks an already-normalised (NormalizeWide) string against a parsed wide query.
---- Lower is better: 1 (exact or starts with), 2 (all words start words), 3 (all words inside), 4 (used fuzzy).
---- Returns nil when no part matches.
+--- Lower is better: 0 (full comma-containing query exact or starts with), 1 (exact or starts with),
+--- 2 (all words start words), 3 (all words inside), 4 (used fuzzy). Returns nil when no part matches.
 ---@param hay string
 ---@param parsed AgioWideQuery
 ---@param allowFuzzy boolean|nil
@@ -499,6 +508,10 @@ function ItemMatch.ClassifyWideFolded(hay, parsed, allowFuzzy)
   end
   if hay == "" then
     return nil
+  end
+  local fullQuery = parsed.fullQuery
+  if fullQuery and (hay == fullQuery or sfind(hay, fullQuery, 1, true) == 1) then
+    return 0
   end
   local best = nil
   for pi = 1, #parsed do

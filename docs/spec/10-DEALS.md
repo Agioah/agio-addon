@@ -108,7 +108,7 @@ Each row is one item and one direction.
 - **Title bar:** the SYNC badge only (accent while Agio Sync runs, warning when it is stopped), at the right, left of the close
   button. The ignore icon is not in the title bar: it sits in the list header, and it is the toggle of the ignored view (see
   "Ignored items"); its tooltip is "Ignorados" (en: "Ignored"), without a number.
-- **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch`, and `;` separates
+- **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch` wide match, and `;` or `,` separates
   several searches. At its right, 6 px away and vertically centred on it, is the refresh icon of the open house (see "Refresh of
   the open house"). The search box takes the rest of the row.
 - **Columns:** the item (its icon and name; the name is fixed and first), then the shown columns of the `deals` grid in their saved

@@ -143,12 +143,15 @@ function Finder.Rank(query, entries)
 	local key = Finder.Fold(query)
 	local blank = (wideParts and #wideParts == 0) or (parts and #parts == 0) or (not wideParts and not parts and key == "")
 	local owned = {}
+	local ranks = (wideParts and wideParts.fullQuery) and {} or nil
 	for i = 1, #entries do
 		local e = entries[i]
 		local ok = (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name)
+		local cls = nil
 		if ok and not blank then
 			if useWide and wideParts then
-				ok = matcher.MatchesWideFolded(Finder.Fold(e.name), wideParts, false)
+				cls = matcher.ClassifyWideFolded(Finder.Fold(e.name), wideParts, false)
+				ok = cls ~= nil
 			elseif parts then
 				ok = matcher.Matches(e.name, parts)
 			else
@@ -157,6 +160,9 @@ function Finder.Rank(query, entries)
 		end
 		if ok then
 			owned[#owned + 1] = e
+			if ranks and cls ~= nil then
+				ranks[e] = cls
+			end
 		end
 	end
 	-- Fuzzy fallback only when nothing else matched and the pool fits within the frame budget (MAX_FUZZY_POOL).
@@ -164,13 +170,20 @@ function Finder.Rank(query, entries)
 		for i = 1, #entries do
 			local e = entries[i]
 			if (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name) then
-				if matcher.MatchesWideFolded(Finder.Fold(e.name), wideParts, true) then
+				local cls = matcher.ClassifyWideFolded(Finder.Fold(e.name), wideParts, true)
+				if cls then
 					owned[#owned + 1] = e
+					if ranks then
+						ranks[e] = cls
+					end
 				end
 			end
 		end
 	end
 	table.sort(owned, function(a, b)
+		if ranks and ranks[a] ~= ranks[b] then
+			return (ranks[a] or 9) < (ranks[b] or 9)
+		end
 		if a.name ~= b.name then
 			return a.name < b.name
 		end
@@ -425,7 +438,7 @@ end
 ---@param key string
 ---@return boolean
 local function IsStricterWide(prevParts, nextParts, key)
-	if not prevParts or #prevParts ~= 1 or #nextParts ~= 1 or key:find(";", 1, true) then
+	if not prevParts or #prevParts ~= 1 or #nextParts ~= 1 or key:find("[;,]") then
 		return false
 	end
 	local prevWords = prevParts[1].words
@@ -481,7 +494,7 @@ local function Matches(key)
 			if cls then
 				if state.owned[p.id] then
 					keep[#keep + 1] = p
-				elseif cls == 1 then
+				elseif cls <= 1 then
 					prefix[#prefix + 1] = p
 				else
 					inner[#inner + 1] = p

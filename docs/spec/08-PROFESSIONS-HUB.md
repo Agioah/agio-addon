@@ -174,7 +174,7 @@ Design rules:
   becomes protected; it closes when combat starts, and in combat, or with nothing to choose, a toast says so
   (`adv_prof_switch_unavailable`). A
   change of profession clears the expansion and any undo toast.
-- Search uses `Agio.ItemMatch` (`;` separates searches; case and accents are ignored). The **Filtros** menu combines
+- Search uses `Agio.ItemMatch` wide match (`;` and `,` separate searches; case and accents are ignored). The **Filtros** menu combines
   **Mostrar** (`Con ganancia`, `Con materiales en bolsas`, `Solo favoritas`, `Solo vendibles`), **Recetas**
   (`Conocidas` / `Todas`), **Precio** (`Mínimo` / `Mercado`), and **Ignoradas** (`Ver ignoradas (N)`, `Restaurar todas`).
 - A click on a row expands or collapses its materials, sub-recipes, summary total line and inline **Buscar materiales (N)**

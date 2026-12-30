@@ -1113,7 +1113,7 @@ function ItemCatalog.SearchSellable(text, opts)
 			end
 		end
 		total = total + 1
-		local rank = (known and 0 or 4) + class
+		local rank = (known and 0 or 5) + class
 		local n = #top
 		if n >= limit and not Precedes(rank, key, id, top[n]) then
 			return
