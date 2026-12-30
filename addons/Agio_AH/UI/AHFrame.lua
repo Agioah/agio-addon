@@ -1900,7 +1900,10 @@ local function DataPrewarmSteps(reason, openHouse)
 				Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, reason or "ah.open")
 			end
 			if reason == "ah.open" and Agio.AuctionScanner and type(Agio.AuctionScanner.StartPassiveScan) == "function" then
-				Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+				local ahOpen = Agio.AH and type(Agio.AH.GetOpenHouse) == "function" and Agio.AH.GetOpenHouse() ~= nil
+				if ahOpen then
+					Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+				end
 			end
 			done()
 		end },
@@ -1910,7 +1913,7 @@ local function DataPrewarmSteps(reason, openHouse)
 			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
 			if BI and type(BI.StartPrewarm) == "function" and not BI.Peek() then
 				BI.StartPrewarm(function()
-					if Agio.Events and Agio.Events.Emit then
+					if BI.Peek() and Agio.Events and Agio.Events.Emit then
 						Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
 					end
 					done()

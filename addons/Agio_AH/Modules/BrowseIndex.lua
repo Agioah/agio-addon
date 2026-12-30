@@ -1092,8 +1092,14 @@ end
 function BrowseIndex.CancelBrowseWork(reason)
 	local stopped = {}
 	if building and building.browse then
-		building.cancelled = true
+		local cancelled = building
+		cancelled.cancelled = true
 		building = nil
+		local done = cancelled.onDone
+		cancelled.onDone = nil
+		if done then
+			done()
+		end
 		stopped[#stopped + 1] = "build"
 	end
 	local counting = false
