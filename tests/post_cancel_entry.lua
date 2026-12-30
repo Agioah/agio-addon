@@ -490,4 +490,103 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Agio.AH.Gate.IsBusy(), false, "matching AUCTION_CANCELED frees the busy lock")
 		end)
 	end)
+
+	Test("Post door: ADDON_ACTION_BLOCKED during PostCommodity ends at once, frees gate, records nothing and notifies", function()
+		WithDoor({ goblin = true, commodity = true }, function(h)
+			local origPostCommodity = _G.C_AuctionHouse.PostCommodity
+			local failed = 0
+			local posted = 0
+			local unsubFail = Agio.Events.On("AH_POST_FAILED", function() failed = failed + 1 end)
+			local unsubPost = Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_POSTED, function() posted = posted + 1 end)
+			_G.C_AuctionHouse.PostCommodity = function()
+				h.fireWoW("ADDON_ACTION_BLOCKED", "Agio_AH", "PostCommodity()")
+				return true, false
+			end
+			Agio.AH.Gate.SetStateForTests(true, false)
+			local ok, reason = h.Post.Submit({ key = h.key(), qty = 5, durationHours = 24, unitPrice = 500 })
+			_G.C_AuctionHouse.PostCommodity = origPostCommodity
+			if unsubFail then unsubFail() end
+			if unsubPost then unsubPost() end
+			AssertEq(ok, false, "blocked PostCommodity returns false")
+			AssertEq(reason, Agio.Enums.PostRefusal.POST_BLOCKED, "reason is post_blocked")
+			AssertEq(Agio.AH.Gate.IsBusy(), false, "gate is freed at once")
+			AssertEq(failed, 1, "AH_POST_FAILED emitted")
+			-- A late AUCTION_HOUSE_AUCTION_CREATED must record nothing.
+			h.fireWoW("AUCTION_HOUSE_AUCTION_CREATED", 901)
+			AssertEq(posted, 0, "blocked posting is not recorded")
+		end)
+	end)
+
+	Test("Post door: ADDON_ACTION_BLOCKED during PostItem ends at once, frees gate, records nothing and notifies", function()
+		WithDoor({ goblin = true, commodity = false }, function(h)
+			local origPostItem = _G.C_AuctionHouse.PostItem
+			local failed = 0
+			local posted = 0
+			local unsubFail = Agio.Events.On("AH_POST_FAILED", function() failed = failed + 1 end)
+			local unsubPost = Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_POSTED, function() posted = posted + 1 end)
+			_G.C_AuctionHouse.PostItem = function()
+				h.fireWoW("ADDON_ACTION_BLOCKED", "Agio", "PostItem()")
+				return true, false
+			end
+			Agio.AH.Gate.SetStateForTests(true, false)
+			local ok, reason = h.Post.Submit({ key = h.key(), qty = 1, durationHours = 24, unitPrice = 500 })
+			_G.C_AuctionHouse.PostItem = origPostItem
+			if unsubFail then unsubFail() end
+			if unsubPost then unsubPost() end
+			AssertEq(ok, false, "blocked PostItem returns false")
+			AssertEq(reason, Agio.Enums.PostRefusal.POST_BLOCKED, "reason is post_blocked")
+			AssertEq(Agio.AH.Gate.IsBusy(), false, "gate is freed at once")
+			AssertEq(failed, 1, "AH_POST_FAILED emitted")
+			h.fireWoW("AUCTION_HOUSE_AUCTION_CREATED", 902)
+			AssertEq(posted, 0, "blocked posting is not recorded")
+		end)
+	end)
+
+	Test("Cancel door: ADDON_ACTION_BLOCKED during CancelAuction ends at once, frees gate, records nothing and ignores foreign addons", function()
+		WithDoor({ goblin = true }, function(h)
+			local origCancel = _G.C_AuctionHouse.CancelAuction
+			local cancelled = 0
+			local unsubCancel = Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_CANCELLED, function() cancelled = cancelled + 1 end)
+			local toasts = {}
+			local origShow = Agio.Kit.ShowRefusal
+			Agio.Kit.ShowRefusal = function(key) toasts[#toasts + 1] = key end
+
+			-- Foreign addon or forbidden does not cancel a waiting CancelAuction.
+			_G.C_AuctionHouse.CancelAuction = function()
+				h.fireWoW("ADDON_ACTION_BLOCKED", "OtherAddon", "CancelAuction()")
+				h.fireWoW("ADDON_ACTION_FORBIDDEN", "Agio_AH", "CancelAuction()")
+				return true
+			end
+			Agio.AH.Gate.SetStateForTests(true, false)
+			local sentOk = h.Post.Cancel(AUCTION)
+			AssertEq(sentOk, true, "foreign/forbidden event does not abort cancel")
+			AssertEq(Agio.AH.Gate.IsBusy(), true, "gate stays busy for the cancel")
+			AssertEq(#toasts, 0, "no blocked toast for foreign/forbidden")
+
+			-- Own addon ADDON_ACTION_BLOCKED ends the cancel at once.
+			Agio.AH.Gate.SetStateForTests(true, false)
+			_G.C_AuctionHouse.CancelAuction = function()
+				h.fireWoW("ADDON_ACTION_BLOCKED", "Agio_AH", "CancelAuction()")
+				return true
+			end
+			local blockedOk, reason = h.Post.Cancel(AUCTION)
+			_G.C_AuctionHouse.CancelAuction = origCancel
+			Agio.Kit.ShowRefusal = origShow
+			if unsubCancel then unsubCancel() end
+			AssertEq(blockedOk, false, "blocked CancelAuction returns false")
+			AssertEq(reason, Agio.Enums.PostRefusal.CANCEL_BLOCKED, "reason is cancel_blocked")
+			AssertEq(Agio.AH.Gate.IsBusy(), false, "gate is freed at once")
+			AssertEq(toasts[1], "cancel_blocked", "cancel_blocked toast shown")
+			-- A late AUCTION_CANCELED must record nothing.
+			h.fireWoW("AUCTION_CANCELED", AUCTION.auctionID)
+			AssertEq(cancelled, 0, "blocked cancellation is not recorded")
+		end)
+	end)
+
+	Test("i18n: post_blocked and cancel_blocked texts exist in Spanish and English", function()
+		local postEntry = Agio.Strings.Entry("ahnotice", "post_blocked")
+		local cancelEntry = Agio.Strings.Entry("ahnotice", "cancel_blocked")
+		AssertTrue(postEntry ~= nil and postEntry.es ~= nil and postEntry.en ~= nil, "post_blocked registered in es/en")
+		AssertTrue(cancelEntry ~= nil and cancelEntry.es ~= nil and cancelEntry.en ~= nil, "cancel_blocked registered in es/en")
+	end)
 end

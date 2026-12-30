@@ -69,6 +69,10 @@ Enums.PostRefusal = {
 	ITEM_GONE = "item_gone",
 	-- The client refused the cancellation call of an owned auction: nothing was cancelled.
 	CANCEL_FAILED = "cancel_failed",
+	-- The client blocked the addon's own posting call (ADDON_ACTION_BLOCKED for Agio): nothing was posted.
+	POST_BLOCKED = "post_blocked",
+	-- The client blocked the addon's own cancellation call (ADDON_ACTION_BLOCKED for Agio): nothing was cancelled.
+	CANCEL_BLOCKED = "cancel_blocked",
 }
 
 ---@enum TWRefreshState

@@ -20,7 +20,9 @@ local Post = {}
 Agio.AH.Post = Post
 
 local LOG = "ah.post"
+local OWN_ADDONS = { Agio = true, Agio_AH = true }
 local pendingCancelID = nil -- auctionID of the cancellation currently holding the busy lock
+local pendingPost = nil -- the posting whose client call is in flight (until confirmed, failed or blocked)
 
 --- Fallback cap of one posting, used only when the client does not report what it allows (Api.GetAvailablePostCount is
 --- missing). The live count of the client is the limit: a posting above it is clamped, never split into several
@@ -303,6 +305,7 @@ local function Settle(call, p, ok, needs)
 		needsConfirmation = needs, needsConfirmationType = type(needs),
 	})
 	if not ok then
+		pendingPost = nil
 		Gate.SetBusy(false)
 		Agio.Log("warn", LOG, "post.failed", "The client call failed; nothing was posted", {
 			reason = p.isCommodity and "commodity_failed" or "item_failed", qty = p.qty, call = call,
@@ -310,6 +313,7 @@ local function Settle(call, p, ok, needs)
 		return false
 	end
 	if needs then
+		pendingPost = nil
 		pending = p
 		-- Nothing is in flight: the client waits for the player's click. The gate is free for buy, search and refresh.
 		Gate.SetBusy(false)
@@ -441,15 +445,23 @@ function Post.PostFromBag(bag, slot, durationHours, qty, unitPrice, context)
 	}
 	if isCommodity then
 		posting.deposit, posting.depositExact = Post.CalculateDeposit(loc, true, itemID, durationHours, applied)
+		pendingPost = posting
 		Gate.SetBusy(true, "post")
 		local ok, needs = Api.PostCommodity(loc, durIdx, applied, price)
+		if pendingPost ~= posting then
+			return false, Refusal.POST_BLOCKED
+		end
 		return Settle("PostCommodity", posting, ok, needs)
 	end
 
 	if Api.Has("PostItem") then
 		posting.deposit, posting.depositExact = Post.CalculateDeposit(loc, false, itemID, durationHours, applied)
+		pendingPost = posting
 		Gate.SetBusy(true, "post")
 		local ok, needs = Api.PostItem(loc, durIdx, applied, price)
+		if pendingPost ~= posting then
+			return false, Refusal.POST_BLOCKED
+		end
 		return Settle("PostItem", posting, ok, needs)
 	end
 	Agio.Log("warn", LOG, "post.unavailable", "Posting refused: no posting function in the client", { reason = "no_post_method" })
@@ -564,12 +576,17 @@ function Post.Confirm()
 	end
 	-- The posting leaves the pending state first: a second click finds nothing to confirm.
 	pending = nil
+	pendingPost = p
+	Gate.SetBusy(true, "post")
 	local call = p.isCommodity and "ConfirmPostCommodity" or "ConfirmPostItem"
 	local ok
 	if p.isCommodity then
 		ok = Api.ConfirmPostCommodity(p.loc, p.durIdx, p.qty, p.unitPrice)
 	else
 		ok = Api.ConfirmPostItem(p.loc, p.durIdx, p.qty, p.unitPrice)
+	end
+	if pendingPost ~= p then
+		return false, Refusal.POST_BLOCKED
 	end
 	Agio.Log("info", LOG, "post.confirm", "Confirmation answered by the client", {
 		call = call, ok = ok,
@@ -579,13 +596,14 @@ function Post.Confirm()
 		isCommodity = p.isCommodity,
 	})
 	if not ok then
+		pendingPost = nil
+		Gate.SetBusy(false)
 		Agio.Log("warn", LOG, "post.confirm_failed", "Confirmation call failed; nothing was posted", {
 			reason = "confirm_failed", qty = p.qty, isCommodity = p.isCommodity,
 		})
 		return false, "confirm_failed"
 	end
 	-- The server answers with AUCTION_HOUSE_AUCTION_CREATED, under the same timed safety timeout as any posting.
-	Gate.SetBusy(true, "post")
 	Record(p)
 	return true
 end
@@ -626,13 +644,19 @@ local function SendCancel(r)
 		ShowRefusalKey(refusal, refusal == Agio.Enums.PurchaseRefusal.BUSY and Gate.GetBusyKind() or nil)
 		return false, refusal
 	end
+	pendingCancelID = auctionID
+	PostLedger.HoldCancel({ auctionID = auctionID, itemKey = r.itemKey, name = r.name, qty = r.qty or 1, unitPrice = r.unitPrice or 0 })
+	Gate.SetBusy(true, "cancel")
 	local ok = Api.CancelAuction(auctionID)
+	if pendingCancelID ~= auctionID then
+		return false, Refusal.CANCEL_BLOCKED
+	end
 	if ok then
-		pendingCancelID = auctionID
-		PostLedger.HoldCancel({ auctionID = auctionID, itemKey = r.itemKey, name = r.name, qty = r.qty or 1, unitPrice = r.unitPrice or 0 })
-		Gate.SetBusy(true, "cancel")
 		Agio.Log("info", LOG, "auction.cancel", "CancelAuction sent", { auctionID = auctionID, itemKey = r.itemKey, qty = r.qty })
 	else
+		pendingCancelID = nil
+		PostLedger.DropHeldCancel("cancel_failed")
+		Gate.SetBusy(false)
 		Agio.Log("warn", LOG, "auction.cancel_failed", "CancelAuction call failed; nothing was cancelled", { auctionID = auctionID })
 		ShowRefusalKey(Refusal.CANCEL_FAILED)
 	end
@@ -718,14 +742,18 @@ if Agio.Events and Agio.Events.On then
 	-- The Auction House closing, or the purchase mode changing, closes an open cancellation confirmation (as the purchase's).
 	Agio.Events.On("AH_CLOSED", function()
 		pendingCancelID = nil
+		pendingPost = nil
 		Post.CloseCancelConfirm("ah_closed")
 	end)
 	Agio.Events.On("AH_BUSY_TIMEOUT", function()
 		pendingCancelID = nil
+		pendingPost = nil
 	end)
 	Agio.Events.On("AH_REQUEST_FAILED", function(kind)
 		if kind == "cancel" then
 			pendingCancelID = nil
+		elseif kind == "post" then
+			pendingPost = nil
 		end
 	end)
 	Agio.Events.On("CONFIG_CHANGED", function(key)
@@ -735,13 +763,71 @@ if Agio.Events and Agio.Events.On then
 	end)
 end
 
+--- Handles ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN for a posting or cancellation in flight. A blocked own action
+--- ends at once, frees the gate, drops the ledger hold and shows one error toast (same pattern as Buy.OnAddonActionBlocked).
+---@param kind string "blocked" | "forbidden"
+---@param addonName any
+---@param funcName any
+function Post.OnAddonActionBlocked(kind, addonName, funcName)
+	if Agio.IsReloadRefusal and Agio.IsReloadRefusal(addonName, funcName) then
+		return
+	end
+	local function Text(value)
+		return (not Api.IsSecret(value) and type(value) == "string") and value or nil
+	end
+	local addon = Text(addonName)
+	local busyKind = Gate.GetBusyKind()
+	local postPending = pendingPost ~= nil or busyKind == "post"
+	local cancelPending = pendingCancelID ~= nil or busyKind == "cancel"
+	local lastKind, lastAgeSec = Gate.LastCall()
+	if not (postPending or cancelPending) then
+		return
+	end
+	Agio.Log("warn", LOG, "addon.action.blocked", "The client blocked a protected posting or cancel action", {
+		kind = kind, addon = addon, func = Text(funcName), postPending = postPending, cancelPending = cancelPending,
+		inCombat = Api.InCombat(),
+		lastCallKind = lastKind, lastCallAgeSec = lastAgeSec,
+	})
+	if kind ~= "blocked" or not OWN_ADDONS[addon or ""] then
+		return
+	end
+	if postPending then
+		pendingPost = nil
+		postSentAt = nil
+		pending = nil
+		PostLedger.DropHeldPost("blocked")
+		if busyKind == "post" then
+			Gate.SetBusy(false)
+		end
+		if Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_POST_FAILED")
+		end
+		ShowRefusalKey(Refusal.POST_BLOCKED)
+		return
+	end
+	pendingCancelID = nil
+	PostLedger.DropHeldCancel("blocked")
+	if busyKind == "cancel" then
+		Gate.SetBusy(false)
+	end
+	ShowRefusalKey(Refusal.CANCEL_BLOCKED)
+end
+
 -- AUCTION_HOUSE_AUCTION_CREATED: the server confirmed a posting, so the busy flag is released (the posting itself is
 -- recorded by Agio.AH.PostLedger).
 if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("ADDON_ACTION_FORBIDDEN", function(_, addonName, funcName)
+		Post.OnAddonActionBlocked("forbidden", addonName, funcName)
+	end)
+	Agio.Events.RegisterWoWEvent("ADDON_ACTION_BLOCKED", function(_, addonName, funcName)
+		Post.OnAddonActionBlocked("blocked", addonName, funcName)
+	end)
+
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_AUCTION_CREATED", function()
 		local waiting = Gate.IsBusy()
 		local sentAt = postSentAt
 		postSentAt = nil
+		pendingPost = nil
 		Gate.SetBusy(false)
 		Agio.Log("info", LOG, "auction.created", "Auction created confirmed by the server", {
 			waiting = waiting,
@@ -781,6 +867,7 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		local held = pending
 		local postBusy = Gate.GetBusyKind() == "post"
 		pending = nil
+		pendingPost = nil
 		PostLedger.DropHeldPost("post_error")
 		-- Only the posting's own busy flag is released: a posting waiting for its confirmation never held the gate.
 		if postBusy then

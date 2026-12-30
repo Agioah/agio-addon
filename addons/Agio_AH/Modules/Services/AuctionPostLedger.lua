@@ -67,6 +67,17 @@ function PostLedger.DropHeldPost(reason)
 	end
 end
 
+--- Forgets the held cancellation: the client blocked or refused it, so it is never recorded.
+---@param reason string
+function PostLedger.DropHeldCancel(reason)
+	if pendingCancel then
+		Agio.Log("warn", LOG, "auction.cancel_unrecorded", "Cancellation not confirmed by the server, not recorded", {
+			reason = reason, auctionID = pendingCancel.auctionID,
+		})
+		pendingCancel = nil
+	end
+end
+
 -- AUCTION_HOUSE_AUCTION_CREATED (event, auctionID): records the held posting (a posting made in Blizzard's own window is not
 -- held here). The confirmed auction keeps its estimated deposit for this session, so its cancellation can show it.
 local function OnAuctionCreated(_, auctionID)
