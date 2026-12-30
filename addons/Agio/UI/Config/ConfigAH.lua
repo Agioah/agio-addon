@@ -313,7 +313,7 @@ function Page.Create(ctx)
 		end)
 	end
 
-	---@class AgioReadyListsMark: Frame
+	---@class AgioReadyListHandle: Frame
 	---@field _readyLists string|nil
 
 	---@class AgioReadyListsEntry
@@ -376,16 +376,16 @@ function Page.Create(ctx)
 		local help = Cards.Label(block, "small", "muted", CT("cfg_lists_help"))
 		local button = ctx.SmallButton(block, CT("cfg_lists_load"), LoadTicked)
 		-- The QA scenes and the tests find the controls by these marks: a label is not unique in the window.
-		local buttonMark = button --[[@as AgioReadyListsMark]]
+		local buttonMark = button --[[@as AgioReadyListHandle]]
 		buttonMark._readyLists = "load"
-		local panelMark = itemsPanel.panel --[[@as AgioReadyListsMark]]
+		local panelMark = itemsPanel.panel --[[@as AgioReadyListHandle]]
 		panelMark._readyLists = "items"
 		for _, item in ipairs(cards.singles) do
-			local cardMark = item.card --[[@as AgioReadyListsMark]]
+			local cardMark = item.card --[[@as AgioReadyListHandle]]
 			cardMark._readyLists = item.preset.key
 		end
 		for _, role in ipairs(cards.roles) do
-			local chipMark = role.chip --[[@as AgioReadyListsMark]]
+			local chipMark = role.chip --[[@as AgioReadyListHandle]]
 			chipMark._readyLists = role.preset.key
 		end
 
