@@ -3776,6 +3776,54 @@ do
 	local function TabView(key)
 		return assert(QA.AHView(key), "the " .. key .. " tab view is not built")
 	end
+	Check("QA lists_alert_menu: bell entry is shown and menu is right-aligned inside the window under " .. START_SKIN, function()
+		assert(QA.RunTest(IndexOfTest("lists_alert_menu")), "lists_alert_menu ran")
+		assert(QA.active.status == "shown", "lists_alert_menu is shown: " .. tostring(QA.active.message))
+		local menu = Agio.Theme.Menu.Active()
+		local isShown = Agio.Theme.Menu.IsShown()
+		local hasBell = false
+		if menu then
+			for i = 1, #(menu._rows or {}) do
+				local r = menu._rows[i]
+				if r and r:IsShown() and r._item and r._item.icon == "bell" then
+					hasBell = true
+					break
+				end
+			end
+		end
+		local point = nil
+		if menu and menu.__points and menu.__points[1] then
+			point = menu.__points[1].point
+		elseif menu and menu.GetPoint then
+			local p = menu:GetPoint(1)
+			point = type(p) == "table" and p[1] or p
+		end
+		QA.Close()
+		assert(isShown, "the menu is open")
+		assert(menu ~= nil, "the menu frame exists")
+		assert(hasBell, "the bell price alert entry is shown")
+		assert(type(point) == "string" and point:find("RIGHT", 1, true) ~= nil, "menu is right-aligned so it is not cut off, got " .. tostring(point))
+	end)
+	Check("QA lists_alert_dialog: price dialog is on screen with box, input and buttons, menu closed under " .. START_SKIN, function()
+		assert(QA.RunTest(IndexOfTest("lists_alert_dialog")), "lists_alert_dialog ran")
+		assert(QA.active.status == "shown", "lists_alert_dialog is shown: " .. tostring(QA.active.message))
+		local menuShown = Agio.Theme.Menu.IsShown()
+		local dlg = Agio.Theme.Dialog.Active and Agio.Theme.Dialog.Active() or _G["AgioThemeDialog"]
+		local ok = (not menuShown) and dlg ~= nil and dlg:IsShown()
+		local boxOk = dlg and dlg.box ~= nil and dlg.box:IsShown()
+		local inputOk = dlg and dlg.input ~= nil and dlg.input:IsShown()
+		local inputText = dlg and dlg.input and dlg.input:GetText() or ""
+		local okBtn = dlg and dlg.okButton ~= nil and dlg.okButton:IsShown()
+		local cancelBtn = dlg and dlg.cancelButton ~= nil and dlg.cancelButton:IsShown()
+		QA.Close()
+		assert(not menuShown, "the menu is closed")
+		assert(ok, "the dialog is on screen (dlg=" .. tostring(dlg) .. ")")
+		assert(boxOk, "the dialog box is shown")
+		assert(inputOk, "the dialog input is shown")
+		assert(inputText ~= "", "the dialog input holds the sample alert price")
+		assert(okBtn, "the Save button is shown")
+		assert(cancelBtn, "the Cancel button is shown")
+	end)
 	Check("QA Buy test: a selected sample item with eight offers and a chart series for every range under " .. START_SKIN, function()
 		local db = Agio.db
 		local lists = db.shoppingLists

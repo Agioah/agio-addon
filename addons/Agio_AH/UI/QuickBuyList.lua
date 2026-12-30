@@ -164,8 +164,8 @@ if Agio.Strings and Agio.Strings.Register then
 		menu_remove = { es = "Quitar de la lista", en = "Remove from the list" },
 		alert_title = { es = "Aviso de precio", en = "Price alert" },
 		alert_body = {
-			es = "Escribe el precio por unidad para «%s» (usa g, s o c; ej.: %s). Vacío para quitar.",
-			en = "Type the unit price for «%s» (use g, s or c; e.g. %s). Leave empty to remove.",
+			es = "Precio por unidad para «%s»\nUsa g, s o c (ej.: %s). Vacío para quitar.",
+			en = "Unit price for «%s»\nUse g, s or c (e.g. %s). Leave empty to remove.",
 		},
 		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
 		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
@@ -2600,7 +2600,7 @@ F.OpenRowMenu = function(row)
 	items[#items + 1] = { label = T("menu_remove"), icon = "trash", onClick = function()
 		RemoveRowEntry(row)
 	end }
-	Theme.Menu.Show(row._more, items)
+	Theme.Menu.Show(row._more, items, { align = "right" })
 end
 
 F.OpenGroupMenu = function(group, anchor)

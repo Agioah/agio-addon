@@ -704,6 +704,8 @@ local function ListsWindow(ctx, fill)
 	fill()
 	local f = ctx.open("AgioQuickBuyListFrame", function()
 		QB.Show()
+		local win = QB.WindowForTests and QB.WindowForTests()
+		return win and win.frame or nil
 	end)
 	-- The capture frames the list alone, not the Auction House beside it.
 	ctx.subject(f)
@@ -884,19 +886,30 @@ Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
 		if click then
 			Agio.SafeCall("qa", "test.lists.alert_dialog.menu", click, more)
 		end
-		local menu = _G["AgioThemeMenu"]
-		local items = menu and menu.items
-		if items then
-			for i = 1, #items do
-				local it = items[i]
-				if it and it.icon == "bell" and it.onClick then
-					Agio.SafeCall("qa", "test.lists.alert_dialog.open", it.onClick)
+		local Theme = Agio.Theme
+		local menu = Theme and Theme.Menu and Theme.Menu.Active and Theme.Menu.Active()
+		local rows = menu and menu._rows
+		if rows then
+			for i = 1, #rows do
+				local r = rows[i]
+				if r and r:IsShown() and r._item and r._item.icon == "bell" then
+					local rClick = r.GetScript and r:GetScript("OnClick")
+					if rClick then
+						Agio.SafeCall("qa", "test.lists.alert_dialog.open", rClick, r)
+					end
 					break
 				end
 			end
 		end
 	end
+	local dlg = Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.Active and Agio.Theme.Dialog.Active() or _G["AgioThemeDialog"]
+	if dlg and dlg.box then
+		ctx.subject(dlg.box)
+	end
 	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
 		if Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.CloseActive then
 			Agio.Theme.Dialog.CloseActive()
 		end

@@ -276,4 +276,33 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(captured[4].icon, "trash", "remove is last")
 		end)
 	end)
+
+	Test("BuyAlerts #222: saved, imported or synced HOUSE_PRICES_UPDATED events never trigger an alert", function()
+		WithMocks(function(toasts)
+			BuyAlerts.SetTargetsForTests({ [14047] = 10000 })
+			local evt = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.HOUSE_PRICES_UPDATED) or "HOUSE_PRICES_UPDATED"
+			Agio.Events.Emit(evt, { house = "horde", keys = { "i:14047" }, source = "sync", at = 1000 })
+			Agio.Events.Emit(evt, { house = "horde", keys = { "i:14047" }, source = "import", at = 1001 })
+			Agio.Events.Emit(evt, { house = "horde", keys = { "i:14047" }, source = "saved", at = 1002 })
+			Agio.Events.Emit(evt, { house = "horde", keys = nil, source = "sync", at = 1003 })
+			AssertEq(#toasts, 0, "saved, imported and synced prices stay silent")
+		end)
+	end)
+
+	Test("BuyAlerts #222: Theme.Menu clamps horizontally when opening near the right edge of the screen", function()
+		if not (_G.CreateFrame and _G.UIParent) then
+			return
+		end
+		local origW = _G.UIParent.GetWidth
+		_G.UIParent.GetWidth = function() return 1000 end
+		local anchor = _G.CreateFrame("Button", nil, _G.UIParent)
+		anchor.GetLeft = function() return 950 end
+		anchor.GetBottom = function() return 500 end
+		Agio.Theme.Menu.Show(anchor, { { label = "Item", icon = "bell" } })
+		local menu = Agio.Theme.Menu.Active()
+		local point = menu and menu:GetPoint(1)
+		Agio.Theme.Menu.Hide()
+		_G.UIParent.GetWidth = origW
+		AssertTrue(type(point) == "string" and point:find("RIGHT", 1, true) ~= nil, "menu flips to RIGHT at screen edge")
+	end)
 end
