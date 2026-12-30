@@ -100,14 +100,6 @@ function AHModals.CloseConfirm(handle)
 	end
 end
 
---- The offer of an Ask Mode confirmation is gone: the one toast for it (the buy service shows the same text on its own
---- outcome; this covers a confirm sent for a quote that no longer exists).
-function AHModals.ShowOfferGone()
-	if Agio.Kit and type(Agio.Kit.ShowRefusal) == "function" then
-		Agio.Kit.ShowRefusal(Refusal.OFFER_GONE)
-	end
-end
-
 --- The window registers what must refresh after a purchase ends (the gold readout).
 ---@param fn fun()|nil
 function AHModals.SetAfterPurchase(fn)

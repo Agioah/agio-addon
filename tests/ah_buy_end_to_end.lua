@@ -353,7 +353,6 @@ return function(Test, AssertEq, AssertTrue)
 			end,
 			CloseConfirm = function() end,
 			ShowRefusal = function(reason) env.refusals[#env.refusals + 1] = reason end,
-			ShowOfferGone = function() env.offerGone = (env.offerGone or 0) + 1 end,
 			Notify = function(severity, message) env.toasts[#env.toasts + 1] = { severity = severity, message = message } end,
 			AfterPurchase = function() end,
 		})

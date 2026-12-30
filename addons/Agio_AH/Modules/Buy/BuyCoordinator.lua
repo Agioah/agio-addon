@@ -16,7 +16,7 @@
 -- the Ask modal. There is no waiting state: a purchase the client drops ends as failed (refusal DROPPED) and its row goes idle.
 -- The buttons only render GetButtonState(offerKey) (see OfferGrid); nothing about a purchase is stored on a widget.
 -- The log events `ask.*` cover the confirmation of a quote in both modes; `ask.modal.*` only the modal.
--- Presenter: ConfirmPrompt, CloseConfirm, ShowRefusal, ShowOfferGone, Notify, AfterPurchase (set by the window with SetPresenter).
+-- Presenter: ConfirmPrompt, CloseConfirm, ShowRefusal, Notify, AfterPurchase (set by the window with SetPresenter).
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.MODULES = Agio.MODULES or {}
@@ -38,7 +38,6 @@ local LOG = "ah.buy.coordinator"
 ---@field ConfirmPrompt fun(prompt: { severity: string, title: string, message: string, cancelText: string|nil }, onConfirm: fun(), onCancel: fun(reason: string)|nil): table|nil handle
 ---@field CloseConfirm fun(handle: table|nil)
 ---@field ShowRefusal fun(reason: TWPurchaseRefusal|nil, ...: any)
----@field ShowOfferGone fun()
 ---@field Notify fun(severity: string, message: string)
 ---@field AfterPurchase fun()|nil
 

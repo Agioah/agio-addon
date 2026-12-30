@@ -40,7 +40,7 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		local acct = Agio.Accounting
 		local savedRecordBuy = acct and acct.RecordBuy
-		local env = { client = {}, modals = {}, toasts = {}, refusals = {}, closes = 0, gone = 0, logs = {}, cancelCalls = 0 }
+		local env = { client = {}, modals = {}, toasts = {}, refusals = {}, closes = 0, logs = {}, cancelCalls = 0 }
 		Agio.Log = function(level, module, event, message, data)
 			env.logs[#env.logs + 1] = { level = level, module = module, event = event, data = data }
 		end
@@ -84,7 +84,6 @@ return function(Test, AssertEq, AssertTrue)
 			end,
 			CloseConfirm = function() env.closes = env.closes + 1 end,
 			ShowRefusal = function(reason) env.refusals[#env.refusals + 1] = reason end,
-			ShowOfferGone = function() env.gone = env.gone + 1 end,
 			Notify = function(severity, message) env.toasts[#env.toasts + 1] = { severity = severity, message = message } end,
 			AfterPurchase = function() end,
 		})
@@ -398,7 +397,6 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Count(env, "confirm:5"), 0, "modal: nothing is confirmed")
 			AssertEq(#env.refusals, 1, "modal: one refusal is shown")
 			AssertEq(env.refusals[1], Refusal.STALE_QUOTE, "modal: stale quote has its own reason")
-			AssertEq(env.gone, 0, "modal: not reported as offer gone")
 			AssertEq(Buy.IsListStale(), true, "modal: the list is marked out of date")
 		end)
 		-- Quick surface: the row's quote is reset, then its click is handed to the same path.

@@ -422,6 +422,5 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(kit:find("function Kit.CloseModal(opts)", 1, true) ~= nil, "Kit.CloseModal exists")
 		local modals = ReadSource("Agio_AH/UI/AHModals.lua")
 		AssertTrue(modals:find("function AHModals.CloseConfirm(handle)", 1, true) ~= nil, "AHModals.CloseConfirm exists")
-		AssertTrue(modals:find("function AHModals.ShowOfferGone()", 1, true) ~= nil, "AHModals.ShowOfferGone exists")
 	end)
 end
