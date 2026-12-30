@@ -3211,6 +3211,24 @@ local function SideFits(ah, side)
 	return left ~= nil and left * ahRatio - gap - width >= 0
 end
 
+local function RoomierSide(ah)
+	local screen = ScreenW()
+	if not (ah and screen and ah.GetLeft and ah.GetRight) then
+		return dockPref
+	end
+	local ahRatio = ScaleRatio(ah)
+	local left, right = ah:GetLeft(), ah:GetRight()
+	if not (left and right) then
+		return dockPref
+	end
+	local leftSpace = left * ahRatio
+	local rightSpace = screen - right * ahRatio
+	if math.abs(leftSpace - rightSpace) < 0.5 then
+		return dockPref
+	end
+	return leftSpace > rightSpace and "left" or "right"
+end
+
 local function DockSideFor(ah)
 	if not frame then
 		return "right"
@@ -3222,7 +3240,60 @@ local function DockSideFor(ah)
 	if SideFits(ah, other) then
 		return other
 	end
-	return dockPref
+	return RoomierSide(ah)
+end
+
+local function HasSavedHouseLayout(ah)
+	if not (ah and Agio.Config and Agio.Config.GetLayout) then
+		return true
+	end
+	local key = ah._agioResizeKey
+	if type(key) ~= "string" then
+		local browse = Agio.AH and Agio.AH.IsBrowse and Agio.AH.IsBrowse()
+		key = browse and "ahView" or "ah"
+	end
+	local saved = Agio.Config.GetLayout(key)
+	return type(saved) == "table" and saved.point ~= nil
+end
+
+-- When the Auction House has no saved position, centres the AH + buy lists pair as one unit if it fits on screen.
+-- Does not persist a layout for the house (it has not been moved by the player).
+local function PlaceInitialPair(ah)
+	if not (ah and frame) or HasSavedHouseLayout(ah) then
+		return
+	end
+	local screen = ScreenW()
+	if not screen or screen <= 0 then
+		return
+	end
+	local ahRatio = ScaleRatio(ah)
+	local fRatio = ScaleRatio(frame)
+	local ahW = (ah.GetWidth and ah:GetWidth() or 0) * ahRatio
+	if ahW <= 0 then
+		return
+	end
+	local listW = ((minimized and Dock.STRIP_W) or (frame.GetWidth and frame:GetWidth()) or expandedW) * fRatio
+	local gap = K.DOCK_GAP * fRatio
+	local pairW = ahW + gap + listW
+	if pairW > screen then
+		return
+	end
+	local pairLeftU = (screen - pairW) / 2
+	local ahLeftU = (dockPref == "left") and (pairLeftU + listW + gap) or pairLeftU
+	local top = ah.GetTop and ah:GetTop() or nil
+	ah:ClearAllPoints()
+	if top then
+		ah:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", ahLeftU / ahRatio, top)
+	else
+		local offsetU = ahLeftU + ahW / 2 - screen / 2
+		ah:SetPoint("CENTER", _G.UIParent, "CENTER", offsetU / ahRatio, 0)
+	end
+	if ah.GetLeft and ah.GetRight then
+		-- Keep cached test/client coordinates consistent after repositioning.
+		Agio.Log("debug", K.LOG, "dock.centre_pair", "Centred Auction House and quick buy list as one pair", {
+			side = dockPref, pairW = pairW, screen = screen, ahLeft = ahLeftU,
+		})
+	end
 end
 
 local MakeRoom -- defined below, used when the house is dropped or the side is picked
@@ -3352,6 +3423,7 @@ local function RestoreLayout()
 		end
 	end
 	ActiveList()
+	PlaceInitialPair(AHFrame())
 	F.ApplyPlacement()
 	Agio.Log("debug", K.LOG, "layout.restore", "Quick buy list placed", { side = placedSide, width = L.w, active = L.activeList, order = order })
 end

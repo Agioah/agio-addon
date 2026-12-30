@@ -405,6 +405,115 @@ return function(ctx)
 		clock.Restore()
 	end)
 
+	Test("Full Scan: closing AH while list arrives keeps prices but does not mark complete; finished list stays complete", function()
+		local clock = MakeClock(1700004500, 40000)
+		local savedAH = _G.C_AuctionHouse
+		local savedMarkFull = Agio.HouseLatest and Agio.HouseLatest.MarkFullScan
+		local savedRecordFor = Agio.HouseLatest and Agio.HouseLatest.RecordFor
+		local savedMarkDay = Agio.UsualPrice and Agio.UsualPrice.MarkScanDay
+		local savedSetDay = Agio.PriceLatest and Agio.PriceLatest.SetFullScanDay
+		local savedHistoryRecord = Agio.History365 and Agio.History365.RecordScan
+		local savedHouseGet = Agio.AH and Agio.AH.GetOpenHouseKey
+
+		local rows = {
+			{ itemID = 2589, count = 10, buyoutPrice = 1000 },
+			{ itemID = 2592, count = 5, buyoutPrice = 2500 },
+		}
+		local ah = {
+			ReplicateItems = function() return true end,
+			IsThrottledMessageSystemReady = function() return true end,
+		}
+		InstallReplicateRows(ah, rows)
+		_G.C_AuctionHouse = ah
+
+		local recorded = {}
+		local historyRecorded = {}
+		local markedFull = 0
+		local markedDay = 0
+		local setFullDay = 0
+		local finished = {}
+		local unsub = Agio.Events.On("FULL_SCAN_FINISHED", function(p) finished[#finished + 1] = p end)
+
+		local okAll, errAll = pcall(function()
+			if Agio.AH then
+				Agio.AH.GetOpenHouseKey = function() return "horde" end
+			end
+			if Agio.HouseLatest then
+				Agio.HouseLatest.RecordFor = function(_, key, price) recorded[key] = price end
+				Agio.HouseLatest.MarkFullScan = function() markedFull = markedFull + 1 end
+			end
+			if Agio.UsualPrice then
+				Agio.UsualPrice.MarkScanDay = function() markedDay = markedDay + 1 end
+			end
+			if Agio.PriceLatest then
+				Agio.PriceLatest.SetFullScanDay = function() setFullDay = setFullDay + 1 end
+			end
+			if Agio.History365 then
+				Agio.History365.RecordScan = function(key, minP) historyRecorded[key] = minP end
+			end
+
+			local onClose = _G.__scannerWoWListeners and _G.__scannerWoWListeners.AUCTION_HOUSE_CLOSED
+			AssertTrue(type(onClose) == "function", "AUCTION_HOUSE_CLOSED registered")
+
+			-- Case 1: AH closes while settle timer (0.5 s) is armed -> list is still arriving.
+			ResetStore()
+			Scanner.ResetForTests()
+			Gate.ResetForTests()
+			Gate.SetStateForTests(true, false)
+			AssertTrue(Scanner.StartFullScan(), "partial scan started")
+			Scanner.HandleReplicateListForTests()
+			clock.Advance(0.1)
+			onClose()
+			clock.Advance(1.0)
+			AssertTrue((recorded["i:2589"] or historyRecorded["i:2589"]) ~= nil and (recorded["i:2592"] or historyRecorded["i:2592"]) ~= nil, "prices read are kept")
+			AssertEq(markedFull, 0, "HouseLatest.MarkFullScan is not called for partial scan")
+			AssertEq(markedDay, 0, "UsualPrice.MarkScanDay is not called for partial scan")
+			AssertEq(setFullDay, 0, "PriceLatest.SetFullScanDay is not called for partial scan")
+			AssertEq(#finished, 1, "one FULL_SCAN_FINISHED emitted")
+			AssertEq(finished[1].outcome, "cancelled", "partial scan outcome is cancelled")
+			AssertEq(finished[1].items, 2, "partial scan reports items written")
+
+			-- Case 2: AH closes after settle timer completed (reading/writing) -> stays complete.
+			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
+			ResetStore()
+			Scanner.ResetForTests()
+			Gate.ResetForTests()
+			Gate.SetStateForTests(true, false)
+			AssertTrue(Scanner.StartFullScan(), "complete scan started")
+			Scanner.HandleReplicateListForTests()
+			clock.Advance(0.5)
+			onClose()
+			clock.Advance(1.0)
+			AssertEq(markedFull, 1, "HouseLatest.MarkFullScan is called for finished list")
+			AssertEq(markedDay, 1, "UsualPrice.MarkScanDay is called for finished list")
+			AssertEq(#finished, 1, "one FULL_SCAN_FINISHED emitted for finished list")
+			AssertEq(finished[1].outcome, "done", "finished list outcome stays done")
+		end)
+
+		if unsub then unsub() end
+		if Agio.AH then
+			Agio.AH.GetOpenHouseKey = savedHouseGet
+		end
+		if Agio.HouseLatest then
+			Agio.HouseLatest.MarkFullScan = savedMarkFull
+			Agio.HouseLatest.RecordFor = savedRecordFor
+		end
+		if Agio.UsualPrice then
+			Agio.UsualPrice.MarkScanDay = savedMarkDay
+		end
+		if Agio.PriceLatest then
+			Agio.PriceLatest.SetFullScanDay = savedSetDay
+		end
+		if Agio.History365 then
+			Agio.History365.RecordScan = savedHistoryRecord
+		end
+		_G.C_AuctionHouse = savedAH
+		clock.Restore()
+		if not okAll then
+			error(errAll, 0)
+		end
+	end)
+
 	Test("FullScanReady: off, on, AH open, combat then out, reload, too late, replaced", function()
 		local clock = MakeClock(1700005000, 10000)
 		local savedCombat = _G.InCombatLockdown

@@ -1256,6 +1256,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "El juego bloqueó la compra; no se compró nada.",
 			en = "The game blocked the purchase; nothing was bought.",
 		},
+		post_blocked = {
+			es = "El juego bloqueó la publicación; no se publicó nada.",
+			en = "The game blocked the posting; nothing was posted.",
+		},
+		cancel_blocked = {
+			es = "El juego bloqueó la cancelación; no se canceló nada.",
+			en = "The game blocked the cancellation; nothing was cancelled.",
+		},
 		price_changed = {
 			es = "El precio cambió.",
 			en = "The price changed.",
@@ -1356,7 +1364,8 @@ end
 -- like every other refusal. Any other key is `warn`.
 local REFUSAL_SEVERITY = {
 	call_failed = "error", unconfirmed = "error", buy_blocked = "error",
-	post_rejected = "error", post_unconfirmed = "error", post_error = "error", cancel_failed = "error",
+	post_rejected = "error", post_unconfirmed = "error", post_error = "error", post_blocked = "error",
+	cancel_failed = "error", cancel_blocked = "error",
 }
 
 local BUSY_KIND_KEYS = {

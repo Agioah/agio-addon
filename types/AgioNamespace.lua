@@ -245,6 +245,7 @@ Agio = nil
 ---@field SetBrowse fun(on: boolean): boolean
 
 ---@class AgioAHPostLedger
+---@field DropHeldCancel function
 ---@field DropHeldPost function
 ---@field GetKnownDeposit function
 ---@field HoldCancel function
