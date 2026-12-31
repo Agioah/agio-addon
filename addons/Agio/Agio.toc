@@ -64,6 +64,7 @@ Data\InventoryCapture.lua
 Adapters\AddonsAdapter.lua
 Adapters\BagLockAdapter.lua
 Core\PackedRow.lua
+Core\PriceRows.lua
 Core\Pricebook.lua
 Core\WebPrices.lua
 Adapters\MarketProviderAdapter.lua

@@ -404,12 +404,25 @@ The Agio Sync tables live in four addon folders (`Agio_Prices`, `Agio_History`, 
 namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`; the folders and their publish files are in
 `docs/spec/02`, "Where the Agio Sync tables are").
 
-- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
+- `Agio.Pricebook.Set(kind, tbl, info) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
   A value that is not a table, or an unknown kind, is not published. A publish is logged (`pricebook.published`, with the row
-  count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`.
+  count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`. The optional `info` says where the table came from
+  (`origin`: `file`, `copy` or `mixed`), its `date` and the `ms` it took, for the log.
+- `Agio.Pricebook.Origin(kind) -> string|nil`: the origin of the published table.
 - `Agio.Pricebook.Get(kind) -> table|nil`: the published table, nil while its addon is not loaded.
 
-Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these tables; the prices still go through
+`Agio.SavedPrices` (`Agio/Core/SavedPrices.lua`) stands between the folders and the registry: it compares each file with its copy in
+the saved variables and publishes the best one (rules in `docs/spec/02`, "Saved copy of the Agio Sync tables").
+
+- `Offer(folder, ns, fields)`: the publish file of a folder hands over its tables; `fields` maps each kind to its field of `ns`,
+  which is emptied.
+- `Settle(folder) -> boolean`: compares and publishes what the folder offered. Called at the `ADDON_LOADED` of the folder and after
+  each load on demand; the second call does nothing.
+
+`Agio.PriceDates` (`Agio/Core/PriceDates.lua`) is the one comparison of two dates of prices: `DayOfIso(text)` and
+`IsNewer(a, b)`, with `{ hour, day }` on each side.
+
+Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads the published tables; the prices still go through
 `Agio.PriceEngine` (see `docs/spec/02`).
 
 ## Website price files (`Agio.WebPrices`)
@@ -423,7 +436,7 @@ faction house and the neutral house).
 - `Add(tbl) -> boolean`: validates the schema (`"agio.web_prices"`, `schema_version = 1`) and field types. A broken file or a
   newer `schema_version` is ignored with one warning log and one short notice per session.
 - Scope filtering: accepted tables are kept pending until the player's region and ruleset are resolved, then only houses of that
-  region and ruleset are kept and the rest are dropped. When only files of other realms were loaded, one short notice per session
+  region and ruleset are kept and the rest are dropped. A house added after that fires `PRICEBOOK_PUBLISHED` with kind `web`. When only files of other realms were loaded, one short notice per session
   names `agioah.com`.
 - Nothing is copied to `SavedVariables` and nothing is decoded until read. Rows and daily history are read lazily through
   `Agio.PackedRow` and the market provider's history decoder, and exposed only through `Agio.PriceEngine`.
@@ -433,7 +446,8 @@ faction house and the neutral house).
 
 1. `AgioDB` - Hot settings, window layouts, shopping lists, mail history and alt rules, accounting ledger, the latest price of every item the core has seen (`latestPrices`, see `docs/spec/02`), the last known prices of the other houses (`houseLatest`) the list of history requests for Agio Sync (`historyWanted`), and the price download preference that Agio Sync reads (`priceDownload`, see `docs/spec/02`). The farm addon keeps its loot session and its archive in `AgioFarmDB` (see `docs/spec/09-FARM.md`).
 2. `AgioHistoryStore` — The price history of the relevant items (daily and hourly, per series), owned by the load-on-demand addon `Agio_History` (see `docs/spec/02`).
-3. `AgioLogDB` - Structured operational log, one list per day, last 7 days.
+3. `AgioPricesCopy`, `AgioHousesCopy`, `AgioRealmsCopy` and `AgioHistoryCopy` - The saved copies of the Agio Sync tables, each in the saved file of an addon that holds nothing of the player (see `docs/spec/02`).
+4. `AgioLogDB` - Structured operational log, one list per day, last 7 days.
 
 ## User feedback: toasts, never chat (strict)
 

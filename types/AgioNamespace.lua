@@ -84,6 +84,7 @@
 ---@field lua unknown
 ---@field MarketProvider AgioMarketProvider
 ---@field PackedRow AgioPackedRow
+---@field PriceRows AgioPriceRows
 ---@field Pricebook AgioPricebook
 ---@field WebPrices AgioWebPrices
 ---@field moduleRegistry AgioModuleRegistry
@@ -1058,6 +1059,23 @@ Agio = nil
 
 ---@class AgioPrewarm
 ---@field Run function
+
+---@class AgioPriceRows
+---@field Pack fun(data: table, columns: integer, step: fun()): table|nil, string|nil
+---@field PackHistory fun(items: table, step: fun()): table|nil, string|nil
+---@field Get fun(rows: table, id: number, suffix: number|nil, columns: integer): table|nil
+---@field Field fun(rows: table, id: number, pos: integer): number|string|nil
+---@field Largest fun(rows: table, pos: integer): number|nil
+---@field ItemIds fun(rows: table): integer[]
+---@field Count fun(rows: any): integer
+---@field HasAny fun(rows: any): boolean
+---@field IsPacked fun(rows: any): boolean
+---@field Points fun(items: table, id: number|nil): table|nil
+---@field DecodeHistory fun(text: any): table|nil
+---@field Check fun(rows: any, columns: integer|nil): boolean, string|nil
+---@field Same fun(raw: table, packed: table, columns: integer|nil, step: fun()): boolean
+---@field Clear fun()
+---@field DebugTable fun(): table
 
 ---@class AgioPackedRow
 ---@field Cached fun(row: any, ncols: integer|nil): table|nil

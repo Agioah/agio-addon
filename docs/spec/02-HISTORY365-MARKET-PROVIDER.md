@@ -11,7 +11,7 @@ A value comes from exactly one of these sources:
   (`Agio/Core/HouseLatest.lua`). See "Auction House prices by house" below.
 - **External provider**: the files that the Agio Sync app writes into the addon folders (see "Where the Agio Sync tables
   are" below), read only through `Agio/Adapters/MarketProviderAdapter.lua`. Agio Sync always wins for an item it has a
-  price for. When it has none, the adapter falls back to the data of another desktop app and then to that
+  price for, unless a newer website download answers the house (see "Which source answers a house"). When it has none, the adapter falls back to the data of another desktop app and then to that
   app's price API (see "Desktop-app data (fallback)" below). Without any of them, the engine still works from
   local scans and stored history.
 
@@ -28,8 +28,9 @@ each folder hands its tables to the core through a registry:
 | `Agio_Realms`                     | `pricebook_realm_1.lua`..`pricebook_realm_3.lua`                       | on demand, see "Other realms on demand"|
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
-  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
-  of its own namespace, and only the tables are published.
+  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It hands the tables of its own
+  namespace to `Agio.SavedPrices.Offer(folder, ns, fields)`, which publishes them at the `ADDON_LOADED` of the folder, when the
+  saved copy is there to compare with (see "Saved copy of the Agio Sync tables" below). Only tables are published.
 - `Agio/Core/Pricebook.lua` is the registry. `Agio.Pricebook.Get(kind)` returns the published table, or nil while its addon is
   not loaded. The kinds are `active`, `status`, `extras`, `history`, `houses` and `realms`. `Set` logs `pricebook.published` (the
   kind and, for the item tables, the row count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`; the market provider drops
@@ -62,6 +63,208 @@ The market provider reads every row through these functions: the pricebook row o
 house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and the newest hour of a table
 (`NewestHourOf`). The keys of the rows (the item ids) are read as before, whatever the form of the row.
 
+## Saved copy of the Agio Sync tables (`Agio.SavedPrices`)
+
+CurseForge replaces the folders of the package, so an addon update leaves the files of Agio Sync empty until its next sync. The
+saved variables survive. `Agio/Core/SavedPrices.lua` keeps a copy of each table there, and everything about it is in that file.
+
+| Kind                         | Saved global      | Saved file (addon)   |
+| ---------------------------- | ----------------- | -------------------- |
+| `active`, `status`, `extras` | `AgioPricesCopy`  | `Agio_Prices`        |
+| `houses`                     | `AgioHousesCopy`  | `Agio_Houses`        |
+| `realms`                     | `AgioRealmsCopy`  | `Agio_Realms`        |
+| `history`                    | `AgioHistoryCopy` | `Agio_HistoryCopy`   |
+
+- **The player's own data is never in the same file.** A saved file is one Lua chunk: when it does not load, the client drops all of
+  it. So no copy goes in the saved file of `Agio`, `Agio_History`, `Agio_Farm` or `Agio_Accounting`. `Agio_HistoryCopy` is a
+  load-on-demand addon of the package that exists only to own the saved file of the history copy; it has no data and no behaviour.
+- **When.** Each kind is settled once, when its folder has loaded: at its `ADDON_LOADED`, or right after the load on demand that
+  asked for it, whichever comes first. The houses, the history and the realms read their copy only when they load today. A session
+  that does not load them does not touch their saved file. `Agio_HistoryCopy` is loaded by the settle of the history, and it makes no
+  difference which of the two addons loads first.
+- **Which one is published.** The file and the copy are compared by the date the table already carries: `as_of_date` for the
+  prices, the houses and the history, the last check (else the last sync) for the status, `updated_at` for the extras.
+  1. A table with data beats one that is missing, empty or broken.
+  2. The newest wins. The same date, or a date that cannot be compared, means the file.
+  3. A file and a copy of another series (region, ruleset and faction; region and ruleset for the houses) are not compared: the
+     file with data wins. A copy dated more than one day ahead of the clock never beats a file with data.
+  4. The houses are compared house by house, so the published book may take one house from each. A house or a history that the
+     price download preference turns off is not taken from the copy.
+- The published table keeps its own dates, so the player sees the real age of the prices. A copy gets the same checks as a file: one
+  of another region or ruleset is never read (see "Other realms on demand").
+- **The state of the Agio Sync app** is not known from a copy: a saved `running` is read as no state, so no text says that the app is
+  open. The date of the last sync is the saved one.
+- **One table in memory.** The saved global points to the published table, and the loser is released at once. No reader writes in a
+  published table.
+- **What is not saved.** Before a table goes in the saved global, its constants are counted (each key, string and number). Lua 5.1
+  allows 2^18 in one chunk; the tables of one saved file may use 250,000 together. A table over it, or with a value that the
+  client cannot write back (a function, an infinite number), is published and not saved, with a warning. A table is saved whole or not at all.
+- `SavedPrices.KEEP_HISTORY` turns the history copy on. With `false`, `Agio_HistoryCopy` is never loaded and the history works as
+  it did without a copy; the folder can then leave the package.
+- An error while settling is logged, the file is published as it came, and the saved copy is left alone.
+- The update that brings the copy still empties the prices once: there is no copy yet.
+
+### The copy of the other realms
+
+- The copy keeps **the realm in use only**: the one of the character that made `Agio_Realms` load. The client writes a saved file from
+  memory, so keeping the realms not in use would keep them in memory until the logout (about 9 MB each, packed). The realms left out
+  are logged (`pricebook.copy.left_out`, with their region and ruleset). They are still in the files, but after an addon update
+  they have no prices until the next sync.
+- The copy of one realm is replaced only by the data of another realm that the player really uses. A session on the realm of the
+  current files does not load `Agio_Realms` and leaves the saved file as it is. A character on a realm with no data in the file or in the
+  copy leaves the copy of the other realm in place, packed (one string per house) to take half the memory.
+- `SavedPrices.KEEP_OTHER_REALMS` (`false`) makes the copy keep every realm, the ones not in use packed.
+
+### Logs of the copy
+
+`pricebook.published` carries the kind, the rows, the origin (`file`, `copy` or `mixed`), the date and the duration.
+`pricebook.copy.refused` (kind and reason) says why a copy was not used, `pricebook.copy.not_saved` why a table was not saved, and
+`pricebook.copy.left_out` which realms were left out.
+
+## Compact form of the prices (`Agio.PriceRows`)
+
+The rows of a house and the history exist in two forms. The **raw** form is the one Agio Sync has always written (one text or table per
+item). The **compact** form takes about a fifth of the memory. `Agio/Core/PriceRows.lua` is the only file of the addon that knows
+the compact form; every reader asks it for a row, a field, the list of items, the count or the points of an item, and gets the same answer
+from both forms.
+
+- **Three inputs, one answer.** The addon accepts the raw files, the compact files and its saved copy. Compact rows are used as they
+  are. Raw rows are packed by the addon.
+- **Packing in the background.** It runs in steps of at most 3 ms per frame and stops in combat. Until it ends, the readers use the raw rows.
+  The change is one assignment (`items.data`, `data` of a house, or `items` of the history), so no reader sees half of it.
+- **The saved copy** is written with the packed table when the packing of its folder has ended. A logout or a reload before that
+  keeps the copy of before, whole.
+- **A raw file of the same day as the copy.** The date is only a day, and Agio Sync may write several times in one, so the date does not
+  prove that both are the same data. The rows are compared one by one in the same steps: when all are equal the raw rows are released and the
+  copy is used, with no packing; at the first difference the file is packed.
+- **What does not fit** (see "Limits" below) stays raw, with a warning in the log (`pricebook.pack.refused`). Never a rounded value.
+- **Broken or unknown compact rows**, in a file or in the copy, are refused as a whole with a log, and the other source is used.
+
+### Compact format 1: the contract with Agio Sync
+
+This section is enough to write the files. `tests/fixtures/compact_format.json` has inputs with their exact output, and
+`tests/fixtures/compact/` a small example of each file. The same input always gives the same bytes. The format changes only together
+with its number: `compact` in the files, `packed_format` in `Agio/manifest.json`.
+
+**When.** `Agio/manifest.json` has `"packed_format": 1` when the addon reads this format. Without the field, or with a number that
+Agio Sync does not know, Agio Sync writes the raw files. The folders, the file names and the `addon_format` of the status do not change.
+
+**Files.** Each file is the present one with one table replaced:
+
+| File                     | Replaced table                   | By         |
+| ------------------------ | -------------------------------- | ---------- |
+| `pricebook_active.lua`   | `items.data`                     | price rows |
+| `pricebook_houses.lua`   | `houses.<house>.data`, each one  | price rows |
+| `pricebook_realm_N.lua`  | `houses.<house>.data`, each one  | price rows |
+| `pricebook_history.lua`  | `items`                          | history    |
+
+Every other field stays as it is, `columns` and `no_value` included; `packed = true` is left out. A house with a value that does
+not fit is written raw, whole; the forms can be mixed in one file, house by house. The status and the extras have no compact form.
+
+```lua
+data = {
+  compact = 1,
+  count = 3,      -- all the rows, those of `base` and those of `variants`
+  columns = 8,    -- how many columns each row has: the length of the `columns` list of the table
+  base = { first = { 765 }, blocks = {
+    "...",
+  } },
+  variants = { first = { 21092120539 }, blocks = {
+    "...",
+  } },
+},
+```
+
+```lua
+items = {
+  compact = 1,
+  count = 2,
+  points = {
+    [765] = "...",
+    [774] = "...",
+  },
+},
+```
+
+Lua accepts any white space between the parts. Write one block or one item per line: a table constructor has no limit of items, a text
+has no limit of length, and one file stays far below the 2^18 constants that Lua 5.1 allows in one function. A section without rows
+has two empty tables.
+
+**Digits.** A digit is one character. There are 90, with the values 0 to 89, in this order: the ASCII characters from `!` (33) to `~` (126)
+without `"` (34), `\` (92), `` ` `` (96) and `|` (124). So `!` is 0, `#` is 1, `[` is 57, `]` is 58 and `~` is 89. No digit needs an escape in a Lua text
+between double quotes. A number "in *w* digits" is written in base 90, the most significant digit first, filled with `!` on the left; in 0 digits it is
+the empty text.
+
+**Rows and keys.** `base` has the rows of an item (key `765`), `variants` those of an item with a suffix (key `765:1204`). Each
+section is sorted, by id and then by suffix as a signed number, and cut in blocks of 64 rows; only the last block may have fewer. `first`
+has one whole number per block, the key of its first row: the id in `base`; `id * 2097152 + suffix + 1048576` in `variants`.
+
+**Block.** One text, the parts one after the other with nothing between them:
+
+1. The number of rows, in 2 digits.
+2. The length in characters of all the headers together, in 2 digits.
+3. The headers: the key columns first (the id; in `variants` the id and then the suffix), then the value columns in the order of `columns`.
+4. The keys, row by row: the id, followed in `variants` by the suffix, each in the width of its header.
+5. The values, column by column: for each column, the value of every row in the width of its header.
+
+**Column.** Each column of a block is written on its own, the key columns with the same rules:
+
+1. *Decimals* `d`: the most decimals that a value of the column needs in this block, without the zeros at its end (`3.50` needs 1), from 0 to 6. Every
+   value is multiplied by `10^d`, which gives a whole number.
+2. *Base*: the smallest of those whole numbers.
+3. *Written value*: `whole number - base + 1`. A missing value is 0.
+4. *Width*: 0 when no value is missing and all are equal, else the digits that the largest written value (`largest - base + 1`) needs. With width 0
+   nothing is written for the rows.
+5. *Header*: the width (1 digit), the number of digits of the base (1 digit), the form (1 digit), and the base without its sign. The form is `d`,
+   or `d + 7` when the base is negative. The base has as many digits as it needs, and at least 1.
+6. A column without any value in the block has the header `!!!` and nothing else.
+
+**Values.** An empty field, a `null` and a field that the row does not have are all a missing value. `0` is a value and is written as such.
+A row may have more fields than columns: they are left out.
+
+**Limits.** These rows do not fit, and their house is written raw: a key that is not `id` or `id:suffix` in plain decimal digits; an id outside 1 to 40,000,000;
+a suffix outside -1,048,575 to 1,048,575; a field that is not a number; a number with more than 6 decimals; a column where a whole number (step 1)
+or a written value (step 3) is 90^8 (4,304,672,100,000,000) or more, without its sign; no columns, or more than 40.
+
+**History.** The text of an item has its hourly points and then its daily points. The input is the present text, `<hourly>|<daily>`, with points
+`key,lowest,typical,listings`.
+
+1. *Points.* A point without exactly four fields or without a key is left out. A `lowest` or a `typical` that is not above 0 is a missing value;
+   a `listings` of 0 is a value. A point with the three missing is left out. The points of a list go by ascending key; Agio Sync never
+   writes a key twice in a list.
+2. *Free number.* A whole number from 0 up is written with the least significant part first, in base 45: while it is 45 or more, write the digit
+   `45 + (number modulo 45)` and divide it by 45 without the rest; then write the digit that is left (0 to 44).
+3. *Signed number.* `v` is the free number `2 * v` when it is 0 or more, and `-2 * v - 1` when it is negative.
+4. *List.* The number of points as a free number, then each point:
+   - the free number `(key - key of the point before) * 8 + flags`, with the flags 1 (no `lowest`), 2 (no `typical`) and 4 (no `listings`) added up;
+   - for `lowest`, `typical` and `listings`, in this order and only when it has a value, the signed number of its difference with the last
+     value of the same field in the list.
+   The key and the last values start at 0 in each list.
+5. An item whose text has no `|` is the empty text `""`. An item without points is `!!` (two empty lists).
+6. *Limits.* A key below 0, or a key or a value that is not a whole number or is 100,000,000,000,000 (10^14) or more without its sign, does not fit: the
+   whole history is written raw.
+
+## Which source answers a house
+
+Three sources can hold the prices of a house of the player's region and ruleset: the Agio Sync file, its saved copy and the website
+download (`Agio.WebPrices`). They compete with one rule, and one source answers each house (owner decision, 2026-12-31).
+
+- **The newest wins.** At the same date the order is: Agio Sync file, saved copy, website download.
+- **Same unit.** Two sources are compared by the UTC hour of their newest row when both have one; otherwise by the UTC day of both. So a
+  day without an hour never wins or loses against an hour of the same day: the order decides. A source without any date keeps its place
+  in the order.
+- **One place.** The file and the copy are compared when the table is published (see above). The market provider then compares the
+  result with the website download (`HouseSource`, and `OwnSource` for the own house) once per publish or resolved realm, not at each
+  price read. Every reader asks there: the prices, the units sold per day, the item lists, the dates, the statistics and the source.
+- **No mix.** An item that the winner does not have is not looked up in the losers. Another desktop app's data stays the fallback
+  for an item without a price.
+- **History.** It has its own winner by the same rule: the date of the history file (`as_of_date`) against the hour of the website
+  file. A source without history does not compete, so the winner of the prices never hides the history of another one.
+- **The player's own readings** keep the place they have over all of them (see "Prices").
+- The source label is that of the winner. A copy is Agio Sync data and has its label. Agio never changes, empties or copies the
+  website files.
+- Each choice between two sources is logged (`provider.source.chosen`, with the house and both dates).
+
 ## Website price files (`Agio.WebPrices`)
 
 A player without Agio Sync can download price files from the website into the optional folder `Agio_WebPrices` (not in this
@@ -80,10 +283,9 @@ Each present file calls `Agio.WebPrices.Add(tbl)` once per house before login.
 - **Storage and decoding.** Nothing is written to `SavedVariables` and nothing is decoded until an item, house or history
   series is read.
 - **Precedence.**
-  1. **Agio Sync** always wins for any house it has.
-  2. **Website price files (`Agio.WebPrices`)** answer when Agio Sync has no data for that house. Against the other desktop
-     app's data, website price files take precedence when Agio Sync is absent for that house; the other desktop app's data
-     remains the fallback when neither Agio Sync nor a web file covers the item or house.
+  1. **Agio Sync, its saved copy and the website price files** compete house by house, and the newest answers (see "Which
+     source answers a house" above).
+  2. **Another desktop app's data** remains the fallback when the source of the house has no price for the item.
   3. **Player's own scan vs. web file:** per item, the newest of the own scan and the web file wins (`asOfHour` / `asOfDay`);
      two sources are never mixed in one item.
   4. Without `Agio_WebPrices`, nothing changes.
@@ -167,7 +369,8 @@ Agio Sync price (see "Which row answers an item" below).
   character's realm before use: prices or history of another realm are never shown as the character's own.
 - When the character's region and ruleset are known and the active or houses file belongs to another realm,
   `MarketProviderAdapter.lua` loads `Agio_Realms` once per session (`Agio.AddonsAdapter.Load("Agio_Realms")`).
-- `Agio_Realms/Publish.lua` keeps only the slot matching the character's region and ruleset and frees the other slots.
+- Only the slot matching the character's region and ruleset is published; the other slots are freed. The saved copy follows the
+  same rule (see "The copy of the other realms").
 - When a slot matches, the character's faction block acts as the own house and the other blocks act as the other houses
   through the existing readers (`GetItemPrices`, `GetHouseItemPrices`, `GetHouseItemIds`, `GetHouseAsOfDay`,
   `GetHouseAsOfHour`, `GetAllItemKeys`, `GetStats`, `HasActivePricebook`).
@@ -659,6 +862,10 @@ through the real replicate handler, the no-provider and no-seed cases (nothing e
 and a source guard that keeps the provider name to the adapter access.
 `tests/house_prices.lua` covers the other houses: the last known price (`HouseLatest`), the routing of their readings away from
 the history, the houses file (`GetHouseItemPrices`, the scope check) and the readers `GetHousePrices` and `GetHouseStats`.
+`tests/saved_prices.lua` covers the saved copy: the winner of each kind, an update, the limits, the realms, the load order and the
+memory. Its sessions run the client's load order with the files of the package and compare the player's own saved data byte for
+byte. `tests/house_source.lua` covers the choice between the file, the copy and the website download. `scripts/saved_copy_bench.lua`
+measures load time, memory and file size with synthetic data of a real size, and proves in stock Lua 5.1 that the saved files load.
 `tests/packed_rows.lua` covers the packed rows (`Core/PackedRow.lua`: the empty and missing fields, the decimals, `Field`, the
 bounded cache), the same reads from table rows and from packed rows, and the packed `houseLatest` round trip.
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other

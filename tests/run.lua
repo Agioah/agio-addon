@@ -299,6 +299,7 @@ _G.TestPricebookHistory = assert(loadfile("../tests/fixtures/pricebook_history.l
 -- offline tests have one. Their Publish files are not run: the tests read the namespace field (the adapter's fallback),
 -- and tests/pricebook_registry.lua publishes to the registry itself.
 assert(loadfile("Agio/Core/PackedRow.lua"))()
+assert(loadfile("Agio/Core/PriceRows.lua"))()
 assert(loadfile("Agio/Core/Pricebook.lua"))()
 assert(loadfile("Agio/Core/WebPrices.lua"))()
 assert(loadfile("Agio_Prices/pricebook_active.lua"))("Agio_Prices", _G.TestAddonNs)
@@ -816,6 +817,8 @@ assert(loadfile("../tests/window_language.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/column_header_tips.lua"))()(Test, AssertEq, AssertTrue)
 -- The client's load order for saved data (SavedVariables): three luajit sessions per scenario, each with the real files.
 assert(loadfile("../tests/client_order.lua"))()(Test, AssertEq, AssertTrue)
+-- The compact form of the prices.
+assert(loadfile("../tests/price_rows.lua"))()(Test, AssertEq, AssertTrue)
 
 -- Guard: the deployable modules never load or reference Phase 1 mock data.
 Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", function()
