@@ -1950,6 +1950,13 @@ local function FullScanStateScene(ctx, mode, showTimeoutNotice)
 	if Agio.AH then
 		Agio.AH.GetOpenHouseKey = function() return house end
 	end
+	if mode == "closed" and Agio.History365 and type(Agio.History365.EnsureDB) == "function" then
+		local db = Agio.History365.EnsureDB()
+		if type(db.meta) ~= "table" then
+			db.meta = {}
+		end
+		ctx.swap(db.meta, "lastFullScanAt", (_G.time and _G.time() or 0) - 60)
+	end
 	scanner.SetOfferPageScanForTests(mode, house)
 	if showTimeoutNotice and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
 		local msg, kind = Agio.UI.FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })

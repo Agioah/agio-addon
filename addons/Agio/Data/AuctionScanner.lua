@@ -289,7 +289,7 @@ function Scanner.GetFullScanStatus(nowSec)
 	local house = OpenHouseNow()
 	local unfinished = house and unfinishedByHouse[house] or nil
 	-- Rule 3: when the turn is free again after a cut scan, clear it so the button returns to a normal Full Scan.
-	if unfinished == "closed" and rem <= 0 and fullState == "idle" and pageScanState == "idle" then
+	if house and unfinished == "closed" and rem <= 0 and fullState == "idle" and pageScanState == "idle" then
 		unfinishedByHouse[house] = nil
 		unfinished = nil
 	end
