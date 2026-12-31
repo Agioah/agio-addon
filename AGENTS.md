@@ -141,6 +141,10 @@ the rest.
 
 ## Strict rule: prices only through `Agio.PriceEngine`
 
+Agio is compatible with price sources and feeds on their prices. It does not adapt itself to any of them. Every source goes
+through the same reader interface and gives a price with its date and its house; no window, text or option is made for one
+source, and what a source offers beyond that is not read.
+
 Every price, demand, NPC value and price series is read through `Agio.PriceEngine` and nothing else. No widget or
 module calls `Agio.MarketProvider`, `Agio.History365.Get*`, `Agio.VendorItems` or `GetItemInfo` for prices. If the
 contract lacks something, extend it in the core. The reference price is `market` (fallback `minBuyout`). Owned stock

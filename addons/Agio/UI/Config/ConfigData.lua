@@ -255,15 +255,14 @@ function Page.Create(ctx)
 	-- =========================================================================
 	local function BuildMarketStatusBlock(b, page, key, tracked)
 		b.Section(CT("cfg_sec_market"), nil, "cfg_sec_market")
-		-- provider, history, one note per missing source, optional external-app notice, the explanation
+		-- provider, history, one note per missing source, the explanation
 		local specs = { { "text", 11 }, { "text", 11 } }
 		for _ = 1, #MARKET_NOTES do
 			specs[#specs + 1] = { "text", 11 }
 		end
-		specs[#specs + 1] = { "text", 11 }
 		specs[#specs + 1] = { "dim", 10 }
 		local lines, Layout = TextLines(b, page, key, tracked, specs)
-		local providerFS, historyFS, extFS, explainFS = lines[1], lines[2], lines[#lines - 1], lines[#lines]
+		local providerFS, historyFS, explainFS = lines[1], lines[2], lines[#lines]
 		local noteFS = {}
 		for i = 1, #MARKET_NOTES do
 			noteFS[i] = lines[2 + i]
@@ -291,9 +290,6 @@ function Page.Create(ctx)
 				noteFS[i]:SetShown(missing)
 				anyNote = anyNote or missing
 			end
-			local showExtNoApp = av.externalDetected == true and av.externalHasData ~= true
-			extFS:SetText(CT("cfg_mkt_external_no_app"))
-			extFS:SetShown(showExtNoApp)
 			explainFS:SetText(CT("cfg_mkt_explain"))
 			explainFS:SetShown(anyNote)
 			Layout()

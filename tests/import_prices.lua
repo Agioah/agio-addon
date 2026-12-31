@@ -727,19 +727,15 @@ return function(ctx)
 		end)
 	end)
 
-	Test("Import (#230): TSM reads DBRecent and DBNumAuctions, ignores bridge, keeps region data out of house prices", function()
+	Test("Import (#230): TradeSkillMaster returns dated own-house lowest/median only, ignores bridge, respects age/absence/AHDB/call cap", function()
 		local savedDlTime = Agio.MarketProvider.GetExternalDownloadTime
 		local tsmValues = {
 			DBMinBuyout = 1000,
 			DBMarket = 1500,
-			DBRecent = 1250,
 			DBHistorical = 1400,
-			DBNumAuctions = 17,
-			DBRegionSaleAvg = 9999,
-			DBRegionSaleRate = 0.42,
 			DBRegionSoldPerDay = 12.5,
 		}
-		-- 1. Agio bridge surface is ignored and HasData is false
+		-- 1. Agio bridge surface is ignored
 		WithEnv({
 			installed = { TradeSkillMaster = true, Agio_Import = true },
 			enabled = { TradeSkillMaster = true, Agio_Import = true },
@@ -750,18 +746,15 @@ return function(ctx)
 		}, function()
 			LoadTsmReader()
 			AssertEq(Imports.Get("horde", "i:9001"), nil, "TSM bridge must be ignored")
-			AssertEq(Imports.GetRegion("i:9001"), nil, "TSM bridge region must be ignored")
-			AssertEq(Imports.HasData("tradeskillmaster"), false, "HasData false for bridge")
 		end)
 
-		-- 2. Real TSM_API surface with a valid desktop-app date on Hardcore realm
+		-- 2. Real TSM_API surface with a valid desktop-app date
 		WithEnv({
 			installed = { TradeSkillMaster = true, Agio_Import = true },
 			enabled = { TradeSkillMaster = true, Agio_Import = true },
-			scope = "us.hardcore",
 			tsmApi = {
 				GetCustomPriceValue = function(src, itemStr)
-					if itemStr == "i:9001" or itemStr == "i:2589" then
+					if itemStr == "i:9001" then
 						return tsmValues[src]
 					end
 					return nil
@@ -770,7 +763,6 @@ return function(ctx)
 		}, function()
 			Agio.MarketProvider.GetExternalDownloadTime = function() return NOW - 3600 end
 			LoadTsmReader()
-			AssertEq(Imports.HasData("tradeskillmaster"), true, "HasData true when TSM_API returns values")
 			AssertEq(Imports.Get("neutral", "i:9001"), nil, "TSM answers own house only")
 			local row = Imports.Get("horde", "i:9001")
 			AssertTrue(row ~= nil, "TSM house row returned")
@@ -778,19 +770,6 @@ return function(ctx)
 			AssertEq(row.lowestFrom, "TradeSkillMaster", "lowestFrom is TradeSkillMaster")
 			AssertEq(row.median, 1500, "DBMarket -> median")
 			AssertEq(row.medianFrom, "TradeSkillMaster", "medianFrom is TradeSkillMaster")
-			AssertEq(row.recent, 1250, "DBRecent -> recent")
-			AssertEq(row.longTerm, 1400, "DBHistorical -> longTerm")
-			AssertEq(row.listings, 17, "DBNumAuctions -> listings")
-			-- Verify region values NEVER become house price
-			AssertEq(row.lowest == 9999, false, "region sale avg must not be lowest")
-			AssertEq(row.median == 9999, false, "region sale avg must not be median")
-			local reg = PE.GetRegionMarketData("i:9001")
-			AssertTrue(reg ~= nil, "region data returned")
-			AssertEq(reg.region, "Forever-HC-US", "Hardcore region name uses Forever-HC-<PORTAL>")
-			AssertEq(reg.regionSaleAvg, 9999, "DBRegionSaleAvg kept in region data")
-			AssertEq(reg.regionSaleRate, 0.42, "DBRegionSaleRate kept in region data")
-			AssertEq(reg.regionSoldPerDay, 12.5, "DBRegionSoldPerDay kept in region data")
-			AssertEq(reg.from, "TradeSkillMaster", "region provenance")
 			-- Later Full Scan without the item suppresses the imported lowest (B2)
 			Agio.HouseLatest.GetAbsentAt = function(h, k)
 				if h == "horde" and k == "i:9001" then return NOW - 60 end
@@ -855,42 +834,6 @@ return function(ctx)
 			}
 			PE.GetPrice("i:9004", TODAY)
 			AssertTrue(calls <= 4, "GetPrice must not make more than 4 TSM_API calls (got " .. tostring(calls) .. ")")
-			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
-		end)
-
-		-- 3. TSM installed with no data reports HasData false and GetAvailability surfaces it
-		WithEnv({
-			installed = { TradeSkillMaster = true, Agio_Import = true },
-			enabled = { TradeSkillMaster = true, Agio_Import = true },
-			scope = "eu.normal",
-			tsmApi = {
-				GetCustomPriceValue = function() return nil end,
-			},
-		}, function()
-			Agio.MarketProvider.GetExternalDownloadTime = function() return 0 end
-			LoadTsmReader()
-			AssertEq(Imports.HasData("tradeskillmaster"), false, "HasData false when TSM has no prices")
-			local av = PE.GetAvailability()
-			AssertEq(av.externalDetected, true, "GetAvailability marks externalDetected")
-			AssertEq(av.externalHasData, false, "GetAvailability marks externalHasData false")
-			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
-		end)
-
-		-- 4. B4: TSM installed WITH data but NO Agio_Import reader loaded must report externalHasData = true
-		WithEnv({
-			installed = { TradeSkillMaster = true, Agio_Import = false },
-			enabled = { TradeSkillMaster = true, Agio_Import = false },
-			tsmApi = {
-				GetCustomPriceValue = function(src, itemStr)
-					if itemStr == "i:2589" then return tsmValues[src] end
-					return nil
-				end,
-			},
-		}, function()
-			Agio.MarketProvider.GetExternalDownloadTime = function() return 0 end
-			local av = PE.GetAvailability()
-			AssertEq(av.externalDetected, true, "detected even without Agio_Import")
-			AssertEq(av.externalHasData, true, "B4: adapter detects real data so no-app notice stays hidden")
 			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
 		end)
 	end)

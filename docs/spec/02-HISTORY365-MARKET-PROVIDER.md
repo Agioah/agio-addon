@@ -197,7 +197,7 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days                        | each house by its name, neutral included    |
 | Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                                                | the player's faction only (see below)       |
-| TradeSkillMaster (`TradeSkillMaster`) | lowest, market, recent, historical, auction count; region average sale price, sale rate and sold per day | active house via adapter public API; region data apart |
+| TradeSkillMaster (`TradeSkillMaster`) | lowest and market price, with the desktop-app date | own house only, through the adapter |
 
 - **AHDB** saves `AuctionDBForeverSaved.houses["<region>-forever-<ruleset> <House>"]`. Only the house of the character's region
   and ruleset is read. A price of 0 is no price. An item with a random suffix has no imported price, because AHDB's plain item
@@ -205,22 +205,13 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 - **Auctionator** saves by the player's faction even while the neutral house is open, so its price may come from the neutral
   house. It answers for the own house only, and the row is marked `houseUncertain`. Its day starts at local midnight; the
   point is dated with the UTC day of its middle.
-- **TradeSkillMaster** is read by `Agio_Import/Readers/TradeSkillMaster.lua` through `Agio.MarketProvider` (which holds the
-  external provider boundary guarded by `tests/source_guard.lua`) using the documented public `GetCustomPriceValue` function
-  with no code copied from TradeSkillMaster:
-  - House prices (own house only): `DBMinBuyout` (`lowest`), `DBMarket` (`typical`), `DBRecent` (`recent`),
-    `DBHistorical` (`longTerm`) and `DBNumAuctions` (`listings`, the count of individual auctions rather than total stack
-    quantity, introduced in version 4.15).
-  - Region data only (`Agio.Imports.GetRegion` / `Agio.PriceEngine.GetRegionMarketData`): `DBRegionSaleAvg`,
-    `DBRegionSaleRate` (0 to 1) and `DBRegionSoldPerDay`. Region values are never returned as the price of a house.
-  - Forever region names follow `Forever-<PORTAL>` and `Forever-HC-<PORTAL>` for Hardcore (uppercase portal, e.g.
-    `Forever-US`, `Forever-HC-US`).
-  - TradeSkillMaster gives averages only and no daily price series: it does not fill days of the chart.
-  - Agio's own compatibility surface (`_isAgioBridge`) is never read as TradeSkillMaster.
-  - When TradeSkillMaster is installed and enabled but has no data (`HasData("tradeskillmaster")` is false), the Data page of the
-    configuration window shows a read-only notice saying that its desktop app is needed.
-  - Source documentation: TradeSkillMaster Support Articles for AuctionDB price sources (`DBMarket`, `DBRecent`, `DBRegionSaleAvg`,
-    `DBRegionSaleRate`, `DBNumAuctions`) and `GetCustomPriceValue` (see `docs/third-party-notices.md`).
+- **TradeSkillMaster**: Agio is compatible with price sources and feeds on their prices. It does not adapt itself to any of
+  them. Every source goes through the same reader interface and gives a price with its date and its house; no window, text or
+  option is made for one source, and what a source offers beyond that is not read. `Agio_Import/Readers/TradeSkillMaster.lua`
+  delegates to `Agio.MarketProvider` (the boundary guarded by `tests/source_guard.lua`) and returns only the own house's
+  `lowest` (`DBMinBuyout`) and `median` (`DBMarket`) with the real desktop-app date (`GetExternalDownloadTime`). Undated rows
+  return `nil`. Agio's own compatibility surface (`_isAgioBridge`) is never read as TradeSkillMaster. Source documentation:
+  TradeSkillMaster Support Articles for `DBMinBuyout`, `DBMarket` and `GetCustomPriceValue` (see `docs/third-party-notices.md`).
 
 ### When an imported value is used
 

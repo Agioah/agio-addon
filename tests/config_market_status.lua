@@ -513,24 +513,6 @@ Test("market status: showing, refreshing and reopening the block writes no confi
 	end)
 end)
 
-Test("market status: TradeSkillMaster installed with no data shows desktop app notice, hidden when it has data", function()
-	WithWindow(function(setAv)
-		setAv({
-			provider = false, pricebookHistory = false, typical = false, demand = false, longTerm = false,
-			externalDetected = true, externalHasData = false,
-		})
-		local cfg = OpenDataPage()
-		AssertVisible(VisibleTexts(cfg), CT("cfg_mkt_external_no_app"), "external no-app notice must show when it has no data")
-		setAv({
-			provider = false, pricebookHistory = false, typical = false, demand = false, longTerm = false,
-			externalDetected = true, externalHasData = true,
-		})
-		Agio.Events.Emit("CONFIG_CHANGED", "uiFontOffset", Agio.Config.Get("uiFontOffset"))
-		AssertHidden(VisibleTexts(cfg), CT("cfg_mkt_external_no_app"), "external no-app notice must hide when it has data")
-		cfg:Hide()
-	end)
-end)
-
 -- ---------------------------------------------------------------------------
 -- Strings: every key of the block has es and en, and the locale picks the right one
 -- ---------------------------------------------------------------------------
@@ -549,7 +531,7 @@ Test("market status: every market data key has es and en text and the locale pic
 		"cfg_sec_market", "cfg_mkt_provider_yes", "cfg_mkt_provider_yes_plain", "cfg_mkt_provider_no",
 		"cfg_mkt_web_yes", "cfg_mkt_web_yes_plain", "cfg_mkt_history_web",
 		"cfg_mkt_history_yes", "cfg_mkt_history_no", "cfg_mkt_age_today", "cfg_mkt_age_one",
-		"cfg_mkt_age_many", "cfg_mkt_market_na", "cfg_mkt_demand_na", "cfg_mkt_hist_na", "cfg_mkt_external_no_app", "cfg_mkt_explain",
+		"cfg_mkt_age_many", "cfg_mkt_market_na", "cfg_mkt_demand_na", "cfg_mkt_hist_na", "cfg_mkt_explain",
 		"cfg_mkt_app_running", "cfg_mkt_app_error", "cfg_mkt_app_stopped",
 	}
 	-- The table holds no market data key this test does not know about.
