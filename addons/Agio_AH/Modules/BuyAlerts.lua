@@ -37,6 +37,11 @@ local targets = {}
 ---@type table<string, table<number, boolean|table<number, boolean>>>
 local firedByHouse = {}
 local hasAlerts = false
+-- Lowest unit price of each variant posted through Agio in this session, by item key, and the items posted.
+---@type table<string, number>
+local postedMin = {}
+---@type table<number, boolean>
+local postedIds = {}
 ---@type table<number, number>|nil
 local scanMin = nil
 -- Rows of alerted items the running scan did not judge, by reason (logged once when it ends).
@@ -83,6 +88,85 @@ local function IsSelfOwner(owner, ownerFullName)
 		end
 	end
 	return false
+end
+
+--- The active auctions of the player as the client's list holds them now; empty while it was never read.
+---@return TWOwnedAuction[]
+local function OwnedRows()
+	local ah = Agio.AH
+	if not (ah.Query and ah.Api and ah.Api.CanReadOwnedAuctions()) then
+		return {}
+	end
+	local out = {}
+	for _, row in ipairs(ah.Query.GetOwnedList()) do
+		if row.saleStatus == 0 then
+			out[#out + 1] = row
+		end
+	end
+	return out
+end
+
+--- The player's lowest unit price of one variant, nil when the client's list holds none of it: an auction posted through
+--- Agio only lowers a known price, because older and cheaper auctions could be unknown.
+---@param itemKey table
+---@return number|nil copper
+local function LowestOwnPrice(itemKey)
+	local lowest = nil
+	for _, row in ipairs(OwnedRows()) do
+		if Agio.ItemKey.Same(row.itemKey, itemKey) and row.unitPrice > 0 and (not lowest or row.unitPrice < lowest) then
+			lowest = row.unitPrice
+		end
+	end
+	local posted = postedMin[Agio.ItemKey.Normalize(itemKey) or ""]
+	if lowest and posted and posted < lowest then
+		return posted
+	end
+	return lowest
+end
+
+--- Whether the player is known to have an auction of an item: posted through Agio in this session, in the client's list,
+--- or in the auctions captured for the inventory. No request is sent.
+---@param id number
+---@return boolean
+local function HasOwnAuction(id)
+	if postedIds[id] then
+		return true
+	end
+	for _, row in ipairs(OwnedRows()) do
+		if row.itemId == id then
+			return true
+		end
+	end
+	local inventory = Agio.Inventory
+	local count = inventory and inventory.GetCount("i:" .. id, { scope = "account", sources = { "auction" } })
+	return (count or 0) > 0
+end
+
+--- Remembers an auction posted through Agio (Contracts.EVENTS.AH_AUCTION_POSTED).
+---@param post table { itemKey, unitPrice }
+function BuyAlerts.RecordPost(post)
+	local key = type(post) == "table" and Agio.ItemKey.Normalize(post.itemKey) or nil
+	local id = key and Agio.ItemKey.ToID(key) or nil
+	if not id then
+		return
+	end
+	postedIds[id] = true
+	local unit = tonumber(post.unitPrice) or 0
+	if unit > 0 and (not postedMin[key] or unit < postedMin[key]) then
+		postedMin[key] = unit
+	end
+end
+
+--- Whether a price is at or below any target of an item.
+---@param itemId number
+---@param copper number
+---@return boolean
+local function AtTarget(itemId, copper)
+	local target = targets[itemId]
+	if type(target) == "table" then
+		target = target[#target]
+	end
+	return target ~= nil and copper <= target
 end
 
 local function ItemName(id)
@@ -331,6 +415,8 @@ end
 function BuyAlerts.ClearTargets()
 	targets = {}
 	firedByHouse = {}
+	postedMin = {}
+	postedIds = {}
 	hasAlerts = false
 	scanMin = nil
 end
@@ -473,7 +559,8 @@ function BuyAlerts.CheckSearch(itemId, unitCopper, isOwner)
 end
 
 --- Evaluates a batch of live browse/refresh readings in the open Auction House.
---- Each entry: { id = number, minPrice = number, isOwner = boolean|nil }.
+--- Each entry: { id = number, itemKey = table|nil, minPrice = number, isOwner = boolean|nil }. `isOwner` says the player
+--- has an auction in the row: it is judged only when the price is below the player's own lowest one.
 ---@param entries table[]|nil
 ---@return table[]|nil hits
 function BuyAlerts.CheckBrowse(entries)
@@ -483,7 +570,12 @@ function BuyAlerts.CheckBrowse(entries)
 	local hits = {}
 	for i = 1, #entries do
 		local e = entries[i]
-		EvaluateOne(e.id, e.minPrice, e.isOwner, hits)
+		local isOwner = e.isOwner
+		if isOwner and e.itemKey and AtTarget(e.id, e.minPrice) then
+			local own = LowestOwnPrice(e.itemKey)
+			isOwner = not (own and e.minPrice < own)
+		end
+		EvaluateOne(e.id, e.minPrice, isOwner, hits)
 	end
 	if #hits > 0 then
 		BuyAlerts.Notify(hits)
@@ -494,12 +586,22 @@ end
 
 --- Why a scan row of an alerted item must not be judged, or nil. Only these rows read their seller and their link.
 ---@param index number
+---@param id number
+---@param ownCache table<number, boolean> one answer of HasOwnAuction per item and scan
 ---@return string|nil reason
-local function ScanRowSkip(index)
+local function ScanRowSkip(index, id, ownCache)
 	local api = Agio.AH.Api
 	local owner, ownerFullName = api.GetReplicateItemOwner(index)
 	if IsSelfOwner(owner, ownerFullName) then
 		return "own"
+	end
+	if not owner and not ownerFullName then
+		if ownCache[id] == nil then
+			ownCache[id] = HasOwnAuction(id)
+		end
+		if ownCache[id] then
+			return "owner_unknown"
+		end
 	end
 	local suffix = Agio.ItemKey.LinkSuffix(api.GetReplicateItemLink(index))
 	if not suffix then
@@ -524,6 +626,7 @@ function BuyAlerts.BeginScan()
 	local skipped = {}
 	scanSkipped = skipped
 	local activeTargets = targets
+	local ownCache = {}
 	return function(index, itemID, count, buyout)
 		local id = tonumber(itemID)
 		if not id or not activeTargets[id] then
@@ -541,7 +644,7 @@ function BuyAlerts.BeginScan()
 		if unit <= 0 then
 			return
 		end
-		local reason = ScanRowSkip(index)
+		local reason = ScanRowSkip(index, id, ownCache)
 		if reason then
 			skipped[reason] = (skipped[reason] or 0) + 1
 			return
@@ -561,7 +664,7 @@ function BuyAlerts.EndScan(partial)
 	scanMin = nil
 	if mins and next(scanSkipped) and Agio.Log then
 		Agio.Log("debug", LOG, "scan.rows.skipped", "Rows of alerted items not judged", {
-			own = scanSkipped.own, variant = scanSkipped.variant, noLink = scanSkipped.no_link,
+			own = scanSkipped.own, variant = scanSkipped.variant, noLink = scanSkipped.no_link, ownerUnknown = scanSkipped.owner_unknown,
 		})
 	end
 	if not mins or not hasAlerts or partial or not IsHouseOpen() then
@@ -584,6 +687,7 @@ if Agio.Events and Agio.Events.On then
 		BuyAlerts.PrepareItems()
 	end)
 	Agio.Events.On("AH_HOUSE_CHANGED", BuyAlerts.PrepareItems)
+	Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_POSTED, BuyAlerts.RecordPost)
 end
 
 BuyAlerts.Refresh()

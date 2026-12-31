@@ -592,4 +592,81 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(table.concat(seen, ","), "1", "only the readable row")
 		end)
 	end)
+
+	-- The client's list of own auctions for one test.
+	local function WithOwned(rows, fn)
+		local origList, origCan = Agio.AH.Query.GetOwnedList, Agio.AH.Api.CanReadOwnedAuctions
+		local origCount = Agio.Inventory.GetCount
+		Agio.AH.Query.GetOwnedList = function()
+			return rows
+		end
+		Agio.AH.Api.CanReadOwnedAuctions = function()
+			return true
+		end
+		Agio.Inventory.GetCount = function()
+			return nil
+		end
+		local ok, err = pcall(fn)
+		Agio.AH.Query.GetOwnedList, Agio.AH.Api.CanReadOwnedAuctions = origList, origCan
+		Agio.Inventory.GetCount = origCount
+		if not ok then error(err, 0) end
+	end
+
+	Test("BuyAlerts #222: a row with the player's auction fires when its price is below the player's own (review B-5)", function()
+		WithMocks(function(toasts)
+			local key = { itemID = 14047, itemLevel = 0, itemSuffix = 0 }
+			local function Row(price)
+				BuyAlerts.CheckBrowse({ { id = 14047, itemKey = key, minPrice = price, isOwner = true } })
+			end
+			BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+			WithOwned({}, function()
+				-- Posted through Agio alone does not tell the player's lowest price: older auctions could be cheaper.
+				BuyAlerts.RecordPost({ itemKey = "i:14047", unitPrice = 200000 })
+				Row(50000)
+				AssertEq(#toasts, 0, "own price unknown: nothing fires")
+			end)
+			WithOwned({ { itemId = 14047, itemKey = key, unitPrice = 200000, saleStatus = 0 } }, function()
+				Row(200000)
+				AssertEq(#toasts, 0, "the cheapest is the player's own")
+				Row(50000)
+				AssertEq(#toasts, 1, "another player is below the player's own")
+				BuyAlerts.SetTargetsForTests({})
+				BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+				BuyAlerts.RecordPost({ itemKey = "i:14047", unitPrice = 40000 })
+				Row(40000)
+				AssertEq(#toasts, 1, "a later, cheaper post of the player is the player's own")
+			end)
+		end)
+	end)
+
+	Test("BuyAlerts #222: a scan row with no seller does not fire when the player has an auction of the item (review B-9)", function()
+		WithMocks(function(toasts, _, scanRows)
+			BuyAlerts.SetTargetsForTests({ [14047] = 100000, [13446] = 100000 })
+			scanRows[1] = { noOwner = true }
+			local function Scan(itemID)
+				local check = BuyAlerts.BeginScan()
+				check(1, itemID, 1, 50000)
+				BuyAlerts.EndScan(false)
+			end
+			WithOwned({ { itemId = 14047, unitPrice = 50000, saleStatus = 0 } }, function()
+				Scan(14047)
+				AssertEq(#toasts, 0, "in the client's own list")
+				Scan(13446)
+				AssertEq(#toasts, 1, "no auction of this one: the row counts")
+			end)
+			BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+			WithOwned({}, function()
+				local origCount = Agio.Inventory.GetCount
+				Agio.Inventory.GetCount = function()
+					return 1
+				end
+				Scan(14047)
+				Agio.Inventory.GetCount = origCount
+				AssertEq(#toasts, 1, "in the captured auctions")
+				BuyAlerts.RecordPost({ itemKey = "i:14047", unitPrice = 50000 })
+				Scan(14047)
+				AssertEq(#toasts, 1, "posted in this session")
+			end)
+		end)
+	end)
 end
