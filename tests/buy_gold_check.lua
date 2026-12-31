@@ -190,7 +190,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Confirm timeout: a confirm with no result releases the gate after the safety timeout, logs buy.timeout and tells the caller once", function()
-		WithClient(Setup(1000), function(s)
+		local ok, err = pcall(WithClient, Setup(1000), function(s)
 			local outcomes = {}
 			Buy.StartCommodity(2447, 17, 50, function() end, function(ok, why)
 				outcomes[#outcomes + 1] = { ok = ok, why = why }
@@ -215,6 +215,12 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(outcomes[1].why, Refusal.UNCONFIRMED, "the reason is unconfirmed, which the caller shows as one toast")
 			AssertEq(Buy.ClearPendingBuyQueue("probe"), false, "nothing is pending after the timeout")
 		end)
+		-- The unanswered confirm is kept as a late record for a minute. The server's refusal ends it here, so a later test with
+		-- its own clock never gets it as the answer of its own purchase.
+		Buy.OnCommodityPurchaseFailed()
+		if not ok then
+			error(err, 0)
+		end
 	end)
 
 	Test("Gold check: the refused click says what the purchase costs and what the player has", function()

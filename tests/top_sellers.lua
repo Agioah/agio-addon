@@ -293,13 +293,15 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- ---------------------------------------------------------------- warm-up (login prewarm)
-	-- A queueing C_Timer: the test runs the queued steps itself, one frame each.
+	-- A queueing C_Timer: the test runs the queued steps itself, one frame each. The profiler clock stands still, so a step
+	-- ends by its number of keys and never by the time a busy PC takes.
 	local function WithTimer(fn)
-		local realTimer = _G.C_Timer
+		local realTimer, realClock = _G.C_Timer, _G.debugprofilestop
 		local queue = {}
 		_G.C_Timer = { After = function(_, cb) queue[#queue + 1] = cb end }
+		_G.debugprofilestop = function() return 0 end
 		local ok, err = pcall(fn, queue)
-		_G.C_Timer = realTimer
+		_G.C_Timer, _G.debugprofilestop = realTimer, realClock
 		if not ok then
 			error(err, 0)
 		end

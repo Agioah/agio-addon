@@ -169,6 +169,19 @@ end
 local Sandbox = assert(loadfile("../scripts/wow_sandbox.lua"))()
 local ioOpen, ioPopen, osExit, loadFile = io.open, io.popen, os.exit, loadfile -- kept for the harness itself; game code never sees them
 Sandbox.InstallClock()
+-- AGIO_TEST_JUMP=1 stands in for a busy PC (issue #265): each read of the profiler clock jumps 50 ms, so every slice limited by
+-- time is cut at its first check, and GetTime starts far ahead and jumps too. The suite must pass with it as without it.
+if os.getenv("AGIO_TEST_JUMP") == "1" then
+	local profilerMs, seconds = 0, 5000
+	_G.debugprofilestop = function()
+		profilerMs = profilerMs + 50
+		return profilerMs
+	end
+	_G.GetTime = function()
+		seconds = seconds + 0.05
+		return seconds
+	end
+end
 -- The addon folders of the suite, read from their own TOC files: the client's addon list is built from them, so the tests see
 -- the same catalog (X-Agio-Module, X-Agio-DevTool...) as the game. Every folder is installed and on; a test that needs
 -- another list installs its own with _G.__addonApi(scan, states, record) over a subset of _G.__addonScan.
