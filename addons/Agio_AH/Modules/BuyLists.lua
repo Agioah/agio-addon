@@ -1083,6 +1083,48 @@ function BuyLists.GetItemAlert(list, id)
 	return nil
 end
 
+--- The price alerts of a list (its root and groups) by item id, for an edit that rebuilds the records (RestoreAlerts).
+---@param list table
+---@return table<number, number> alerts
+function BuyLists.AlertsOf(list)
+	local out = {}
+	local function Read(container)
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id and rec.alertCopper then
+				out[rec.id] = rec.alertCopper
+			end
+		end
+		for i = 1, #(container.groups or {}) do
+			Read(container.groups[i])
+		end
+	end
+	Read(list)
+	return out
+end
+
+--- Puts the alerts of AlertsOf back on the records of the items the list still holds.
+---@param list table
+---@param alerts table<number, number>
+---@return integer restored
+function BuyLists.RestoreAlerts(list, alerts)
+	local restored = 0
+	local function Write(container)
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id and alerts[rec.id] then
+				rec.alertCopper = alerts[rec.id]
+				restored = restored + 1
+			end
+		end
+		for i = 1, #(container.groups or {}) do
+			Write(container.groups[i])
+		end
+	end
+	Write(list)
+	return restored
+end
+
 --- Removes one record from a place by identity: an unresolved text has no item id to look it up by. Returns true when the
 --- record was there.
 ---@param container table

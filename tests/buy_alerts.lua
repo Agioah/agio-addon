@@ -305,4 +305,95 @@ return function(Test, AssertEq, AssertTrue)
 		_G.UIParent.GetWidth = origW
 		AssertTrue(type(point) == "string" and point:find("RIGHT", 1, true) ~= nil, "menu flips to RIGHT at screen edge")
 	end)
+
+	-- Opens the alert dialog of the first row of the lists window through its menu, as the player does.
+	local function OpenAlertDialog()
+		local origShow = Agio.Theme.Menu.Show
+		local captured = nil
+		Agio.Theme.Menu.Show = function(_, items)
+			captured = items
+		end
+		local row = Quick.WindowForTests().rows[1]
+		row._more:GetScript("OnClick")(row._more)
+		Agio.Theme.Menu.Show = origShow
+		captured[2].onClick()
+		return Agio.Theme.Dialog.Active()
+	end
+
+	Test("BuyAlerts #222: Edit as text keeps the alerts of the items that stay (review B-1)", function()
+		WithMocks(function()
+			local Transfer = Agio.MODULES.BuyListsTransfer
+			local list = BuyLists.CreateList("Cloth")
+			BuyLists.AddItem(list, 14047)
+			local group = BuyLists.CreateGroup(list, "Potions")
+			BuyLists.AddItem(group, 13446)
+			BuyLists.AddItem(group, 13444)
+			BuyLists.SetItemAlert(list, 14047, 9000)
+			BuyLists.SetItemAlert(list, 13446, 7000)
+			BuyLists.SetItemAlert(list, 13444, 6000)
+			-- The text keeps two items (one of them moved to the root) and drops the third.
+			local text = '{"format":"agio-lists","version":1,"lists":[{"name":"Cloth",' ..
+				'"items":[{"id":14047},{"id":13446}],"groups":[]}]}'
+			local plan = Transfer.Plan(text, function() return nil end)
+			local result = Transfer.ApplyEdit(Transfer.ConfirmEdit(plan), list, { label = "edit" })
+			AssertTrue(result ~= nil, "the edit ran")
+			AssertEq(BuyLists.GetItemAlert(list, 14047), 9000, "the root item keeps its alert")
+			AssertEq(BuyLists.GetItemAlert(list, 13446), 7000, "a moved item keeps its alert")
+			AssertEq(BuyLists.GetItemAlert(list, 13444), nil, "a removed item has none")
+			Transfer.ClearUndo()
+		end)
+	end)
+
+	Test("BuyAlerts #222: exported lists and lists imported as new carry no alerts", function()
+		WithMocks(function()
+			local Transfer = Agio.MODULES.BuyListsTransfer
+			local list = BuyLists.CreateList("Cloth")
+			BuyLists.AddItem(list, 14047)
+			BuyLists.SetItemAlert(list, 14047, 9000)
+			local text = Transfer.Export(function() return nil end, list)
+			AssertTrue(text:find("alert", 1, true) == nil and text:find("9000", 1, true) == nil, "no alert in the text")
+			local result = Transfer.Apply(Transfer.Plan(text, function() return nil end), "import")
+			AssertEq(BuyLists.GetItemAlert(result.created[1], 14047), nil, "the imported copy has no alert")
+			Transfer.ClearUndo()
+		end)
+	end)
+
+	Test("BuyAlerts #222: setting, changing and removing an alert each keep their own undo step (review B-2)", function()
+		if not (Quick and Quick.WindowForTests and _G.CreateFrame) then
+			return
+		end
+		WithMocks(function()
+			local Transfer = Agio.MODULES.BuyListsTransfer
+			Transfer.ClearUndo()
+			Agio.db.shoppingLists = { { id = "favorites", items = { { id = 14047 } }, groups = {} } }
+			Quick.SetActiveList("favorites")
+			local function Alert()
+				return BuyLists.GetItemAlert(BuyLists.FavoriteList(), 14047)
+			end
+			-- An older edit is on the stack, as a removed item would be.
+			Transfer.Record("older edit", "favorites")
+
+			local dialog = OpenAlertDialog()
+			dialog.input:SetText("1g")
+			dialog:Confirm()
+			AssertEq(Alert(), 10000, "alert set")
+			AssertTrue(Transfer.UndoLabel():find("Runecloth", 1, true) ~= nil, "the last step names the alert's item")
+
+			dialog = OpenAlertDialog()
+			dialog.input:SetText("2g")
+			dialog:Confirm()
+			local beforeSame = Transfer.UndoLabel()
+			dialog = OpenAlertDialog()
+			dialog:Confirm()
+
+			Transfer.Undo()
+			AssertEq(Alert(), 10000, "undo reverts the change; saving the same price added no step")
+			AssertTrue(beforeSame ~= nil, "a step for the change")
+
+			Transfer.Undo()
+			AssertEq(Alert(), nil, "undo reverts the set")
+			AssertEq(Transfer.UndoLabel(), "older edit", "then comes the older edit")
+			Transfer.ClearUndo()
+		end)
+	end)
 end

@@ -746,6 +746,8 @@ function Transfer.ApplyEdit(plan, target, opts)
 	-- The names are decided before the target is emptied: the groups are matched to the stored ones.
 	local src = DecideNames(plan.lists[1], found, labels)
 	plan.confirmed = nil
+	-- The text carries no price alerts: the alerts of the items that stay are the player's and are put back after the rebuild.
+	local alerts = model.AlertsOf(found)
 	local isFav = model.IsFavorites(target)
 	local result = { lists = 0, groups = 0, items = 0, unresolved = 0, failed = 0 }
 	if isFav then
@@ -758,8 +760,9 @@ function Transfer.ApplyEdit(plan, target, opts)
 	target.items = {}
 	target.groups = {}
 	MergeNode(target, src, result)
+	local alertsKept = model.RestoreAlerts(target, alerts)
 	Agio.Log("info", LOG, "edit.applied", "Shopping list replaced from its edit", {
-		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed,
+		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed, alertsKept = alertsKept,
 		durationSec = (_G.GetTime and _G.GetTime() or 0) - started,
 	})
 	return result, nil

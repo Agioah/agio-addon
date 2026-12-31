@@ -226,6 +226,8 @@ if Agio.Strings and Agio.Strings.Register then
 		undo_add_item = { es = "Agregar %s", en = "Add %s" },
 		undo_remove_item = { es = "Quitar %s", en = "Remove %s" },
 		undo_move_item = { es = "Mover %s", en = "Move %s" },
+		undo_set_alert = { es = "Aviso para %s", en = "Alert for %s" },
+		undo_remove_alert = { es = "Quitar aviso de %s", en = "Remove alert for %s" },
 		undo_import = { es = "Importar listas", en = "Import lists" },
 		undo_edit = { es = "Editar como texto", en = "Edit as text" },
 		undone = { es = "Deshecho: %s", en = "Undone: %s" },
@@ -2843,6 +2845,26 @@ F.AskPriceAlert = function(id)
 	local name = NameOf(id)
 	local current = Model().GetItemAlert(active, id)
 	local example = alerts.FormatInput(105000)
+	-- Sets or clears the alert and keeps one undo step when the value changed, so "Undo" never reverts it unnamed.
+	local function Save(copper)
+		local before = Model().GetItemAlert(active, id)
+		local snap = Snap(T(copper and "undo_set_alert" or "undo_remove_alert", name))
+		local ok, why = Model().SetItemAlert(active, id, copper)
+		if not ok then
+			Toast(RefuseNameText(why, name), "warn")
+			return
+		end
+		if before ~= copper then
+			Commit(snap)
+		end
+		if copper then
+			Toast(T("alert_saved", name, Agio.Money.FormatCompact(copper)), "success")
+		else
+			Toast(T("alert_removed", name), "info")
+		end
+		EmitListsChanged()
+		F.Render()
+	end
 	local function Open(initial)
 		local actions = nil
 		if current then
@@ -2851,14 +2873,7 @@ F.AskPriceAlert = function(id)
 					text = T("alert_remove"),
 					variant = "default",
 					onClick = function()
-						local ok, why = Model().SetItemAlert(active, id, nil)
-						if not ok then
-							Toast(RefuseNameText(why, name), "warn")
-							return
-						end
-						Toast(T("alert_removed", name), "info")
-						EmitListsChanged()
-						F.Render()
+						Save(nil)
 					end,
 				},
 			}
@@ -2879,18 +2894,7 @@ F.AskPriceAlert = function(id)
 					Open(raw)
 					return
 				end
-				local ok, why = Model().SetItemAlert(active, id, copper)
-				if not ok then
-					Toast(RefuseNameText(why, name), "warn")
-					return
-				end
-				if copper then
-					Toast(T("alert_saved", name, Agio.Money.FormatCompact(copper)), "success")
-				else
-					Toast(T("alert_removed", name), "info")
-				end
-				EmitListsChanged()
-				F.Render()
+				Save(copper)
 			end,
 		})
 	end
