@@ -320,7 +320,7 @@ Query.OWNED_RETRY_SECONDS = 0.5
 --- Seconds a pending owned list request may wait before it is given up.
 Query.OWNED_RETRY_TIMEOUT_SECONDS = 15
 
-local ownedPending = nil -- { reason, since, attempts }
+local ownedPending = nil -- { reason, since, attempts, background }
 local ownedTimerArmed = false
 local SendOwned
 
@@ -347,7 +347,8 @@ local function ArmOwnedRetry()
 			return
 		end
 		-- The gate is asked (and logs its refusal) only once the client looks ready and no purchase holds the throttle.
-		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() then
+		-- A background request also lets every waiting request go first.
+		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() or (p.background and Gate.HasWaitingUser()) then
 			ArmOwnedRetry()
 			return
 		end
@@ -387,13 +388,25 @@ SendOwned = function(reason, pending)
 end
 
 ---@param reason string|nil why the list is asked for (logged)
+---@param opts table|nil { background = true }: a request nobody asked for; it never goes out at once and waits behind the player
 ---@return boolean ok  true when the request went out now; false when it is unavailable, refused or waits
-function Query.QueryOwned(reason)
+function Query.QueryOwned(reason, opts)
 	if not Api.Has("QueryOwnedAuctions") then
 		Agio.Log("warn", LOG, "owned.query.unavailable", "Owned auctions cannot be requested: the client has no QueryOwnedAuctions", {
 			reason = reason,
 		})
 		return false
+	end
+	if opts and opts.background then
+		-- A request already waiting brings the same list.
+		if not ownedPending then
+			ownedPending = { reason = reason, since = Clock(), attempts = 0, background = true }
+			ArmOwnedRetry()
+		end
+		return false
+	end
+	if ownedPending then
+		ownedPending.background = nil
 	end
 	return SendOwned(reason, ownedPending)
 end
@@ -402,6 +415,12 @@ end
 ---@return boolean
 function Query.IsOwnedPending()
 	return ownedPending ~= nil
+end
+
+--- Offline tests: forgets a waiting owned list request and its timer.
+function Query.ResetOwnedForTests()
+	ownedPending = nil
+	ownedTimerArmed = false
 end
 
 if Agio.Events and Agio.Events.On then
@@ -553,8 +572,9 @@ end
 ---@param entry table
 ---@param prices table<string, number>
 ---@param recorded string[]
+---@param alertEntries table[]|nil collected only when price alerts are active
 ---@return TWBrowseItem|nil
-local function BrowseItemOf(entry, prices, recorded)
+local function BrowseItemOf(entry, prices, recorded, alertEntries)
 	local key = entry.itemKey
 	if type(key) ~= "table" or not key.itemID then
 		return nil
@@ -564,6 +584,18 @@ local function BrowseItemOf(entry, prices, recorded)
 	local minPrice = tonumber(entry.minPrice) or 0
 	if minPrice > 0 then
 		prices[keyStr] = minPrice
+		if alertEntries and Agio.MODULES.BuyAlerts.Wants(key.itemID) then
+			-- false is another variant; nil is a base level not known yet: neither is judged.
+			if Agio.ItemKey.IsBaseVariant(key) then
+				local isOwner = not Api.IsSecret(entry.containsOwnerItem) and entry.containsOwnerItem == true
+				alertEntries[#alertEntries + 1] = {
+					id = key.itemID,
+					itemKey = key,
+					minPrice = minPrice,
+					isOwner = isOwner,
+				}
+			end
+		end
 	end
 
 	-- Another house open (the neutral one): its browse keeps only the last known price (Core/HouseLatest.lua); the
@@ -601,15 +633,30 @@ local function BrowseItemOf(entry, prices, recorded)
 	return (Agio.Contracts and Agio.Contracts.MakeItem) and Agio.Contracts.MakeItem(rawItem) or rawItem
 end
 
+local function ActiveAlerts()
+	local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+	if alerts and type(alerts.HasAlerts) == "function" and alerts.HasAlerts() then
+		return alerts
+	end
+	return nil
+end
+
 --- Ends a browse answer: one HouseLatest notice for the readings the house stored, and one price event for the open windows.
 ---@param prices table<string, number>
 ---@param recorded string[]
-local function FinishBrowseItems(prices, recorded)
+---@param alertEntries table[]|nil
+local function FinishBrowseItems(prices, recorded, alertEntries)
 	if #recorded > 0 and Agio.HouseLatest then
 		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), recorded, "browse")
 	end
 	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
 	Agio.PriceFeed.Publish(prices, "browse")
+	if alertEntries and #alertEntries > 0 then
+		local alerts = ActiveAlerts()
+		if alerts and type(alerts.CheckBrowse) == "function" then
+			alerts.CheckBrowse(alertEntries)
+		end
+	end
 end
 
 ---@return TWBrowseItem[]
@@ -623,13 +670,14 @@ function Query.GetBrowseItems()
 	local recorded = {}
 	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
 	local prices = {}
+	local alertEntries = ActiveAlerts() and {} or nil
 	for i = 1, #raw do
-		local item = BrowseItemOf(raw[i], prices, recorded)
+		local item = BrowseItemOf(raw[i], prices, recorded, alertEntries)
 		if item then
 			out[#out + 1] = item
 		end
 	end
-	FinishBrowseItems(prices, recorded)
+	FinishBrowseItems(prices, recorded, alertEntries)
 	return out
 end
 
@@ -645,7 +693,8 @@ function Query.BeginBrowseAnswer(from)
 		return nil
 	end
 	local pos = math.max(0, math.min(#raw, math.floor(tonumber(from) or 0)))
-	return { raw = raw, pos = pos, items = {}, prices = {}, recorded = {}, full = Api.HasFullBrowseResults() == true }
+	local alertEntries = ActiveAlerts() and {} or nil
+	return { raw = raw, pos = pos, items = {}, prices = {}, recorded = {}, alertEntries = alertEntries, full = Api.HasFullBrowseResults() == true }
 end
 
 --- Converts the next entries of a session: at most `maxEntries` of them and about `maxMs` milliseconds per call.
@@ -659,7 +708,7 @@ function Query.StepBrowseAnswer(session, maxEntries, maxMs)
 	local n = 0
 	while session.pos < #raw do
 		session.pos = session.pos + 1
-		local item = BrowseItemOf(raw[session.pos], session.prices, session.recorded)
+		local item = BrowseItemOf(raw[session.pos], session.prices, session.recorded, session.alertEntries)
 		if item then
 			session.items[#session.items + 1] = item
 		end
@@ -675,7 +724,7 @@ end
 ---@param session table
 ---@return TWBrowseItem[] items
 function Query.EndBrowseAnswer(session)
-	FinishBrowseItems(session.prices, session.recorded)
+	FinishBrowseItems(session.prices, session.recorded, session.alertEntries)
 	return session.items
 end
 
@@ -967,6 +1016,62 @@ local function StorePrice(keyStr, copper)
 	Agio.History365.RecordLiveMin(keyStr, copper)
 end
 
+--- Cheapest unit price offered by another player for the exact base item (no variant suffix/level).
+--- Skips the player's own auctions and other variants. Returns 0 when none is found.
+---@param itemKey table|nil
+---@param itemID number|nil
+---@return number copper
+local function CheapestNonOwnerOfAnswer(itemKey, itemID)
+	if itemID then
+		if not Api.CanReadCommodityResults() then
+			return 0
+		end
+		local n = SafeNum(Api.GetNumCommoditySearchResults(itemID)) or 0
+		for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+			local r = Api.GetCommoditySearchResultInfo(itemID, i)
+			if r then
+				local unit = SafeNum(r.unitPrice) or 0
+				if unit > 0 then
+					local qty = SafeNum(r.quantity) or 0
+					local owned = SafeNum(r.numOwnerItems) or 0
+					local isOwner = SafeBool(r.containsOwnerItem)
+					local hasOther = (not isOwner) or (qty > owned and owned > 0)
+					if hasOther then
+						return unit
+					end
+				end
+			end
+		end
+		return 0
+	end
+	if type(itemKey) ~= "table" or not Api.CanReadItemResults() then
+		return 0
+	end
+	if not Agio.ItemKey.IsBaseVariant(itemKey) then
+		return 0
+	end
+	local n = SafeNum(Api.GetNumItemSearchResults(itemKey)) or 0
+	local maxStack = MaxStackFor(itemKey.itemID)
+	for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+		local r = Api.GetItemSearchResultInfo(itemKey, i)
+		if r and not SafeBool(r.containsOwnerItem) then
+			local rowKey = r.itemKey
+			local sameVariant = (type(rowKey) ~= "table") or Agio.ItemKey.IsBaseVariant(rowKey) == true
+			if sameVariant then
+				local buyout = SafeNum(r.buyoutAmount) or SafeNum(r.buyoutPrice) or 0
+				if buyout > 0 then
+					if tonumber(maxStack) == 1 then
+						return buyout
+					end
+					local qty = SafeNum(r.quantity) or 1
+					return math.floor(buyout / math.max(1, qty))
+				end
+			end
+		end
+	end
+	return 0
+end
+
 --- The central recorder of the item search answers. It runs once per answer, from the event of the answer, whichever window asked
 --- for it and whichever item is selected: `keyStr` and `itemKey` (or `itemID` for a commodity) name the event's own item. An answer
 --- with no priced offer stores nothing here: an absence is recorded only by the caller that knows the empty answer is the item's
@@ -984,6 +1089,16 @@ local function RecordItemAnswer(keyStr, itemKey, itemID)
 	StorePrice(keyStr, copper)
 	-- The open windows that use the item are told once the stores hold the reading.
 	Agio.PriceFeed.Publish({ [keyStr] = copper }, "search")
+	local alerts = ActiveAlerts()
+	if alerts and type(alerts.CheckSearch) == "function" then
+		local id = itemID or (itemKey and tonumber(itemKey.itemID))
+		if id and id > 0 and alerts.Wants(id) then
+			local otherCopper = CheapestNonOwnerOfAnswer(itemKey, itemID)
+			if otherCopper > 0 then
+				alerts.CheckSearch(id, otherCopper, false)
+			end
+		end
+	end
 	Agio.Log("debug", LOG, "search.answer.stored", "Cheapest unit price of a search answer stored", {
 		key = keyStr, copper = copper, commodity = itemID ~= nil,
 	})

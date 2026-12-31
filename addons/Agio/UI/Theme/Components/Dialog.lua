@@ -488,6 +488,12 @@ function Dialog.Show(opts)
   return veil
 end
 
+--- The open dialog frame, or nil when no dialog is shown.
+---@return AgioThemeDialog|nil
+function Dialog.Active()
+  return activeDialog
+end
+
 --- Closes the open dialog as a cancel (its onCancel runs). The QA tester calls it so a dialog left open by the player
 --- or by an earlier state never appears above a test's window. Returns true when a dialog was open.
 ---@return boolean closed

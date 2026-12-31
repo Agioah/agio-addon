@@ -420,15 +420,16 @@ local function EnsureGateListener()
 end
 
 -- Folds one replicate row into the per-item facts of the scan: the lowest unit price (buyout / count), the units
--- and the listings. Only real counts are kept; no market value is derived from them.
+-- and the listings. Only real counts are kept; no market value is derived from them. True when the row was counted: its
+-- fields are readable and priced.
 local function AccumulateRow(byItem, itemID, count, buyoutPrice)
 	if IsSecret(itemID) or IsSecret(count) or IsSecret(buyoutPrice) then
-		return
+		return false
 	end
 	local id = tonumber(itemID)
 	local buyout = tonumber(buyoutPrice)
 	if not id or id <= 0 or not buyout or buyout <= 0 then
-		return
+		return false
 	end
 	local qty = math.floor(tonumber(count) or 1)
 	if qty < 1 then
@@ -436,7 +437,7 @@ local function AccumulateRow(byItem, itemID, count, buyoutPrice)
 	end
 	local unitPrice = math.floor(buyout / qty)
 	if unitPrice <= 0 then
-		return
+		return false
 	end
 	local row = byItem[id]
 	if not row then
@@ -448,6 +449,7 @@ local function AccumulateRow(byItem, itemID, count, buyoutPrice)
 	end
 	row.totalQty = row.totalQty + qty
 	row.listings = row.listings + 1
+	return true
 end
 
 -- Stores one item of a Full Scan: its last known price in the house of the scan (HouseLatest, every house) and, through
@@ -608,6 +610,10 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 			end
 		end
 		EmitFullScanFinished("done", totalItems)
+		local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+		if alerts and type(alerts.EndScan) == "function" then
+			alerts.EndScan(partial)
+		end
 	end
 
 	StepWrite()
@@ -669,6 +675,8 @@ local function ProcessReplicateList()
 	local byItem = {}
 	local idx = 0
 	local todayKey = DayKey()
+	local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+	local checkAlerts = alerts and type(alerts.BeginScan) == "function" and alerts.BeginScan() or nil
 
 	local StepRead
 	StepRead = function()
@@ -695,7 +703,10 @@ local function ProcessReplicateList()
 		for i = idx, limit do
 			local row = Api.GetReplicateItemRow(i)
 			if row then
-				AccumulateRow(byItem, row.itemID, row.count, row.buyout)
+				-- A row with a protected or unreadable field stops at the accumulator: the alerts never see it.
+				if AccumulateRow(byItem, row.itemID, row.count, row.buyout) and checkAlerts then
+					checkAlerts(i, row.itemID, row.count, row.buyout)
+				end
 			end
 		end
 		idx = limit + 1
@@ -905,6 +916,12 @@ end
 -- Test hook: runs the real REPLICATE_ITEM_LIST_UPDATE handler once, as the client would after ReplicateItems.
 function Scanner.HandleReplicateListForTests()
 	OnReplicateItemListUpdate()
+end
+
+-- Test hook: runs the read pipeline of a scan over the client's replicate list, as after it has settled.
+function Scanner.ReadReplicateForTests()
+	BeginFullScan("own", "processing")
+	ProcessReplicateList()
 end
 
 ---@return boolean, string|number

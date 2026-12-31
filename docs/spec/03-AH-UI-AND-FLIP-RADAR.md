@@ -1197,11 +1197,44 @@ auction house.
   the Auction House or reloading the client; an unknown stored value reads as Manual. Items without the chosen value go last;
   ties keep stored order. Each block (root, each group, unresolved) sorts on its own.
 - **Rows.** Item icon, quality-coloured name, compact price and coloured % of market; an unresolved text shows the `?` icon,
-  italic text and `—` as price. The hover `⋯` menu (`Más acciones`) offers `Buscar en la subasta`, `Mover a <grupo>` /
-  `Sin grupo` (when the active list has groups and the item is in a group) and `Quitar de la lista`; the unresolved row only
-  offers `Quitar de la lista`. Removing takes an item out of the active list root and groups; a row click shows the item in the
-  Buy tab (`AHFrame.ShowBuyItem`, same selection as the Buy list) and the row highlight follows the Buy tab selection
-  (`AH_BUY_SELECTION_CHANGED`, `AHFrame.GetBuyItemId`). Hovering an item row shows the game item tooltip.
+  italic text and `—` as price. The hover `⋯` menu (`Más acciones`) offers `Buscar en la subasta`, `Avisar a este precio...`
+  (icon `bell`), `Mover a <grupo>` / `Sin grupo` (when the active list has groups and the item is in a group) and
+  `Quitar de la lista`; the unresolved row only offers `Quitar de la lista`. Removing takes an item out of the active list root
+  and groups; a row click shows the item in the Buy tab (`AHFrame.ShowBuyItem`, same selection as the Buy list) and the row
+  highlight follows the Buy tab selection (`AH_BUY_SELECTION_CHANGED`, `AHFrame.GetBuyItemId`). Hovering an item row shows the
+  game item tooltip.
+- **Price alerts (#222).** From an item's `⋯` menu, `Avisar a este precio...` / `Tell me at this price...` opens a dialog where
+  the player enters, changes or removes a target unit price (in gold, silver and copper, e.g. `10g 50s`; empty or the remove
+  button clears it). A text that is not a price is refused and the dialog says why, keeping what was typed. A thousands
+  separator is refused (`1.500g` or `1,500g`: a point or comma followed by exactly three digits is never read as decimals).
+  The target is saved on the item record as `alertCopper` by `BuyLists`; old saved lists without it keep loading normally, and
+  `PrebuiltLists.WouldLoseChanges` / `Reset` treat it as player data so a reset that would remove it asks first. Setting,
+  changing and removing an alert each keep an undo step. **Edit as text** keeps the alert of every item that stays in the list.
+  Exported lists, and lists imported as new, carry no alerts.
+  The rule lives in the pure module `Agio_AH/Modules/BuyAlerts.lua`. When a search, a refresh or a Full Scan reads the item
+  live in the open house at or below `alertCopper` per unit, Agio shows an in-game toast only (never the bell) with the item
+  name, the price found and the player's target; many items found in one scan produce one toast with the count instead of a row
+  of toasts. Each alert fires once per drop and arms again only after the item has been read above its target (a reading of the
+  player's own auction above the target counts too). The fired state
+  belongs to the house where the item was read and survives closing the house, until the client is reloaded. Saved, imported or
+  synced prices never trigger an alert, nor does the total price of a stack. Alerts never buy and never send a search. Their one
+  request: when the house opens and the player has at least one alert, Agio asks once for the player's own auctions through the
+  shared query service, behind anything the player does; it never asks again for this in that visit, and asks nothing when there
+  is no alert. Refused or unanswered, there is no toast and no retry loop: the own auctions stay as the client knows them. When no alert is set, a scan pays no extra work; with alerts set, each row does one lookup by item id,
+  and only the rows of an item with an alert read more (their link, and their owner).
+- **Price alerts: another variant.** A reading never fires for another variant of the item: a random suffix, or an item level
+  other than the base level of the item. While the base level is not known, Agio asks the client for it and does not judge that
+  reading; the next one is judged. In a Full Scan the variant is read from the auction link, and a row of an alerted item with
+  no readable link is not judged.
+- **Price alerts: the player's own auctions** never fire.
+  - A search skips them. A refresh or a browse that says the player has an auction of the item fires only when the price it
+    shows is lower than the player's own lowest unit price for that variant, as the list of own auctions of the client holds it
+    (and the auctions posted through Agio in this session, until the client's list is read
+    again or the auction is cancelled). While that list holds no auction of the item, nothing fires from
+    that row. Limit: an auction posted outside Agio after the list was last read is not known, and may fire.
+  - A Full Scan skips the rows whose owner is one of the player's characters. A row with no owner name does not fire when the
+    player is known to have an auction of that item (the own auctions captured for the inventory, the client's list, or an
+    auction posted through Agio in this session). Limit: an auction Agio has never seen is not known.
 - **Groups.** A chevron header with the name in small caps and its count; a click collapses/opens it. Hover `⋯` offers
   `Renombrar` and `Borrar el grupo` (items stay in the list root). An open empty group shows `Vacío. Arrastra objetos aquí o usa «Mover a» en su
 menú.` It wraps to a second line at the narrowest window and is never cut. The unresolved group is always last, stays open, has no group actions and uses warning styling.

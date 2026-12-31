@@ -158,9 +158,26 @@ if Agio.Strings and Agio.Strings.Register then
 		menu_delete_list = { es = "Borrar la lista", en = "Delete the list" },
 		menu_undo = { es = "Deshacer: %s", en = "Undo: %s" },
 		menu_find_ah = { es = "Buscar en la subasta", en = "Search in the auction house" },
+		menu_price_alert = { es = "Avisar a este precio...", en = "Tell me at this price..." },
 		menu_move_to = { es = "Mover a", en = "Move to" },
 		menu_no_group = { es = "Sin grupo", en = "No group" },
 		menu_remove = { es = "Quitar de la lista", en = "Remove from the list" },
+		alert_title = { es = "Aviso de precio", en = "Price alert" },
+		alert_body = {
+			es = "Precio por unidad para «%s»\nUsa g, s o c (ej.: %s). Vacío para quitar.",
+			en = "Unit price for «%s»\nUse g, s or c (e.g. %s). Leave empty to remove.",
+		},
+		alert_thousands = {
+			es = "No uses separador de miles: escribe, por ejemplo, %s.",
+			en = "Do not use a thousands separator: type, for example, %s.",
+		},
+		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
+		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
+		alert_removed = { es = "Aviso quitado de %s.", en = "Alert removed from %s." },
+		alert_invalid = {
+			es = "Escribe un precio válido con g, s o c (ej.: %s).",
+			en = "Type a valid price with g, s or c (e.g. %s).",
+		},
 		menu_group_rename = { es = "Renombrar", en = "Rename" },
 		menu_group_delete = { es = "Borrar el grupo", en = "Delete the group" },
 		tip_refresh = { es = "Actualizar los precios de la lista activa", en = "Refresh the active list's prices" },
@@ -213,6 +230,8 @@ if Agio.Strings and Agio.Strings.Register then
 		undo_add_item = { es = "Agregar %s", en = "Add %s" },
 		undo_remove_item = { es = "Quitar %s", en = "Remove %s" },
 		undo_move_item = { es = "Mover %s", en = "Move %s" },
+		undo_set_alert = { es = "Aviso para %s", en = "Alert for %s" },
+		undo_remove_alert = { es = "Quitar aviso de %s", en = "Remove alert for %s" },
 		undo_import = { es = "Importar listas", en = "Import lists" },
 		undo_edit = { es = "Editar como texto", en = "Edit as text" },
 		undone = { es = "Deshecho: %s", en = "Undone: %s" },
@@ -2544,6 +2563,9 @@ F.OpenRowMenu = function(row)
 		{ label = T("menu_find_ah"), icon = "search", onClick = function()
 			F.LoadItem(id)
 		end },
+		{ label = T("menu_price_alert"), icon = "bell", onClick = function()
+			F.AskPriceAlert(id)
+		end },
 	}
 	local groups = {}
 	for i = 1, #active.groups do
@@ -2585,7 +2607,7 @@ F.OpenRowMenu = function(row)
 	items[#items + 1] = { label = T("menu_remove"), icon = "trash", onClick = function()
 		RemoveRowEntry(row)
 	end }
-	Theme.Menu.Show(row._more, items)
+	Theme.Menu.Show(row._more, items, { align = "right" })
 end
 
 F.OpenGroupMenu = function(group, anchor)
@@ -2815,6 +2837,76 @@ F.FinishNewGroup = function(how)
 	F.Render()
 end
 
+local function Alerts()
+	return Agio.MODULES.BuyAlerts
+end
+
+F.AskPriceAlert = function(id)
+	local active = ActiveList()
+	local alerts = Alerts()
+	if not active or not id or not alerts then
+		return
+	end
+	local name = NameOf(id)
+	local current = Model().GetItemAlert(active, id)
+	local example = alerts.FormatInput(105000)
+	-- Sets or clears the alert and keeps one undo step when the value changed, so "Undo" never reverts it unnamed.
+	local function Save(copper)
+		local before = Model().GetItemAlert(active, id)
+		local snap = Snap(T(copper and "undo_set_alert" or "undo_remove_alert", name))
+		local ok, why = Model().SetItemAlert(active, id, copper)
+		if not ok then
+			Toast(RefuseNameText(why, name), "warn")
+			return
+		end
+		if before ~= copper then
+			Commit(snap)
+		end
+		if copper then
+			Toast(T("alert_saved", name, Agio.Money.FormatCompact(copper)), "success")
+		else
+			Toast(T("alert_removed", name), "info")
+		end
+		EmitListsChanged()
+		F.Render()
+	end
+	local function Open(initial, problem)
+		local body = T("alert_body", name, example)
+		local actions = nil
+		if current then
+			actions = {
+				{
+					text = T("alert_remove"),
+					variant = "default",
+					onClick = function()
+						Save(nil)
+					end,
+				},
+			}
+		end
+		Theme.Dialog.Show({
+			title = T("alert_title"),
+			width = 420,
+			body = problem and (problem .. "\n" .. body) or body,
+			input = { value = initial or "", placeholder = example, maxLetters = 32 },
+			actions = actions,
+			ok = { text = T("btn_save"), variant = "primary" },
+			cancel = T("btn_cancel"),
+			onOk = function(dialog)
+				local raw = dialog:GetInput() or ""
+				local copper, reason = alerts.ParsePrice(raw)
+				if reason == "invalid" or reason == "thousands" then
+					Agio.Log("info", K.LOG, "alert.price.refused", "Price alert text refused", { reason = reason, itemID = id })
+					Open(raw, reason == "thousands" and T("alert_thousands", alerts.FormatInput(15000000)) or T("alert_invalid", example))
+					return
+				end
+				Save(copper)
+			end,
+		})
+	end
+	Open(current and alerts.FormatInput(current) or "")
+end
+
 F.AskRenameGroup = function(group)
 	if not group or group.unresolved == true or not TopListOf(group) then
 		return
@@ -2937,7 +3029,8 @@ local function NodeSig(node, includeName)
 	end
 	for i = 1, #(node.items or {}) do
 		local r = node.items[i]
-		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or "")))
+		local alert = r.alertCopper and ("@A:" .. tostring(r.alertCopper)) or ""
+		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or ""))) .. alert
 	end
 	for i = 1, #(node.groups or {}) do
 		local g = node.groups[i]

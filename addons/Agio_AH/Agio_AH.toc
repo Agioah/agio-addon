@@ -33,6 +33,7 @@ Modules\Buy\Purchase.lua
 Modules\Buy\BuyQueries.lua
 Modules\ShoppingLists.lua
 Modules\BuyLists.lua
+Modules\BuyAlerts.lua
 Modules\BuyListsTransfer.lua
 Modules\SellPlanner.lua
 Modules\OfferColumns.lua
