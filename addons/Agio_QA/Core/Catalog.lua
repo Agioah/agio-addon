@@ -1934,7 +1934,9 @@ Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 end)
 
 -- Disenchant window scenes (#203): invented sample data on throwaway stores only.
-local function DisenchantScene(ctx, stateOverrides, withItems, withSession)
+---@param extra table|nil more fields of the sample data (hidden, hiddenView, setsUnreadable, reason) and `edit`, a function that
+--- changes the bag items
+local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extra)
 	local win = Agio.UI and Agio.UI.DisenchantWindow
 	if not Need(ctx, "Agio_Professions", win and Agio.DisenchantPlanner) then
 		return
@@ -1997,12 +1999,18 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession)
 		{ bag = 0, slot = 3, itemID = DE_ITEM_3, itemGUID = "QA-GUID-3", link = "item:" .. DE_ITEM_3, name = Fixtures.ItemNameOf(DE_ITEM_3) or tostring(DE_ITEM_3), quality = 2, icon = 133633, stackCount = 1, isLocked = false },
 	} or {}
 	local sampleSession = withSession and { count = 2, materials = { [16203] = 2, [16204] = 3 } } or Agio.DisenchantPlanner.NewSession()
+	local more = extra or {}
+	if more.edit then
+		more.edit(bagItems, { DE_ITEM_1, DE_ITEM_2, DE_ITEM_3 })
+	end
 	win.SetDataSource({
 		bagItems = bagItems,
 		state = state,
 		equipmentSet = {},
-		hidden = {},
-		spellName = "Disenchant",
+		hidden = more.hidden or {},
+		hiddenView = more.hiddenView,
+		setsUnreadable = more.setsUnreadable,
+		reason = more.reason,
 		session = sampleSession,
 	})
 	ctx.onClose(function()
@@ -2019,7 +2027,33 @@ Add("disenchant_session", "t_disenchant_session", function(ctx) DisenchantScene(
 Add("disenchant_empty", "t_disenchant_empty", function(ctx) DisenchantScene(ctx, nil, false, false) end)
 Add("disenchant_no_enchanting", "t_disenchant_no_enchanting", function(ctx) DisenchantScene(ctx, { hasEnchanting = false }, true, false) end)
 Add("disenchant_low_skill", "t_disenchant_low_skill", function(ctx) DisenchantScene(ctx, { skillRank = 50 }, true, false) end)
-Add("disenchant_combat", "t_disenchant_combat", function(ctx) DisenchantScene(ctx, { inCombat = true }, true, false) end)
+Add("disenchant_skill_mixed", "t_disenchant_skill_mixed", function(ctx) DisenchantScene(ctx, { skillRank = 100 }, true, false) end)
+Add("disenchant_scroll", "t_disenchant_scroll", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { edit = function(items, ids)
+		for slot = #items + 1, 20 do
+			local copy = {}
+			for k, v in pairs(items[(slot - 1) % #ids + 1]) do
+				copy[k] = v
+			end
+			copy.slot, copy.itemGUID = slot, "QA-GUID-" .. slot
+			items[slot] = copy
+		end
+	end })
+end)
+Add("disenchant_left_out", "t_disenchant_left_out", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { edit = function(items) items[2].isBound = true end })
+end)
+Add("disenchant_some_hidden", "t_disenchant_some_hidden", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { hidden = { [900008] = true } })
+end)
+Add("disenchant_hidden", "t_disenchant_hidden", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { hidden = { [10776] = true, [900008] = true }, hiddenView = true })
+end)
+Add("disenchant_new_target", "t_disenchant_new_target", function(ctx) DisenchantScene(ctx, nil, true, false, { reason = "new_target" }) end)
+Add("disenchant_uncertain", "t_disenchant_uncertain", function(ctx) DisenchantScene(ctx, nil, true, false, { reason = "target_uncertain" }) end)
+Add("disenchant_sets_unreadable", "t_disenchant_sets_unreadable", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { setsUnreadable = true })
+end)
 Add("disenchant_bags_full", "t_disenchant_bags_full", function(ctx) DisenchantScene(ctx, { bagsFull = true }, true, false) end)
 Add("disenchant_loot_open", "t_disenchant_loot_open", function(ctx) DisenchantScene(ctx, { lootOpen = true }, true, false) end)
 Add("disenchant_casting", "t_disenchant_casting", function(ctx) DisenchantScene(ctx, { isCasting = true }, true, false) end)
