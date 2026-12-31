@@ -194,25 +194,6 @@ end
 
 -- How many anchors under `root`, outside the subtree of `target`, are relative to `target`: the frames laid out against it
 -- (the cells that hang on the row itself are not counted).
-local function AnchoredTo(root, target)
-	local n = 0
-	local function Walk(w)
-		if w == target then
-			return
-		end
-		for _, p in ipairs(w.__points or {}) do
-			if p[2] == target then
-				n = n + 1
-			end
-		end
-		for _, child in ipairs(w.__children or {}) do
-			Walk(child)
-		end
-	end
-	Walk(root)
-	return n
-end
-
 -- The client globals the frames need, installed for fn and restored afterwards.
 local function WithClient(fn)
 	local globals = {
@@ -248,11 +229,15 @@ Test("Sync gate a) house row: with Agio Sync the row is shown under the legend, 
 	StartWith(true)
 	WithClient(function()
 		local panel = Agio.UI.SideChartPanel.Create(NewFrame("Frame"))
+		-- The marks show with history only: the draw runs at once and the chart reports a curve.
+		_G.C_Timer.After = function(_, callback) callback() end
+		panel.tourParts.chart.HasHistory = function() return true end
 		panel:SetItem(ITEM)
 		local row, values = HouseRowOf(panel)
 		AssertEq(Effective(row), true, "the house row is shown while Agio Sync is present")
 		AssertEq(#values, 3, "three house cells")
-		AssertTrue(AnchoredTo(panel, row) > 0, "the legend is laid out above the house row")
+		local marks = panel.tourParts.legend
+		AssertTrue(marks.__points[1][5] > row.__points[1][5], "the chart marks are laid out above the house row")
 	end)
 end)
 
@@ -278,7 +263,6 @@ Test("Sync gate a) house row: without Agio Sync the row stays, with the player's
 			local figures = Agio.UI.SideChartPanel.FiguresOf(ITEM.key, "neutral")
 			AssertEq(figures.stats and figures.stats.lowest, 12345, "the figures use the reading")
 			AssertEq(figures.stats and figures.stats.typical, nil, "a reading is never a market price")
-			AssertTrue(figures.net ~= nil and figures.net < 12345, "the net after the neutral cut")
 		end)
 		Agio.HouseLatest.Get = get
 		if not ok then

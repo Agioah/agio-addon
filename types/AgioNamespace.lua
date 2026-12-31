@@ -265,9 +265,11 @@ Agio = nil
 ---@class AgioDealsModel
 ---@field Availability function
 ---@field DEFAULT_SORT unknown
+---@field DEPOSIT_HOURS integer
 ---@field DirectionReady function
 ---@field Directions function
 ---@field EnabledDirections function
+---@field EstimateDeposit fun(row: table|nil, destHouse: string|nil): number|nil
 ---@field Filter function
 ---@field OpenDirection function
 ---@field OpenKind function
@@ -1108,6 +1110,17 @@ Agio = nil
 ---@field HasBisSyncList fun(): boolean
 ---@field GetCostValue function
 ---@field GetDemand function
+---@field IsSlowSeller fun(salesPerDay: number|nil): boolean
+---@field SLOW_SALES_PER_DAY number
+---@field BEST_TIME_MIN_DAYS integer
+---@field BEST_TIME_MIN_HOUR_DAYS integer
+---@field BEST_TIME_MIN_WEEKDAY_DATES integer
+---@field BEST_TIME_MIN_SPREAD_PCT number
+---@field GetBestTime fun(itemKey: string|number|table, nowDay: number|nil, nowHour: number|nil): table
+---@field OWN_SALES_DAYS integer
+---@field OWN_SALES_MIN_COUNT integer
+---@field RegisterOwnSalesReader fun(reader: (fun(fromDay: integer, toDay: integer): table[]|nil)|nil)
+---@field GetOwnSalesPerDay fun(itemKey: string|number|table, nowSec: number|nil): number|nil, integer
 ---@field GetHouseItemKeys function
 ---@field GetHousePrices function
 ---@field GetHouseQuote function

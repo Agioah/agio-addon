@@ -40,9 +40,10 @@ function Tooltip.Show(owner, text, anchor)
 end
 
 --- Shows a tooltip anchored to `owner` with several lines: the first is its header (the large line), the others follow in
---- the body colour and wrap. Nothing is shown for an empty list.
+--- the body colour and wrap. A line given as { text, muted = true } takes the muted colour. Nothing is shown for an empty
+--- list.
 ---@param owner Frame
----@param lines string[]
+---@param lines (string|{ text: string, muted: boolean|nil })[]
 ---@param anchor string|nil
 function Tooltip.ShowLines(owner, lines, anchor)
   local tip = _G.GameTooltip
@@ -54,7 +55,15 @@ function Tooltip.ShowLines(owner, lines, anchor)
   end
   tip:SetText(tostring(lines[1]), 1, 1, 1, 1, true)
   for i = 2, #lines do
-    tip:AddLine(tostring(lines[i]), 0.85, 0.85, 0.85, true)
+    local line = lines[i]
+    local r, g, b = 0.85, 0.85, 0.85
+    if type(line) == "table" then
+      if line.muted then
+        r, g, b = Theme.Get("muted")
+      end
+      line = line.text
+    end
+    tip:AddLine(tostring(line), r, g, b, true)
   end
   if type(tip.Show) == "function" then
     tip:Show()

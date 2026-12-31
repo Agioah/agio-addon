@@ -636,25 +636,30 @@ return function(Test, AssertEq, AssertTrue, OnCleanup)
 		EndSession()
 	end)
 
-	Test("Browse window: the price panel shows the chart and the stat cards together", function()
+	Test("Browse window: the price panel shows the chart and the rows, with the current minimum", function()
 		local panel = hooks.sideChart
 		-- The mode change clears the buy view's selection, so the item is selected after each change: with no item the panel
 		-- shows its empty state only.
-		local item = { key = "test:browse-panel", id = 5, name = "Piedra férrea", quality = 1, icon = "" }
+		local item = { key = "test:browse-panel", id = 5, name = "Piedra férrea", quality = 1, icon = "",
+			offers = { { unitPrice = 100, price = 100 } } }
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
 		panel:SetItem(item)
 		AssertEq(panel:GetModeState().chart, true, "the normal mode shows the chart")
-		AssertEq(panel:GetModeState().neutral, false, "and no stat cards in place of it")
+		AssertEq(panel:GetModeState().neutral, false, "and is not the neutral mode")
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		-- The marks show with history only: the chart reports a curve for this item.
+		local chart, hasHistory = panel.tourParts.chart, panel.tourParts.chart.HasHistory
+		chart.HasHistory = function() return true end
 		panel:SetItem(item)
+		chart.HasHistory = hasHistory
 		local state = panel:GetModeState()
 		AssertEq(state.chart, true, "browse mode keeps the chart")
-		-- The prototype's Ver subasta state (design/prototype/windows/ah.js, .ah-ppx in body[data-ahview]): the price block is
-		-- three columns (house prices and metrics, then the two stat boxes), and the chart stays above it.
-		AssertEq(state.stats, true, "and shows the two stat boxes in the three-column block (prototype Ver subasta)")
-		AssertEq(state.neutral, false, "the stat boxes do not replace the chart here: that is the neutral mode only")
+		-- Ver subasta has no offers table: the current minimum is the first row of the block (#266).
+		AssertEq(state.stats, true, "and the block of rows")
+		AssertEq(panel:GetRows().lowest.shown, true, "with the current minimum as a row")
+		AssertEq(state.neutral, false, "browse mode is never the neutral mode")
 		AssertEq(state.legend, true, "with its legend")
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()

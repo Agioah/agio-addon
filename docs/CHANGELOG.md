@@ -11,6 +11,20 @@ What changed for players in each version. The section of a version is also its t
   days of the price chart (#100).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
+- The side panel of the Auction House shows only what helps to decide: the item, the period, the chart, three coloured marks,
+  up to four figures (normal price, sales a day, break-even and the cheapest time to buy) and the price in the three houses.
+  A figure without data is not shown (#266).
+- **Cheapest** is the best weekday and 6-hour window to buy from real stored prices (14 days for weekdays, 3 days for hours);
+  its tooltip gives the percentages and the best day to sell (#217).
+- **Sales/day** adds your own from the last 14 days when you have at least 3 sales (#224).
+- The marks under the chart say what each line is when you hover them; a click hides or shows it (#266).
+- The marks are hidden while the chart has no history. In a narrow panel or with large text the house prices become three
+  rows, so a price is never cut, and the period picker moves under its label (#266).
+
+### Deals
+
+- Detail shows an estimated **Deposit (8 h)** line for the destination house without changing the profit or the order (#215).
+- Detail shows a **Slow** note when an item sells less than one unit a day; nothing is shown without sales data (#216).
 
 ### Full Scan
 
@@ -30,6 +44,7 @@ What changed for players in each version. The section of a version is also its t
   leaves the list, and closing the Auction House empties it (#252).
 - The list holds at most the 200 most profitable lots, so it stays quick to read and to check (#255).
 - When Agio cannot tell whether a lot is still for sale, it says so and asks again, instead of saying that it is gone (#255).
+- Rows show a **Slow** label when an item sells less than one unit a day; nothing is shown without sales data (#216).
 
 ### Auction House
 
