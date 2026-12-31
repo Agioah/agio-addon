@@ -573,6 +573,30 @@ return function(ctx)
 			AssertEq(finished[1].outcome, "done", "0.1 s gap list closed after 0.2 s quiet stays done")
 			local closeLog5 = LastLog("fullscan.ah_closed_arriving")
 			AssertTrue(closeLog5 ~= nil and closeLog5.data.case == "finished" and closeLog5.data.partial == false, "logs finished case for 0.1 s gaps")
+
+			-- Case 6 (A7): 5 chunks 0.1 s apart (gap == 100 ms), closed after 0.3 s quiet (300 ms >= 150 ms) -> finished.
+			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
+			ResetStore()
+			Scanner.ResetForTests()
+			Gate.ResetForTests()
+			Gate.SetStateForTests(true, false)
+			Agio.ClearLog()
+			AssertTrue(Scanner.StartFullScan(), "multi-chunk 0.1 s gap / 0.3 s quiet scan started")
+			for i = 1, 5 do
+				Scanner.HandleReplicateListForTests()
+				if i < 5 then
+					clock.Advance(0.1)
+				end
+			end
+			clock.Advance(0.3)
+			onClose()
+			clock.Advance(1.0)
+			AssertEq(markedFull, 1, "A7: HouseLatest.MarkFullScan is called for 0.1 s gaps closed after 0.3 s quiet")
+			AssertEq(markedDay, 1, "A7: UsualPrice.MarkScanDay is called for 0.1 s gaps closed after 0.3 s quiet")
+			AssertEq(#finished, 1, "A7: one FULL_SCAN_FINISHED emitted")
+			AssertEq(finished[1].outcome, "done", "A7: 0.1 s gap list closed after 0.3 s quiet stays done")
+			local closeLog6 = LastLog("fullscan.ah_closed_arriving")
+			AssertTrue(closeLog6 ~= nil and closeLog6.data.case == "finished" and closeLog6.data.partial == false, "A7: logs finished case for 0.3 s quiet")
 		end)
 
 		if unsub then unsub() end

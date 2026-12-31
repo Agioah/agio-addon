@@ -1060,6 +1060,54 @@ return function(Test, AssertEq, AssertTrue)
 		ctl.Widgets.sendSearchBox:SetText("")
 	end)
 
+	Run("Mail panel: Send follows text, tick, clear and mode without a full redraw and keeps tooltip while disabled (A1)", function()
+		local c = Setup()
+		local ctl = Ctl()
+		local w = ctl.Widgets
+		w.sendSearchBox:SetText("Hilo")
+		w.sendSearchBox._scripts.OnTextChanged(w.sendSearchBox, true)
+		AssertEq(w.sendBtn:IsEnabled(), false, "disabled after typing with nothing ticked")
+		-- Tick one item: Send enables without ctl.Refresh().
+		Click(FindPreviewRow(1001))
+		AssertEq(w.sendBtn:IsEnabled(), true, "enabled after ticking an item")
+		-- Send it; finish the send so the tick clears while text stays, so Send disables.
+		Click(w.sendBtn)
+		FSM.OnWoWEvent("MAIL_SEND_SUCCESS")
+		RunTimers(c, nil)
+		AssertEq(FSM.IsBusy(), false, "FSM is idle after MAIL_SEND_SUCCESS")
+		AssertEq(w.sendBtn:IsEnabled(), false, "disabled after send clears the tick while text remains")
+		-- Tick the second item without a refresh: Send must enable again.
+		Click(FindPreviewRow(1003))
+		AssertEq(ctl.Selection()[1003], true, "second item is ticked")
+		AssertEq(w.sendBtn:IsEnabled(), true, "enabled after ticking second item without Refresh")
+		-- Confirm the disabled button opts into hover scripts so its tooltip can show in game.
+		local panelSrc = assert(io.open("Agio_Mail/UI/MailPanel.lua", "r")):read("*a")
+		AssertTrue(panelSrc:find("sendBtn:SetMotionScriptsWhileDisabled(true)", 1, true) ~= nil,
+			"Send button enables motion scripts while disabled")
+		w.sendSearchBox:SetText("")
+		w.sendSearchBox._scripts.OnTextChanged(w.sendSearchBox, true)
+	end)
+
+	Run("Mail panel: Send box only falls back to fuzzy matching when nothing else matches (A8)", function()
+		Setup({
+			bag = {
+				{ itemID = 2001, name = "Lingote de cobre", stackCount = 1 },
+				{ itemID = 2002, name = "Cofre de roble", stackCount = 1 },
+			},
+		})
+		local ctl = Ctl()
+		local w = ctl.Widgets
+		w.sendSearchBox:SetText("cobre")
+		w.sendSearchBox._scripts.OnTextChanged(w.sendSearchBox, true)
+		AssertTrue(FindPreviewRow(2001) ~= nil, "cobre finds Lingote de cobre")
+		AssertEq(FindPreviewRow(2002), nil, "cobre does not mix in fuzzy Cofre de roble")
+		w.sendSearchBox:SetText("cobfe")
+		w.sendSearchBox._scripts.OnTextChanged(w.sendSearchBox, true)
+		AssertTrue(FindPreviewRow(2001) ~= nil, "cobfe falls back to fuzzy Lingote de cobre")
+		w.sendSearchBox:SetText("")
+		w.sendSearchBox._scripts.OnTextChanged(w.sendSearchBox, true)
+	end)
+
 	Run("Mail panel: clearing the SQL search box refreshes the preview and the browsing list", function()
 		Setup()
 		local ctl = Ctl()

@@ -136,6 +136,20 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(hasText, false, "text rule is not offered when strict match finds nothing in bags")
 	end)
 
+	Test("Search integration: MailAlts.AddChoices offers text rule when bags have no wide match (A5)", function()
+		local choices = Alts.AddChoices("Miner", "lino", {
+			rules = {},
+			bag = {},
+		})
+		local hasText = false
+		for i = 1, #choices do
+			if choices[i].kind == "text" and choices[i].v == "lino" then
+				hasText = true
+			end
+		end
+		AssertEq(hasText, true, "text rule is offered with empty bags")
+	end)
+
 	Test("Search integration: MailAlts.TargetOf keeps saved text rules strict", function()
 		local rules = {
 			{ kind = "text", v = "lingote de cobre", alt = "Miner" },
@@ -500,6 +514,83 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Search integration #258 (A2): ambiguous answer with one unsold item still lists the 29 live items", function()
+		WithMultiSearchHarness(function(env)
+			local savedSendBrowse = env.Api.SendBrowseQuery
+			env.Query.Browse = env.savedQueryBrowse
+			env.Api.SendBrowseQuery = function() return true end
+			env.Api.Has = function(name)
+				if name == "SearchForItemKeys" or name == "GetBrowseResults" or name == "HasFullBrowseResults"
+					or name == "RequestMoreBrowseResults" or name == "SendBrowseQuery" then
+					return true
+				end
+				return env.savedApiHas(name)
+			end
+			env.batchCalls, env.browseCalls = {}, {}
+			env.batchHandler = function() end
+			env.buy:SearchText("lino prueba 1")
+			env.RunTimers(env.Now() + 1)
+			env.buy:SearchText("lino prueba 1; cobre prueba 1")
+			env.RunTimers(env.Now() + 1)
+			local b1 = env.batchCalls[#env.batchCalls]
+			-- Real answer arrives with 29 live items (1 not for sale) while the first query is still unanswered.
+			env.clientResults = {}
+			for i = 1, #b1 - 1 do
+				env.clientResults[#env.clientResults + 1] = env.MakeRow(b1[i].itemID)
+			end
+			env.clientFull = true
+			env.EmitBrowseUpdated()
+			env.DrainTimers()
+			local live, unsold = env.CountByKind()
+			AssertEq(live, #b1 - 1, "A2: 29 live items are listed even when 1 item is not for sale")
+			AssertEq(unsold, 0, "A2: nothing is listed as unsold from an ambiguous answer")
+			env.Api.SendBrowseQuery = savedSendBrowse
+		end)
+	end)
+
+	Test("Search integration #258 (A3): lost batch with unsold items retries a bounded number of times and lists batch 3", function()
+		WithMultiSearchHarness(function(env)
+			env.batchCalls, env.browseCalls, env.moreCalls = {}, {}, 0
+			local batch2Dropped = false
+			env.batchHandler = function(_, itemKeys)
+				if not batch2Dropped and #env.batchCalls == 2 then
+					batch2Dropped = true
+					return
+				end
+				-- Leave 2 items unsold in every answered batch.
+				for i = 1, math.max(0, #itemKeys - 2) do
+					env.clientResults[#env.clientResults + 1] = env.MakeRow(itemKeys[i].itemID)
+				end
+				env.clientFull = true
+				env.EmitBrowseUpdated()
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			local live = env.CountByKind()
+			AssertTrue(live > 100, "A3: batches 1, 2 (retried) and 3 all list their live items (got " .. live .. ")")
+			AssertEq(#env.batchCalls, 4, "A3: exactly 4 batch requests (b1, b2 lost, b2 retry, b3)")
+		end)
+	end)
+
+	Test("Search integration #258 (A4): empty first batch and unanswered second batch end loading cleanly", function()
+		WithMultiSearchHarness(function(env)
+			env.batchCalls, env.browseCalls, env.moreCalls = {}, {}, 0
+			local batch1Done = false
+			env.batchHandler = function()
+				if not batch1Done then
+					batch1Done = true
+					env.clientFull = true
+					env.EmitBrowseUpdated()
+					return
+				end
+				-- Batch 2 never answers.
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			AssertEq(env.buy:IsListLoadingForTests(), false, "A4: loading ends after bounded retries")
+		end)
+	end)
+
 	Test("Search integration #251 (finding 11): comma search normalizes at most SEARCH_SLICE names per frame", function()
 		WithMultiSearchHarness(function(env)
 			local normCalls = 0
@@ -801,7 +892,7 @@ return function(Test, AssertEq, AssertTrue)
 			buy:SearchText("lino, cobre")
 			DrainTimers()
 			local liveC, unsoldC = CountByKind()
-			AssertEq(liveC, 50, "batch 1 live items appear")
+			AssertEq(liveC, 70, "batch 1 and batch 3 live items appear after batch 2 exhausts its retries")
 			AssertEq(unsoldC, 0, "unanswered batch 2 items are NEVER listed as unsold")
 
 			-- Scenario D: batch 2 returns partial (25 items, full=false), then rest on RequestMoreBrowseResults.

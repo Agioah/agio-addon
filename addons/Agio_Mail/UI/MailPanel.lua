@@ -307,7 +307,7 @@ local function BuildFrame()
 
 	-- Forward declarations: the reader, the selection and the send actions call each other.
 	local OpenReader, CloseReader, ReloadReader, RenderReader, RenderReaderActions, RenderOpenButtons
-	local ReaderAct, RenderPreview, RenderInbox, RenderStatus, RenderSelectionHeader, ScheduleOpenRender
+	local ReaderAct, RenderPreview, RenderInbox, RenderStatus, RenderSelectionHeader, ScheduleOpenRender, RenderSendLock
 	local RenderHistory, RenderHistoryRows, RenderAlts, RefreshAlts, SetSendChoice, UpdateHeader, SetBoxView
 	local RenderHistoryReader, UpdateHistoryVisibility
 	local ContactClassOf
@@ -1840,6 +1840,9 @@ local function BuildFrame()
 		NMailSendPanel.clearSelLbl:SetText(T("mail_clear_selection"))
 		local clearW = Int((NMailSendPanel.clearSelLbl:GetStringWidth() or 0) + 4)
 		NMailSendPanel.clearSelBtn:SetWidth(math.max(clearW, 16))
+		if RenderSendLock then
+			RenderSendLock()
+		end
 		if n == 0 or sendChoice ~= "sel" or showIgnored then
 			NMailSendPanel.selCountTxt:Hide()
 			NMailSendPanel.clearSelBtn:Hide()
@@ -1959,18 +1962,6 @@ local function BuildFrame()
 		local isBlank = not wideParts or #wideParts == 0
 		-- The list shows what the wide item search matches (all sendable items when it is blank): browsing only.
 		local _, summary = MailFSM.BuildSendBatches(nil, nil, true)
-		local list = {}
-		local seen = {}
-		for i = 1, #(summary.items or {}) do
-			local it = summary.items[i]
-			local matchOk = isBlank or not Agio.ItemMatch or Agio.ItemMatch.MatchesWide(it.name or "", wideParts, true)
-			if matchOk then
-				list[#list + 1] = it
-				if it.itemID then
-					seen[it.itemID] = true
-				end
-			end
-		end
 		local locked = (MailFSM and MailFSM.GetBagLockedItems and MailFSM.GetBagLockedItems()) or {}
 		local hiddenList = (MailFSM and MailFSM.GetHiddenItems and MailFSM.GetHiddenItems()) or {}
 		local hiddenSet = {}
@@ -1980,16 +1971,29 @@ local function BuildFrame()
 				hiddenSet[h.id] = true
 			end
 		end
+		local candidates = {}
+		local seen = {}
+		for i = 1, #(summary.items or {}) do
+			local it = summary.items[i]
+			candidates[#candidates + 1] = it
+			if it.itemID then
+				seen[it.itemID] = true
+			end
+		end
 		for i = 1, #locked do
 			local l = locked[i]
 			local id = l.itemID or l.id
 			if id and not seen[id] and not hiddenSet[id] then
-				local matchOk = isBlank or not Agio.ItemMatch or Agio.ItemMatch.MatchesWide(l.name or "", wideParts, true)
-				if matchOk then
-					seen[id] = true
-					list[#list + 1] = l
-				end
+				seen[id] = true
+				candidates[#candidates + 1] = l
 			end
+		end
+		-- Use FilterWide so typing corrections apply only when nothing else matches (#251).
+		local list = candidates
+		if not isBlank and Agio.ItemMatch then
+			list = Agio.ItemMatch.FilterWide(candidates, expr, function(it, parts, allowFuzzy)
+				return Agio.ItemMatch.MatchesWide(it.name or "", parts, allowFuzzy)
+			end)
 		end
 		NMailSendPanel.previewItems = list
 		-- A selected item is dropped when it is no longer sendable (sent, moved, bound or locked). The search does not
@@ -2010,6 +2014,9 @@ local function BuildFrame()
 		RenderSelectionHeader()
 		NMailSendPanel.RenderPreviewRows(false)
 		UpdateHeader()
+		if RenderSendLock then
+			RenderSendLock()
+		end
 	end
 
 	-- =========================================================================
@@ -2586,7 +2593,7 @@ local function BuildFrame()
 	-- =========================================================================
 	-- The send lock: while the FSM is busy (a send, an Open All pass or a take queue), Enviar, every item row and the Limpiar link look disabled and do nothing
 	-- (MailFSM.Send refuses while busy). Re-run on every FSM change, so the look follows the send.
-	local function RenderSendLock()
+	RenderSendLock = function()
 		local frozen = BulkSendRunning()
 		SetEnabledLook(NMailSendPanel.sendBtn, not frozen and not SendBlockedByText())
 		if NMailSendPanel.sendModePicker then
@@ -2941,6 +2948,7 @@ local function BuildFrame()
 		Enviar()
 	end))
 	-- HookScript, not SetScript: the theme already hooks the hover look of its buttons.
+	NMailSendPanel.sendBtn:SetMotionScriptsWhileDisabled(true)
 	NMailSendPanel.sendBtn:HookScript("OnEnter", function(self)
 		ShowSendTip(self)
 	end)

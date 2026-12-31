@@ -1874,13 +1874,27 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				browseAwaiting = true
 				return true
 			end
-			-- Current batch received no answer at all: send this same batch again instead of RequestMoreBrowseResults.
+			-- Current batch received no answer at all: resend it a bounded number of times, then advance or end cleanly.
 			if job.multi.batchIdx > 0 and not job.multi.batchGotAnswer then
-				job.consumed, job.catchUp, job.emptyRun = 0, 0, 0
-				job.multi.batchFull = false
-				job.multi.batchSent = false
-				local sent, sendReason = job.send("sniper")
-				return sent ~= false, sendReason
+				job.multi.batchRetries = job.multi.batchRetries or {}
+				local tries = job.multi.batchRetries[job.multi.batchIdx] or 0
+				if tries < 2 then
+					job.multi.batchRetries[job.multi.batchIdx] = tries + 1
+					job.consumed, job.catchUp, job.emptyRun = 0, 0, 0
+					job.multi.batchFull = false
+					job.multi.batchSent = false
+					local sent, sendReason = job.send("sniper")
+					return sent ~= false, sendReason
+				end
+				if job.multi.batchIdx >= #job.multi.batches then
+					job.phase = "done"
+					job.pages = math.max(1, job.pages)
+					N.noAnswer = (#browseItems == 0)
+					queries.HideLoading()
+					RenderItems()
+					return false, "done"
+				end
+				-- Exhausted retries for this batch: fall through to advance to the next batch.
 			end
 			if job.multi.batchIdx >= #job.multi.batches then
 				return false, "done"
@@ -2135,6 +2149,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					if tries < 2 then
 						job.multi.emptyRetries = tries + 1
 						KB.More(job)
+					else
+						job.phase = "done"
+						job.pages = math.max(1, job.pages)
+						N.noAnswer = true
+						queries.HideLoading()
+						RenderItems()
 					end
 				end
 			end,
@@ -2273,6 +2293,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- waiting for its own.
 	function N.TakePage()
 		local job, KB = N.known.job, Agio.MODULES.KnownBrowse
+		if job and job.multi and job.multi.batchAwaitingReal and job.phase == "ready" then
+			job.phase = "waiting"
+			job.multi.batchAwaitingReal = false
+			job.multi.batchClean = true
+			KB.Restart(job)
+		end
 		if not job or not KB.IsWaiting(job) or Agio.AH.Query.BrowseLedger().sent ~= N.known.sent then
 			return
 		end
@@ -2280,6 +2306,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if not session then
 			return
 		end
+		local multiAmbiguous = false
 		if job.multi then
 			if not job.multi.batchIdx or job.multi.batchIdx <= 0 or not job.multi.batchSent then
 				Agio.Log("info", "ah", "browse.multi.stale", "Answer arrived before any batch was sent", { entries = #session.raw })
@@ -2309,11 +2336,12 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 					return
 				end
 			end
-			-- When the ledger was not clean at send time, an empty or partial-subset answer may belong to the earlier query.
-			-- Keep waiting for this batch's own answer so live items are never marked unsold.
-			if not job.multi.batchClean and (batchSize == 0 or matchedCount < batchSize) then
-				Agio.Log("info", "ah", "browse.multi.stale", "Ambiguous answer ignored while ledger was not clean", {
-					entries = #session.raw, matched = matchedCount, batchSize = batchSize,
+			-- When the ledger was not clean at send time, an empty answer may belong to the earlier query: keep waiting.
+			-- A non-empty answer with only items of this batch gives its live quotes, but does not mark missing items unsold.
+			multiAmbiguous = (not job.multi.batchClean) and (batchSize == 0 or matchedCount < batchSize)
+			if multiAmbiguous and #session.raw == 0 then
+				Agio.Log("info", "ah", "browse.multi.stale", "Empty ambiguous answer ignored while ledger was not clean", {
+					entries = 0, batchSize = batchSize,
 				})
 				return
 			end
@@ -2347,16 +2375,23 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		local full = session.full
 		if job.multi then
 			local batchHits = job.multi.batchHits and job.multi.batchHits[job.multi.batchIdx] or nil
-			if batchHits and #batchHits > 0 and job.multi.batchClean == false then
+			if not multiAmbiguous and batchHits and #batchHits > 0 and job.multi.batchClean == false then
 				-- All items of this batch arrived, so the earlier queries get no answer any more.
 				Agio.AH.Query.SettleBrowse()
 			end
 			job.multi.batchGotAnswer = true
 			job.multi.batchFull = (session.full == true)
-			if job.multi.batchFull then
+			if job.multi.batchFull and not multiAmbiguous then
 				job.multi.batchAnswered[job.multi.batchIdx] = true
 			end
-			full = job.multi.batchFull and (job.multi.batchIdx >= #job.multi.batches)
+			local isLast = job.multi.batchIdx >= #job.multi.batches
+			if multiAmbiguous and job.multi.batchFull and isLast then
+				-- Keep ready so a later real answer for this same batch is still accepted and deduplicated.
+				job.multi.batchAwaitingReal = true
+				full = false
+			else
+				full = job.multi.batchFull and isLast
+			end
 		end
 		KB.Answer(job, session, full)
 	end
