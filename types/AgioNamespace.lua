@@ -836,7 +836,9 @@ Agio = nil
 ---@class AgioItemKey
 ---@field GenericLabel function
 ---@field GetName function
+---@field IsBaseVariant fun(key: table): boolean|nil
 ---@field IsPlaceholderName function
+---@field LinkSuffix fun(link: string|nil): number|nil
 ---@field Normalize function
 ---@field NormalizeAccounting function
 ---@field NumberLabel function

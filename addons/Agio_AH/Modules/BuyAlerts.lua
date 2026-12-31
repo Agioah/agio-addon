@@ -147,7 +147,7 @@ end
 function BuyAlerts.RecordPost(post)
 	local key = type(post) == "table" and Agio.ItemKey.Normalize(post.itemKey) or nil
 	local id = key and Agio.ItemKey.ToID(key) or nil
-	if not id then
+	if not key or not id then
 		return
 	end
 	postedIds[id] = true
