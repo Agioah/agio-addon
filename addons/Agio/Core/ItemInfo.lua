@@ -586,6 +586,107 @@ function ItemInfo.IsAuctionable(source)
 	return verdict.auctionable, verdict.reason
 end
 
+-- ---------------------------------------------------------------------------
+-- Header subtitle metadata (#241): item level for equipment, capacity for containers
+-- ---------------------------------------------------------------------------
+
+local CLASS_CONTAINER = 1
+local CLASS_WEAPON = 2
+local CLASS_ARMOR = 4
+
+local function ContainerSlotPattern()
+	local globalFmt = rawget(_G, "CONTAINER_SLOTS")
+	if type(globalFmt) == "string" and globalFmt ~= "" then
+		local pat = globalFmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+		pat = pat:gsub("%%d", "(%%d+)")
+		pat = pat:gsub("%%s", ".+")
+		if pat ~= globalFmt then
+			return pat
+		end
+	end
+	return nil
+end
+
+--- Reads real container slot count from an explicit field on `source` or from C_TooltipInfo.GetItemByID.
+--- Returns nil when capacity cannot be read (never guesses).
+---@param source any
+---@param id number
+---@return integer|nil
+local function ReadContainerSlots(source, id)
+	if type(source) == "table" then
+		local explicit = tonumber(source.slots) or tonumber(source.bagSlots)
+		if explicit and explicit > 0 then
+			return math.floor(explicit)
+		end
+	end
+	local tipApi = rawget(_G, "C_TooltipInfo")
+	if type(tipApi) ~= "table" or type(tipApi.GetItemByID) ~= "function" then
+		return nil
+	end
+	local ok, tipData = Agio.SafeCall("iteminfo", "container.slots", tipApi.GetItemByID, id)
+	if not ok or type(tipData) ~= "table" or type(tipData.lines) ~= "table" then
+		return nil
+	end
+	local pat = ContainerSlotPattern()
+	for i = 1, #tipData.lines do
+		local line = tipData.lines[i]
+		local text = type(line) == "table" and line.leftText or nil
+		if type(text) == "string" and not IsSecret(text) and text ~= "" then
+			local matched = pat and text:match(pat)
+			if matched then
+				local n = tonumber(matched)
+				if n and n > 0 then
+					return math.floor(n)
+				end
+			end
+		end
+	end
+	return nil
+end
+
+--- Subtitle info shown under the item name in the Auction House header (#241):
+--- - Equipment (Weapon/Armor): `{ kind = "gear", itemLevel = N }`
+--- - Container (Bag/Quiver/Profession bag): `{ kind = "bag", slots = N, subType = string|nil }`
+--- Returns nil when the item is neither, when its metadata is not loaded yet (requests it once),
+--- or when a container's real slot capacity cannot be read.
+---@param source any
+---@return { kind: string, itemLevel: integer|nil, slots: integer|nil, subType: string|nil }|nil
+function ItemInfo.SubtitleInfo(source)
+	local id = IconID(source)
+	if not id then
+		return nil
+	end
+	if not Agio.Client.Has("GetItemInfo") then
+		return nil
+	end
+	local ok, values = Agio.SafeCall("iteminfo", "subtitle.info", function()
+		return { Agio.Client.GetItemInfo(id) }
+	end)
+	if not ok or type(values) ~= "table" or type(values[1]) ~= "string" then
+		ItemInfo.Request(id)
+		return nil
+	end
+	local ilvl, subType, equipLoc, classID = values[4], values[7], values[9], values[12]
+	if IsSecret(ilvl) or IsSecret(subType) or IsSecret(equipLoc) or IsSecret(classID) then
+		return nil
+	end
+	if classID == CLASS_CONTAINER or equipLoc == "INVTYPE_BAG" then
+		local slots = ReadContainerSlots(source, id)
+		if not slots then
+			return nil
+		end
+		local label = (type(subType) == "string" and subType ~= "") and subType or nil
+		return { kind = "bag", slots = slots, subType = label }
+	end
+	if classID == CLASS_WEAPON or classID == CLASS_ARMOR then
+		local lvl = tonumber(ilvl)
+		if lvl and lvl > 0 then
+			return { kind = "gear", itemLevel = math.floor(lvl) }
+		end
+	end
+	return nil
+end
+
 function ItemInfo.ResetForTests()
 	cache = {}
 	requested = {}

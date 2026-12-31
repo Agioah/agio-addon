@@ -30,6 +30,7 @@ local KEY_GAP = 16
 ---@field _kind string "item"|"header"|"separator"
 ---@field _label FontString
 ---@field _icon Texture|nil
+---@field _afterIcon Texture|nil
 ---@field _key FontString|nil
 ---@field _check Texture|nil
 ---@field _line Texture|nil
@@ -135,6 +136,17 @@ local function ApplyRow(row, item)
     end
   end
   local key = KeyOf(item)
+  if row._afterIcon then
+    if item.afterIcon then
+      row._afterIcon:ClearAllPoints()
+      row._afterIcon:SetPoint("LEFT", row._label, "RIGHT", 4, 0)
+      row._afterIcon:SetSize(11, 11)
+      Theme.Icon(row._afterIcon, item.afterIcon, active and "acc" or "dim")
+      row._afterIcon:Show()
+    else
+      row._afterIcon:Hide()
+    end
+  end
   if row._check then
     row._check:SetShown(active)
   end
@@ -206,6 +218,9 @@ local function EnsureRow(index)
   row._icon:SetSize(ICON_SIZE, ICON_SIZE)
   row._icon:SetPoint("LEFT", row, "LEFT", 10, 0)
   row._icon:Hide()
+  row._afterIcon = row:CreateTexture(nil, "ARTWORK")
+  row._afterIcon:SetSize(11, 11)
+  row._afterIcon:Hide()
   row._key = Theme.CreateText(row, "small", "muted")
   row._key:SetPoint("RIGHT", row, "RIGHT", -10, 0)
   row._key:SetJustifyH("RIGHT")
@@ -252,6 +267,9 @@ function Menu.Show(anchor, items)
     row._icon:SetSize(ICON_SIZE, ICON_SIZE)
     row._icon:SetTexCoord(0, 1, 0, 1)
     row._icon:SetVertexColor(1, 1, 1, 1)
+    if row._afterIcon then
+      row._afterIcon:Hide()
+    end
     row._key:SetText("")
     row._check:SetShown(false)
     row._line:Hide()
@@ -287,6 +305,9 @@ function Menu.Show(anchor, items)
         w = w + TEXTURE_SIZE + ICON_GAP
       elseif item.icon then
         w = w + ICON_SIZE + ICON_GAP
+      end
+      if item.afterIcon then
+        w = w + 15
       end
       local key = KeyOf(item)
       local active = item.active == true or item.on == true or item.check == true

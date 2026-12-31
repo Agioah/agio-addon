@@ -4149,14 +4149,14 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(nav:find("ItemSortToggles", 1, true), nil, "the Buy header has no column sort toggles")
 		AssertEq(view:find("ldir", 1, true), nil, "no sort direction remains in the Buy view")
 		local buyView = assert(loadfile("../tests/buy_view_source.lua"))()
-		AssertTrue(buyView:find("local itemOrder = ValidOrderKey((Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout(\"ah\") or {}).itemOrder)", 1, true) ~= nil,
+		AssertTrue(buyView:find("local itemOrder = ValidOrderKey(initLayout.itemOrder)", 1, true) ~= nil,
 			"the Buy list order is restored from the Auction House layout")
-		AssertTrue(buyView:find('Agio.Config.SaveLayout("ah", { itemOrder = itemOrder })', 1, true) ~= nil,
+		AssertTrue(buyView:find('Agio.Config.SaveLayout("ah", { itemOrder = itemOrder, itemOrderDir = itemOrderDir })', 1, true) ~= nil,
 			"the chosen Buy list order is saved in the Auction House layout")
 		local reset = buyView:match("function root:ResetItemSort%(%)(.-)\n\tend")
 		AssertTrue(reset ~= nil, "ResetItemSort is read")
 		AssertEq(reset:find('itemOrder = ""', 1, true), nil, "closing the Auction House keeps the saved order")
-		AssertTrue(view:find("ItemListSort.SortByOrder(part, itemOrder, function(item) return valueOf[item] end)", 1, true) ~= nil,
+		AssertTrue(view:find("ItemListSort.SortByOrder(part, itemOrder, function(item) return valueOf[item] end, itemOrderDir == \"desc\")", 1, true) ~= nil,
 			"the Buy list is sorted by the order menu")
 		AssertTrue(nav:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the header menu lists the shared orders")
 		AssertTrue(nav:find('Agio.Strings.T("ahorder", "order_header")', 1, true) ~= nil, "the header menu has the shared header")

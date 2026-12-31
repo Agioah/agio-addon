@@ -2323,10 +2323,14 @@ do
 	end)
 
 	Check("AH item lists (Buy): Nombre sorts by the name without accents, and the menu has no Manual", function()
+		-- First pick toggles the active Nombre order to descending (#262); picking it again returns to ascending.
 		PickOrder(buyRoot, "name")
 		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "the button shows Nombre")
+		assert(Names(buyRoot:GetBrowseItems()) == "Zafiro|bolsa|arco|Ámbar",
+			"Nombre descending: Zafiro, bolsa, arco, Ámbar: " .. Names(buyRoot:GetBrowseItems()))
+		PickOrder(buyRoot, "name")
 		assert(Names(buyRoot:GetBrowseItems()) == "Ámbar|arco|bolsa|Zafiro",
-			"Nombre: Ámbar sorts as a, then arco, bolsa, Zafiro: " .. Names(buyRoot:GetBrowseItems()))
+			"Nombre ascending: Ámbar sorts as a, then arco, bolsa, Zafiro: " .. Names(buyRoot:GetBrowseItems()))
 		assert(RowsFollow(buyRoot, "_item", buyRoot:GetBrowseItems()), "the rows follow the name order")
 		assert(Names(buyRoot:GetBrowseItems()) == buyDefault, "it is the default order of a category")
 		assert(not pcall(PickOrder, buyRoot, ""), "a category offers no Manual order")
@@ -2375,7 +2379,6 @@ do
 		PickOrder(buyRoot, "name")
 		assert(buyRoot:GetSelectedItem().id == 3001, "the same item stays selected")
 		assert(RowOnScreen(buyRoot, "_item", 3001), "the selected row was scrolled into view by the new order")
-		PickOrder(buyRoot, "name")
 		SeedBuy(items)
 	end)
 
@@ -2411,8 +2414,6 @@ do
 		assert(OrderTextOf(buyRoot) == Agio.Strings.T("ahorder", "order_name"), "one order at a time: the button shows Nombre")
 		assert(Names(buyRoot:GetBrowseItems()) == "Ámbar|arco|bolsa|Caliz|Zafiro",
 			"Nombre replaces % del mercado: " .. Names(buyRoot:GetBrowseItems()))
-
-		PickOrder(buyRoot, "name")
 		assert(Names(buyRoot:GetBrowseItems()) == before, "Nombre gives back the default order")
 		-- The neutral house: the rows take its lowest, and the faction's again once it closes.
 		local savedOpenHouse = Agio.AH.GetOpenHouseKey

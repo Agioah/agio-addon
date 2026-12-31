@@ -247,6 +247,11 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   loses the focus and the live search runs. Every search box of the addon submits this way (`Widgets.OnSearchSubmit`).
 - **No `Comprar` / `Confirmar` button exists in the top bar.** The only `Comprar` / `Confirmar`
   buttons are the plain-text buttons of each offer row.
+- **Item subtitle under the name (#241).** For equipment (weapons and armor), the line directly under the item's name in
+  the Buy header shows `Nivel de objeto %d` / `Item level %d`. For containers (bags, quivers, profession bags), it shows
+  `%d ranuras · %s` / `%d slots · %s` (or `%d ranuras` / `%d slots` without a subtype) only when the real capacity can be
+  read; if it cannot be read, nothing is shown rather than a guess. Other items show nothing. The header reserves the
+  subtitle space so late-arriving data completes the line without moving the header.
 - **Stackable item (`maxStack > 1`):** the top bar shows the unit pills and the `Cantidad` box (see "Unit selector"),
   with no separate label. The empty box shows the placeholder `Cant.` / `Qty` (never `Auto`), and its tooltip says that
   an empty or `0` field buys nothing and that the quantity is taken from the cheapest offers (`qty_placeholder`,
@@ -343,6 +348,19 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   shows the lot buyout itself as the unit price: it is never divided by the quantity the client reports. The
   reported quantity stays as is (the live buyout validation compares it). Stackable item auctions keep
   `buyout / quantity`.
+- **Far-below offer notice and Sell opening price (#221).** The rule is shared once by `SellPlanner.FarBelowMedian`,
+  `SellPlanner.IsFarBelow` and `SellPlanner.SteppedPrice`:
+  - Take the first 5 offers of the item's own variant, sorted by unit price. With fewer than 3 there is no notice and no step.
+  - An offer is far below when its unit price is strictly under 50 % of the median unit price of those first 5 offers.
+  - In Buy offers and in Sell competition, a warning triangle appears immediately before the unit price inside the price
+    column (it takes no column and never moves the price column), with a tooltip explaining why. With Flip on, nothing else
+    changes: the marked offer stays green when profitable, counts in the batch, and keeps the triangle if chosen as target.
+  - Sell opens its price box on the lowest offer of that variant that is not far below, at its exact price (no undercut, no
+    rounding, always a real price of the list). With no offer far below it opens on the lowest price as before. A price typed
+    by the player is never replaced, and clicking any row still copies its exact price. In Sell, the triangle tooltip names
+    the price the box was set to.
+  - Flip, the batch, purchase guards, `ListPrices`, history, scans, the left list and `Mínimo actual` keep using the real
+    lowest price. The NPC comparison and `% del mercado` of Sell follow the price in the box.
 - **No silent purchase failures.** `BuyCoordinator` logs `buy.route` for every attempt (item, `isCommodity`,
   `auctionID`, quantity, price, `maxStack`). A non-commodity row without `auctionID` logs
   `ah/buy.no_auction_id` plus `ah.buy/buy.item.no_auction_id` and shows a toast instead of doing
@@ -1562,7 +1580,12 @@ with the offers table. It shows the refresh icon, the label and an `R` key badge
 subasta las ofertas de este objeto. Atajo: tecla R" (en: "Ask the auction house again for this item's offers. Shortcut: R
 key"). A click calls `Agio.AH.Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)`, the same path as the `R` key, and
 reloads only the selected item's offers. The title bar has no `R` button. The button is hidden in browse mode and blinks in
-the skin's red while the offers are stale (`BuyView:SetOffersStale`).
+the skin's red while the offers are stale (`BuyView:SetOffersStale`). While the game is not taking requests (busy or
+throttled) for more than a brief moment (0.35 s, so short waits do not flicker), the button dims and the reason shows beside
+it (`La subasta está ocupada. Podrás actualizar en un momento.` / `The auction house is busy. You can refresh in a moment.`).
+Clicking the dimmed button neither loses nor repeats a request. It comes back by itself when the game is ready again, and if
+the game stays throttled for more than 8 s (`Gate.THROTTLE_STUCK_SECONDS`), the gate tries the waiting request once instead
+of waiting without end. Player searches keep their place ahead of background refreshes.
 
 The **header line** sits directly above the item list box (18 px high) and has the width of the rows: its right edge
 follows the rows' right edge, which is 9 px inside the box while the scrollbar is shown and 1 px inside it otherwise.
@@ -1580,8 +1603,10 @@ Its controls are the order button and the icon controls of the rows:
     The order button is right-aligned on the same edge.
   - **Icon** column: the hide icons of the rows (top sellers) and the Ocultos icon sit 3 px from the row's right edge,
     in a 16 px click area. The column has no header text.
-- **Order button.** One button (`Ordenar por`) shows the current order's name and a chevron-down, dim, 11 px. Its click opens
-  the order menu (see "Item list sorting"). It is the only sort control of the Buy header line.
+- **Order button.** One button (`Ordenar por`) shows the current order's name and, while an order is active, a single arrow
+  head without a shaft pointing up (ascending) or down (descending) that replaces the chevron; with the list's own order it
+  keeps the chevron-down, dim, 11 px. Its click opens the order menu (see "Item list sorting"). It is the only sort control
+  of the Buy header line.
 - **Hidden view of top sellers.** The header line holds `Ocultos ·` (left), `Volver` over the icon
   column (right), and the order button.
 - Every header label and button is a scalable text (`Theme.CreateText`) or a button sized to its label, and the header
@@ -1589,18 +1614,22 @@ Its controls are the order button and the icon controls of the rows:
 
 ## Item list sorting (Buy and Sell)
 
-The item lists of the **Buy** tab (categories, search results and top sellers) have one order menu in their header
-line. The bag list of the **Sell** tab has the `Precio` sort toggle. The Buy order menu and the quick buy list order picker
-save their last chosen order in the window layout (`windowLayout.ah.itemOrder` and `windowLayout.quickList.order`), so the
-selection survives closing the Auction House and reloading the client; an unknown stored value reads as Manual. The Sell
-sort toggle stays session-only. None of them writes a configuration preference.
+The item lists of the **Buy** tab (categories, search results and top sellers) and the bag list of the **Sell** tab each
+have one order menu in their header line. They save their last chosen order and direction in the window layout
+(`windowLayout.ah.itemOrder` / `itemOrderDir` for Buy, `windowLayout.ah.sellOrder` / `sellOrderDir` for Sell), so the
+selection survives closing the Auction House and reloading the client; an unknown stored order reads as Manual, and a
+saved order from an earlier version without a direction reads as ascending. The quick buy list keeps its own saved order
+(`windowLayout.quickList.order`), ascending only. None of them writes a configuration preference.
 
-- **Buy tab: order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
+- **Buy and Sell order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
   header `Ordenar por` and the entries `Nombre`, `Precio` and `% del mercado`, after the list's own order (the default) where it
-  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in the materials of a profession. The categories, in
-  Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
-  Each sorts ascending; there is no direction. One order is active at a time, and the button shows its name. The texts are
-  the `ahorder` strings, shared with the quick buy list, which has the same menu (`Agio.MODULES.ItemListSort.ORDERS`).
+  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in Sell and in the materials of a profession.
+  The categories, in Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
+  Choosing an order always starts ascending; choosing the same order again turns it to descending, and once more to ascending.
+  An arrow head without a shaft shows the direction on the button (replacing the chevron) and on the active entry of the menu
+  (up for ascending, down for descending). The list's own order has no direction and keeps the chevron. One order is active at
+  a time, and the button shows its name. The texts are the `ahorder` strings, shared with the quick buy list, which has the
+  same menu (`Agio.MODULES.ItemListSort.ORDERS`).
 - **Sell tab: sort toggle.** `Precio` / `Price` (`Agio.UI.ItemSortToggles`) is small muted text in the header line of the
   bag list, like a column header: no frame and no button background. Its label is right-aligned and keeps its place; a dimmed
   dash shows while the list keeps its order, the sort arrow when active (`↑` ascending, `↓` descending). Each click cycles
@@ -1652,6 +1681,7 @@ sort toggle stays session-only. None of them writes a configuration preference.
 
 - **Comprar:** the left column (the search row, the mode tabs `Categorías | Más vendidos` and the item list); live offers + Flip bar in the center; docked `SideChartPanel` (with its compact period picker) on the right.
 - **Vender (2-click fast flow):** Sellable bag items on the left, each with the units its bags hold (`x<n>`, from `Agio.Inventory`, see below); compact single-row posting strip on top (`[Cant][Máx] [g][s][c] [2h/8h/24h] [Publicar]` + net micro-line); wide live competition table below with Flip bar and direct `Comprar` button; **normal click on a row copies its exact price with ZERO automatic undercut**; docked `SideChartPanel` on the right.
+  - **"Tu precio" / "Your price" line (#264).** The line marking where the player's posting lands takes a thin slot of its own, exactly as tall as its tag (16 px at the default text size, growing to fit the tag text at larger text sizes), never a full offer row. The rule runs through the middle of the slot and the tag fills it with no extra space above or below. Rows keep their height; rows below the line shift down only by the slot height, and the visible count, scroll range and wheel account for that height so the last row is never cut and the list never scrolls past its end. The line takes no click and passes the wheel to the list. First, middle and last positions sit above the first row, between offers, or below the last row with no overlap against the header, rows or list edge. The 0.22 s slide on row click stays.
   - **Posting row layout (`LayoutPostBar`).** Quantity, `Máx`/`Max`, unit price (`g`/`s`/`c`), duration (`2h`/`8h`/`24h`) and `Publicar`/`Post` stay on one line in that order, with the button right after the duration. At the default width and text size they keep the prototype sizes and 10 px gaps. When the column is narrower than the full row, room is given up in this order: gaps down to 6 px, the button's spare padding, the quantity and price field widths down to what their longest real values need (at least 4 digits for quantity, widened for the selected item's stock when larger; `Money.MAX_GOLD` for gold, `99` for silver and copper — no cut digits), and last the button itself, which goes through three forms (owner request, 2026-12-30): icon and text, text alone, icon alone. With the icon alone the button is square (30 px), its tooltip names the action (`Publicar`, or `Confirmar` while the second click is awaited; the reason of a disabled button follows it), and the awaited second click shows the check icon instead of the send icon, so the two steps are never confused. `Publicar` and `Confirmar` share the width of the wider label in every step so the button never moves or resizes when armed. Wrapping `Publicar` to a second line under quantity is only a last resort when even the line with the icon alone cannot fit (the narrowest columns: default window with widest bags, `271 px`; minimum window `900 px` with default bags, `277 px`; minimum window with widest bags, `269 px`). When wrapped, the button restores its default padding and send icon, and only the first line (without the button) is squeezed to fit the column. The layout re-runs on `SetColumnWidths`, `postBar` width changes (`OnSizeChanged`), font changes (`Theme.OnFontsChanged`), selected item or stock changes (`SyncPostQtyMax`), and `OnShow`.
 - **Mis Subastas** (My Auctions): owned auctions. The section title `Mis Subastas` (`My Auctions`) has the totals as a plain subtitle right under it: `En camino: <G S C> · En venta: <G S C>` (`In transit`, `Listed`). `En camino` sums the net gold of sold auctions (`saleStatus == 1`) after the 5 %/15 % cut; `En venta` sums the active listings. Each total explains itself in a tooltip and is not clickable. The filter bar below holds the `Todas | Activas | Vendidas` (All | Active | Sold) segmented filter, the counts `Activas: N · Vendidas: N · N undercut · N más barato · N sin escanear · N sin datos` as plain text (before a scan every active auction is `sin escanear`; when the line does not fit it becomes `N activas · N vendidas`, then hides) and the `Undercuts` button at the right. Columns: `OBJETO` (`ITEM`), `CANT.` (`QTY`), `UNITARIO` (`UNIT`), `TU PRECIO` (`YOUR PRICE`, the stack total), `TIEMPO` (`TIME`), `ESTADO` (`STATUS`). Sold rows show `Vendido` (`Sold`) in the positive token, Amounts keep their quality colour and remain legible (no native grey/disabled look) and hide the `Cancelar` action. Active rows show their scan state (see "Undercut scan" below) and `Cancelar`. When item key info is not ready yet (or returns `""`, `"..."`, or Unicode `"…"`), both browse (`ResolveItemDisplay`) and owned (`GetOwnedList`) rows fall back to the client's cached item name and quality (`Agio.ItemInfo.Name`, `Api.GetItemDisplay`, then `"Objeto #<id>"`). `AuctionsView` applies `Theme.FitText` inside `LayoutColumns()` with the resolved column width so names are never cut using a stale or zero width. `ITEM_KEY_ITEM_INFO_RECEIVED` and `GET_ITEM_INFO_RECEIVED` schedule a single deferred redraw per burst while the view is shown, do nothing while hidden, and send no auction house request.
 

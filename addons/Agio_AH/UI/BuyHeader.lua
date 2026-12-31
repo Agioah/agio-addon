@@ -14,7 +14,8 @@ local BuyHeader = {}
 Agio.UI.BuyHeader = BuyHeader
 
 -- The card's height with one line and with two, the gap between the lines and the star's button.
-local HEAD_ONE_H, HEAD_TWO_H, HEAD_LINE_GAP, HEAD_STAR = 48, 86, 10, 28
+-- HEAD_ONE_H reserves room for the optional subtitle under the item's name (#241) so late data never moves the header.
+local HEAD_ONE_H, HEAD_TWO_H, HEAD_LINE_GAP, HEAD_STAR = 52, 88, 10, 28
 
 local function Text(key, ...)
 	return Agio.Strings and Agio.Strings.T("ah", key, ...) or tostring(key)
@@ -30,11 +31,13 @@ end
 ---@class AHBuyHeader
 ---@field qtyBox AgioKitInlineField the quantity field of the tab
 ---@field star Button the favorite star
+---@field subtitle FontString the optional line under the item name (#241)
 ---@field unitFrame Frame|nil the unit selector, nil when the kit has none
 ---@field stackSize FontString the "× N" beside the field
 ---@field StacksMode fun(): boolean the field counts whole stacks
 ---@field Layout fun() lays the card out for the selected item
 ---@field SetTitle fun(text: string|nil, r: number, g: number, b: number, a: number)
+---@field SetSubtitle fun(text: string|nil)
 ---@field SetFavorite fun(isFav: boolean)
 ---@field SetUnit fun(key: string) the selector shows this unit
 ---@field PlaceStar fun() puts the star on the card, or hides it in browse mode
@@ -48,15 +51,24 @@ function BuyHeader.Create(card, S)
 	local BV = Agio.MODULES.BuyValidation
 
 	local centerTop = CreateFrame("Frame", nil, card)
-	centerTop:SetHeight(30)
-	centerTop:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -9)
-	centerTop:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -9)
+	centerTop:SetHeight(36)
+	centerTop:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -8)
+	centerTop:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -8)
 
 	-- The item's name: the prototype's header name (15 px, weight 600).
 	local offersTitle = Theme.CreateText(centerTop, "item_title", "text")
-	offersTitle:SetPoint("LEFT", 1, 0)
+	offersTitle:SetPoint("LEFT", 1, 6)
 	offersTitle:SetJustifyH("LEFT")
 	offersTitle:SetWordWrap(false)
+
+	-- Optional subtitle under the item name: item level for equipment, capacity and type for containers (#241).
+	-- Always inside the reserved header height so late-arriving data never moves the header.
+	local offersSubtitle = Theme.CreateText(centerTop, "small", "muted")
+	offersSubtitle:SetPoint("TOPLEFT", offersTitle, "BOTTOMLEFT", 0, -2)
+	offersSubtitle:SetPoint("RIGHT", offersTitle, "RIGHT", 0, 0)
+	offersSubtitle:SetJustifyH("LEFT")
+	offersSubtitle:SetWordWrap(false)
+	offersSubtitle:Hide()
 
 	-- Only the star, no button chrome (as in the mailbox contact list): filled when the open item is a favorite.
 	local favToggleBtn = CreateFrame("Button", nil, centerTop)
@@ -125,6 +137,7 @@ function BuyHeader.Create(card, S)
 	-- The title's full text (SetOffersTitle). LayoutCenterTop cuts it to the room the controls leave, so the title never
 	-- runs under them at any text size.
 	local titleFull = ""
+	local subtitleFull = ""
 
 	-- The width the header takes from the right edge up to the title, gaps and the title's left inset (2 px) included.
 	-- headerWidthOverride (offline tests and the smoke run, see header.LayoutForTests) replaces the measured width.
@@ -144,8 +157,20 @@ function BuyHeader.Create(card, S)
 	local function FitOffersTitle(avail)
 		if avail and avail > 0 then
 			Agio.Theme.Text.Fit(offersTitle, titleFull, avail)
+			if subtitleFull ~= "" then
+				Agio.Theme.Text.Fit(offersSubtitle, subtitleFull, avail)
+				offersSubtitle:Show()
+			else
+				offersSubtitle:Hide()
+			end
 		else
 			offersTitle:SetText(titleFull)
+			if subtitleFull ~= "" then
+				offersSubtitle:SetText(subtitleFull)
+				offersSubtitle:Show()
+			else
+				offersSubtitle:Hide()
+			end
 		end
 	end
 
@@ -248,7 +273,7 @@ function BuyHeader.Create(card, S)
 			Place(favToggleBtn, 10, 28)
 		end
 		offersTitle:ClearAllPoints()
-		offersTitle:SetPoint("LEFT", 1, 0)
+		offersTitle:SetPoint("LEFT", 1, 6)
 		if anchor then
 			offersTitle:SetPoint("RIGHT", anchor, "LEFT", -8, 0)
 		else
@@ -267,6 +292,7 @@ function BuyHeader.Create(card, S)
 	local header = {
 		qtyBox = quickQtyBox,
 		star = favToggleBtn,
+		subtitle = offersSubtitle,
 		unitFrame = unitSelector and unitSelector.frame or nil,
 		stackSize = stackSizeLbl,
 		StacksMode = StacksMode,
@@ -276,6 +302,10 @@ function BuyHeader.Create(card, S)
 			titleFull = tostring(text or "")
 			LayoutCenterTop()
 			offersTitle:SetTextColor(r, g, b, a)
+		end,
+		SetSubtitle = function(text)
+			subtitleFull = type(text) == "string" and text or ""
+			FitOffersTitle(lastHeader.room)
 		end,
 		SetFavorite = function(isFav)
 			SetFavoriteIcon(favToggleTex, isFav)

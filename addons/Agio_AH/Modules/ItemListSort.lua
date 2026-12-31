@@ -221,14 +221,46 @@ function ItemListSort.OrderText(key, ranking)
 	return Agio.Strings.T("ahorder", ORDER_TEXT_KEYS[key or ""] or "order_manual")
 end
 
---- A new list in the order of an order-menu key: "" keeps the list order; "name", "price" and "mkt" sort ascending by
---- `valueOf(item)`, a number or a text the caller has already folded. An item with no value (nil or "") goes last, and
---- ties keep their position, so the sort is stable. The input list is not changed.
+--- The saved direction of an order-menu key: nil for the list's own order (""), "desc" when explicitly descending,
+--- else "asc" (an order saved without a direction reads as ascending).
+---@param key string|nil
+---@param dir string|nil
+---@return string|nil
+function ItemListSort.ValidDir(key, dir)
+	if key == nil or key == "" then
+		return nil
+	end
+	return dir == DIR_DESC and DIR_DESC or DIR_ASC
+end
+
+--- The order key and direction after choosing `pickedKey` from the order menu. Choosing an order always starts
+--- ascending; choosing the same order again toggles between descending and ascending. The list's own order ("")
+--- has no direction.
+---@param currentKey string|nil
+---@param currentDir string|nil
+---@param pickedKey string|nil
+---@return string key
+---@return string|nil dir
+function ItemListSort.NextOrder(currentKey, currentDir, pickedKey)
+	if pickedKey == nil or pickedKey == "" then
+		return "", nil
+	end
+	if pickedKey == currentKey and currentDir ~= DIR_DESC then
+		return pickedKey, DIR_DESC
+	end
+	return pickedKey, DIR_ASC
+end
+
+--- A new list in the order of an order-menu key: "" keeps the list order; "name", "price" and "mkt" sort ascending
+--- (or descending when `desc` is true) by `valueOf(item)`, a number or a text the caller has already folded. An item
+--- with no value (nil or "") goes last in both directions, and ties keep their position, so the sort is stable. The
+--- input list is not changed.
 ---@param items table[]|nil
 ---@param key string|nil
 ---@param valueOf fun(item: table): number|string|nil
+---@param desc boolean|nil
 ---@return table[]
-function ItemListSort.SortByOrder(items, key, valueOf)
+function ItemListSort.SortByOrder(items, key, valueOf, desc)
 	local list = type(items) == "table" and items or {}
 	local out = {}
 	if key == nil or key == "" then
@@ -256,6 +288,9 @@ function ItemListSort.SortByOrder(items, key, valueOf)
 				return false
 			end
 		elseif x ~= y then
+			if desc then
+				return x > y
+			end
 			return x < y
 		end
 		return a.index < b.index
@@ -269,13 +304,15 @@ end
 -- How many items a job reads or merges between two looks at the clock.
 local JOB_READS, JOB_MERGES = 25, 250
 
---- The same order as SortByOrder (ascending, items without a value last, ties in their position), done in parts: Step(over)
---- works until `over()` says the frame's time is up, and returns true once `job.out` holds the ordered list. A big list never
---- stops the game: a merge sort, one run at a time. The input list is not changed.
+--- The same order as SortByOrder (ascending, or descending when `desc` is true; items without a value last, ties in
+--- their position), done in parts: Step(over) works until `over()` says the frame's time is up, and returns true once
+--- `job.out` holds the ordered list. A big list never stops the game: a merge sort, one run at a time. The input list
+--- is not changed.
 ---@param items table[]
 ---@param valueOf fun(item: table): number|string|nil
+---@param desc boolean|nil
 ---@return table job  Step(over), out
-function ItemListSort.NewJob(items, valueOf)
+function ItemListSort.NewJob(items, valueOf, desc)
 	local job = { out = nil } ---@type table
 	local list, values, tail = {}, {}, {}
 	local read = 0
@@ -287,7 +324,11 @@ function ItemListSort.NewJob(items, valueOf)
 		local a, aEnd = lo, math.min(lo + width - 1, n)
 		local b, bEnd = lo + width, math.min(lo + 2 * width - 1, n)
 		for at = lo, math.max(aEnd, bEnd) do
-			if b > bEnd or (a <= aEnd and values[a] <= values[b]) then
+			local takeA = b > bEnd
+			if not takeA and a <= aEnd then
+				takeA = desc and (values[a] >= values[b]) or (not desc and values[a] <= values[b])
+			end
+			if takeA then
 				toList[at], toValues[at] = list[a], values[a]
 				a = a + 1
 			else

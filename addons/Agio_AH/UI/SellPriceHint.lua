@@ -13,12 +13,14 @@ Agio.UI = Agio.UI or {}
 ---@field _tagFill Texture the tag's solid fill under its edge
 ---@field _tag FontString the tag text (Tu precio)
 ---@field _top number|nil the place the line was last put at (from the list's top)
+---@field _syncSize fun()|nil re-measures the slot height and tag width after font changes
 
 local SellPriceHint = {}
 Agio.UI.SellPriceHint = SellPriceHint
 
 local SLIDE_SEC = 0.22 -- the price line's slide when a competition row copies its price (the prototype's 220 ms)
 local TAG_PAD = 6 -- the padding of the "Tu precio" tag on each side of its text
+local TAG_MIN_H = 16 -- the tag's height at the default text size (#264)
 
 local function Text(key, ...)
 	return Agio.Strings.T("ah", key, ...)
@@ -103,18 +105,24 @@ function SellPriceHint.RefreshReason()
 	end
 end
 
---- The player's price line ("Tu precio") of the competition list, one list row tall: a 1 px accent rule across the row and
---- a small tag. The whole row takes the pointer for its wheel, which scrolls the list it sits in; it takes no click. It covers
---- its own slot only, so the offers beside it keep their clicks and tooltips. `parent` is the competition box; the caller
---- places it with PlaceHereLine.
+--- Height of the thin "Tu precio" slot (#264), which the tag fills: 16 px at the default text size (and the smaller one),
+--- then one more px per step of the text size, as the tag's text grows. It reads only the text size, so the list lays its
+--- rows out with the same height before and after the line is first drawn.
+---@return number
+function SellPriceHint.HereLineHeight()
+	return TAG_MIN_H + math.max(0, Agio.Theme.Text.FontOffset() - 1)
+end
+
+--- The player's price line ("Tu precio") of the competition list: a thin slot exactly as tall as its tag (#264),
+--- with a 1 px accent rule running through its middle and the tag filling it (no extra space above or below).
+--- The slot takes the pointer for its wheel, which scrolls the list it sits in; it takes no click and shows no tooltip.
+--- `parent` is the competition box; the caller places it with PlaceHereLine.
 ---@param parent Frame
----@param rowH number
 ---@return AHHintLine line
-function SellPriceHint.CreateHereLine(parent, rowH)
+function SellPriceHint.CreateHereLine(parent)
 	local Theme = Agio.Theme
 	local line = CreateFrame("Frame", nil, parent)
 	---@cast line AHHintLine
-	line:SetHeight(rowH)
 	line:EnableMouse(true)
 	line:EnableMouseWheel(true)
 	line:SetScript("OnMouseWheel", function(_, delta)
@@ -128,11 +136,9 @@ function SellPriceHint.CreateHereLine(parent, rowH)
 	line._rule:SetHeight(1)
 	line._rule:SetPoint("LEFT", line, "LEFT", 0, 0)
 	line._rule:SetPoint("RIGHT", line, "RIGHT", 0, 0)
-	line._rule:SetPoint("TOP", line, "TOP", 0, -math.floor(rowH / 2))
 	local acc = Theme.Token("acc")
 	Theme.Color(line._rule, "acc", acc[1], acc[2], acc[3], 1)
 	line._tagBox = CreateFrame("Frame", nil, line)
-	line._tagBox:SetHeight(16)
 	line._tagBox:SetPoint("LEFT", line, "LEFT", 8, 0)
 	Theme.Paint(line._tagBox, "badge.acc", { outline = true })
 	-- The prototype's .sl-here span has a solid panel fill under its accent edge: the rule does not show through the tag.
@@ -148,7 +154,21 @@ function SellPriceHint.CreateHereLine(parent, rowH)
 	line._tag:SetText(Text("sell_here_tag"))
 	local text = Theme.Token("text")
 	line._tag:SetTextColor(text[1], text[2], text[3], 1)
-	line._tagBox:SetWidth((Theme.MeasureText(line._tag, 60) or 60) + 2 * TAG_PAD)
+	local function SyncSize()
+		local h = SellPriceHint.HereLineHeight()
+		line:SetHeight(h)
+		line._tagBox:SetHeight(h)
+		line._rule:ClearAllPoints()
+		line._rule:SetPoint("LEFT", line, "LEFT", 0, 0)
+		line._rule:SetPoint("RIGHT", line, "RIGHT", 0, 0)
+		line._rule:SetPoint("TOP", line, "TOP", 0, -math.floor(h / 2))
+		line._tagBox:SetWidth((Theme.MeasureText(line._tag, 60) or 60) + 2 * TAG_PAD)
+	end
+	SyncSize()
+	line._syncSize = SyncSize
+	if Theme.OnFontsChanged then
+		Theme.OnFontsChanged(SyncSize)
+	end
 	return line
 end
 

@@ -455,7 +455,9 @@ return function(Test, AssertEq, AssertTrue)
 				AssertTrue(v.Click(601), "the item is picked")
 				local _, price = PriceBoxes(v)
 				Answer(env, { Lot(3000, 4), Lot(9000, 1), Lot(12000, 2) })
-				AssertEq(price(), "0/30/0", "far under the market (30 %): the cheapest offer, not 99 % of the market")
+				AssertEq(price(), "0/90/0", "far below median (3000 < 50% of 9000): Sell steps up to the next offer (#221)")
+				Answer(env, { Lot(3000, 4), Lot(9000, 1) })
+				AssertEq(price(), "0/30/0", "with only two offers there is no step (#221): opens on the cheapest offer")
 				Answer(env, { Lot(15000, 1), Lot(16000, 3) })
 				AssertEq(price(), "1/50/0", "far over the market (150 %): the cheapest offer, 15 silver over 1 gold, not 150 % of the market")
 			end)
@@ -516,6 +518,31 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		Agio.PriceEngine.GetReference = savedRef
 		AssertTrue(ok2, tostring(err2))
+	end)
+
+	Test("Sell price (#221): a bait answer arriving after the player typed a price never replaces it", function()
+		local savedRef = Agio.PriceEngine.GetReference
+		Agio.PriceEngine.GetReference = function() return 10000, 0, "typical" end
+		local ok, err = pcall(function()
+			WithSellSelect(function(env)
+				env.bags = { Ore(699, 37) }
+				local v = BuildSell(env)
+				v.ShowTab()
+				v.Click(699)
+				local edits, price = PriceBoxes(v)
+				Answer(env, { Lot(10000, 1), Lot(10500, 1), Lot(11000, 1) })
+				AssertEq(price(), "1/0/0", "opens on the lowest non-bait offer")
+				UserType(edits[3], "88")
+				-- A new answer arrives with a bait offer far below the median: Sell must keep the player's typed price.
+				Answer(env, { Lot(2000, 1), Lot(12000, 1), Lot(12500, 1), Lot(13000, 1) })
+				AssertEq(price(), "1/88/0", "typed price is never replaced by a stepped bait answer")
+				if Agio.AH and Agio.AH.Query and Agio.AH.Query.ForgetAnswers then
+					Agio.AH.Query.ForgetAnswers()
+				end
+			end)
+		end)
+		Agio.PriceEngine.GetReference = savedRef
+		AssertTrue(ok, tostring(err))
 	end)
 
 	Test("Sell price: no offer for sale opens on the market price; no market price opens on the list's own (lowest) price", function()

@@ -339,9 +339,10 @@ function BuyNavPanel.Create(root, S)
 	N.itemsHdr = CreateFrame("Frame", nil, N.left)
 	N.itemsHdr:SetHeight(HEADER_BUTTON_H)
 
-	-- The order button: the name of the current order and a chevron, dim, 11 px (the prototype's .ah-sort). Its menu
-	-- shows the same header and entries as the quick buy list. A click picks the order through the view.
-	local orderKey = ""
+	-- The order button: the name of the current order and a direction arrow head (or chevron when the list keeps its own
+	-- order), dim, 11 px. Its menu shows the same header and entries as the quick buy list. Choosing the same order again
+	-- toggles between ascending and descending.
+	local orderKey, orderDir = "", nil
 	local orderBtn = CreateFrame("Button", nil, N.itemsHdr)
 	---@cast orderBtn AgioBuyOrderButton
 	N.orderBtn = orderBtn
@@ -359,6 +360,11 @@ function BuyNavPanel.Create(root, S)
 	-- Sizes the button to its text (measured, so a larger text scale never cuts it) and shows the current order.
 	local function SetOrderText()
 		orderBtn._label:SetText(Agio.MODULES.ItemListSort.OrderText(orderKey, S.NavMode() == "topsellers"))
+		if orderKey == "" then
+			Agio.Theme.Icons.Bind(orderBtn._chev, "chevron_down", "dim")
+		else
+			Agio.Theme.Icons.Bind(orderBtn._chev, orderDir == "desc" and "down" or "up", "dim")
+		end
 		local labelW = Theme.MeasureText(orderBtn._label, MEASURE_FALLBACK)
 		orderBtn:SetWidth(labelW + ORDER_GAP + ORDER_CHEV + ORDER_PAD)
 	end
@@ -371,9 +377,11 @@ function BuyNavPanel.Create(root, S)
 		local keys = mode == "categories" and Agio.MODULES.ItemListSort.NAMED_ORDERS or Agio.MODULES.ItemListSort.ORDERS
 		for i = 1, #keys do
 			local key = keys[i]
+			local active = orderKey == key
 			items[#items + 1] = {
 				label = Agio.MODULES.ItemListSort.OrderText(key, mode == "topsellers"),
-				active = orderKey == key,
+				active = active,
+				afterIcon = (active and key ~= "") and (orderDir == "desc" and "down" or "up") or nil,
 				onClick = function() S.SetItemOrder(key) end,
 			}
 		end
@@ -396,10 +404,12 @@ function BuyNavPanel.Create(root, S)
 		end
 	end)
 
-	--- The view's order: the button shows its name.
+	--- The view's order: the button shows its name and direction arrow head.
 	---@param key string
-	function N.SyncItemOrder(key)
+	---@param dir string|nil
+	function N.SyncItemOrder(key, dir)
 		orderKey = key or ""
+		orderDir = Agio.MODULES.ItemListSort.ValidDir(orderKey, dir)
 		SetOrderText()
 	end
 	SetOrderText()

@@ -162,6 +162,93 @@ function SellPlanner.SkipNpcMarked(list, index)
 	return nil
 end
 
+--- Maximum number of cheapest offers of the item's variant considered for the far-below median (#221).
+SellPlanner.FAR_BELOW_SAMPLE = 5
+--- Minimum number of offers of the item's variant required to flag a far-below offer or step Sell up (#221).
+SellPlanner.FAR_BELOW_MIN = 3
+
+local function OfferUnit(o)
+	local p = math.floor(tonumber(o.unitPrice) or tonumber(o.price) or 0)
+	return p > 0 and p or 0
+end
+
+local function SameVariant(o, variant)
+	return variant == nil or o.variant == nil or o.variant == variant
+end
+
+--- Median unit price of the first FAR_BELOW_SAMPLE offers of `variant`, sorted ascending by unit price (#221).
+--- Returns nil when fewer than FAR_BELOW_MIN positive offers of that variant exist.
+---@param offers table[]|nil
+---@param variant string|nil
+---@return number|nil median
+function SellPlanner.FarBelowMedian(offers, variant)
+	local items = type(offers) == "table" and offers or {}
+	local prices = {}
+	for i = 1, #items do
+		local o = items[i]
+		if SameVariant(o, variant) then
+			local p = OfferUnit(o)
+			if p > 0 then
+				prices[#prices + 1] = p
+			end
+		end
+	end
+	if #prices < SellPlanner.FAR_BELOW_MIN then
+		return nil
+	end
+	table.sort(prices)
+	local n = math.min(#prices, SellPlanner.FAR_BELOW_SAMPLE)
+	if n % 2 == 1 then
+		return prices[(n + 1) / 2]
+	end
+	local mid = n / 2
+	return (prices[mid] + prices[mid + 1]) / 2
+end
+
+--- True when `unitPrice` is strictly under 50 % of `median` (#221). Exactly 50 % is not far below.
+---@param unitPrice number|nil
+---@param median number|nil
+---@return boolean
+function SellPlanner.IsFarBelow(unitPrice, median)
+	if median == nil or median <= 0 then
+		return false
+	end
+	local p = math.floor(tonumber(unitPrice) or 0)
+	return p > 0 and (p * 2) < median
+end
+
+--- The lowest offer of `variant` that is not far below the median of the first five offers (#221).
+--- Returns `price, stepped` (true when a cheaper offer was skipped because it was far below). Nil with no offers.
+---@param offers table[]|nil
+---@param variant string|nil
+---@return integer|nil price
+---@return boolean stepped
+function SellPlanner.SteppedPrice(offers, variant)
+	local cheapest = SellPlanner.CheapestUnit(offers, variant)
+	if not cheapest then
+		return nil, false
+	end
+	local median = SellPlanner.FarBelowMedian(offers, variant)
+	if not median or not SellPlanner.IsFarBelow(cheapest, median) then
+		return cheapest, false
+	end
+	local items = type(offers) == "table" and offers or {}
+	local best = nil
+	for i = 1, #items do
+		local o = items[i]
+		if SameVariant(o, variant) then
+			local p = OfferUnit(o)
+			if p > 0 and not SellPlanner.IsFarBelow(p, median) and (best == nil or p < best) then
+				best = p
+			end
+		end
+	end
+	if best then
+		return best, best > cheapest
+	end
+	return cheapest, false
+end
+
 --- The lowest price for sale of an item (#160): the lowest unit price of its offers, the player's own included. An offer
 --- of another variant (level and suffix, when both carry one) is not the item's, so it does not count. Nil with no offer.
 ---@param offers table[]|nil
@@ -172,18 +259,18 @@ function SellPlanner.CheapestUnit(offers, variant)
 	local items = type(offers) == "table" and offers or {}
 	for i = 1, #items do
 		local o = items[i]
-		local sameVariant = variant == nil or o.variant == nil or o.variant == variant
 		local price = math.floor(tonumber(o.unitPrice) or 0)
-		if sameVariant and price > 0 and (best == nil or price < best) then
+		if SameVariant(o, variant) and price > 0 and (best == nil or price < best) then
 			best = price
 		end
 	end
 	return best
 end
 
---- The unit price the Sell box opens on (#160): the lowest price for sale (SellPlanner.CheapestUnit). With the answer in and
---- no offer, the market price. Otherwise the last lowest price known in this visit, then the market price, then `fallback`
---- (the list's own price). `offers` is nil while the answer is not in: the lowest known price is shown until it arrives.
+--- The unit price the Sell box opens on (#160, #221): the lowest offer of the item's variant that is not far below the
+--- median of the first five offers, at its exact price (no undercut, no rounding). With no offer far below, it opens on
+--- the lowest price as before. With the answer in and no offer, the market price. Otherwise the last lowest price known
+--- in this visit, then the market price, then `fallback`. `offers` is nil while the answer is not in.
 ---@param offers table[]|nil
 ---@param variant string|nil
 ---@param market number|nil the market price (0 when unknown)
@@ -191,9 +278,9 @@ end
 ---@param fallback number|nil
 ---@return integer copper
 function SellPlanner.OpeningPrice(offers, variant, market, remembered, fallback)
-	local cheapest = SellPlanner.CheapestUnit(offers, variant)
-	if cheapest then
-		return cheapest
+	local opening = SellPlanner.SteppedPrice(offers, variant)
+	if opening then
+		return opening
 	end
 	local m = math.floor(tonumber(market) or 0)
 	if offers ~= nil and m > 0 then
@@ -248,6 +335,102 @@ function SellPlanner.OfferRowAt(hereAt, row)
 		return row - 1
 	end
 	return row
+end
+
+--- Height of drawn row `row` in the Sell competition list (#264): `hereH` for the thin "Tu precio" line, `rowH` for offers.
+---@param hereAt integer|nil
+---@param row integer
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompSlotHeight(hereAt, row, rowH, hereH)
+	if hereAt ~= nil and row == hereAt then
+		return hereH
+	end
+	return rowH
+end
+
+--- Top offset (px, 0-based) of drawn row `row` from the start of the Sell competition list (#264).
+--- Rows below the thin "Tu precio" slot move down only by `hereH`, never by a full `rowH`.
+---@param hereAt integer|nil
+---@param row integer
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompRowTop(hereAt, row, rowH, hereH)
+	if row <= 1 then
+		return 0
+	end
+	if hereAt ~= nil and row > hereAt then
+		return (row - 2) * rowH + hereH
+	end
+	return (row - 1) * rowH
+end
+
+--- Total content height (px) of the Sell competition list including the thin "Tu precio" slot when shown (#264).
+---@param offerCount integer
+---@param hereAt integer|nil
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompTotalHeight(offerCount, hereAt, rowH, hereH)
+	local total = math.max(0, offerCount) * rowH
+	if hereAt ~= nil then
+		total = total + hereH
+	end
+	return total
+end
+
+--- Largest 0-based scroll offset such that every row from `offset + 1` to the end fits in `boxH` (#264).
+--- Keeps the last visible row whole at the end of the scroll.
+---@param totalRows integer
+---@param hereAt integer|nil
+---@param boxH number
+---@param rowH number
+---@param hereH number
+---@return integer
+function SellPlanner.CompMaxScroll(totalRows, hereAt, boxH, rowH, hereH)
+	if totalRows <= 0 then
+		return 0
+	end
+	local h = math.max(rowH, boxH)
+	local sum = 0
+	local first = totalRows
+	for r = totalRows, 1, -1 do
+		local rh = SellPlanner.CompSlotHeight(hereAt, r, rowH, hereH)
+		if sum + rh > h and r < totalRows then
+			break
+		end
+		sum = sum + rh
+		first = r
+	end
+	return math.max(0, first - 1)
+end
+
+--- Number of whole rows that fit inside `boxH` starting at 0-based `scrollOff` (#264).
+---@param totalRows integer
+---@param hereAt integer|nil
+---@param scrollOff integer
+---@param boxH number
+---@param rowH number
+---@param hereH number
+---@return integer
+function SellPlanner.CompVisibleCount(totalRows, hereAt, scrollOff, boxH, rowH, hereH)
+	if totalRows <= 0 then
+		return 0
+	end
+	local h = math.max(rowH, boxH)
+	local sum = 0
+	local count = 0
+	for r = scrollOff + 1, totalRows do
+		local rh = SellPlanner.CompSlotHeight(hereAt, r, rowH, hereH)
+		if count > 0 and sum + rh > h then
+			break
+		end
+		sum = sum + rh
+		count = count + 1
+	end
+	return math.max(1, count)
 end
 
 --- The line shows only while the competition list keeps its price order (the prototype shows it with the price sort, or with
