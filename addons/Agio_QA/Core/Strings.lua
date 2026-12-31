@@ -244,9 +244,17 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Not reachable from these roots (file-local caches, closures, code): n/a",
 		},
 		mem_r_na = { es = "sin datos", en = "n/a" },
-		t_fullscan_timeout = {
-			es = "Full Scan: sin respuesta (ofrece buscar por páginas)",
-			en = "Full Scan: timeout (offers page-by-page scan)",
+		t_fullscan_continue_closed = {
+			es = "Full Scan: Continuar tras cierre de la subasta",
+			en = "Full Scan: Continue after Auction House closed",
+		},
+		t_fullscan_continue_timeout = {
+			es = "Full Scan: Continuar tras falta de respuesta",
+			en = "Full Scan: Continue after timeout",
+		},
+		t_fullscan_page_reading = {
+			es = "Full Scan: leyendo por páginas",
+			en = "Full Scan: reading by pages",
 		},
 	})
 end

@@ -1310,8 +1310,13 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
-		if liveStatus and liveStatus.offerPageScan == true then
-			if Agio.AuctionScanner.StartPageScan then
+		if liveStatus and (liveStatus.offerPageScan == true or liveStatus.unfinished ~= nil) then
+			if liveStatus.unfinished == "closed" and (liveStatus.remainingCooldown or 0) <= 0 then
+				local ok = Agio.AuctionScanner.StartFullScan()
+				if ok then
+					Agio.Kit.Notify(FullScanText("start_started"), "info")
+				end
+			elseif Agio.AuctionScanner.StartPageScan then
 				Agio.AuctionScanner.StartPageScan()
 			end
 			SyncFullScanButton()

@@ -81,7 +81,8 @@ local PAGE_SCAN_TIMEOUT_SEC = 10
 local PAGE_SCAN_MAX_RETRIES = 2
 local PAGE_SCAN_MAX_RESTARTS = 2
 local PAGE_SCAN_PAUSE_SEC = 0.5
-local offerPageScan = false
+-- Per-house in-memory unfinished scan state (#231): "closed" | "timeout" | nil.
+local unfinishedByHouse = {}
 local pageScanState = "idle" -- "idle" | "running" | "paused"
 local pageScanHouse = nil
 local pageScanStartMs = 0
@@ -284,20 +285,30 @@ function Scanner.GetFullScanStatus(nowSec)
 	local state = settling and "waiting" or fullState
 	local source = settling and "external" or fullSource
 	local startMs = settling and externalStartMs or fullStartMs
+	local rem = RemainingCooldown(nowSec)
+	local house = OpenHouseNow()
+	local unfinished = house and unfinishedByHouse[house] or nil
+	-- Rule 3: when the turn is free again after a cut scan, clear it so the button returns to a normal Full Scan.
+	if unfinished == "closed" and rem <= 0 and fullState == "idle" and pageScanState == "idle" then
+		unfinishedByHouse[house] = nil
+		unfinished = nil
+	end
 	return {
 		state = state,
 		source = source,
 		progress = settling and 0 or fullProgress,
 		total = settling and 0 or fullTotal,
-		remainingCooldown = RemainingCooldown(nowSec),
+		remainingCooldown = rem,
 		-- GetTime() seconds at which the running scan (or the settling list) started, nil while idle: the window's elapsed time.
 		startedAt = state ~= "idle" and startMs / 1000 or nil,
 		-- True while our own wait is past FULL_SCAN_SLOW_NOTICE_SEC without any answer: the scan still waits.
 		slow = fullState == "waiting" and fullSlow,
 		-- True while the scanner is idle after another addon's ReplicateItems request, younger than 120 s and no list read since.
 		otherAddon = fullState == "idle" and otherRequestedMs ~= nil and (NowMs() - otherRequestedMs) < OTHER_ADDON_MAX_SEC * 1000,
-		-- True after a 120 s timeout when the player may choose to scan page by page (#231).
-		offerPageScan = fullState == "idle" and pageScanState == "idle" and offerPageScan,
+		-- Unfinished scan state for the open house ("closed" | "timeout" | nil).
+		unfinished = unfinished,
+		-- True when the open house offers Continue (page-by-page fallback or retry).
+		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil,
 		pageScan = pageScanState,
 		pageProgress = pageScanPage,
 		pageTotal = pageScanTotalPages,
@@ -619,6 +630,13 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		fullTotal = totalItems
 		fullOp = nil
 		fullPartial = false
+		if house then
+			if partial then
+				unfinishedByHouse[house] = "closed"
+			else
+				unfinishedByHouse[house] = nil
+			end
+		end
 		EmitFullScanState(stampDone)
 		if partial then
 			Agio.Log("info", "scanner", "fullscan.partial", "Full AH scan stopped early: the Auction House closed while the list was arriving", {
@@ -927,11 +945,14 @@ local function OnReplicateItemListUpdate()
 	replicateEvents = replicateEvents + 1
 	-- Only stop the page scan / clear the offer when the late full list is actually readable with items (B5).
 	local LateApi = Agio.AH and Agio.AH.Api
-	if (offerPageScan or pageScanState ~= "idle") and LateApi and LateApi.CanReadReplicated() and (LateApi.GetNumReplicateItems() or 0) > 0 then
+	local openH = OpenHouseNow()
+	if ((openH and unfinishedByHouse[openH] ~= nil) or pageScanState ~= "idle") and LateApi and LateApi.CanReadReplicated() and (LateApi.GetNumReplicateItems() or 0) > 0 then
 		if pageScanState ~= "idle" then
 			Scanner.StopPageScan("late_full_list")
 		end
-		offerPageScan = false
+		if openH then
+			unfinishedByHouse[openH] = nil
+		end
 		EmitFullScanState()
 	end
 	if fullState == "waiting" then
@@ -1041,7 +1062,9 @@ function Scanner.StartFullScan()
 						Agio.Log("info", "scanner", "fullscan.empty", "Full AH scan returned 0 items", { source = "own", attempts = ownEmptyAttempts, replicateEvents = replicateEvents }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanFinished("empty", 0)
 					else
-						offerPageScan = true
+						if scanHouse then
+							unfinishedByHouse[scanHouse] = "timeout"
+						end
 						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents, offerPageScan = true }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanState()
 						EmitFullScanFinished("timeout", 0, { offerPageScan = true })
@@ -1078,10 +1101,6 @@ local function OnAuctionHouseClosed()
 	if pageScanState ~= "idle" then
 		Scanner.StopPageScan("ah_closed")
 	end
-	if offerPageScan then
-		offerPageScan = false
-		EmitFullScanState()
-	end
 	if fullState ~= "waiting" or fullSource ~= "own" then
 		return
 	end
@@ -1110,6 +1129,9 @@ local function OnAuctionHouseClosed()
 	fullOp = nil
 	fullSlow = false
 	local stamp = StartCooldown(reqSec)
+	if scanHouse then
+		unfinishedByHouse[scanHouse] = "closed"
+	end
 	Agio.Log("info", "scanner", "fullscan.cancelled", "Full Scan cancelled: the Auction House closed before the server's list arrived", {
 		reason = "ah_closed",
 		source = "own",
@@ -1371,7 +1393,7 @@ function Scanner.ResetForTests()
 	fullSlow = false
 	ownListSettling = false
 	fullPartial = false
-	offerPageScan = false
+	unfinishedByHouse = {}
 	pageScanState = "idle"
 	pageScanHouse = nil
 	pageScanStartMs = 0
@@ -1658,6 +1680,13 @@ FinishPageScan = function(outcome, reason, logEvent, logMsg, level)
 	local op = pageScanOp
 	local durMs = math.max(0, NowMs() - pageScanStartMs)
 	ResetPageScanState()
+	if house then
+		if reason == "ah_closed" then
+			unfinishedByHouse[house] = "closed"
+		elseif outcome == "done" or reason == "player_stop" or reason == "late_full_list" then
+			unfinishedByHouse[house] = nil
+		end
+	end
 	if house and itemsSaved > 0 and Agio.HouseLatest then
 		Agio.HouseLatest.Notify(house, nil, "pagescan")
 	end
@@ -1913,9 +1942,11 @@ function Scanner.StartPageScan()
 		return false, "sniper"
 	end
 	EnsureGateListener()
-	offerPageScan = false
-	pageScanState = "running"
 	pageScanHouse = OpenHouseNow()
+	if pageScanHouse then
+		unfinishedByHouse[pageScanHouse] = nil
+	end
+	pageScanState = "running"
 	pageScanStartMs = NowMs()
 	pageScanOp = Agio.NewOp and Agio.NewOp("pagescan") or nil
 	pageScanPage = 0
@@ -1944,9 +1975,30 @@ function Scanner.StopPageScan(reason)
 	return FinishPageScan("cancelled", reason or "player_stop", "fullscan.page.stopped", "Page-by-page fallback scan stopped (incomplete)", "info")
 end
 
--- Test seam: puts the scanner into the timeout-offer state for QA preview scenes.
-function Scanner.SetOfferPageScanForTests(on)
-	offerPageScan = on == true
+-- Test seam: puts the scanner into an unfinished/page-reading state for QA preview scenes.
+function Scanner.SetOfferPageScanForTests(on, houseOverride)
+	local house = houseOverride or OpenHouseNow()
+	if on == "reading" then
+		if house then
+			unfinishedByHouse[house] = nil
+		end
+		pageScanState = "running"
+		pageScanPage = 2
+		pageScanTotalPages = 10
+		EmitFullScanState()
+		return
+	end
+	pageScanState = "idle"
+	if not house then
+		return
+	end
+	if on == "closed" or on == "timeout" then
+		unfinishedByHouse[house] = on
+	elseif on == true then
+		unfinishedByHouse[house] = "timeout"
+	else
+		unfinishedByHouse[house] = nil
+	end
 	EmitFullScanState()
 end
 

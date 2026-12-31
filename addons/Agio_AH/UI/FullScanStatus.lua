@@ -34,8 +34,16 @@ if Agio.Strings and Agio.Strings.Register then
 		phase_no_answer = { es = "Sin respuesta del servidor, esperando", en = "No answer from the server, waiting" },
 		phase_page_scan = { es = "Leyendo por páginas...", en = "Reading page by page..." },
 		button_idle = { es = "Full Scan", en = "Full Scan" },
-		button_page_scan = { es = "Por páginas", en = "By pages" },
+		button_page_scan = { es = "Continuar", en = "Continue" },
 		button_page_stop = { es = "Detener", en = "Stop" },
+		tip_continue_closed_pages = {
+			es = "El escaneo se cortó al cerrar la subasta. Continuar leerá por páginas.",
+			en = "The scan was cut off when the Auction House closed. Continue will read by pages.",
+		},
+		tip_continue_timeout_pages = {
+			es = "El servidor no respondió en %d s. Continuar leerá por páginas.",
+			en = "The server did not answer in %d s. Continue will read by pages.",
+		},
 		tip_scan = {
 			es = "Lee todas las subastas de la casa abierta. Se puede repetir cada %d minutos.",
 			en = "Reads every auction of the open house. It can be repeated every %d minutes.",
@@ -84,8 +92,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Full Scan: no answer in %d s. Try again later.",
 		},
 		notice_timeout_offer = {
-			es = "Full Scan sin respuesta en %d s. Puedes buscar por páginas.",
-			en = "Full Scan: no answer in %d s. You can scan page by page.",
+			es = "Full Scan sin respuesta en %d s. Pulsa Continuar para leer por páginas.",
+			en = "Full Scan: no answer in %d s. Press Continue to read by pages.",
 		},
 		notice_page_stopped = {
 			es = "Lectura por páginas detenida. Se guardaron %d objetos (incompleta).",
@@ -253,6 +261,19 @@ function FullScan.TooltipText(status, block, lastScan)
 	local left = type(status) == "table" and (status.remainingCooldown or 0) or 0
 	if left <= 0 and type(block) == "number" then
 		left = block
+	end
+	if type(status) == "table" and status.offerPageScan == true then
+		local text
+		if status.unfinished == "closed" then
+			text = T("tip_continue_closed_pages")
+		else
+			local secs = (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120
+			text = T("tip_continue_timeout_pages", secs)
+		end
+		if left > 0 then
+			text = text .. "\n" .. T("tip_again_in", LeftText(left))
+		end
+		return text
 	end
 	if type(status) == "table" and status.otherAddon == true then
 		local text = T("tip_other_addon")

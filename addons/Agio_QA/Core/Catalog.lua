@@ -1939,20 +1939,40 @@ Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
 
-Add("fullscan_timeout_offer", "t_fullscan_timeout", function(ctx)
+local function FullScanStateScene(ctx, mode, showTimeoutNotice)
 	local scanner = Agio.AuctionScanner
 	local f = AHWindow(ctx)
 	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
 		return
 	end
-	scanner.SetOfferPageScanForTests(true)
-	if Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
+	local house = (Agio.AH and Agio.AH.GetOpenHouseKey and Agio.AH.GetOpenHouseKey()) or "horde"
+	local savedOpen = Agio.AH and Agio.AH.GetOpenHouseKey
+	if Agio.AH then
+		Agio.AH.GetOpenHouseKey = function() return house end
+	end
+	scanner.SetOfferPageScanForTests(mode, house)
+	if showTimeoutNotice and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
 		local msg, kind = Agio.UI.FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
 		if msg then
 			Agio.Kit.Notify(msg, kind)
 		end
 	end
 	ctx.onClose(function()
-		scanner.SetOfferPageScanForTests(false)
+		scanner.SetOfferPageScanForTests(false, house)
+		if Agio.AH then
+			Agio.AH.GetOpenHouseKey = savedOpen
+		end
 	end)
+end
+
+Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
+	FullScanStateScene(ctx, "closed", false)
+end)
+
+Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
+	FullScanStateScene(ctx, "timeout", true)
+end)
+
+Add("fullscan_page_reading", "t_fullscan_page_reading", function(ctx)
+	FullScanStateScene(ctx, "reading", false)
 end)
