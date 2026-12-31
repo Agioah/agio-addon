@@ -1,11 +1,11 @@
 -- Offline tests of buy list price alerts (#222): Agio_AH/Modules/BuyAlerts.lua,
 -- BuyLists.SetItemAlert / GetItemAlert, PrebuiltLists.WouldLoseChanges / Reset,
--- QuickBuyList menu entry, AuctionQueryService/AuctionScanner integration, and cost rules.
+-- AuctionQueryService/AuctionScanner integration, and cost rules. The window
+-- tests of the alerts are in tests/quick_buy_list_fixes.lua, with its frame stand-in.
 return function(Test, AssertEq, AssertTrue)
 	local BuyLists = Agio.MODULES.BuyLists
 	local BuyAlerts = Agio.MODULES.BuyAlerts
 	local Prebuilt = Agio.PrebuiltLists
-	local Quick = Agio.UI and Agio.UI.QuickBuyList
 
 	local function WithMocks(fn)
 		local origLists = Agio.db and Agio.db.shoppingLists
@@ -268,36 +268,6 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("BuyAlerts #222: QuickBuyList item menu shows bell entry between search and remove", function()
-		if not (Quick and Quick.WindowForTests and _G.CreateFrame) then
-			return
-		end
-		WithMocks(function()
-			local origShow = Agio.Theme.Menu.Show
-			local captured = nil
-			Agio.Theme.Menu.Show = function(_, items)
-				captured = items
-			end
-
-			Agio.db.shoppingLists = {
-				{ id = "favorites", items = { { id = 14047 } }, groups = {} },
-			}
-			local win = Quick.WindowForTests()
-			local row = win and win.rows and win.rows[1]
-			AssertTrue(row ~= nil and row._more ~= nil, "row and more button exist")
-			local click = row._more:GetScript("OnClick")
-			click(row._more)
-
-			Agio.Theme.Menu.Show = origShow
-			AssertTrue(type(captured) == "table", "menu opened")
-			AssertEq(captured[1].icon, "search", "first item is search")
-			AssertEq(captured[2].icon, "bell", "second item is bell price alert")
-			AssertTrue(type(captured[2].label) == "string" and #captured[2].label > 0, "bell entry has label")
-			AssertEq(captured[3], "-", "separator before remove")
-			AssertEq(captured[4].icon, "trash", "remove is last")
-		end)
-	end)
-
 	Test("BuyAlerts #222: saved, imported or synced HOUSE_PRICES_UPDATED events never trigger an alert", function()
 		WithMocks(function(toasts)
 			BuyAlerts.SetTargetsForTests({ [14047] = 10000 })
@@ -309,37 +279,6 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(#toasts, 0, "saved, imported and synced prices stay silent")
 		end)
 	end)
-
-	Test("BuyAlerts #222: Theme.Menu clamps horizontally when opening near the right edge of the screen", function()
-		if not (_G.CreateFrame and _G.UIParent) then
-			return
-		end
-		local origW = _G.UIParent.GetWidth
-		_G.UIParent.GetWidth = function() return 1000 end
-		local anchor = _G.CreateFrame("Button", nil, _G.UIParent)
-		anchor.GetLeft = function() return 950 end
-		anchor.GetBottom = function() return 500 end
-		Agio.Theme.Menu.Show(anchor, { { label = "Item", icon = "bell" } })
-		local menu = Agio.Theme.Menu.Active()
-		local point = menu and menu:GetPoint(1)
-		Agio.Theme.Menu.Hide()
-		_G.UIParent.GetWidth = origW
-		AssertTrue(type(point) == "string" and point:find("RIGHT", 1, true) ~= nil, "menu flips to RIGHT at screen edge")
-	end)
-
-	-- Opens the alert dialog of the first row of the lists window through its menu, as the player does.
-	local function OpenAlertDialog()
-		local origShow = Agio.Theme.Menu.Show
-		local captured = nil
-		Agio.Theme.Menu.Show = function(_, items)
-			captured = items
-		end
-		local row = Quick.WindowForTests().rows[1]
-		row._more:GetScript("OnClick")(row._more)
-		Agio.Theme.Menu.Show = origShow
-		captured[2].onClick()
-		return Agio.Theme.Dialog.Active()
-	end
 
 	Test("BuyAlerts #222: Edit as text keeps the alerts of the items that stay (review B-1)", function()
 		WithMocks(function()
@@ -379,45 +318,6 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("BuyAlerts #222: setting, changing and removing an alert each keep their own undo step (review B-2)", function()
-		if not (Quick and Quick.WindowForTests and _G.CreateFrame) then
-			return
-		end
-		WithMocks(function()
-			local Transfer = Agio.MODULES.BuyListsTransfer
-			Transfer.ClearUndo()
-			Agio.db.shoppingLists = { { id = "favorites", items = { { id = 14047 } }, groups = {} } }
-			Quick.SetActiveList("favorites")
-			local function Alert()
-				return BuyLists.GetItemAlert(BuyLists.FavoriteList(), 14047)
-			end
-			-- An older edit is on the stack, as a removed item would be.
-			Transfer.Record("older edit", "favorites")
-
-			local dialog = OpenAlertDialog()
-			dialog.input:SetText("1g")
-			dialog:Confirm()
-			AssertEq(Alert(), 10000, "alert set")
-			AssertTrue(Transfer.UndoLabel():find("Runecloth", 1, true) ~= nil, "the last step names the alert's item")
-
-			dialog = OpenAlertDialog()
-			dialog.input:SetText("2g")
-			dialog:Confirm()
-			local beforeSame = Transfer.UndoLabel()
-			dialog = OpenAlertDialog()
-			dialog:Confirm()
-
-			Transfer.Undo()
-			AssertEq(Alert(), 10000, "undo reverts the change; saving the same price added no step")
-			AssertTrue(beforeSame ~= nil, "a step for the change")
-
-			Transfer.Undo()
-			AssertEq(Alert(), nil, "undo reverts the set")
-			AssertEq(Transfer.UndoLabel(), "older edit", "then comes the older edit")
-			Transfer.ClearUndo()
-		end)
-	end)
-
 	Test("BuyAlerts #222: a house closed and opened again does not fire the same drop twice (review B-3)", function()
 		WithMocks(function(toasts)
 			local origKey = Agio.AH.GetOpenHouseKey
@@ -443,32 +343,13 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("BuyAlerts #222: a thousands separator is refused and the dialog says it (review B-7)", function()
+	Test("BuyAlerts #222: a thousands separator is never read as decimals (review B-7)", function()
 		for _, text in ipairs({ "1.500g", "1,500g", "10g 1.000c" }) do
 			local copper, reason = BuyAlerts.ParsePrice(text)
 			AssertEq(copper, nil, "refused: " .. text)
 			AssertEq(reason, "thousands", "reason: " .. text)
 		end
 		AssertEq(BuyAlerts.ParsePrice("1.50g"), 15000, "two decimals stay a fraction of gold")
-		if not (Quick and Quick.WindowForTests and _G.CreateFrame) then
-			return
-		end
-		WithMocks(function(toasts)
-			Agio.db.shoppingLists = { { id = "favorites", items = { { id = 14047 } }, groups = {} } }
-			Quick.SetActiveList("favorites")
-			local dialog = OpenAlertDialog()
-			local plain = dialog.bodyText:GetText()
-			dialog.input:SetText("1.500g")
-			dialog:Confirm()
-			local again = Agio.Theme.Dialog.Active()
-			AssertTrue(again ~= nil and again ~= dialog, "the dialog opens again")
-			AssertEq(again.input:GetText(), "1.500g", "with what was typed")
-			AssertTrue(again.bodyText:GetText() ~= plain, "and says why")
-			AssertTrue(again.bodyText:GetText():find("1500g", 1, true) ~= nil, "naming the form to type")
-			AssertEq(BuyLists.GetItemAlert(BuyLists.FavoriteList(), 14047), nil, "nothing saved")
-			AssertEq(#toasts, 0, "said in the dialog, not twice")
-			Agio.Theme.Dialog.CloseActive()
-		end)
 	end)
 
 	Test("BuyAlerts #222: another random suffix never fires in a Full Scan (review B-4)", function()
