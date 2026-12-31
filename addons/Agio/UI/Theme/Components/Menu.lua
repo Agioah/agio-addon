@@ -224,11 +224,13 @@ local function EnsureRow(index)
   return row
 end
 
---- Shows the menu anchored to `anchor` (below it, or above it when there is no room). `items` are the rows: a header
---- ({ header = "..." }), a separator ("-" or { separator = true }) or an item ({ label, icon, active, key, disabled, onClick }).
+--- Shows the menu anchored to `anchor` (below it, or above it when there is no room; right-aligned when `opts.align == "right"`
+--- or when it would pass the right edge of the screen). `items` are the rows: a header ({ header = "..." }), a separator ("-" or
+--- { separator = true }) or an item ({ label, icon, active, key, disabled, onClick }).
 ---@param anchor Frame
 ---@param items table[]
-function Menu.Show(anchor, items)
+---@param opts table|nil { align = "left"|"right" }
+function Menu.Show(anchor, items, opts)
   if not anchor then
     Agio.Log("warn", "theme", "menu.no_anchor", "A menu needs an anchor frame")
     return
@@ -308,11 +310,18 @@ function Menu.Show(anchor, items)
     menu._rows[i]:SetWidth(maxW - 2 * PAD)
   end
   menu:ClearAllPoints()
+  local screenW = _G.UIParent and _G.UIParent.GetWidth and _G.UIParent:GetWidth()
+  local anchorLeft = anchor.GetLeft and anchor:GetLeft()
+  local hFrom, hTo = "LEFT", "LEFT"
+  if (type(opts) == "table" and opts.align == "right")
+      or (type(screenW) == "number" and screenW > 0 and type(anchorLeft) == "number" and anchorLeft + maxW > screenW) then
+    hFrom, hTo = "RIGHT", "RIGHT"
+  end
   local anchorBottom = anchor.GetBottom and anchor:GetBottom()
   if type(anchorBottom) == "number" and anchorBottom - height - 4 < 0 then
-    menu:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
+    menu:SetPoint("BOTTOM" .. hFrom, anchor, "TOP" .. hTo, 0, 4)
   else
-    menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+    menu:SetPoint("TOP" .. hFrom, anchor, "BOTTOM" .. hTo, 0, -4)
   end
   local c = CreateCatcher()
   c:Show()

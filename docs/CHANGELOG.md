@@ -48,6 +48,11 @@ What changed for players in each version. The section of a version is also its t
   accent colour. The addon list icon also uses the **(A)** mark in copper (#261).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).
 - The price history and the item lists are prepared the first time you open the Auction House, no longer at every login (#242).
+- Buy lists: each item's menu now has **Tell me at this price...** to set, change or remove a target unit price. When a search,
+  a refresh or a Full Scan reads the item at that price or less in the open Auction House, one in-game toast tells you (once
+  per drop in each auction house, never for your own auctions or for another variant of the item, and without buying or
+  searching on its own). Undo and **Edit as text** keep your alerts, and a price written with a thousands separator, such as
+  1.500g, is refused (#222).
 
 ### Search
 

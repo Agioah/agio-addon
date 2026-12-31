@@ -704,6 +704,8 @@ local function ListsWindow(ctx, fill)
 	fill()
 	local f = ctx.open("AgioQuickBuyListFrame", function()
 		QB.Show()
+		local win = QB.WindowForTests and QB.WindowForTests()
+		return win and win.frame or nil
 	end)
 	-- The capture frames the list alone, not the Auction House beside it.
 	ctx.subject(f)
@@ -832,6 +834,100 @@ Add("lists_empty_group", "t_lists_empty_group", function(ctx)
 		ctx.swap(Agio.db, "windowLayout", copy)
 	end
 	QB.SetActiveList(listId)
+end)
+
+-- Buy list item menu with the price alert entry (#222), opened on the second sample row.
+Add("lists_alert_menu", "t_lists_alert_menu", function(ctx)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local more = row and row._more
+	if not more then
+		ctx.notice("n_no_view")
+		return
+	end
+	more:Show()
+	local click = more.GetScript and more:GetScript("OnClick")
+	if click then
+		Agio.SafeCall("qa", "test.lists.alert_menu", click, more)
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+	end)
+end)
+
+-- Buy list price alert dialog (#222): an existing target price ready to edit or remove, or a refused price.
+local function AlertDialogScene(ctx, typed)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local BL = Agio.MODULES and Agio.MODULES.BuyLists
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests and BL) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local list = win and win.activeList
+	local id = row and row._entry and row._entry.id
+	if not (list and id) then
+		ctx.notice("n_no_view")
+		return
+	end
+	BL.SetItemAlert(list, id, 87500)
+	local more = row._more
+	if more then
+		more:Show()
+		local click = more.GetScript and more:GetScript("OnClick")
+		if click then
+			Agio.SafeCall("qa", "test.lists.alert_dialog.menu", click, more)
+		end
+		local Theme = Agio.Theme
+		local menu = Theme and Theme.Menu and Theme.Menu.Active and Theme.Menu.Active()
+		local rows = menu and menu._rows
+		if rows then
+			for i = 1, #rows do
+				local r = rows[i]
+				if r and r:IsShown() and r._item and r._item.icon == "bell" then
+					local rClick = r.GetScript and r:GetScript("OnClick")
+					if rClick then
+						Agio.SafeCall("qa", "test.lists.alert_dialog.open", rClick, r)
+					end
+					break
+				end
+			end
+		end
+	end
+	local dlg = Agio.Theme.Dialog.Active()
+	-- A refused price: the player's text is saved, and the dialog opens again saying why.
+	if dlg and dlg.input and typed then
+		dlg.input:SetText(typed)
+		dlg:Confirm()
+		dlg = Agio.Theme.Dialog.Active()
+	end
+	if dlg and dlg.box then
+		ctx.subject(dlg.box)
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.CloseActive then
+			Agio.Theme.Dialog.CloseActive()
+		end
+	end)
+end
+
+Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
+	AlertDialogScene(ctx)
+end)
+
+Add("lists_alert_refused", "t_lists_alert_refused", function(ctx)
+	AlertDialogScene(ctx, "1.500g")
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1831,6 +1927,34 @@ RefusalToast("toast_post_blocked", "t_toast_post_blocked", "post_blocked", "erro
 RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked", "error")
 RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
 RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
+
+-- The price alert toast (#222) as BuyAlerts words it: one item, or many found by one scan.
+local function AlertToast(id, name, hits)
+	Add(id, name, function(ctx)
+		local Alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+		if not Need(ctx, "Agio_AH", Alerts and Alerts.Notify and Agio.Kit and Agio.Kit.ClearToasts) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		-- The item name comes from the sample catalogue, as in the lists.
+		SampleStores(ctx)
+		Agio.Kit.ClearToasts()
+		Alerts.Notify(hits)
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+AlertToast("toast_price_alert", "t_toast_price_alert", { { id = 13446, found = 84000, target = 87500 } })
+AlertToast("toast_price_alert_many", "t_toast_price_alert_many", {
+	{ id = 13446, found = 84000, target = 87500 },
+	{ id = 13444, found = 120000, target = 125000 },
+	{ id = 14047, found = 900, target = 1000 },
+})
 
 -- ---------------------------------------------------------------------------
 -- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).

@@ -555,6 +555,39 @@ function Api.GetReplicateItemRow(index)
 	return nil
 end
 
+--- The seller of one row of the replicated list; nil for a name the client does not give or keeps secret. Read only for
+--- the rows that need it, not for the whole list.
+---@param index number
+---@return string|nil owner
+---@return string|nil ownerFullName
+function Api.GetReplicateItemOwner(index)
+	local ok, owner, ownerFull = Agio.SafeCall(LOG, "fullscan.itemOwner", function()
+		local _, _, _, _, _, _, _, _, _, _, _, _, _, ownerName, ownerFullName = _G.C_AuctionHouse.GetReplicateItemInfo(index)
+		return ownerName, ownerFullName
+	end)
+	if not ok then
+		return nil, nil
+	end
+	local function Name(v)
+		if Api.IsSecret(v) or type(v) ~= "string" or v == "" then
+			return nil
+		end
+		return v
+	end
+	return Name(owner), Name(ownerFull)
+end
+
+--- The item link of one row of the replicated list, nil when the client does not give a readable one.
+---@param index number
+---@return string|nil
+function Api.GetReplicateItemLink(index)
+	local ok, link = Call("GetReplicateItemLink", "fullscan.itemLink", index)
+	if ok and not Api.IsSecret(link) and type(link) == "string" then
+		return link
+	end
+	return nil
+end
+
 -- The sort the client requires for the owned list: by time remaining, as the game's own window asks for it. Without the
 -- client enum the list is asked for with no sort.
 ---@return table sorts the sort list of the owned query (empty without the client enum)

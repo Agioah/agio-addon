@@ -837,4 +837,105 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(frame3._clips ~= true, "and the window was never clipped")
 		end)
 	end)
+
+	-- Price alerts (#222): the item menu and the dialog of the window.
+	local ALERT_ITEM = 14047
+
+	local function AlertWindow(fn)
+		Env(function(env)
+			local BuyLists, BuyAlerts = Model, Agio.MODULES.BuyAlerts
+			local list = BuyLists.GetListById(Agio.db.windowLayout.quickList.activeList)
+			BuyLists.AddItem(list, ALERT_ITEM)
+			Quick.SetActiveList(list.id)
+			local function OpenMenu()
+				local origShow, captured = Theme.Menu.Show, nil
+				Theme.Menu.Show = function(_, items)
+					captured = items
+				end
+				local row = Quick.WindowForTests().rows[1]
+				env.MouseClick(row._more)
+				Theme.Menu.Show = origShow
+				return captured
+			end
+			local function OpenDialog()
+				OpenMenu()[2].onClick()
+				return Theme.Dialog.Active()
+			end
+			local ok, err = pcall(fn, env, list, OpenMenu, OpenDialog)
+			Theme.Dialog.CloseActive()
+			Transfer.ClearUndo()
+			BuyAlerts.ClearTargets()
+			if not ok then error(err, 0) end
+		end)
+	end
+
+	Test("BuyAlerts #222: QuickBuyList item menu shows bell entry between search and remove", function()
+		AlertWindow(function(_, _, OpenMenu)
+			local items = OpenMenu()
+			AssertTrue(type(items) == "table", "menu opened")
+			AssertEq(items[1].icon, "search", "first item is search")
+			AssertEq(items[2].icon, "bell", "second item is bell price alert")
+			AssertTrue(type(items[2].label) == "string" and #items[2].label > 0, "bell entry has label")
+			AssertEq(items[#items].icon, "trash", "remove is last")
+		end)
+	end)
+
+	Test("BuyAlerts #222: setting, changing and removing an alert each keep their own undo step (review B-2)", function()
+		AlertWindow(function(_, list, _, OpenDialog)
+			local function Alert()
+				return Model.GetItemAlert(Model.GetListById(list.id), ALERT_ITEM)
+			end
+			-- An older edit is on the stack, as a removed item would be.
+			Transfer.ClearUndo()
+			Transfer.Record("older edit", list.id)
+
+			local dialog = OpenDialog()
+			dialog.input:SetText("1g")
+			dialog:Confirm()
+			AssertEq(Alert(), 10000, "alert set")
+			AssertTrue(Transfer.UndoLabel() ~= "older edit", "the set has its own step")
+
+			dialog = OpenDialog()
+			dialog.input:SetText("2g")
+			dialog:Confirm()
+			OpenDialog():Confirm()
+
+			Transfer.Undo()
+			AssertEq(Alert(), 10000, "undo reverts the change; saving the same price added no step")
+			Transfer.Undo()
+			AssertEq(Alert(), nil, "undo reverts the set")
+			AssertEq(Transfer.UndoLabel(), "older edit", "then comes the older edit")
+		end)
+	end)
+
+	Test("BuyAlerts #222: the dialog says why a thousands separator is refused (review B-7)", function()
+		AlertWindow(function(env, list, _, OpenDialog)
+			local dialog = OpenDialog()
+			local plain = dialog.bodyText:GetText()
+			dialog.input:SetText("1.500g")
+			local toasts = #env.Notices()
+			dialog:Confirm()
+			local again = Theme.Dialog.Active()
+			AssertTrue(again ~= nil and again ~= dialog, "the dialog opens again")
+			AssertEq(again.input:GetText(), "1.500g", "with what was typed")
+			AssertTrue(again.bodyText:GetText() ~= plain, "and says why")
+			AssertTrue(again.bodyText:GetText():find("1500g", 1, true) ~= nil, "naming the form to type")
+			AssertEq(Model.GetItemAlert(list, ALERT_ITEM), nil, "nothing saved")
+			AssertEq(#env.Notices(), toasts, "said in the dialog, not twice")
+		end)
+	end)
+
+	Test("BuyAlerts #222: Theme.Menu clamps horizontally when opening near the right edge of the screen", function()
+		Env(function()
+			_G.UIParent = NewObj("Frame", nil)
+			_G.UIParent._w = 1000
+			local anchor = _G.CreateFrame("Button", nil, _G.UIParent)
+			anchor._l, anchor._b = 950, 500
+			Theme.Menu.Show(anchor, { { label = "Item", icon = "bell" } })
+			local menu = Theme.Menu.Active()
+			local point = menu and menu:GetPoint(1)
+			Theme.Menu.Hide()
+			AssertTrue(type(point) == "string" and point:find("RIGHT", 1, true) ~= nil, "menu flips to RIGHT at screen edge")
+		end)
+	end)
 end
