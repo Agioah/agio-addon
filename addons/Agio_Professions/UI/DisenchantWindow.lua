@@ -383,11 +383,13 @@ end
 local function MeasureColumns()
 	local items = currentPlan and currentPlan.items or {}
 	local function Width(least, headerKey, field, format)
-		local longest = ""
+		local longest, most = "", 0
 		for i = 1, #items do
 			local text = format(items[i][field])
-			if #text > #longest then
-				longest = text
+			-- The colour codes take no room: "3g 10s" has more of them than "12.345.678g".
+			local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+			if #plain > most then
+				longest, most = text, #plain
 			end
 		end
 		return math.max(least, Measured("caps", Agio.Theme.Text.Caps(T(headerKey))), Measured("num", longest))

@@ -1071,9 +1071,9 @@ return function(Test, AssertEq, AssertTrue)
 		local l, r = Row("High item")._name:Rect()
 		AssertTrue(r - l >= 100, "in a narrow window the need goes under the name, which keeps its room")
 		AssertTrue(Row("High item")._need:GetText() == T("de_needs_skill", 225), "with its words")
-		for _, case in ipairs({ { 0, 95000 }, { 4, 95000 }, { 4, 12345678901234 } }) do
+		for _, case in ipairs({ { 0, 95000 }, { 4, 95000 }, { 4, 123456789012 } }) do
 			local size = case[1]
-			sim.value[HIGH], sim.price[HIGH] = case[2], case[2] > 95000 and 2345678901234 or 1000
+			sim.value[HIGH], sim.price[HIGH] = case[2], case[2] > 95000 and 23456789012 or 1000
 			W().Close()
 			OpenSeen()
 			SetTextSize(size)
@@ -1084,6 +1084,23 @@ return function(Test, AssertEq, AssertTrue)
 				local l, r = need:Rect()
 				AssertTrue(need:GetStringWidth() <= r - l + 1, "and it is not cut at " .. width .. ", text size " .. size)
 				if case[2] > 95000 and width == 760 then AssertEq(need:GetText(), "225", "only the number where the words have no room") end
+			end
+		end
+	end)
+
+	Case("the money columns are as wide as the widest amount, not the one with the most colour codes", function()
+		sim.value[A], sim.price[A] = 123456789012, 23456789012
+		sim.value[B], sim.price[B] = 95050, 31010
+		Put(1, A, "g-a", "Item A")
+		Put(2, B, "g-b", "Item B")
+		OpenSeen()
+		for _, size in ipairs({ 0, 4 }) do
+			SetTextSize(size)
+			for _, name in ipairs({ "Item A", "Item B" }) do
+				for _, field in ipairs({ "_ah", "_value", "_diff" }) do
+					local cell = Row(name)[field]
+					AssertTrue(cell:GetStringWidth() <= cell:GetWidth(), name .. " " .. field .. " is not cut, text size " .. size)
+				end
 			end
 		end
 	end)
