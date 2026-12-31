@@ -35,13 +35,30 @@ local oldCodes = {} -- oldCode -> { name, newCode }
 ---@field members string[]
 ---@field code string
 
+-- One name and one code per check or group: a second one would replace the first in silence.
+local function Taken(name, code)
+	local key = name:lower()
+	if not (checksByName[key] or groupsByName[key] or checksByCode[code:lower()] or groupsByCode[code:lower()]) then
+		return false
+	end
+	local agio = _G.Agio
+	if agio and agio.Log then
+		agio.Log("error", "live_tests", "registry.duplicate", "Refused a second registration", { check = name, code = code })
+	end
+	return true
+end
+
 --- Registers a live check definition.
 ---@param def table
----@return LTLiveCheck
+---@return LTLiveCheck|nil nil when the name or the code is taken
 function Registry.RegisterCheck(def)
 	local name = tostring(def.name)
 	local revision = tonumber(def.revision) or 1
 	local code = LT.Safety.CodeFor(name, revision)
+	-- Checks and groups are one space of names and codes: a token resolves to one of them.
+	if Taken(name, code) then
+		return nil
+	end
 	local entry = {
 		name = name,
 		revision = revision,
@@ -69,11 +86,14 @@ end
 
 --- Registers a group of checks (e.g. "lists", "scan").
 ---@param def table
----@return LTLiveGroup
+---@return LTLiveGroup|nil nil when the name or the code is taken
 function Registry.RegisterGroup(def)
 	local name = tostring(def.name)
 	local revision = tonumber(def.revision) or 1
 	local code = LT.Safety.CodeFor("group:" .. name, revision)
+	if Taken(name, code) then
+		return nil
+	end
 	local entry = {
 		name = name,
 		revision = revision,
