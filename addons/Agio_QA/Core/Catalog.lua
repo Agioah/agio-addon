@@ -353,9 +353,12 @@ Add("ah_buy_rows", "t_ah_buy_rows", function(ctx)
 end)
 
 Add("ah_buy_offers", "t_ah_buy_offers", function(ctx)
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
 	ctx.swap(Agio.PriceDownload, "RangeDownloaded", function() return true end)
 	BuyOffersScreen(ctx, false)
 	SideChartOnRange(ctx, "30D")
+	_G.C_Timer = timer
 end)
 
 Add("ah_buy_empty", "t_ah_buy_empty", function(ctx)
@@ -1601,7 +1604,7 @@ local function DealsWindowTest(ctx, openOwnHouse)
 	_G.C_Timer = timer
 	-- The first row is selected (a click on a row selects it), so the aside shows its detail as the window does.
 	local rows = win and FindFrames(win, function(f)
-		return f._rowData ~= nil and HasClick(f)
+		return f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown())
 	end) or {}
 	if rows[1] then
 		Click(rows[1])
@@ -1943,7 +1946,7 @@ end)
 -- Market marks (#216, #215, #217, #224): throwaway swaps, never touches real stores.
 -- ---------------------------------------------------------------------------
 
-local function WithSideChartSample(ctx, btResult, ownSalesRate, ownSalesCount, demandRate)
+local function WithSideChartSample(ctx, btResult, ownSalesRate, ownSalesCount, noProviderSales)
 	local PE = Agio.PriceEngine
 	if not Need(ctx, "Agio_AH", PE ~= nil) then
 		return
@@ -1958,22 +1961,30 @@ local function WithSideChartSample(ctx, btResult, ownSalesRate, ownSalesCount, d
 			return ownSalesRate, ownSalesCount or 0
 		end)
 	end
-	if demandRate ~= nil then
+	if noProviderSales then
 		ctx.swap(PE, "GetDemand", function()
-			if demandRate == false then
-				return nil, nil
+			return nil, nil
+		end)
+		local realStats = PE.GetHouseStats
+		ctx.swap(PE, "GetHouseStats", function(...)
+			local s = realStats and realStats(...) or nil
+			if type(s) == "table" then
+				local copy = {}
+				for k, v in pairs(s) do
+					copy[k] = v
+				end
+				copy.salesPerDay = nil
+				return copy
 			end
-			return demandRate, "provider"
+			return s
 		end)
 	end
-	local win = AHWindow(ctx)
-	if not win or not AHTab(ctx, win, "ah_tab_buy") then
-		return
-	end
-	local view = AHView("buy")
-	if view and view.sideChart and view.sideChart.SetItem then
-		view.sideChart:SetItem({ id = 14047, key = "i:14047", name = "Tela rúnica", quality = 1, icon = 132904 })
-	end
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
+	ctx.swap(Agio.PriceDownload, "RangeDownloaded", function() return true end)
+	BuyOffersScreen(ctx, false)
+	SideChartOnRange(ctx, "30D")
+	_G.C_Timer = timer
 end
 
 Add("ah_best_time_data", "t_ah_best_time_data", function(ctx)
@@ -2000,64 +2011,178 @@ Add("ah_best_time_flat", "t_ah_best_time_flat", function(ctx)
 end)
 
 Add("ah_own_sales", "t_ah_own_sales", function(ctx)
-	WithSideChartSample(ctx, nil, 4.2, 12, false)
+	WithSideChartSample(ctx, nil, 4.2, 12, true)
+	local hooks = ahWindow and ahWindow._browseHooks
+	local side = hooks and hooks.sideChart
+	local wheels = side and FindFrames(side, function(f)
+		return f.GetScript and f:GetScript("OnMouseWheel") ~= nil
+	end) or {}
+	if wheels[1] then
+		local onWheel = wheels[1]:GetScript("OnMouseWheel")
+		onWheel(wheels[1], -18)
+	end
 end)
 
 Add("ah_sniper_slow", "t_ah_sniper_slow", function(ctx)
 	local PE = Agio.PriceEngine
 	local Engine = Agio.MODULES and Agio.MODULES.SniperEngine
-	if not Need(ctx, "Agio_AH", PE ~= nil and Engine ~= nil) then
+	if not Need(ctx, "Agio_AH", PE ~= nil and Engine ~= nil and Engine.GetGroups) then
 		return
 	end
+	if AHWindow(ctx) == nil then
+		return
+	end
+	local groups = Fixtures.SniperGroups()
+	if #groups == 0 then
+		groups = {
+			{
+				key = "i:14047", itemID = 14047, name = "Tela rúnica", quality = 1, icon = 132904,
+				bestPctMarket = 66, bestUnitPrice = 7590, bestProfit = 1334,
+				auctions = { { count = 20, buyout = 7590, pctMarket = 66, estProfit = 1334 } },
+			},
+			{
+				key = "i:13464", itemID = 13464, name = "Sansam dorado", quality = 1, icon = 134207,
+				bestPctMarket = 52, bestUnitPrice = 71600, bestProfit = 72800,
+				auctions = { { count = 1, buyout = 71600, pctMarket = 52, estProfit = 72800 } },
+			},
+		}
+	end
+	ctx.swap(Engine, "GetGroups", function()
+		return groups
+	end)
+	local slowId = groups[2] and groups[2].itemID or nil
 	ctx.swap(PE, "GetDemand", function(k)
-		if tostring(k):find("13464", 1, true) then
+		if slowId and tostring(k):find(tostring(slowId), 1, true) then
 			return 0.4, "provider"
 		end
 		return 12, "provider"
 	end)
-	local win = AHWindow(ctx)
-	if not win then
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	if not AHTab(ctx, ahWindow, "ah_tab_sniper") then
 		return
 	end
-	AHTab(ctx, win, "ah_tab_sniper")
+	local view = AHView("sniper")
+	if view then
+		ctx.onRestored(function()
+			view:SelectItemForTests(nil)
+			view:Refresh()
+		end)
+		view:Refresh()
+	end
 end)
 
 local function DealsMarkScene(ctx, openHouse, salesPerDay, depCopper, depKnown)
-	local DealsW = Agio.UI and Agio.UI.DealsWindow
-	if not Need(ctx, "Agio_Deals", DealsW ~= nil) then
+	local W = Agio.UI and Agio.UI.DealsWindow
+	if not Need(ctx, "Agio_Deals", W and W.Show and W.Hide) then
 		return
 	end
-	if Agio.AH then
-		ctx.swap(Agio.AH, "GetOpenHouseKey", function() return openHouse end)
-		ctx.swap(Agio.AH, "GetOpenHouse", function() return openHouse end)
-		if Agio.AH.Post then
-			ctx.swap(Agio.AH.Post, "CalculateDeposit", function()
+	SampleStores(ctx)
+	local AH = Agio.AH
+	if AH then
+		if type(AH.GetOpenHouseKey) == "function" then
+			ctx.swap(AH, "GetOpenHouseKey", function() return openHouse end)
+		end
+		if type(AH.GetOpenHouse) == "function" then
+			ctx.swap(AH, "GetOpenHouse", function() return openHouse end)
+		end
+		if AH.Post and type(AH.Post.CalculateDeposit) == "function" then
+			ctx.swap(AH.Post, "CalculateDeposit", function()
 				return depCopper or 100, depKnown == true
 			end)
 		end
 	end
-	local now = (_G.time and _G.time()) or 1700000000
+	local Config = Agio.Config
+	if Config and type(Config.Get) == "function" then
+		local realGet = Config.Get
+		ctx.swap(Config, "Get", function(key)
+			if key == "dealsOpenKind" then
+				return "components"
+			end
+			if key == "dealsOpenDirection" then
+				return "own_to_neutral"
+			end
+			return realGet(key)
+		end)
+	end
 	local PE = Agio.PriceEngine
 	if PE then
-		ctx.swap(PE, "GetHouseQuote", function(itemKey, house)
-			local isNeutral = house == "neutral"
+		ctx.swap(PE, "GetHousesAvailability", function()
+			return { connected = true, houses = { horde = true, alliance = true, neutral = true }, stale = false }
+		end)
+		ctx.swap(PE, "GetHouseItemKeys", function(houseKey)
+			local keys = Fixtures.DealsKeys(houseKey)
+			if #keys > 0 then
+				return keys
+			end
+			return { "i:13468" }
+		end)
+		ctx.swap(PE, "GetHouseQuote", function(itemKey, houseKey)
+			local q = Fixtures.DealsQuote(itemKey, houseKey)
+			if q then
+				if salesPerDay ~= nil then
+					local copy = {}
+					for k, v in pairs(q) do
+						copy[k] = v
+					end
+					copy.salesPerDay = salesPerDay
+					return copy
+				end
+				return q
+			end
+			local now = (_G.time and _G.time()) or 1700000000
+			local isNeutral = houseKey == "neutral"
 			return {
-				house = house,
-				lowest = isNeutral and 580000 or 620000,
+				house = houseKey,
+				lowest = isNeutral and 1016500 or 791300,
 				lowestSource = "scan",
 				lowestAt = now - 600,
 				lowestAgeSec = 600,
 				lowestAgeDays = 0,
 				lowestStale = false,
-				salesPerDay = salesPerDay,
+				salesPerDay = salesPerDay or 6,
 				activeListings = true,
 			}
 		end)
 	end
-	ctx.open("AgioDealsFrame", function()
-		DealsW.Show()
+	if Agio.ItemCatalog and type(Agio.ItemCatalog.Kind) == "function" then
+		local realKind = Agio.ItemCatalog.Kind
+		ctx.swap(Agio.ItemCatalog, "Kind", function(id)
+			local k = realKind(id)
+			if k then return k end
+			return "components"
+		end)
+	end
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
+	local win = ctx.open("AgioDealsFrame", function()
+		W.Show()
 		return _G["AgioDealsFrame"]
 	end)
+	_G.C_Timer = timer
+	local targetRow = nil
+	if type(W.TourParts) == "function" then
+		local parts = W.TourParts()
+		local pool = parts and parts.rows
+		if pool then
+			for i = 1, #pool do
+				local f = pool[i]
+				if f and f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown()) then
+					targetRow = f
+					break
+				end
+			end
+		end
+	end
+	if not targetRow and win then
+		local rows = FindFrames(win, function(f)
+			return f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown())
+		end)
+		targetRow = rows[1]
+	end
+	if targetRow then
+		Click(targetRow)
+	end
 end
 
 Add("deals_slow", "t_deals_slow", function(ctx)
@@ -2065,9 +2190,9 @@ Add("deals_slow", "t_deals_slow", function(ctx)
 end)
 
 Add("deals_deposit_known", "t_deals_deposit_known", function(ctx)
-	DealsMarkScene(ctx, "horde", 6, 47500, true)
+	DealsMarkScene(ctx, "neutral", 6, 47500, true)
 end)
 
 Add("deals_deposit_unknown", "t_deals_deposit_unknown", function(ctx)
-	DealsMarkScene(ctx, nil, 6, 100, false)
+	DealsMarkScene(ctx, "horde", 6, 47500, true)
 end)

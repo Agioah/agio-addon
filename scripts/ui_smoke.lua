@@ -3828,6 +3828,85 @@ do
 		assert(not Agio.AH.IsBrowse(), "Close leaves browse mode")
 		assert(not buy:IsBrowseMode(), "Close leaves the Buy view in normal mode")
 	end)
+	-- Market marks (#215, #216, #217, #224): every scene must actually draw its visible state, not an empty window.
+	local function HasVisibleText(root, needle)
+		if not root then return false end
+		for _, fs in ipairs(fontStrings) do
+			if fs.GetText and ShownUnder(fs, root) then
+				local t = fs:GetText()
+				if type(t) == "string" and t:find(needle, 1, true) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	local function HasShownSlowBadge(root)
+		if not root then return false end
+		for _, w in ipairs(widgets) do
+			if w._slowBadge and w._slowBadge.IsShown and w._slowBadge:IsShown() and IsInside(w, root) then
+				return true
+			end
+		end
+		return false
+	end
+	Check("QA market marks scenes: all 8 scenes render populated content on screen under " .. START_SKIN, function()
+		local ahFrame = WidgetNamed("AgioAHFrame")
+		-- 1. ah_best_time_data
+		assert(QA.RunTest(IndexOfTest("ah_best_time_data")), "ah_best_time_data ran")
+		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_data has a selected item")
+		ahFrame = assert(WidgetNamed("AgioAHFrame"), "AH frame built")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_title")), "best_time_title shown")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_buy_label")), "best_time_buy_label shown")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_sell_label")), "best_time_sell_label shown")
+		assert(HasVisibleText(ahFrame, "-8 %"), "best time buy pct shown")
+		QA.Close()
+
+		-- 2. ah_best_time_short
+		assert(QA.RunTest(IndexOfTest("ah_best_time_short")), "ah_best_time_short ran")
+		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_short has a selected item")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_need_days", 5, 14)), "need days message shown")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_need_hours", 2, 3)), "need hours message shown")
+		QA.Close()
+
+		-- 3. ah_best_time_flat
+		assert(QA.RunTest(IndexOfTest("ah_best_time_flat")), "ah_best_time_flat ran")
+		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_flat has a selected item")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_flat_days")), "flat days message shown")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_flat_hours")), "flat hours message shown")
+		QA.Close()
+
+		-- 4. ah_own_sales
+		assert(QA.RunTest(IndexOfTest("ah_own_sales")), "ah_own_sales ran")
+		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_own_sales has a selected item")
+		assert(HasVisibleText(ahFrame, "4.2"), "own sales rate 4.2 shown")
+		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "stat_no_sales_data")), "no sales data shown")
+		QA.Close()
+
+		-- 5. ah_sniper_slow
+		assert(QA.RunTest(IndexOfTest("ah_sniper_slow")), "ah_sniper_slow ran")
+		assert(#Agio.MODULES.SniperEngine.GetGroups() > 0, "ah_sniper_slow has Sniper groups")
+		assert(HasShownSlowBadge(TabView("sniper")), "ah_sniper_slow shows a core slow badge")
+		QA.Close()
+
+		-- 6. deals_slow
+		assert(QA.RunTest(IndexOfTest("deals_slow")), "deals_slow ran")
+		local dealsFrame = assert(WidgetNamed("AgioDealsFrame"), "AgioDealsFrame built")
+		assert(HasVisibleText(dealsFrame, Agio.Deals.Strings.T("aside_slow")), "deals_slow shows slow line in aside")
+		QA.Close()
+
+		-- 7. deals_deposit_known
+		assert(QA.RunTest(IndexOfTest("deals_deposit_known")), "deals_deposit_known ran")
+		assert(HasVisibleText(dealsFrame, Agio.Deals.Strings.T("aside_deposit", 8)), "deals_deposit_known shows deposit label")
+		assert(HasVisibleText(dealsFrame, Agio.Money.FormatCompact(47500)), "deals_deposit_known shows 4g 75s")
+		QA.Close()
+
+		-- 8. deals_deposit_unknown
+		assert(QA.RunTest(IndexOfTest("deals_deposit_unknown")), "deals_deposit_unknown ran")
+		assert(HasVisibleText(dealsFrame, Agio.Deals.Strings.T("aside_deposit", 8)), "deals_deposit_unknown shows deposit label")
+		assert(HasVisibleText(dealsFrame, Agio.Deals.Strings.T("aside_no_data")), "deals_deposit_unknown shows no data")
+		QA.Close()
+	end)
 	Check("QA accounting tabs: Movimientos, Objetos, Farm and an expanded Farm session under " .. START_SKIN, function()
 		local cases = {
 			{ id = "accounting_moves", section = "moves" },
