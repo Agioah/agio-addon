@@ -1934,7 +1934,7 @@ Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 end)
 
 -- Disenchant window scenes (#203): invented sample data on throwaway stores only.
----@param extra table|nil more fields of the sample data (hidden, hiddenView, setsUnreadable, reason) and `edit`, a function that
+---@param extra table|nil more fields of the sample data (hidden, hiddenView, setsUnreadable, reason, openItem, session) and `edit`, a function that
 --- changes the bag items
 local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extra)
 	local win = Agio.UI and Agio.UI.DisenchantWindow
@@ -1958,7 +1958,12 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extr
 	end)
 	ctx.swap(Agio.Disenchant, "ExpectedMaterials", function(id)
 		if id == DE_ITEM_1 then
-			return { { material = 16203, chance = 0.8, min = 1, max = 2, price = 42000 } }, "estimated"
+			return {
+				{ material = 16203, chance = 0.75, min = 1, max = 2, price = 42000 },
+				{ material = 16204, chance = 0.2, min = 2, max = 5, price = 5800 },
+				{ material = 14344, chance = 0.046, min = 1, max = 1, price = 90000 },
+				{ material = 20725, chance = 0.004, min = 1, max = 1, price = 150000 },
+			}, "estimated"
 		elseif id == DE_ITEM_2 then
 			return { { material = 900002, chance = 1.0, min = 1, max = 1, price = 61000 } }, "estimated"
 		elseif id == DE_ITEM_3 then
@@ -1978,6 +1983,9 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extr
 		if key == "i:" .. DE_ITEM_3 then return 9000 end
 		if key == "i:16203" then return 42000 end
 		if key == "i:16204" then return 5800 end
+		if key == "i:14344" then return 90000 end
+		if key == "i:20725" then return 150000 end
+		if key == "i:16202" then return 14000 end
 		return origRef(key, opts)
 	end)
 	local state = {
@@ -1998,7 +2006,7 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extr
 		{ bag = 0, slot = 2, itemID = DE_ITEM_2, itemGUID = "QA-GUID-2", link = "item:" .. DE_ITEM_2, name = Fixtures.ItemNameOf(DE_ITEM_2) or tostring(DE_ITEM_2), quality = 3, icon = 133768, stackCount = 1, isLocked = false },
 		{ bag = 0, slot = 3, itemID = DE_ITEM_3, itemGUID = "QA-GUID-3", link = "item:" .. DE_ITEM_3, name = Fixtures.ItemNameOf(DE_ITEM_3) or tostring(DE_ITEM_3), quality = 2, icon = 133633, stackCount = 1, isLocked = false },
 	} or {}
-	local sampleSession = withSession and { count = 2, materials = { [16203] = 2, [16204] = 3 } } or Agio.DisenchantPlanner.NewSession()
+	local sampleSession = extra and extra.session or withSession and { count = 2, materials = { [16203] = 2, [16204] = 3 } } or Agio.DisenchantPlanner.NewSession()
 	local more = extra or {}
 	if more.edit then
 		more.edit(bagItems, { DE_ITEM_1, DE_ITEM_2, DE_ITEM_3 })
@@ -2011,6 +2019,7 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extr
 		hiddenView = more.hiddenView,
 		setsUnreadable = more.setsUnreadable,
 		reason = more.reason,
+		openItem = more.openItem,
 		session = sampleSession,
 	})
 	ctx.onClose(function()
@@ -2024,21 +2033,40 @@ end
 
 Add("disenchant_ready", "t_disenchant_ready", function(ctx) DisenchantScene(ctx, nil, true, false) end)
 Add("disenchant_session", "t_disenchant_session", function(ctx) DisenchantScene(ctx, nil, true, true) end)
+Add("disenchant_session_three", "t_disenchant_session_three", function(ctx)
+	DisenchantScene(ctx, nil, true, true, { session = { count = 3, materials = { [16203] = 2, [16204] = 3, [14344] = 1 } } })
+end)
+Add("disenchant_session_long", "t_disenchant_session_long", function(ctx)
+	DisenchantScene(ctx, nil, true, true, {
+		session = { count = 9, materials = { [16203] = 2, [16204] = 3, [14344] = 1, [20725] = 1, [16202] = 4 } },
+	})
+end)
 Add("disenchant_empty", "t_disenchant_empty", function(ctx) DisenchantScene(ctx, nil, false, false) end)
 Add("disenchant_no_enchanting", "t_disenchant_no_enchanting", function(ctx) DisenchantScene(ctx, { hasEnchanting = false }, true, false) end)
 Add("disenchant_low_skill", "t_disenchant_low_skill", function(ctx) DisenchantScene(ctx, { skillRank = 50 }, true, false) end)
 Add("disenchant_skill_mixed", "t_disenchant_skill_mixed", function(ctx) DisenchantScene(ctx, { skillRank = 100 }, true, false) end)
-Add("disenchant_scroll", "t_disenchant_scroll", function(ctx)
-	DisenchantScene(ctx, nil, true, false, { edit = function(items, ids)
-		for slot = #items + 1, 20 do
-			local copy = {}
-			for k, v in pairs(items[(slot - 1) % #ids + 1]) do
-				copy[k] = v
-			end
-			copy.slot, copy.itemGUID = slot, "QA-GUID-" .. slot
-			items[slot] = copy
+-- A list longer than the window: 20 bag slots with the three sample items again and again.
+local function LongList(items, ids)
+	for slot = #items + 1, 20 do
+		local copy = {}
+		for k, v in pairs(items[(slot - 1) % #ids + 1]) do
+			copy[k] = v
 		end
-	end })
+		copy.slot, copy.itemGUID = slot, "QA-GUID-" .. slot
+		items[slot] = copy
+	end
+end
+Add("disenchant_scroll", "t_disenchant_scroll", function(ctx) DisenchantScene(ctx, nil, true, false, { edit = LongList }) end)
+Add("disenchant_open", "t_disenchant_open", function(ctx) DisenchantScene(ctx, nil, true, true, { openItem = 1 }) end)
+Add("disenchant_open_skill", "t_disenchant_open_skill", function(ctx)
+	DisenchantScene(ctx, { skillRank = 100 }, true, false, { openItem = 2 })
+end)
+Add("disenchant_open_last", "t_disenchant_open_last", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { edit = function(items)
+		-- Only the item with several materials.
+		items[2], items[3] = nil, nil
+		LongList(items, { 1 })
+	end, openItem = 20 })
 end)
 Add("disenchant_left_out", "t_disenchant_left_out", function(ctx)
 	DisenchantScene(ctx, nil, true, false, { edit = function(items) items[2].isBound = true end })
