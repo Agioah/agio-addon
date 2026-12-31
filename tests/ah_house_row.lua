@@ -521,7 +521,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("side panel houses: a compact row's age goes to its tooltip only when it does not fit", function()
+	Test("side panel houses: compact rows show every age, or none does and each stays in its tooltip", function()
 		WithPanel(function(panel)
 			answer.prices = THREE
 			panel:SetWidth(280)
@@ -534,6 +534,14 @@ return function(Test, AssertEq, AssertTrue)
 			row.age.GetStringWidth = function() return 400 end
 			panel:Refresh()
 			AssertEq(row.age:IsShown(), false, "no room on the row")
+			-- One rule for the block: the rows whose age would fit hide it too.
+			local rows = panel:GetHouseList().rows
+			for _, house in ipairs({ "alliance", "neutral" }) do
+				AssertEq(rows[house].age:IsShown(), false, house .. ": no age while another row has no room")
+				answer.tip = nil
+				rows[house].frame.__scripts.OnEnter(rows[house].frame)
+				AssertEq(answer.tip[3].text, Say("age_hours", 2), house .. ": its age is in the tooltip")
+			end
 			row.frame.__scripts.OnEnter(row.frame)
 			AssertEq(answer.tip[1], Say("house_horde"), "the house")
 			AssertEq(answer.tip[2], Money.FormatCompact(4000), "its price")
