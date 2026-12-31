@@ -353,6 +353,7 @@ function PanelMethods:RefreshItems()
 	end
 	for _, row in ipairs(self.rows) do
 		if row.id then
+			local nameWritten = false
 			if not row.iconKnown then
 				local icon = Agio.ItemInfo.InstantIcon(row.id)
 				if icon then
@@ -363,6 +364,7 @@ function PanelMethods:RefreshItems()
 			if not row.named then
 				local name, shipped = Agio.ItemInfo.Shown(row.id)
 				if name then
+					nameWritten = true
 					row.named = not shipped
 					row.fullName = (not shipped) and name or nil
 					if row.textW > 0 then
@@ -379,7 +381,8 @@ function PanelMethods:RefreshItems()
 					row.qualityKnown = true
 				end
 			end
-			if row.named or row.qualityKnown then
+			-- A name written for a new item takes its colour now (common until the quality arrives), never the old item's.
+			if nameWritten or row.named or row.qualityKnown then
 				row.name:SetTextColor(Theme.QualityColor(row.quality))
 			end
 		end

@@ -914,6 +914,42 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(afterPanel, firstPanel, "search redraws reuse the same items panel frame")
 	end)
 
+	Test("Ready-made lists: a row that takes a new item drops the old item's colour (#260)", function(cfg)
+		local realShown = Agio.ItemInfo.Shown
+		local realQuality = Agio.ItemInfo.Quality
+		local healerFirst = Prebuilt.ByKey("dungeon_healer").items[1]
+		Agio.ItemInfo.Shown = function(id) return "Objeto " .. tostring(id), id ~= healerFirst end
+		Agio.ItemInfo.Quality = function(id)
+			if id == healerFirst then return 4 end -- epic
+			return nil
+		end
+		local ok, err = pcall(function()
+			local content = Agio.UI.ConfigWindow.GetFrame().content
+			local scrollFrame
+			for _, w in ipairs(Stub.Subtree(content)) do
+				if w.__type == "ScrollFrame" then scrollFrame = w; break end
+			end
+			scrollFrame:SetSize(700, 1200)
+			Control(cfg, "dungeon_healer"):Click()
+			local first
+			for _, w in ipairs(Stub.Subtree(Control(cfg, "items"))) do
+				if w.__type == "FontString" and w.__text == "Objeto " .. healerFirst then first = w; break end
+			end
+			AssertTrue(first ~= nil, "the first item row shows the healer item")
+			local lastColor = nil
+			first.SetTextColor = function(_, r, g, b) lastColor = { r, g, b } end
+			Agio.Events.Emit("ITEM_INFO_LOADED", healerFirst)
+			AssertEq(lastColor[1], (Agio.Theme.QualityColor(4)), "in its epic colour")
+			Control(cfg, "dungeon_tank"):Click()
+			AssertTrue(first:GetText() ~= "Objeto " .. healerFirst, "the row shows another item")
+			local r, g, b = Agio.Theme.QualityColor(nil)
+			AssertEq(table.concat(lastColor, ","), table.concat({ r, g, b }, ","), "a name without a known quality is common")
+		end)
+		Agio.ItemInfo.Shown = realShown
+		Agio.ItemInfo.Quality = realQuality
+		if not ok then error(err, 0) end
+	end)
+
 	Test("Title bar logo: both the real message modal and the real settings confirmation box draw the (A) logo and settings re-places it on look change (#261)", function(cfg)
 		-- 1) Real settings confirmation box.
 		Tick(cfg, "dungeon_healer")
