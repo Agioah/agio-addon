@@ -1,6 +1,6 @@
 -- Integration tests for wide and strict search across modules (#251, #255).
 -- Loaded at the end of tests/run.lua after every module exists: no guards, no early returns.
-return function(Test, AssertEq, AssertTrue)
+return function(Test, AssertEq, AssertTrue, orderSeeds)
 	local Finder = assert(Agio.UI.ItemFinder, "ItemFinder must be loaded")
 	local BrowseIndex = assert(Agio.MODULES.BrowseIndex, "BrowseIndex must be loaded")
 	local Catalog = assert(Agio.ItemCatalog, "ItemCatalog must be loaded")
@@ -238,6 +238,14 @@ return function(Test, AssertEq, AssertTrue)
 		Finder.SetOwnedForTests({})
 	end)
 
+	-- The queries an earlier test left without an answer get none any more: each test starts with no open question.
+	local function CloseOpenBrowses(Query)
+		local open = Query.OpenBrowses and Query.OpenBrowses() or {}
+		while #open > 0 do
+			Query.CloseBrowse(open[1])
+		end
+	end
+
 	local function WithMultiSearchHarness(fn)
 		local AH = assert(Agio.AH, "Agio.AH must be loaded")
 		local Api = assert(AH.Api, "Agio.AH.Api must be loaded")
@@ -259,6 +267,8 @@ return function(Test, AssertEq, AssertTrue)
 		local savedReqMore = Api.RequestMoreBrowseResults
 		local savedApiHas = Api.Has
 		local savedTimer = _G.C_Timer
+		local savedGetTime = _G.GetTime
+		local clockBase = savedGetTime and savedGetTime() or 0
 		local savedCanSend = Gate.CanSend
 		local savedGetOpenHouse = AH.GetOpenHouse
 		local savedGetOpenHouseKey = AH.GetOpenHouseKey
@@ -276,6 +286,11 @@ return function(Test, AssertEq, AssertTrue)
 		for i = 1, 60 do
 			local id = 997100 + i
 			items[id] = { name = "Cobre prueba " .. i, classID = 7, subClassID = 7 }
+			keys[#keys + 1] = "i:" .. id
+		end
+		for i = 1, 60 do
+			local id = 997200 + i
+			items[id] = { name = "Seda prueba " .. i, classID = 7, subClassID = 5 }
 			keys[#keys + 1] = "i:" .. id
 		end
 		local tfId = 997999
@@ -348,6 +363,8 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		env.Now = function() return now end
+		env.After = After
+		env.items = items
 		env.DrainTimers = function()
 			env.RunTimers()
 			for _ = 1, 20 do
@@ -411,6 +428,8 @@ return function(Test, AssertEq, AssertTrue)
 				GetItemSubClassInfo = function(c, s) return "Sub " .. c .. "." .. s end,
 			}
 			_G.C_Timer = { After = After }
+			CloseOpenBrowses(Query)
+			_G.GetTime = function() return clockBase + now end
 			_G.CreateFrame = NewRow
 			rawset(buy, "IsShown", function() return true end)
 			Api.GetBrowseResults = function() return env.clientResults end
@@ -455,6 +474,7 @@ return function(Test, AssertEq, AssertTrue)
 		Api.RequestMoreBrowseResults = savedReqMore
 		Api.Has = savedApiHas
 		_G.C_Timer = savedTimer
+		_G.GetTime = savedGetTime
 		_G.CreateFrame = savedCreateFrame
 		rawset(buy, "IsShown", savedIsShown)
 		Gate.CanSend = savedCanSend
@@ -607,6 +627,452 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	-- The real Query.Browse of the harness, so that the ledger knows the questions of the single searches too.
+	local function UseRealBrowse(env, onSend)
+		env.Query.Browse = env.savedQueryBrowse
+		env.Api.SendBrowseQuery = function(query)
+			if onSend then
+				onSend(query)
+			end
+			return true
+		end
+		env.Api.Has = function(name)
+			if name == "SearchForItemKeys" or name == "GetBrowseResults" or name == "HasFullBrowseResults"
+				or name == "RequestMoreBrowseResults" or name == "SendBrowseQuery" then
+				return true
+			end
+			return env.savedApiHas(name)
+		end
+	end
+
+	-- Runs `fn` with the toasts and the log lines of the batches collected, and puts the client calls back.
+	local function WithBatchProbe(fn)
+		WithMultiSearchHarness(function(env)
+			local realSend, realNotify, realLog = env.Api.SendBrowseQuery, Agio.Kit.Notify, Agio.Log
+			local toasts, logs = {}, {}
+			Agio.Kit.Notify = function(text, kind) toasts[#toasts + 1] = { text = text, kind = kind } end
+			Agio.Log = function(level, mod, event, message, data, ...)
+				if type(event) == "string" and event:match("^browse%.multi%.") then
+					logs[#logs + 1] = { level = level, event = event:match("^browse%.multi%.(.*)$"), data = data }
+				end
+				return realLog(level, mod, event, message, data, ...)
+			end
+			local ok, err = pcall(fn, env, toasts, logs)
+			env.Api.SendBrowseQuery, Agio.Kit.Notify, Agio.Log = realSend, realNotify, realLog
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end
+
+	-- The answer the client holds from now on, and its event.
+	local function Deliver(env, ids)
+		env.clientResults = {}
+		for i = 1, #ids do
+			env.clientResults[i] = env.MakeRow(ids[i])
+		end
+		env.clientFull = true
+		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+	end
+
+	local function IdsOfKeys(itemKeys)
+		local out = {}
+		for i = 1, #itemKeys do
+			out[i] = itemKeys[i].itemID
+		end
+		return out
+	end
+
+	-- "lino prueba 1" finds the items 1 and 10 to 19.
+	local LINO_1 = { 997001, 997010, 997011, 997012, 997013, 997014, 997015, 997016, 997017, 997018, 997019 }
+
+	Test("Search batches #258 (R1): a late answer of an earlier text does not end the wait of batch 1 of 3", function()
+		for _, gap in ipairs({ 0, 0.02, 0.5, 3 }) do
+			WithBatchProbe(function(env, toasts)
+				UseRealBrowse(env)
+				env.batchHandler = function() end
+				env.buy:SearchText("lino prueba 1")
+				env.RunTimers(env.Now() + 0.1)
+				env.buy:SearchText("lino, cobre")
+				env.RunTimers(env.Now() + 0.1)
+				AssertEq(#env.batchCalls, 1, "R1: batch 1 is asked")
+				Deliver(env, LINO_1)
+				if gap > 0 then
+					env.RunTimers(env.Now() + gap)
+				end
+				AssertEq(#env.batchCalls, 1, "R1: batch 2 is not asked before the answer of batch 1")
+				env.batchHandler = function(_, itemKeys)
+					env.After(0.1, function() Deliver(env, IdsOfKeys(itemKeys)) end)
+				end
+				Deliver(env, IdsOfKeys(env.batchCalls[1]))
+				env.DrainTimers()
+				local live, unsold = env.CountByKind()
+				AssertEq(live, 120, "R1: every item for sale is listed, with " .. gap .. " s between the two answers")
+				AssertEq(unsold, 0, "R1: nothing is listed as unsold")
+				AssertEq(#toasts, 0, "R1: and nothing is missing")
+			end)
+		end
+	end)
+
+	Test("Search batches #258 (R2): two late answers, or one that comes twice, list no item for sale as unsold", function()
+		local cases = {
+			{ name = "two late answers", earlier = { "lino prueba 1", "lino prueba 2" }, text = "lino prueba 1; lino prueba 2; cobre prueba 1" },
+			{ name = "the event comes twice", earlier = { "lino prueba 1" }, text = "lino prueba 1; cobre prueba 1", twice = true },
+		}
+		for _, case in ipairs(cases) do
+			WithBatchProbe(function(env)
+				UseRealBrowse(env)
+				env.batchHandler = function() end
+				for i = 1, #case.earlier do
+					env.buy:SearchText(case.earlier[i])
+					env.RunTimers(env.Now() + 0.1)
+				end
+				env.buy:SearchText(case.text)
+				env.RunTimers(env.Now() + 0.1)
+				local wanted = IdsOfKeys(env.batchCalls[1])
+				local function NoneUnsold(when)
+					local _, unsold = env.CountByKind()
+					AssertEq(unsold, 0, "R2, " .. case.name .. ": nothing is unsold " .. when)
+				end
+				Deliver(env, LINO_1)
+				env.RunTimers(env.Now() + 0.2)
+				NoneUnsold("after the first late answer")
+				if case.twice then
+					Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				else
+					local second = { 997002 }
+					for i = 20, 29 do
+						second[#second + 1] = 997000 + i
+					end
+					Deliver(env, second)
+				end
+				env.RunTimers(env.Now() + 0.2)
+				NoneUnsold("after the second event")
+				Deliver(env, wanted)
+				env.DrainTimers()
+				local live = env.CountByKind()
+				AssertEq(live, #wanted, "R2, " .. case.name .. ": every item for sale is listed")
+				NoneUnsold("at the end")
+			end)
+		end
+	end)
+
+	Test("Search batches #258 (R3): a retry the client refuses is not a try", function()
+		for _, seconds in ipairs({ 1.2, 1.8, 12 }) do
+			WithBatchProbe(function(env, toasts)
+				local realCanSend, blockedUntil = env.Gate.CanSend, 0
+				env.Gate.CanSend = function(kind)
+					if env.Now() < blockedUntil then
+						return false, Agio.Enums.PurchaseRefusal.THROTTLED
+					end
+					return realCanSend(kind)
+				end
+				local lost = false
+				env.batchHandler = function(n, itemKeys)
+					if n == 2 and not lost then
+						lost = true
+						-- The wait is 6 s and the rest 5 s: the client is throttled when the retry goes out.
+						env.After(10.9, function() blockedUntil = env.Now() + seconds end)
+						return
+					end
+					env.After(0.1, function() Deliver(env, IdsOfKeys(itemKeys)) end)
+				end
+				env.buy:SearchText("lino, cobre")
+				env.DrainTimers()
+				local live = env.CountByKind()
+				AssertEq(live, 120, "R3: all 120 items are listed, throttled for " .. seconds .. " s")
+				AssertEq(#env.batchCalls, 4, "R3: batch 2 is asked twice")
+				AssertEq(#toasts, 0, "R3: and nothing is missing")
+			end)
+		end
+	end)
+
+	Test("Search batches #258 (R6): after a batch that never answers the next one is asked, and the missing items are told", function()
+		WithBatchProbe(function(env, toasts)
+			local first, silentId = true, nil
+			env.batchHandler = function(_, itemKeys)
+				if first then
+					first = false
+					env.After(0.1, function() Deliver(env, {}) end)
+					return
+				end
+				silentId = silentId or itemKeys[1].itemID
+				if itemKeys[1].itemID ~= silentId then
+					env.After(0.1, function() Deliver(env, IdsOfKeys(itemKeys)) end)
+				end
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			local live, unsold = env.CountByKind()
+			AssertEq(live, 20, "R6: the 20 items of batch 3 are listed")
+			AssertEq(unsold, 50, "R6: only the items of the answered batch 1 are unsold")
+			AssertEq(#env.batchCalls, 5, "R6: batch 1, batch 2 three times, batch 3")
+			AssertEq(#toasts, 1, "R6: one message")
+			AssertEq(toasts[1].kind, "warn", "R6: a warning")
+			AssertEq(toasts[1].text, Agio.Strings.T("ah", "search_unanswered_many", 50), "R6: it says how many items had no answer")
+			AssertEq(env.buy:IsListLoadingForTests(), false, "R6: the list no longer loads")
+		end)
+	end)
+
+	Test("Search batches #258: a house that answers nothing ends the search after 6 requests, with one message", function()
+		WithBatchProbe(function(env, toasts)
+			env.batchHandler = function() end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			AssertEq(#env.batchCalls, 6, "6 requests with no answer")
+			AssertEq(#env.buy:GetBrowseItems(), 0, "no row")
+			AssertEq(env.buy:IsListLoadingForTests(), false, "the list no longer loads: it says that there was no answer")
+			AssertEq(#toasts, 0, "and no toast repeats it")
+		end)
+	end)
+
+	Test("Search batches #258: an answer that comes after the end brings its quotes, also over a row listed as unsold", function()
+		WithBatchProbe(function(env)
+			env.batchHandler = function(_, itemKeys)
+				env.After(0.1, function() Deliver(env, { itemKeys[1].itemID }) end)
+			end
+			env.buy:SearchText("lino prueba 1; cobre prueba 1")
+			env.DrainTimers()
+			local live, unsold = env.CountByKind()
+			local all = IdsOfKeys(env.batchCalls[1])
+			AssertEq(live, 1, "one item for sale")
+			AssertEq(unsold, #all - 1, "the others are unsold")
+			Deliver(env, all)
+			env.DrainTimers()
+			live, unsold = env.CountByKind()
+			AssertEq(live, #all, "every item has its quote")
+			AssertEq(unsold, 0, "and no row without a quote is left")
+		end)
+	end)
+
+	Test("Search batches #258: two empty answers in a row are asked again before the second batch counts as unsold", function()
+		WithBatchProbe(function(env)
+			env.batchHandler = function(n, itemKeys)
+				if n == 1 then
+					env.After(0.1, function() Deliver(env, {}) end)
+					-- The event of batch 1 comes again once batch 2 is asked, and the first answer of batch 2 is lost.
+					env.After(0.5, function() Deliver(env, {}) end)
+				elseif n > 2 then
+					env.After(0.1, function() Deliver(env, IdsOfKeys(itemKeys)) end)
+				end
+			end
+			env.buy:SearchText("lino, cobre")
+			env.DrainTimers()
+			local live, unsold = env.CountByKind()
+			AssertEq(live, 70, "the items of batches 2 and 3 are listed")
+			AssertEq(unsold, 50, "only batch 1 is unsold")
+			AssertEq(#env.batchCalls, 4, "batch 2 is asked twice")
+		end)
+	end)
+
+	-- Many orders of events. A model of the house answers each question on time, late (up to 14 s), twice, in part or never, and the
+	-- client is throttled now and then. The client holds the last answer that came: a repeated event finds it there.
+	local function PlayOrder(env, toasts, logs, seed)
+		local state = seed * 7919 + 17
+		local function Random(n) -- 0 to n - 1
+			state = (state * 16807) % 2147483647
+			return state % n
+		end
+		local SHARE = { 0, 30, 90, 100 }
+		local share = SHARE[Random(4) + 1]
+		local forSale = {}
+		for id in pairs(env.items) do
+			forSale[#forSale + 1] = id
+		end
+		table.sort(forSale)
+		for i = 1, #forSale do
+			local id = forSale[i]
+			forSale[id] = Random(100) < share
+		end
+		local batches, order, rest = {}, {}, nil
+		local throttledUntil, lostRun = 0, 0
+
+		local function Arrive(rows, full, batch)
+			if batch then
+				batch.arrived = batch.arrived or full
+				lostRun = 0
+			end
+			env.clientResults, env.clientFull = rows, full
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		end
+		local function Rows(ids)
+			local out = {}
+			for i = 1, #ids do
+				if forSale[ids[i]] then
+					out[#out + 1] = env.MakeRow(ids[i])
+				end
+			end
+			return out
+		end
+		local function Reply(rows, batch)
+			local fate = Random(10)
+			if fate < 2 then
+				return
+			end
+			local delay = fate < 7 and 0.05 + Random(100) / 100 or 1.5 + Random(125) / 10
+			local part = nil
+			if batch and #rows > 10 and Random(4) == 0 then
+				part = {}
+				for i = 1, math.floor(#rows / 2) do
+					part[i] = rows[i]
+				end
+			end
+			env.After(delay, function()
+				rest = part and { rows = rows, batch = batch } or nil
+				Arrive(part or rows, part == nil, batch)
+			end)
+			if Random(4) == 0 then
+				env.After(delay + 0.01 + Random(300) / 100, function()
+					Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				end)
+			end
+		end
+
+		UseRealBrowse(env, function(query)
+			local ids = {}
+			local wanted = Agio.ItemMatch.Normalize(query.searchString)
+			for i = 1, #forSale do
+				local name = Agio.ItemMatch.Normalize(env.items[forSale[i]].name)
+				if name:find(wanted, 1, true) then
+					ids[#ids + 1] = forSale[i]
+				end
+			end
+			Reply(Rows(ids), nil)
+		end)
+		env.Api.SearchForItemKeys = function(itemKeys)
+			env.batchCalls[#env.batchCalls + 1] = itemKeys
+			local ids = IdsOfKeys(itemKeys)
+			local batch = batches[ids[1]]
+			if not batch then
+				batch = { ids = ids, asked = 0, arrived = false }
+				batches[ids[1]], order[#order + 1] = batch, batch
+			end
+			batch.asked = batch.asked + 1
+			lostRun = lostRun + 1
+			Reply(Rows(ids), batch)
+			return true
+		end
+		env.Api.RequestMoreBrowseResults = function()
+			local more = rest
+			rest = nil
+			if more and Random(5) > 0 then
+				env.After(0.05 + Random(200) / 100, function() Arrive(more.rows, true, more.batch) end)
+			end
+			return true
+		end
+		env.Gate.CanSend = function()
+			if env.Now() < throttledUntil then
+				return false, Agio.Enums.PurchaseRefusal.THROTTLED
+			end
+			return true
+		end
+
+		local at = "seed " .. seed .. ": "
+		local function NoneForSaleIsUnsold()
+			local list = env.buy:GetBrowseItems() or {}
+			for i = 1, #list do
+				if list[i].listPage == "known" and forSale[list[i].id] then
+					error(at .. "item " .. list[i].id .. " is for sale and listed as unsold at " .. env.Now(), 0)
+				end
+			end
+		end
+
+		local EARLIER = { "lino prueba 1", "cobre", "seda prueba 2", "lino", "Thunderfury" }
+		for _ = 1, Random(3) do
+			env.buy:SearchText(EARLIER[Random(#EARLIER) + 1])
+			env.RunTimers(env.Now() + Random(20) / 10)
+		end
+		local TEXTS = { "lino prueba 1; cobre prueba 1", "lino; cobre prueba 1", "lino, cobre", "lino, cobre, seda" }
+		local count = Random(4) + 1
+		for i = #logs, 1, -1 do logs[i] = nil end
+		env.buy:SearchText(TEXTS[count])
+		local start = env.Now()
+		for _ = 1, Random(3) do
+			env.After(Random(200) / 10, function() throttledUntil = env.Now() + 0.3 + Random(20) / 10 end)
+		end
+		-- The player scrolls to the end of the list every second. The search must end within 400 s; the answers still on their way
+		-- come in the 20 s after it.
+		local quarter, stop = 0, 1600
+		while quarter < stop do
+			quarter = quarter + 1
+			env.RunTimers(start + quarter / 4)
+			NoneForSaleIsUnsold()
+			if stop == 1600 and #logs > 0 and logs[#logs].event == "ended" then
+				stop = quarter + 80
+			elseif stop == 1600 and quarter % 4 == 0 then
+				env.buy:BrowseLoadStateForTests().wheel(nil, -1000)
+			end
+		end
+		env.RunTimers()
+		NoneForSaleIsUnsold()
+
+		local ended = 0
+		for i = 1, #logs do
+			local log = logs[i]
+			if log.event == "ended" then
+				ended = ended + 1
+			elseif log.event == "answered" and log.data.how ~= "complete" then
+				AssertEq(order[log.data.batch].arrived, true, at .. "batch " .. log.data.batch .. " is answered only by its own answer")
+			end
+		end
+		AssertEq(env.buy:IsListLoadingForTests(), false, at .. "nothing loads any more")
+
+		local live = {}
+		local list = env.buy:GetBrowseItems() or {}
+		for i = 1, #list do
+			AssertEq(live[list[i].id], nil, at .. "an item is listed once")
+			live[list[i].id] = list[i].listPage == "known" and "unsold" or "live"
+		end
+		local missing = 0
+		for b = 1, #order do
+			local batch, lacks = order[b], 0
+			for i = 1, #batch.ids do
+				if forSale[batch.ids[i]] and live[batch.ids[i]] ~= "live" then
+					lacks = lacks + 1
+				end
+			end
+			missing = missing + lacks
+			AssertTrue(batch.asked <= 3, at .. "a batch is asked 3 times at most")
+			if lacks > 0 then
+				AssertTrue(batch.asked == 3 or lostRun >= 6, at .. "a batch is given up only after 3 requests that went out")
+			end
+		end
+		if missing > 0 and #list > 0 then
+			AssertEq(#toasts, 1, at .. "the missing items are told once")
+			AssertTrue(tonumber(toasts[1].text:match("%d+") or 1) >= missing, at .. "and all of them are counted")
+		elseif missing > 0 then
+			AssertEq(#toasts, 0, at .. "the empty list says it")
+		end
+		AssertTrue(#toasts <= 1, at .. "never two messages")
+		AssertEq(ended, 1, at .. "the search ends, once")
+		return { missing = missing, asked = #env.batchCalls, toasts = #toasts, listed = #list }
+	end
+
+	-- AGIO_ORDER_SEEDS="201-2000" plays other orders than the usual ones.
+	local firstSeed, lastSeed = (orderSeeds or "1-200"):match("^(%d+)%-(%d+)$")
+	local seeds = {}
+	for seed = tonumber(firstSeed), tonumber(lastSeed) do
+		seeds[#seeds + 1] = seed
+	end
+	-- Orders that broke an earlier version of the rules: a repeated event taken as proof, and late rows with no message.
+	for _, seed in ipairs(orderSeeds and {} or { 218, 665, 1329, 1560 }) do
+		seeds[#seeds + 1] = seed
+	end
+	Test("Search batches #258: in " .. #seeds .. " orders of late, repeated, lost and throttled answers no item is lost or wrong", function()
+		local total = { missing = 0, asked = 0, toasts = 0, listed = 0 }
+		for _, seed in ipairs(seeds) do
+			WithBatchProbe(function(env, toasts, logs)
+				local result = PlayOrder(env, toasts, logs, seed)
+				for key, value in pairs(result) do
+					total[key] = total[key] + value
+				end
+			end)
+		end
+		-- The orders are not all easy ones: some batches were given up, and most were not.
+		AssertTrue(total.toasts > 0, "some orders lose a batch and tell it")
+		AssertTrue(total.missing * 5 < total.listed, "most items are listed")
+	end)
+
 	Test("Search integration #251 (finding 11): comma search normalizes at most SEARCH_SLICE names per frame", function()
 		WithMultiSearchHarness(function(env)
 			local normCalls = 0
@@ -664,6 +1130,8 @@ return function(Test, AssertEq, AssertTrue)
 		local savedReqMore = Api.RequestMoreBrowseResults
 		local savedApiHas = Api.Has
 		local savedTimer = _G.C_Timer
+		local savedGetTime = _G.GetTime
+		local clockBase = savedGetTime and savedGetTime() or 0
 		local savedCanSend = Gate.CanSend
 		local savedGetOpenHouse = AH.GetOpenHouse
 		local savedGetOpenHouseKey = AH.GetOpenHouseKey
@@ -821,6 +1289,8 @@ return function(Test, AssertEq, AssertTrue)
 				GetItemSubClassInfo = function(c, s) return "Sub " .. c .. "." .. s end,
 			}
 			_G.C_Timer = { After = After }
+			CloseOpenBrowses(Query)
+			_G.GetTime = function() return clockBase + now end
 			_G.CreateFrame = NewRow
 			rawset(buy, "IsShown", function() return true end) -- the list only asks for more while the player sees it
 			Api.GetBrowseResults = function() return clientResults end
@@ -965,7 +1435,7 @@ return function(Test, AssertEq, AssertTrue)
 			batchCalls, browseCalls = {}, {}
 			batchHandler = function() end -- stay waiting
 			buy:SearchText("lino, cobre")
-			Agio.Events.Emit("AUCTION_HOUSE_CLOSED")
+			Agio.Events.Emit("AH_CLOSED") -- the event the view listens to: AHHouse sends it when the client closes the house
 			local callsAfterClose = #batchCalls
 			DrainTimers()
 			AssertEq(#batchCalls, callsAfterClose, "no request goes out after AUCTION_HOUSE_CLOSED")
@@ -1191,6 +1661,7 @@ return function(Test, AssertEq, AssertTrue)
 		Api.RequestMoreBrowseResults = savedReqMore
 		Api.Has = savedApiHas
 		_G.C_Timer = savedTimer
+		_G.GetTime = savedGetTime
 		_G.CreateFrame = savedCreateFrame
 		rawset(buy, "IsShown", savedIsShown)
 		Gate.CanSend = savedCanSend

@@ -53,7 +53,8 @@ What changed for players in each version. The section of a version is also its t
 - A comma now separates several searches, as the semicolon does: "linen, copper" finds both. A full item name that has a comma
   still finds that item first (#251).
 - Buy: with several searches, every item for sale is listed with its current price, and an item is only shown as not for sale
-  when the Auction House has answered for it (#258).
+  when the Auction House has answered for it. If the house does not answer for some items, Agio asks again and, in the end, says
+  how many are missing (#258).
 - Mail rules, and the actions that take or send mail, keep the exact search, so they never move an item by a loose match.
 
 ### Mail

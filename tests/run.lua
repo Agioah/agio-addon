@@ -54,8 +54,8 @@ local debugGetInfo = debug and debug.getinfo
 
 -- AGIO_TEST_EXTRA (comma-separated full paths) also loads test files kept outside the repository.
 -- AGIO_TEST_PART=<i>/<n> runs one part of the suite (tests/shards.lua); AGIO_TEST_SLOW_LIST=<file> writes the list of slow
--- tests that shares them out. Read here: the sandbox seals os and io later.
-local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), extra = os.getenv("AGIO_TEST_EXTRA") or "", skipped = 0 }
+-- tests that shares them out. AGIO_ORDER_SEEDS=<first>-<last> plays other orders in tests/search_integration.lua. Read here: the sandbox seals os and io later.
+local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), extra = os.getenv("AGIO_TEST_EXTRA") or "", orderSeeds = os.getenv("AGIO_ORDER_SEEDS"), skipped = 0 }
 do
 	local part, count = (os.getenv("AGIO_TEST_PART") or ""):match("^(%d+)/(%d+)$")
 	if part then
@@ -437,6 +437,7 @@ assert(loadfile("Agio_AH/Modules/SearchTiming.lua"))()
 assert(loadfile("Agio_AH/Modules/TopSellers.lua"))()
 assert(loadfile("Agio_AH/Modules/BrowseIndex.lua"))()
 assert(loadfile("Agio_AH/Modules/KnownBrowse.lua"))()
+assert(loadfile("Agio_AH/Modules/SearchBatches.lua"))()
 assert(loadfile("Agio_Professions/Data/RecipeItems.lua"))()
 assert(loadfile("Agio_Professions/Data/EnchantTargets.lua"))()
 assert(loadfile("Agio_Professions/Modules/CraftProfit.lua"))()
@@ -4972,7 +4973,7 @@ end
 -- Last: every module is loaded, so each Agio.* reference in  can be resolved against the loaded core (tests/core_api_refs.lua).
 assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
-assert(loadFile("../tests/search_integration.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadFile("../tests/search_integration.lua"))()(Test, AssertEq, AssertTrue, Parts.orderSeeds)
 -- The references are resolved against the core as it loads: no history store left by a test.
 _G.AgioHistoryStore = nil
 assert(loadFile("../tests/core_api_refs.lua"))()(Test, AssertEq, AssertTrue, ioOpen, ioPopen)

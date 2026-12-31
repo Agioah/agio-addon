@@ -1534,17 +1534,46 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   the start of a known name in the index is kept as one search and sent as typed. When the text has several searches (`;` or
   `,`), the matcher takes up to 500 matching items from `BrowseIndex` (wide match, sliced), groups them into batches of 50
   item keys (`Query.REFRESH_KEYS_PER_REQUEST`), and asks the game for their live quotes through the gate with
-  `Query.SearchItemKeys` as pages of the same job (never one request per item, never a burst). Each new batch replaces the
-  client's browse results, so reading starts from entry `0` for every new batch. A partial batch answer (`session.full ==
-  false`) asks for more results of that same batch before advancing to the next batch. Empty batches do not stop the job while
-  later batches remain. Each live item appears once with its live quote. Only items belonging to batches answered in full and
-  not returned with a live quote are joined as known items without a quote; items from unanswered, refused, unfinished
-  partial, or unasked batches, and matches beyond the 500-item cap, are never listed as unsold.
-  A late answer of an earlier text is ignored: a batch takes only answers whose items are all its own, and a single search
-  ignores an answer that holds only items of a cancelled, unanswered batch when one of them does not match its text. When all of
-  them match, the quotes are taken and no item is listed as unsold. Any pending index search and
-  batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing. Browse mode keeps
-  its index search (see "Browse mode: Ver subasta").
+  `Query.SearchItemKeys`, one batch at a time (never one request per item, never a burst). The next batch is asked when the
+  player nears the end of the list, or at once while the list is empty. Each live item appears once with its live quote. An
+  item is joined as a known item without a quote ("nobody sells it") only when its batch is **answered**. Matches beyond the
+  500-item cap are never listed as unsold. Which answer belongs to which batch is in "Several texts: the batches" below.
+  A single search ignores an answer that holds only items of a cancelled batch that still waits for its answer, when one of
+  them does not match its text. When all of them match, the quotes are taken and no item is listed as unsold. Any pending
+  index search and batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing.
+  Browse mode keeps its index search (see "Browse mode: Ver subasta").
+- **Several texts: the batches** (`SearchBatches`, the only owner of this state). The game does not say which question an answer
+  belongs to, and it may answer late, twice or never. Each batch is in one of four states:
+
+  | State | Meaning | Leaves it when |
+  | --- | --- | --- |
+  | not sent | No request of this batch reached the game | The game accepts its request: **sent** |
+  | sent | Its request went out and it waits, 6 s at most | It is proved: **answered**. The 6 s end: **lost** |
+  | lost | It waited and its own answer was not recognised | It is asked again: **sent**. A late answer proves it: **answered** |
+  | answered | What the game sells of this batch is known | Never |
+
+  - **Whose answer it is.** An answer with items of one batch only belongs to that batch, whichever batch is waiting. One with
+    an item of no batch, or of two, belongs to another question and is ignored. An answer with no item can only belong to the
+    batch that waits. An answer never ends the wait of another batch.
+  - **Quotes are always taken.** The items of an answer of a batch are listed at once, also when it comes late, after the job ended,
+    or over a row that said that nobody sells the item.
+  - **Proved.** A batch is answered when all its items came, or when its full answer lacks some of them and nothing else could
+    have sent it. Something else could when an earlier question that could give that answer still has none (it counts as possible
+    for 15 s, `BROWSE_LOST_SEC`), or when the answer is the same as the one before, which belonged to something else (the game may
+    repeat an event), or when it holds less than another answer of the same request. Then the batch goes on waiting. An answer
+    in doubt only for being equal is asked again 3.5 s later, and an equal answer to that new request proves it.
+  - **A partial answer** asks the game for the rest of the same batch, at once and before any other batch.
+  - **Tries.** A batch is asked 3 times at most. Only a request the game accepted is a try. A refused one (throttle, a purchase, a
+    price refresh) is sent again after 0.5 s four times and then every 5 s; after 30 refusals in a row the job ends.
+  - **Order.** A lost batch with no answer at all is asked again after 5 s, before the next one. After its last try the job goes on
+    to the next batch. A lost batch whose answers were not proved is asked again after the others, 9 s later at the earliest, when
+    the earlier questions cannot answer any more.
+  - **The end.** The job ends when no batch is left to ask, or after 6 requests in a row with no answer at all. Then the unsold
+    items of the answered batches are joined. The items of the other batches that got no quote are never listed as unsold: a `warn`
+    toast says how many they are, or, when the list is empty, the list says that the Auction House did not answer (from the first
+    batch with no answer on, while the job goes on). If late rows take that text away, the toast tells what is still missing.
+  - **Logs** (`ah`): `browse.multi.sent`, `.answered`, `.doubtful`, `.lost`, `.refused`, `.stale` and `.ended`, with the batch,
+    the try, the counts and the reason, never the text typed.
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.

@@ -171,6 +171,22 @@ local browseAnswered = 0
 local lastBrowseClean = false
 local lastBrowseAt = nil
 local lastBrowseGap = nil -- the seconds between the last query sent and the one before it
+-- The numbers of the queries that may still be answered, oldest first (Query.OpenBrowses). The game does not say which question an
+-- answer belongs to, so with two open an answer closes none: each leaves after BROWSE_LOST_SEC, or when its owner knows (CloseBrowse).
+local openBrowses = {}
+local openBrowseAt = {} -- when each of them was sent, by number
+-- What the last browse answer held, and whether the one before held the same: the client may send the event of an answer twice.
+-- false: unknown (more results of the same query, or an answer too long to compare).
+local lastBrowseContent = false ---@type string|false
+local lastBrowseRepeated = false
+local COMPARED_ENTRIES = 200
+
+--- The queries whose time is over get no answer any more.
+local function DropOldBrowses(now)
+	while openBrowses[1] and now - openBrowseAt[openBrowses[1]] >= BROWSE_LOST_SEC do
+		openBrowseAt[table.remove(openBrowses, 1)] = nil
+	end
+end
 
 --- Counts a browse query that the client accepted.
 local function NoteBrowseSent()
@@ -183,20 +199,52 @@ local function NoteBrowseSent()
 	lastBrowseAt = now
 	lastBrowseClean = browseAnswered >= browseSent
 	browseSent = browseSent + 1
+	DropOldBrowses(now)
+	openBrowses[#openBrowses + 1], openBrowseAt[browseSent] = browseSent, now
+end
+
+--- What the client's browse results hold, as one text; false when they are too many to compare.
+---@return string|false
+local function BrowseContent()
+	local raw = Api.GetBrowseResults()
+	if not raw or #raw > COMPARED_ENTRIES then
+		return false
+	end
+	local out = {}
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		out[i] = tostring(type(key) == "table" and key.itemID) .. ":" .. tostring(raw[i].minPrice) .. ":" .. tostring(raw[i].totalQuantity)
+	end
+	return table.concat(out, ",")
 end
 
 --- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
 local function OnBrowseAnswer()
 	browseAnswered = math.min(browseAnswered + 1, browseSent)
+	local content = BrowseContent()
+	lastBrowseRepeated = content ~= false and content == lastBrowseContent
+	lastBrowseContent = content
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	if #openBrowses == 1 and not lastBrowseRepeated then
+		openBrowses, openBrowseAt = {}, {}
+	end
+end
+
+--- More results of the same query arrived: it is no repeat, and nothing is read for it.
+local function OnBrowseMore()
+	lastBrowseContent, lastBrowseRepeated = false, false
 end
 
 --- The Auction House closed: no answer of an earlier query arrives any more.
 local function OnBrowseHouseClosed()
 	browseAnswered = browseSent
+	openBrowses, openBrowseAt = {}, {}
+	lastBrowseContent, lastBrowseRepeated = false, false
 end
 
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowseAnswer)
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnBrowseMore)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnBrowseHouseClosed)
 end
 
@@ -210,6 +258,31 @@ end
 --- The answer that arrived is known to be the one of the last query sent: the earlier queries get no answer any more.
 function Query.SettleBrowse()
 	browseAnswered = browseSent
+end
+
+--- The numbers of the browse queries that may still be answered (`sent` of the ledger when each went out), oldest first.
+---@return number[] the ledger's own list: read only
+function Query.OpenBrowses()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	return openBrowses
+end
+
+--- True when the browse answer that just came holds the same as the one before: it may be the same event, sent twice.
+---@return boolean
+function Query.IsBrowseRepeated()
+	return lastBrowseRepeated
+end
+
+--- That query gets no answer any more: it was answered, or its time is over.
+---@param number number
+function Query.CloseBrowse(number)
+	for i = 1, #openBrowses do
+		if openBrowses[i] == number then
+			table.remove(openBrowses, i)
+			openBrowseAt[number] = nil
+			return
+		end
+	end
 end
 
 ---@param queryText string|nil

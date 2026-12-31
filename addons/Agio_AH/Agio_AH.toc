@@ -45,6 +45,7 @@ Modules\SearchTiming.lua
 Modules\TopSellers.lua
 Modules\BrowseIndex.lua
 Modules\KnownBrowse.lua
+Modules\SearchBatches.lua
 Modules\OwnedAuctions.lua
 Modules\UndercutScan.lua
 Modules\SniperEngine.lua

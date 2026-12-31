@@ -1808,7 +1808,9 @@ Toast("toast_success", "t_toast_success", "success", "toast_success_text")
 Toast("toast_warn", "t_toast_warn", "warn", "toast_warn_text")
 Toast("toast_error", "t_toast_error", "error", "toast_error_text")
 
-local function RefusalToast(id, name, key, kind)
+-- `namespace`: where the text is registered (the refusals by default); `...` are the values of its placeholders.
+local function RefusalToast(id, name, key, kind, namespace, ...)
+	local values = { ... }
 	Add(id, name, function(ctx)
 		if not Need(ctx, "Agio", Agio.Kit and Agio.Kit.Notify and Agio.Strings and Agio.Strings.T) then
 			return
@@ -1820,7 +1822,7 @@ local function RefusalToast(id, name, key, kind)
 		if type(Agio.Kit.ClearToasts) == "function" then
 			Agio.Kit.ClearToasts()
 		end
-		Agio.Kit.Notify(Agio.Strings.T("ahnotice", key), kind, 5)
+		Agio.Kit.Notify(Agio.Strings.T(namespace or "ahnotice", key, unpack(values)), kind, 5)
 		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
 			ctx.subject(Agio.Kit.GetVisibleToastFrame())
 		end
@@ -1831,6 +1833,8 @@ RefusalToast("toast_post_blocked", "t_toast_post_blocked", "post_blocked", "erro
 RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked", "error")
 RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
 RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
+RefusalToast("toast_search_unanswered_one", "t_toast_search_unanswered_one", "search_unanswered_one", "warn", "ah")
+RefusalToast("toast_search_unanswered_many", "t_toast_search_unanswered_many", "search_unanswered_many", "warn", "ah", 50)
 
 -- ---------------------------------------------------------------------------
 -- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).
