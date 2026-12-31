@@ -565,13 +565,17 @@ local function BrowseItemOf(entry, prices, recorded, alertEntries)
 	local minPrice = tonumber(entry.minPrice) or 0
 	if minPrice > 0 then
 		prices[keyStr] = minPrice
-		if alertEntries and (tonumber(key.itemLevel) or 0) == 0 and (tonumber(key.itemSuffix) or 0) == 0 then
-			local isOwner = not Api.IsSecret(entry.containsOwnerItem) and entry.containsOwnerItem == true
-			alertEntries[#alertEntries + 1] = {
-				id = key.itemID,
-				minPrice = minPrice,
-				isOwner = isOwner,
-			}
+		if alertEntries and Agio.MODULES.BuyAlerts.Wants(key.itemID) then
+			-- false is another variant; nil is a base level not known yet: neither is judged.
+			if Agio.ItemKey.IsBaseVariant(key) then
+				local isOwner = not Api.IsSecret(entry.containsOwnerItem) and entry.containsOwnerItem == true
+				alertEntries[#alertEntries + 1] = {
+					id = key.itemID,
+					itemKey = key,
+					minPrice = minPrice,
+					isOwner = isOwner,
+				}
+			end
 		end
 	end
 
@@ -1024,7 +1028,7 @@ local function CheapestNonOwnerOfAnswer(itemKey, itemID)
 	if type(itemKey) ~= "table" or not Api.CanReadItemResults() then
 		return 0
 	end
-	if (tonumber(itemKey.itemLevel) or 0) ~= 0 or (tonumber(itemKey.itemSuffix) or 0) ~= 0 then
+	if not Agio.ItemKey.IsBaseVariant(itemKey) then
 		return 0
 	end
 	local n = SafeNum(Api.GetNumItemSearchResults(itemKey)) or 0
@@ -1033,8 +1037,7 @@ local function CheapestNonOwnerOfAnswer(itemKey, itemID)
 		local r = Api.GetItemSearchResultInfo(itemKey, i)
 		if r and not SafeBool(r.containsOwnerItem) then
 			local rowKey = r.itemKey
-			local sameVariant = (type(rowKey) ~= "table")
-				or ((tonumber(rowKey.itemLevel) or 0) == 0 and (tonumber(rowKey.itemSuffix) or 0) == 0)
+			local sameVariant = (type(rowKey) ~= "table") or Agio.ItemKey.IsBaseVariant(rowKey) == true
 			if sameVariant then
 				local buyout = SafeNum(r.buyoutAmount) or SafeNum(r.buyoutPrice) or 0
 				if buyout > 0 then
@@ -1070,7 +1073,7 @@ local function RecordItemAnswer(keyStr, itemKey, itemID)
 	local alerts = ActiveAlerts()
 	if alerts and type(alerts.CheckSearch) == "function" then
 		local id = itemID or (itemKey and tonumber(itemKey.itemID))
-		if id and id > 0 then
+		if id and id > 0 and alerts.Wants(id) then
 			local otherCopper = CheapestNonOwnerOfAnswer(itemKey, itemID)
 			if otherCopper > 0 then
 				alerts.CheckSearch(id, otherCopper, false)

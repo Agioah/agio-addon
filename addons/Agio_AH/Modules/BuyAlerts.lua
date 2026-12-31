@@ -8,7 +8,8 @@ Agio.MODULES = Agio.MODULES or {}
 -- Once per drop: arms again only after the item has been read above its target.
 -- Never buys, never sends a search, and ignores saved, imported or synced prices, the player's
 -- own auctions, other item variants, and stack totals.
--- With no alert set, scans pay no extra work; with alerts set, each row does one table lookup.
+-- With no alert set, scans pay no extra work; with alerts set, each row does one table lookup and only the rows of an
+-- alerted item read their seller and link.
 local BuyAlerts = {}
 Agio.MODULES.BuyAlerts = BuyAlerts
 
@@ -38,6 +39,9 @@ local firedByHouse = {}
 local hasAlerts = false
 ---@type table<number, number>|nil
 local scanMin = nil
+-- Rows of alerted items the running scan did not judge, by reason (logged once when it ends).
+---@type table<string, number>
+local scanSkipped = {}
 
 local function T(key, ...)
 	if Agio.Strings and Agio.Strings.T then
@@ -305,6 +309,24 @@ function BuyAlerts.HasAlerts()
 	return hasAlerts
 end
 
+--- Whether an item has an alert: the readers look further into a row only for these.
+---@param itemId number
+---@return boolean
+function BuyAlerts.Wants(itemId)
+	return targets[itemId] ~= nil
+end
+
+--- Asks for the data of the alerted items while the house is open, so their base level is known when a reading of
+--- another item level arrives.
+function BuyAlerts.PrepareItems()
+	if not hasAlerts or not IsHouseOpen() or not Agio.ItemCatalog then
+		return
+	end
+	for id in pairs(targets) do
+		Agio.ItemCatalog.Get(id)
+	end
+end
+
 --- Clears all targets and fired state (for tests).
 function BuyAlerts.ClearTargets()
 	targets = {}
@@ -470,9 +492,28 @@ function BuyAlerts.CheckBrowse(entries)
 	return nil
 end
 
+--- Why a scan row of an alerted item must not be judged, or nil. Only these rows read their seller and their link.
+---@param index number
+---@return string|nil reason
+local function ScanRowSkip(index)
+	local api = Agio.AH.Api
+	local owner, ownerFullName = api.GetReplicateItemOwner(index)
+	if IsSelfOwner(owner, ownerFullName) then
+		return "own"
+	end
+	local suffix = Agio.ItemKey.LinkSuffix(api.GetReplicateItemLink(index))
+	if not suffix then
+		return "no_link"
+	end
+	if suffix ~= 0 then
+		return "variant"
+	end
+	return nil
+end
+
 --- Starts a Full Scan alert pass. Returns nil immediately when no alerts are set or the house is closed,
 --- so the scan loop pays zero function calls and zero allocations.
----@return (fun(itemID: number, count: number|nil, buyout: number|nil, owner: string|nil, ownerFullName: string|nil))|nil checkFn
+---@return (fun(index: number, itemID: any, count: any, buyout: any))|nil checkFn
 function BuyAlerts.BeginScan()
 	if not hasAlerts or not IsHouseOpen() then
 		scanMin = nil
@@ -480,28 +521,34 @@ function BuyAlerts.BeginScan()
 	end
 	local mins = {}
 	scanMin = mins
+	local skipped = {}
+	scanSkipped = skipped
 	local activeTargets = targets
-	return function(itemID, count, buyout, owner, ownerFullName)
-		if not activeTargets[itemID] then
+	return function(index, itemID, count, buyout)
+		local id = tonumber(itemID)
+		if not id or not activeTargets[id] then
 			return
 		end
-		if type(buyout) ~= "number" or buyout <= 0 then
-			return
-		end
-		if IsSelfOwner(owner, ownerFullName) then
+		local total = tonumber(buyout)
+		if not total or total <= 0 then
 			return
 		end
 		local qty = math.floor(tonumber(count) or 1)
 		if qty < 1 then
 			qty = 1
 		end
-		local unit = math.floor(buyout / qty)
+		local unit = math.floor(total / qty)
 		if unit <= 0 then
 			return
 		end
-		local prev = mins[itemID]
+		local reason = ScanRowSkip(index)
+		if reason then
+			skipped[reason] = (skipped[reason] or 0) + 1
+			return
+		end
+		local prev = mins[id]
 		if not prev or unit < prev then
-			mins[itemID] = unit
+			mins[id] = unit
 		end
 	end
 end
@@ -512,6 +559,11 @@ end
 function BuyAlerts.EndScan(partial)
 	local mins = scanMin
 	scanMin = nil
+	if mins and next(scanSkipped) and Agio.Log then
+		Agio.Log("debug", LOG, "scan.rows.skipped", "Rows of alerted items not judged", {
+			own = scanSkipped.own, variant = scanSkipped.variant, noLink = scanSkipped.no_link,
+		})
+	end
 	if not mins or not hasAlerts or partial or not IsHouseOpen() then
 		return nil
 	end
@@ -527,7 +579,11 @@ function BuyAlerts.EndScan(partial)
 end
 
 if Agio.Events and Agio.Events.On then
-	Agio.Events.On("AH_LISTS_CHANGED", BuyAlerts.Refresh)
+	Agio.Events.On("AH_LISTS_CHANGED", function()
+		BuyAlerts.Refresh()
+		BuyAlerts.PrepareItems()
+	end)
+	Agio.Events.On("AH_HOUSE_CHANGED", BuyAlerts.PrepareItems)
 end
 
 BuyAlerts.Refresh()

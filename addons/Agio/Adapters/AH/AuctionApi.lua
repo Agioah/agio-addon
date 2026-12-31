@@ -540,17 +540,50 @@ function Api.GetNumReplicateItems()
 	return nil
 end
 
---- One row of the replicated list: the stack size, the whole-stack buyout, the item id and the owner names.
+--- One row of the replicated list: the stack size, the whole-stack buyout and the item id.
 ---@param index number
----@return { count: number|nil, buyout: number|nil, itemID: number|nil, owner: string|nil, ownerFullName: string|nil }|nil
+---@return { count: number|nil, buyout: number|nil, itemID: number|nil }|nil
 function Api.GetReplicateItemRow(index)
-	-- WoW Forever/Retail GetReplicateItemInfo(0..total-1): 3 = count, 10 = buyoutPrice, 14 = owner, 15 = ownerFullName, 17 = itemID.
-	local ok, c, bo, owner, ownerFull, id = Agio.SafeCall(LOG, "fullscan.itemInfo", function()
-		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, ownerName, ownerFullName, _, itemID = _G.C_AuctionHouse.GetReplicateItemInfo(index)
-		return count, buyout, ownerName, ownerFullName, itemID
+	-- WoW Forever/Retail GetReplicateItemInfo(0..total-1): 3 = count, 10 = buyoutPrice, 17 = itemID.
+	local ok, c, bo, id = Agio.SafeCall(LOG, "fullscan.itemInfo", function()
+		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = _G.C_AuctionHouse.GetReplicateItemInfo(index)
+		return count, buyout, itemID
 	end)
 	if ok then
-		return { count = c, buyout = bo, itemID = id, owner = owner, ownerFullName = ownerFull }
+		return { count = c, buyout = bo, itemID = id }
+	end
+	return nil
+end
+
+--- The seller of one row of the replicated list; nil for a name the client does not give or keeps secret. Read only for
+--- the rows that need it, not for the whole list.
+---@param index number
+---@return string|nil owner
+---@return string|nil ownerFullName
+function Api.GetReplicateItemOwner(index)
+	local ok, owner, ownerFull = Agio.SafeCall(LOG, "fullscan.itemOwner", function()
+		local _, _, _, _, _, _, _, _, _, _, _, _, _, ownerName, ownerFullName = _G.C_AuctionHouse.GetReplicateItemInfo(index)
+		return ownerName, ownerFullName
+	end)
+	if not ok then
+		return nil, nil
+	end
+	local function Name(v)
+		if Api.IsSecret(v) or type(v) ~= "string" or v == "" then
+			return nil
+		end
+		return v
+	end
+	return Name(owner), Name(ownerFull)
+end
+
+--- The item link of one row of the replicated list, nil when the client does not give a readable one.
+---@param index number
+---@return string|nil
+function Api.GetReplicateItemLink(index)
+	local ok, link = Call("GetReplicateItemLink", "fullscan.itemLink", index)
+	if ok and not Api.IsSecret(link) and type(link) == "string" then
+		return link
 	end
 	return nil
 end

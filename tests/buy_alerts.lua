@@ -40,8 +40,29 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 		BuyAlerts.ClearTargets()
+		-- The client's seller and link of a scan row: another player, the plain item. A test names what differs.
+		local scanRows = { [1] = { owner = "SelfPlayer" } }
+		local origOwner = Agio.AH.Api.GetReplicateItemOwner
+		local origLink = Agio.AH.Api.GetReplicateItemLink
+		Agio.AH.Api.GetReplicateItemOwner = function(index)
+			local r = scanRows[index]
+			if r and r.noOwner then
+				return nil, nil
+			end
+			return r and r.owner or "OtherPlayer", nil
+		end
+		Agio.AH.Api.GetReplicateItemLink = function(index)
+			local r = scanRows[index]
+			if r and r.noLink then
+				return nil
+			end
+			return "|cff1eff00|Hitem:14047::::::" .. (r and r.suffix or "") .. ":0:60|h[x]|h|r"
+		end
 
-		local ok, err = pcall(fn, toasts, function(v) houseOpen = v end)
+		local ok, err = pcall(fn, toasts, function(v) houseOpen = v end, scanRows)
+
+		Agio.AH.Api.GetReplicateItemOwner = origOwner
+		Agio.AH.Api.GetReplicateItemLink = origLink
 
 		BuyAlerts.ClearTargets()
 		Agio.db.shoppingLists = origLists
@@ -186,15 +207,15 @@ return function(Test, AssertEq, AssertTrue)
 			-- Full scan: stack total 20000 for 10 units = 2000/u; self row at 500/u ignored.
 			local check = BuyAlerts.BeginScan()
 			AssertTrue(type(check) == "function", "BeginScan active when alerts set")
-			check(14047, 1, 500, "SelfPlayer", nil) -- own auction ignored
-			check(14047, 10, 20000, "OtherPlayer", nil) -- unit price 2000 <= 10000
-			check(13446, 1, 1000, "OtherPlayer", nil) -- not alerted
+			check(1, 14047, 1, 500) -- own auction ignored
+			check(2, 14047, 10, 20000) -- unit price 2000 <= 10000
+			check(3, 13446, 1, 1000) -- not alerted
 			BuyAlerts.EndScan(true) -- partial scan ignored
 			AssertEq(#toasts, 0, "partial scan does not toast")
 
 			check = BuyAlerts.BeginScan()
-			check(14047, 1, 15000, "OtherPlayer", nil) -- 15000/u (1g 50s) above target -> no toast
-			check(14047, 20, 200000, "OtherPlayer", nil) -- 10000/u (1g), NOT 20g stack total
+			check(4, 14047, 1, 15000) -- 15000/u (1g 50s) above target -> no toast
+			check(5, 14047, 20, 200000) -- 10000/u (1g), NOT 20g stack total
 			BuyAlerts.EndScan(false)
 			AssertEq(#toasts, 1, "complete scan fires once")
 			local plain = toasts[1].text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -447,6 +468,128 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(BuyLists.GetItemAlert(BuyLists.FavoriteList(), 14047), nil, "nothing saved")
 			AssertEq(#toasts, 0, "said in the dialog, not twice")
 			Agio.Theme.Dialog.CloseActive()
+		end)
+	end)
+
+	Test("BuyAlerts #222: another random suffix never fires in a Full Scan (review B-4)", function()
+		WithMocks(function(toasts, _, scanRows)
+			BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+			scanRows[1] = { suffix = "1180" }
+			scanRows[2] = { noLink = true }
+			for _ = 1, 3 do
+				local check = BuyAlerts.BeginScan()
+				check(1, 14047, 1, 50000) -- "of the ..." at 5g
+				check(2, 14047, 1, 60000) -- no link: not judged
+				check(3, 14047, 1, 200000) -- the plain item at 20g
+				BuyAlerts.EndScan(false)
+			end
+			AssertEq(#toasts, 0, "only the plain item counts")
+		end)
+	end)
+
+	Test("BuyAlerts #222: a suffix is read from the seventh field of an item link", function()
+		AssertEq(Agio.ItemKey.LinkSuffix("|Hitem:14047::::::1180:0:60|h[x]|h"), 1180, "suffix")
+		AssertEq(Agio.ItemKey.LinkSuffix("|Hitem:14047::::::-12:5:60|h[x]|h"), -12, "negative suffix")
+		AssertEq(Agio.ItemKey.LinkSuffix("|Hitem:14047::::::::60|h[x]|h"), 0, "none")
+		AssertEq(Agio.ItemKey.LinkSuffix("item:14047"), 0, "a short link")
+		AssertEq(Agio.ItemKey.LinkSuffix(nil), nil, "no link")
+	end)
+
+	Test("BuyAlerts #222: equipment fires at its base item level, not at another one or an unknown one (review B-6)", function()
+		WithMocks(function(toasts)
+			local origGet = Agio.ItemCatalog.Get
+			local known, asked = false, 0
+			Agio.ItemCatalog.Get = function()
+				asked = asked + 1
+				return known and { itemLevel = 35 } or nil
+			end
+			Agio.db.shoppingLists = { { id = "favorites", items = { { id = 2244, alertCopper = 100000 } }, groups = {} } }
+			BuyAlerts.Refresh()
+			local function Browse(level)
+				local answer = Agio.AH.Query.BeginBrowseAnswer(0)
+				answer.raw = { { itemKey = { itemID = 2244, itemLevel = level, itemSuffix = 0 }, minPrice = 50000, totalQuantity = 1 } }
+				Agio.AH.Query.StepBrowseAnswer(answer, 10, 1000)
+				Agio.AH.Query.EndBrowseAnswer(answer)
+			end
+			local origRaw = Agio.AH.Api.GetBrowseResults
+			Agio.AH.Api.GetBrowseResults = function()
+				return {}
+			end
+			Browse(35)
+			AssertEq(#toasts, 0, "not judged while the base level is unknown")
+			AssertTrue(asked > 0, "and the client is asked for it")
+			known = true
+			Browse(40)
+			AssertEq(#toasts, 0, "another item level is another variant")
+			Browse(35)
+			AssertEq(#toasts, 1, "the base item level is the item")
+			Agio.AH.Api.GetBrowseResults = origRaw
+			Agio.ItemCatalog.Get = origGet
+		end)
+	end)
+
+	-- A Full Scan of the given rows through the real scanner and adapter, with the client's replicate list.
+	local function RunScanRows(rows, secretBuyout)
+		local origAH, origSecret = _G.C_AuctionHouse, _G.issecretvalue
+		local calls = { info = 0, link = 0 }
+		_G.C_AuctionHouse = {
+			GetNumReplicateItems = function()
+				return #rows
+			end,
+			GetReplicateItemInfo = function(index)
+				calls.info = calls.info + 1
+				local r = rows[index + 1]
+				return "x", 0, 1, 1, true, 1, "", 0, 0, r[2], 0, nil, nil, "OtherPlayer", nil, 0, r[1], true
+			end,
+			GetReplicateItemLink = function(index)
+				calls.link = calls.link + 1
+				return "|Hitem:" .. rows[index + 1][1] .. "::::::::60|h[x]|h"
+			end,
+		}
+		_G.issecretvalue = function(v)
+			return secretBuyout ~= nil and v == secretBuyout
+		end
+		return calls, function()
+			_G.C_AuctionHouse, _G.issecretvalue = origAH, origSecret
+		end
+	end
+
+	Test("BuyAlerts #222: a scan row costs one client read and no seller field without an alert (review B-8)", function()
+		WithMocks(function()
+			local calls, restore = RunScanRows({ { 14047, 500 } })
+			local row = Agio.AH.Api.GetReplicateItemRow(0)
+			restore()
+			AssertEq(row.owner, nil, "no seller field on the row")
+			AssertEq(row.ownerFullName, nil, "nor the full name")
+			AssertEq(calls.info, 1, "one read")
+			AssertEq(calls.link, 0, "no link read")
+		end)
+	end)
+
+	Test("BuyAlerts #222: a protected value in a scan row never reaches the alerts (review B-10)", function()
+		WithMocks(function()
+			local origBegin, origTimer = BuyAlerts.BeginScan, _G.C_Timer
+			local seen = {}
+			BuyAlerts.BeginScan = function()
+				return function(index)
+					seen[#seen + 1] = index
+				end
+			end
+			local _, restore = RunScanRows({ { 14047, 777 }, { 14047, 500 } }, 777)
+			_G.C_Timer = nil
+			local Scanner = Agio.AuctionScanner
+			local history = Agio.History365
+			local meta = history and history.IsBound and history.IsBound() and history.EnsureDB().meta or nil
+			local lastScan = meta and meta.lastFullScanAt
+			local ok, err = pcall(Scanner.ReadReplicateForTests)
+			Scanner.ResetForTests()
+			if meta then
+				meta.lastFullScanAt = lastScan
+			end
+			restore()
+			_G.C_Timer, BuyAlerts.BeginScan = origTimer, origBegin
+			AssertTrue(ok, tostring(err))
+			AssertEq(table.concat(seen, ","), "1", "only the readable row")
 		end)
 	end)
 end
