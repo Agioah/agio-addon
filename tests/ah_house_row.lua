@@ -169,17 +169,17 @@ return function(Test, AssertEq, AssertTrue)
 
 	-- The chart is drawn when an item is set; a house update must never draw it again, so every draw is counted.
 	local chartDraws = 0
+	-- What the stubbed client and price engine answer the panel (house prices, figures, the open house, whether the chart
+	-- has a curve). Each test sets them.
+	local answer = {}
 	local ChartStub = {
 		Create = function(parent)
 			local chart = NewWidget("Frame", nil, parent)
 			chart.SetData = function() chartDraws = chartDraws + 1 end
+			chart.HasHistory = function() return answer.noCurve ~= true end
 			return chart
 		end,
 	}
-
-	-- What the stubbed client and price engine answer the panel: the house prices of the item, its neutral stats and the
-	-- open house ("faction" | "neutral" | nil). Each test sets them.
-	local answer = {}
 
 	-- Replaces the globals and the tables for fn, builds the side panel and passes it to fn. Everything is restored, also
 	-- when fn fails.
@@ -465,6 +465,98 @@ return function(Test, AssertEq, AssertTrue)
 			row.label.GetStringWidth, row.extra.GetStringWidth, row.value.GetStringWidth = nil, nil, nil
 			AssertEq(row.stacked, true, "two lines when it does not")
 			AssertTrue(row.height > oneLine, "and the row is taller")
+		end)
+	end)
+
+	Test("side panel marks: hidden while the chart has no history to draw, shown once it does", function()
+		WithPanel(function(panel)
+			local marks = panel.tourParts.legend
+			answer.prices, answer.noCurve = OWN, true
+			panel:SetItem(ITEM)
+			AssertEq(marks:IsShown(), false, "nothing to show or hide")
+			AssertEq(panel:GetModeState().legend, false, "and the state says so")
+			answer.noCurve = false
+			panel:Refresh()
+			AssertEq(marks:IsShown(), true, "with history they show")
+		end)
+	end)
+
+	-- Gives the price of every card a natural width no card of the panel can hold.
+	local function WidenPrices(panel, width)
+		local cells = panel:GetHouseRow()
+		for _, house in ipairs({ "horde", "alliance", "neutral" }) do
+			cells[house].value.GetStringWidth = function() return width end
+		end
+	end
+
+	local THREE = {
+		own = "horde", open = "horde",
+		horde = { copper = 4000, ageSec = 7200, source = "scan" },
+		alliance = { copper = 5000, ageSec = 7200, source = "scan" },
+		neutral = { copper = 6000, ageSec = 7200, source = "scan" },
+	}
+
+	Test("side panel houses: three cards while every price fits, compact rows with the whole price when one does not", function()
+		WithPanel(function(panel)
+			answer.prices = THREE
+			panel:SetWidth(280)
+			panel:SetItem(ITEM)
+			local cells = panel:GetHouseRow()
+			AssertEq(panel:GetHouseList(), nil, "cards at a width that holds the prices")
+			WidenPrices(panel, 120)
+			panel:Refresh()
+			local list = panel:GetHouseList()
+			AssertTrue(list ~= nil, "compact rows")
+			for _, house in ipairs({ "horde", "alliance", "neutral" }) do
+				local row = list.rows[house]
+				AssertEq(cells[house].frame:IsShown(), false, "no card behind the rows")
+				AssertEq(row.value:GetText(), cells[house].value:GetText(), "the same price")
+				AssertEq(row.age:IsShown(), true, "the age fits on the row")
+				AssertEq(row.ageInTip, false, "so no tooltip is needed")
+			end
+			WidenPrices(panel, 0)
+			panel:Refresh()
+			AssertEq(panel:GetHouseList(), nil, "the cards come back")
+			AssertEq(cells.horde.frame:IsShown(), true, "shown")
+		end)
+	end)
+
+	Test("side panel houses: a compact row's age goes to its tooltip only when it does not fit", function()
+		WithPanel(function(panel)
+			answer.prices = THREE
+			panel:SetWidth(280)
+			panel:SetItem(ITEM)
+			WidenPrices(panel, 120)
+			panel:Refresh()
+			local row = panel:GetHouseList().rows.horde
+			row.frame.__scripts.OnEnter(row.frame)
+			AssertEq(answer.tip, nil, "the age is on the row")
+			row.age.GetStringWidth = function() return 400 end
+			panel:Refresh()
+			AssertEq(row.age:IsShown(), false, "no room on the row")
+			row.frame.__scripts.OnEnter(row.frame)
+			AssertEq(answer.tip[1], Say("house_horde"), "the house")
+			AssertEq(answer.tip[2], Money.FormatCompact(4000), "its price")
+			AssertEq(answer.tip[3].text, Say("age_hours", 2), "its age")
+			-- A price wider than the whole row beside the name takes a second line.
+			AssertEq(row.stacked, false, "one line while the price fits")
+			row.value.GetStringWidth = function() return 400 end
+			panel:Refresh()
+			AssertEq(row.stacked, true, "two lines, never cut")
+		end)
+	end)
+
+	Test("side panel period: the picker goes under its label when both do not fit", function()
+		WithPanel(function(panel)
+			answer.prices = OWN
+			panel:SetWidth(280)
+			panel:SetItem(ITEM)
+			local bar, picker = panel.tourParts.range, panel:GetRangePicker()
+			AssertTrue(picker ~= nil, "the picker exists")
+			local oneLine = bar:GetHeight()
+			picker.GetWidth = function() return 400 end
+			panel:Refresh()
+			AssertTrue(bar:GetHeight() > oneLine, "two lines")
 		end)
 	end)
 end

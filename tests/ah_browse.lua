@@ -620,7 +620,11 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(panel:GetModeState().neutral, false, "and is not the neutral mode")
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		-- The marks show with history only: the chart reports a curve for this item.
+		local chart, hasHistory = panel.tourParts.chart, panel.tourParts.chart.HasHistory
+		chart.HasHistory = function() return true end
 		panel:SetItem(item)
+		chart.HasHistory = hasHistory
 		local state = panel:GetModeState()
 		AssertEq(state.chart, true, "browse mode keeps the chart")
 		-- Ver subasta has no offers table: the current minimum is the first row of the block (#266).

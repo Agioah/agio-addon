@@ -229,6 +229,9 @@ Test("Sync gate a) house row: with Agio Sync the row is shown under the legend, 
 	StartWith(true)
 	WithClient(function()
 		local panel = Agio.UI.SideChartPanel.Create(NewFrame("Frame"))
+		-- The marks show with history only: the draw runs at once and the chart reports a curve.
+		_G.C_Timer.After = function(_, callback) callback() end
+		panel.tourParts.chart.HasHistory = function() return true end
 		panel:SetItem(ITEM)
 		local row, values = HouseRowOf(panel)
 		AssertEq(Effective(row), true, "the house row is shown while Agio Sync is present")

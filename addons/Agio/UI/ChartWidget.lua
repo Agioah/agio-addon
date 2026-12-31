@@ -200,6 +200,7 @@ end
 ---@class AgioChartFrame: Frame
 ---@field SetData fun(self: AgioChartFrame, points: table, minPoints?: integer, opts?: table)
 ---@field SetVisibleSeries fun(self: AgioChartFrame, visible: table)
+---@field HasHistory fun(self: AgioChartFrame): boolean
 
 --- The options of a chart (all optional; the defaults are the chart of the price panels):
 --- frame = false: no inset frame behind the chart.
@@ -1054,6 +1055,12 @@ function ChartWidget.Create(parent, opts)
 			areaShare = 1
 		end
 		Redraw()
+	end
+
+	--- Whether the data set holds enough points to draw a curve; without them the chart shows its empty state.
+	---@return boolean
+	function frame:HasHistory()
+		return valuedCount >= requiredPoints
 	end
 
 	function frame:SetVisibleSeries(visible)

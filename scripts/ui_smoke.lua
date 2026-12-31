@@ -3539,9 +3539,22 @@ do
 		end
 	end
 
+	-- Two invented points for fn and no draw timer, so the chart has a curve and its marks show.
+	local function WithHistory(fn)
+		local PE = Agio.PriceEngine
+		local saved, timer = PE.GetSeries, _G.C_Timer
+		PE.GetSeries = function() return { { label = "a", lowest = 9000 }, { label = "b", lowest = 9900 } } end
+		_G.C_Timer = nil
+		local ok, err = pcall(fn)
+		PE.GetSeries, _G.C_Timer = saved, timer
+		if not ok then
+			error(err, 0)
+		end
+	end
+
 	Check("SideChartPanel house row: the faction house shows the chart, its legend and the three-house row", function()
 		local panel = Agio.UI.SideChartPanel.Create(UIParent)
-		WithAuctionHouse("faction", function() WithSyncPresent(function()
+		WithAuctionHouse("faction", function() WithSyncPresent(function() WithHistory(function()
 			panel:SetItem(FACTION_ITEM)
 			local m = panel:GetModeState()
 			assert(not m.neutral, "the faction house switches to the stats block")
@@ -3552,7 +3565,7 @@ do
 			assert(own ~= nil, "the player's faction is not known in the smoke run")
 			assert(cells[own].current, "the own house (the open one) is not the current cell")
 			assert(not cells.neutral.current, "the neutral cell is marked current in the faction house")
-		end) end)
+		end) end) end)
 	end)
 
 	Check("SideChartPanel house row: Blackwater open shows the rows and the house row, and no chart", function()
@@ -3572,12 +3585,12 @@ do
 	Check("SideChartPanel house row: without Agio Sync the row and the chart stay", function()
 		local panel = Agio.UI.SideChartPanel.Create(UIParent)
 		-- No Sync status in the smoke: Agio.Sync.IsPresent is false here, as in a release without Agio Sync.
-		WithAuctionHouse("faction", function()
+		WithAuctionHouse("faction", function() WithHistory(function()
 			panel:SetItem(FACTION_ITEM)
 			local m = panel:GetModeState()
 			assert(m.houseRow, "the three-house row is hidden without Agio Sync")
 			assert(m.chart and m.legend and m.range, "the chart is not shown without Agio Sync")
-		end)
+		end) end)
 	end)
 
 	Check("SideChartPanel house row: a missing price reads \"--\" and rows without data are not shown", function()
@@ -3615,6 +3628,37 @@ do
 				end)
 			end)
 		end)
+		Agio.Config.Set("uiFontOffset", savedOffset)
+		Agio.Theme.RefreshFonts()
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
+	Check("SideChartPanel houses: narrow with the largest text, no price is cut", function()
+		local panel = Agio.UI.SideChartPanel.Create(UIParent)
+		local savedOffset = Agio.Config.Get("uiFontOffset")
+		local PE = Agio.PriceEngine
+		local savedPrices = PE.GetHousePrices
+		local ok, err = pcall(function()
+			Agio.Config.Set("uiFontOffset", 4)
+			Agio.Theme.RefreshFonts()
+			local reading = { copper = 123456789, ageSec = 7200 }
+			PE.GetHousePrices = function() return { own = "horde", horde = reading, alliance = reading, neutral = reading } end
+			panel:SetWidth(210)
+			panel:SetItem(FACTION_ITEM)
+			local list = panel:GetHouseList()
+			assert(list, "three cards at 210 px cannot hold these prices: compact rows expected")
+			for i = 1, #HOUSE_KEYS do
+				local row = list.rows[HOUSE_KEYS[i]]
+				local inner = row.frame:GetWidth()
+				local needed = row.value:GetStringWidth() + (row.stacked and 0 or row.label:GetStringWidth())
+				assert(needed <= inner, HOUSE_KEYS[i] .. ": the price is cut")
+				assert((row.value:GetWidth() or 0) >= (row.value:GetStringWidth() or 0) and (row.value:GetWidth() or 0) > 0,
+					HOUSE_KEYS[i] .. ": the price has no room of its own")
+			end
+		end)
+		PE.GetHousePrices = savedPrices
 		Agio.Config.Set("uiFontOffset", savedOffset)
 		Agio.Theme.RefreshFonts()
 		if not ok then
@@ -3867,6 +3911,9 @@ do
 		assert(side:GetModeState().chart, "mark tooltip: the chart shows")
 		QA.Close()
 		Panel("ah_panel_cheapest_tip")
+		QA.Close()
+		side = Panel("ah_panel_narrow")
+		assert(side:GetHouseList(), "narrow panel: compact house rows")
 		QA.Close()
 
 		-- 5. ah_sniper_slow

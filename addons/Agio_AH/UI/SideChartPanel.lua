@@ -106,6 +106,8 @@ local LAYOUT = {
 	BLOCK_GAP = 12, -- between the blocks of the panel (.ah-pp and .ah-ppx gap)
 	ICON_SIZE = 40, -- the framed item icon (.ico.lg2)
 	RANGE_H = 18,
+	RANGE_GAP = 6, -- between "Period" and its picker
+	RANGE_LINE_GAP = 4, -- between them when the picker takes a second line
 	CHART_PLOT_H = 150, -- the least height of the price chart, with its axis texts (ah.js: h 150)
 	CHART_AXIS_H = 20, -- the line of its axis texts
 	MARK_H = 22, -- the height of a chart mark's entry, all of it clickable
@@ -128,6 +130,7 @@ local LAYOUT = {
 	HOUSE_PAD_Y = 5,
 	HOUSE_CELL_GAP = 4, -- between the three house cards (grid gap 4px)
 	HOUSE_NAME_GAP = 6, -- between the dot and the house name
+	HOUSE_ROW_GAP = 8, -- the least room between the texts of a compact house row
 	STAT_LINE = 16.8, -- the line height of a row of the block (.ah-stat, 12 px at 1.4)
 	STAT_PAD_X = 11, -- the block padding and its border (.ah-stats)
 	STAT_PAD_Y = 5,
@@ -375,6 +378,7 @@ SideChart.ICON_FALLBACK_ID = ICON_FALLBACK_ID
 ---@field GetRows fun(self: AHSideChartPanel): table
 ---@field GetMarks fun(self: AHSideChartPanel): table[]
 ---@field GetModeState fun(self: AHSideChartPanel): table
+---@field GetHouseList fun(self: AHSideChartPanel): table|nil
 ---@field SetItem fun(self: AHSideChartPanel, item: table|nil)
 ---@field Refresh fun(self: AHSideChartPanel)
 
@@ -671,7 +675,7 @@ function SideChart.Create(parent)
 	if Theme.Choice and Theme.Choice.CreateMinimalPicker then
 		rangePicker = Theme.Choice.CreateMinimalPicker(rangeBar, rangeItems, currentRange, ChooseRange,
 			{ header = Text("range_period"), tooltip = Text("range_change_tip"), small = true })
-		rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", 6, 1)
+		rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", LAYOUT.RANGE_GAP, 1)
 	end
 	---@param id string
 	function panel:ChooseRangeForTests(id)
@@ -718,6 +722,16 @@ function SideChart.Create(parent)
 	AddLegendItem("chart_market", "mark_market_tip", "typical", "acc")
 	AddLegendItem("chart_long_term", "mark_history_tip", "longTerm", "hist")
 
+	-- The marks show only while the chart draws history: without a curve there is nothing to show or hide.
+	local shownMarks = false
+	local function SetMarksShown(on)
+		if shownMarks ~= on and type(Agio.Log) == "function" then
+			Agio.Log("debug", "ah.sidechart", "marks.shown", "Chart marks shown or hidden", { shown = on })
+		end
+		shownMarks = on
+		legend:SetShown(on)
+	end
+
 	-- Places the marks from left to right, on one line, and paints them.
 	RefreshLegend = function()
 		local itemW = 2 * LAYOUT.MARK_PAD_X + LAYOUT.MARK_W
@@ -760,6 +774,53 @@ function SideChart.Create(parent)
 			frame = cell, dot = dot, label = label, value = value, age = age,
 			current = false, hasPrice = false, ageText = "",
 		}
+	end
+
+	-- The same three houses as compact rows in one block, for a panel where a card cannot show its whole price. Built the
+	-- first time it is needed. The age stands on the row when it fits, and in the row's tooltip when it does not.
+	local houseList = nil
+	local function HouseList()
+		if houseList then
+			return houseList
+		end
+		local block = CreateFrame("Frame", nil, houseRow)
+		Theme.Paint(block, "panel")
+		local list = { block = block, rows = {} }
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local frame = CreateFrame("Frame", nil, block)
+			local row = { frame = frame, ageInTip = false, stacked = false }
+			row.dot = Agio.Kit.CreateRoundDot(frame, LAYOUT.HOUSE_DOT)
+			row.label = Theme.CreateText(frame, "small", "muted")
+			row.label:SetJustifyH("LEFT")
+			row.label:SetWordWrap(false)
+			row.label:SetText(Text(HOUSE_LABEL[house]))
+			row.value = Theme.CreateText(frame, "small_strong", "text")
+			row.value:SetJustifyH("RIGHT")
+			row.value:SetWordWrap(false)
+			row.age = Theme.CreateText(frame, "tiny", "muted")
+			row.age:SetJustifyH("RIGHT")
+			row.age:SetWordWrap(false)
+			row.rule = frame:CreateTexture(nil, "OVERLAY")
+			row.rule:SetHeight(LAYOUT.CARD_ROW_GAP)
+			local ruleTok = Agio.Theme.Token("rule")
+			Agio.Theme.Color(row.rule, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
+			frame:EnableMouse(true)
+			frame:SetScript("OnEnter", function(self)
+				if not row.ageInTip then
+					return
+				end
+				Theme.Tooltip.ShowLines(self, {
+					Text(HOUSE_LABEL[house]),
+					row.value:GetText(),
+					{ text = houseCells[house].ageText, muted = true },
+				}, "ANCHOR_LEFT")
+			end)
+			frame:SetScript("OnLeave", function() Theme.Tooltip.Hide() end)
+			list.rows[house] = row
+		end
+		houseList = list
+		return list
 	end
 
 	-- The block of rows (the prototype's .pn.ah-stats): a label on the left and its value on the right, with a muted second
@@ -938,18 +999,101 @@ function SideChart.Create(parent)
 		end
 	end
 
-	-- Lays out the house cards at width w for the current font sizes: equal cards, each as tall as its lines measure, the value
-	-- and the age line under the name. Returns the height of the row.
+	-- The natural width of a text: a width set earlier would cut it, so it is cleared before measuring.
+	local function NaturalWidth(fs)
+		fs:SetWidth(0)
+		return Theme.MeasureText(fs, 0) or 0
+	end
+
+	local function PaintDot(dot, house, hasPrice)
+		local color = Theme.Token(HOUSE_TOKEN[house]) or FALLBACK_COLOR
+		dot:SetVertexColor(color[1], color[2], color[3], (color[4] or 1) * (hasPrice and 1 or 0.35))
+	end
+
+	-- Whether the three cards at width w show every price whole.
+	local function CardsFit(w)
+		local cellW = (w - (#HOUSES - 1) * LAYOUT.HOUSE_CELL_GAP) / #HOUSES
+		for i = 1, #HOUSES do
+			if NaturalWidth(houseCells[HOUSES[i]].value) > cellW - 2 * LAYOUT.HOUSE_PAD_X then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- Lays the houses out as compact rows at width w: dot, name and price, with the age before the price when it fits. A
+	-- price that does not fit beside the name takes a second line, so it is never cut. Returns the height of the block.
+	local function LayoutHouseList(w)
+		local list = HouseList()
+		local innerW = math.max(1, w - 2 * LAYOUT.STAT_PAD_X)
+		local nameX = LAYOUT.HOUSE_DOT + LAYOUT.HOUSE_NAME_GAP
+		local y = LAYOUT.STAT_PAD_Y
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local cell, row = houseCells[house], list.rows[house]
+			cell.frame:Hide()
+			PaintDot(row.dot, house, cell.hasPrice)
+			row.value:SetText(cell.value:GetText())
+			row.age:SetText(cell.ageText)
+			local nameW, valueW = NaturalWidth(row.label), NaturalWidth(row.value)
+			local ageW = NaturalWidth(row.age)
+			-- Each text is given its whole width: none of them may be left without one, or cut.
+			row.label:SetWidth(nameW)
+			row.value:SetWidth(valueW)
+			row.age:SetWidth(ageW)
+			local line = math.max(LAYOUT.STAT_LINE, row.label:GetStringHeight() or 0, row.value:GetStringHeight() or 0)
+			row.stacked = nameX + nameW + LAYOUT.HOUSE_ROW_GAP + valueW > innerW
+			local ageFits = cell.ageText ~= "" and not row.stacked
+				and nameX + nameW + ageW + valueW + 2 * LAYOUT.HOUSE_ROW_GAP <= innerW
+			row.ageInTip = cell.ageText ~= "" and not ageFits
+			row.age:SetShown(ageFits)
+			local h = (row.stacked and 2 or 1) * line + 2 * LAYOUT.ROW_PAD
+			local nameMid = LAYOUT.ROW_PAD + line / 2
+			local valueMid = row.stacked and (nameMid + line) or nameMid
+			row.frame:ClearAllPoints()
+			row.frame:SetPoint("TOPLEFT", list.block, "TOPLEFT", LAYOUT.STAT_PAD_X, -y)
+			row.frame:SetSize(innerW, h)
+			row.dot:ClearAllPoints()
+			row.dot:SetPoint("LEFT", row.frame, "TOPLEFT", 0, -nameMid)
+			row.label:ClearAllPoints()
+			row.label:SetPoint("LEFT", row.frame, "TOPLEFT", nameX, -nameMid)
+			row.value:ClearAllPoints()
+			row.value:SetPoint("RIGHT", row.frame, "TOPRIGHT", 0, -valueMid)
+			row.age:ClearAllPoints()
+			row.age:SetPoint("RIGHT", row.value, "LEFT", -LAYOUT.HOUSE_ROW_GAP, 0)
+			row.rule:ClearAllPoints()
+			row.rule:SetPoint("TOPLEFT", row.frame, "BOTTOMLEFT", 0, 0)
+			row.rule:SetPoint("TOPRIGHT", row.frame, "BOTTOMRIGHT", 0, 0)
+			row.rule:SetShown(i < #HOUSES)
+			y = y + h + LAYOUT.CARD_ROW_GAP
+		end
+		local blockH = math.max(1, math.floor(y - LAYOUT.CARD_ROW_GAP + LAYOUT.STAT_PAD_Y + 0.5))
+		list.block:ClearAllPoints()
+		list.block:SetPoint("TOPLEFT", houseRow, "TOPLEFT", 0, 0)
+		list.block:SetSize(w, blockH)
+		list.block:Show()
+		return blockH
+	end
+
+	-- Lays out the house prices at width w for the current font sizes: three equal cards, each as tall as its lines measure,
+	-- the value and the age line under the name; compact rows when a card cannot show its whole price. Returns the height.
 	local function LayoutHouseRow(w)
+		if not CardsFit(w) then
+			houseRowH = LayoutHouseList(w)
+			houseRow:SetSize(w, houseRowH)
+			return houseRowH
+		end
+		if houseList then
+			houseList.block:Hide()
+		end
 		local cellW = math.max(1, (w - (#HOUSES - 1) * LAYOUT.HOUSE_CELL_GAP) / #HOUSES)
 		local inner = math.max(1, cellW - 2 * LAYOUT.HOUSE_PAD_X)
 		local tallest = 0
 		for i = 1, #HOUSES do
 			local house = HOUSES[i]
 			local cell = houseCells[house]
-			local color = Theme.Token(HOUSE_TOKEN[house]) or FALLBACK_COLOR
-			local alpha = (color[4] or 1) * (cell.hasPrice and 1 or 0.35)
-			cell.dot:SetVertexColor(color[1], color[2], color[3], alpha)
+			cell.frame:Show()
+			PaintDot(cell.dot, house, cell.hasPrice)
 
 			cell.label:SetWidth(math.max(1, inner - LAYOUT.HOUSE_DOT - LAYOUT.HOUSE_NAME_GAP))
 			cell.value:SetWidth(inner)
@@ -1041,6 +1185,26 @@ function SideChart.Create(parent)
 		return math.max(LAYOUT.REQUEST_H, textH + 6)
 	end
 
+	-- "Period" and its picker on one line, or the picker under the label when both do not fit. Returns the height.
+	local function LayoutRangeBar(w)
+		if not rangePicker then
+			return LAYOUT.RANGE_H
+		end
+		local labelW = Theme.MeasureText(rangeLabel, 0) or 0
+		rangeLabel:ClearAllPoints()
+		rangePicker:ClearAllPoints()
+		if labelW + LAYOUT.RANGE_GAP + (rangePicker:GetWidth() or 0) <= w then
+			rangeLabel:SetPoint("LEFT", rangeBar, "LEFT", 0, 0)
+			rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", LAYOUT.RANGE_GAP, 1)
+			return LAYOUT.RANGE_H
+		end
+		local labelH = math.max(LAYOUT.RANGE_H, rangeLabel:GetStringHeight() or 0)
+		local pickerH = math.max(LAYOUT.RANGE_H, rangePicker:GetHeight() or 0)
+		rangeLabel:SetPoint("TOPLEFT", rangeBar, "TOPLEFT", 0, 0)
+		rangePicker:SetPoint("TOPLEFT", rangeBar, "TOPLEFT", 0, -(labelH + LAYOUT.RANGE_LINE_GAP))
+		return labelH + LAYOUT.RANGE_LINE_GAP + pickerH
+	end
+
 	-- Lays the whole panel out from the top of the content, block by block, and sets the height of the scroll area. Each
 	-- block is placed only when Refresh decided it shows. In Ver subasta the block of rows and the house prices stand side
 	-- by side when both fit.
@@ -1052,17 +1216,22 @@ function SideChart.Create(parent)
 		Place(header, 0, y, w, LAYOUT.ICON_SIZE)
 		y = y + LAYOUT.ICON_SIZE + LAYOUT.BLOCK_GAP
 		if shownRange then
-			Place(rangeBar, 0, y, w, LAYOUT.RANGE_H)
-			y = y + LAYOUT.RANGE_H + LAYOUT.BLOCK_GAP
+			local rangeH = LayoutRangeBar(w)
+			Place(rangeBar, 0, y, w, rangeH)
+			y = y + rangeH + LAYOUT.BLOCK_GAP
 		end
 		if shownChart then
 			-- The prototype's chart keeps its 600 x 200 shape under its axis texts, and is never shorter than CHART_PLOT_H.
 			local chartH = math.max(LAYOUT.CHART_PLOT_H, math.floor(w / 3 + 0.5) + LAYOUT.CHART_AXIS_H)
 			Place(chart, 0, y, w, chartH)
-			y = y + chartH + LAYOUT.MARK_TOP_GAP
-			Place(legend, 0, y, w, LAYOUT.MARK_H)
-			RefreshLegend()
-			y = y + LAYOUT.MARK_H + LAYOUT.BLOCK_GAP
+			y = y + chartH
+			if shownMarks then
+				y = y + LAYOUT.MARK_TOP_GAP
+				Place(legend, 0, y, w, LAYOUT.MARK_H)
+				RefreshLegend()
+				y = y + LAYOUT.MARK_H
+			end
+			y = y + LAYOUT.BLOCK_GAP
 		end
 		if shownRequest then
 			local reqH = LayoutRequestRow(w)
@@ -1211,6 +1380,8 @@ function SideChart.Create(parent)
 			end
 			if not key or not Agio.PriceEngine then
 				chart:SetData({})
+				SetMarksShown(false)
+				Layout()
 				return
 			end
 			if Agio.PriceEngine.EnsureHistory then
@@ -1251,6 +1422,7 @@ function SideChart.Create(parent)
 			if chart.SetVisibleSeries then
 				chart:SetVisibleSeries(visibleSeries)
 			end
+			SetMarksShown(chart:HasHistory() == true)
 			bestTime = Agio.PriceEngine.GetBestTime and Agio.PriceEngine.GetBestTime(key) or nil
 			UpdateCheapest()
 			Layout()
@@ -1305,7 +1477,7 @@ function SideChart.Create(parent)
 			chart:SetData({})
 			header:Hide()
 			rangeBar:Hide()
-			legend:Hide()
+			SetMarksShown(false)
 			chart:Hide()
 			houseRow:Hide()
 			statsFrame:Hide()
@@ -1337,7 +1509,10 @@ function SideChart.Create(parent)
 		shownChart = chartShown
 		shownRange = chartShown
 		rangeBar:SetShown(chartShown)
-		legend:SetShown(chartShown)
+		-- While a chart is shown the marks keep their state until its data is drawn.
+		if not chartShown then
+			SetMarksShown(false)
+		end
 		chart:SetShown(chartShown)
 		houseRow:SetShown(true)
 		local r, g, b = Theme.QualityColor(currentItem.quality)
@@ -1501,6 +1676,12 @@ function SideChart.Create(parent)
 		return houseCells, houseRowH
 	end
 
+	--- The compact house rows ({ block, rows by house }), or nil while the three cards show every price whole.
+	---@return table|nil
+	function panel:GetHouseList()
+		return houseList and houseList.block:IsShown() and houseList or nil
+	end
+
 	--- The rows of the block by id (lowest, usual, sales, breakeven, cheapest): frame, label, value, extra, shown, top and
 	--- height inside the block.
 	---@return table
@@ -1522,7 +1703,7 @@ function SideChart.Create(parent)
 			neutral = modeNeutral,
 			stats = shownStats,
 			chart = shownChart,
-			legend = shownChart,
+			legend = shownMarks,
 			range = shownChart,
 			houseRow = currentItem ~= nil,
 		}

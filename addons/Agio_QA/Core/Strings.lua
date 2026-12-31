@@ -180,6 +180,7 @@ if Agio.Strings and Agio.Strings.Register then
 		t_ah_panel_browse = { es = "Ver subasta: panel lateral", en = "View auctions: side panel" },
 		t_ah_panel_neutral = { es = "Subasta: panel lateral de la casa neutral", en = "Auction House: side panel of the neutral house" },
 		t_ah_panel_mark_tip = { es = "Subasta: ayuda de una marca del gráfico", en = "Auction House: tooltip of a chart mark" },
+		t_ah_panel_narrow = { es = "Subasta: panel lateral estrecho", en = "Auction House: narrow side panel" },
 		t_ah_panel_cheapest_tip = { es = "Subasta: ayuda de Más barato", en = "Auction House: tooltip of Cheapest" },
 		t_ah_sniper_slow = { es = "Sniper: insignia Lento", en = "Sniper: Slow badge" },
 		t_deals_slow = { es = "Deals: aviso Lento en el detalle", en = "Deals: Slow note in detail" },

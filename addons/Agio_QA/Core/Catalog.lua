@@ -2074,6 +2074,32 @@ Add("ah_panel_cheapest_tip", "t_ah_panel_cheapest_tip", function(ctx)
 	Hover(ctx, rows and rows.cheapest.frame)
 end)
 
+-- The narrowest side panel with long prices: compact house rows instead of three cards. The text size is left to the player:
+-- changing it here would redraw every window of the game.
+Add("ah_panel_narrow", "t_ah_panel_narrow", function(ctx)
+	local PE = Agio.PriceEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil) then
+		return
+	end
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	-- After the sample stores, which answer the house prices too.
+	local reading = { copper = 123456, ageSec = 7200 }
+	ctx.swap(PE, "GetHousePrices", function()
+		return { own = "horde", horde = reading, alliance = reading, neutral = reading }
+	end)
+	local side = SidePanel()
+	if not side then
+		ctx.notice("n_no_view")
+		return
+	end
+	local width = side:GetWidth()
+	ctx.onClose(function()
+		side:SetWidth(width)
+	end)
+	side:SetWidth(210)
+	side:Refresh()
+end)
+
 Add("ah_sniper_slow", "t_ah_sniper_slow", function(ctx)
 	local PE = Agio.PriceEngine
 	local Engine = Agio.MODULES and Agio.MODULES.SniperEngine

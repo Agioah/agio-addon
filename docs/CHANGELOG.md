@@ -18,6 +18,8 @@ What changed for players in each version. The section of a version is also its t
   its tooltip gives the percentages and the best day to sell (#217).
 - **Sales/day** adds your own from the last 14 days when you have at least 3 sales (#224).
 - The marks under the chart say what each line is when you hover them; a click hides or shows it (#266).
+- The marks are hidden while the chart has no history. In a narrow panel or with large text the house prices become three
+  rows, so a price is never cut, and the period picker moves under its label (#266).
 
 ### Deals
 

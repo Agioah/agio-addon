@@ -1243,7 +1243,10 @@ whichever house is open. It scrolls when it is taller than the window.
 ### Block of rows
 
 A row without data is not shown; with no row the block is not drawn. When a label and its value do not fit side by side
-(a narrow panel, a large text), the value goes on a second line.
+(a narrow panel, a large text), the value goes on a second line. The chart's marks show only while the chart has history
+to draw. A house price is never cut: when the three cards cannot show every price whole, the houses are three compact rows in
+one block (dot, name, price at the right; the age on the row when it fits, else in the row's tooltip). The period picker goes
+under its label when both do not fit.
 
 | Row | Value |
 |---|---|

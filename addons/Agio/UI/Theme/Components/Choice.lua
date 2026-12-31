@@ -109,8 +109,13 @@ function Choice.CreateMinimalPicker(parent, items, activeId, onSelect, opts)
   if Theme.OnChange then
     Theme.OnChange(PaintDashes)
   end
+  -- The width follows the label: set with each value, and again when the text size changes.
+  local function Resize()
+    btn:SetWidth(math.max(48, (Theme.MeasureText(btn._label) or 0) + 18))
+    LayoutDashes()
+  end
   if Theme.OnFontsChanged then
-    Theme.OnFontsChanged(LayoutDashes)
+    Theme.OnFontsChanged(Resize)
   end
 
   function btn:SetValue(id)
@@ -123,8 +128,7 @@ function Choice.CreateMinimalPicker(parent, items, activeId, onSelect, opts)
       end
     end
     self._label:SetText(text)
-    self:SetWidth(math.max(48, (Theme.MeasureText(self._label) or 0) + 18))
-    LayoutDashes()
+    Resize()
   end
 
   btn:SetScript("OnClick", function(self)
