@@ -1928,6 +1928,34 @@ RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked",
 RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
 RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
 
+-- The price alert toast (#222) as BuyAlerts words it: one item, or many found by one scan.
+local function AlertToast(id, name, hits)
+	Add(id, name, function(ctx)
+		local Alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+		if not Need(ctx, "Agio_AH", Alerts and Alerts.Notify and Agio.Kit and Agio.Kit.ClearToasts) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		-- The item name comes from the sample catalogue, as in the lists.
+		SampleStores(ctx)
+		Agio.Kit.ClearToasts()
+		Alerts.Notify(hits)
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+AlertToast("toast_price_alert", "t_toast_price_alert", { { id = 13446, found = 84000, target = 87500 } })
+AlertToast("toast_price_alert_many", "t_toast_price_alert_many", {
+	{ id = 13446, found = 84000, target = 87500 },
+	{ id = 13444, found = 120000, target = 125000 },
+	{ id = 14047, found = 900, target = 1000 },
+})
+
 -- ---------------------------------------------------------------------------
 -- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).
 -- The keys are the ones the window lists; a page whose optional module is not installed is not listed, and its test says so.
