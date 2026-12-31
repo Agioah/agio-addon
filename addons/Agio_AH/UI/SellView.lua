@@ -484,6 +484,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	local PRICE_GOLD_DEF, PRICE_PART_DEF, PRICE_COIN_GAP = 76, 50, 4
 	local PRICE_BOX_CHROME = 28 -- 8 px left inset + 20 px right room for the coin letter
 	local LayoutCompArea ---@type fun(hasStrip: boolean)|nil
+	local RenderComp
 	local SyncCompBoxSize ---@type fun()|nil
 	local RelayoutColumn ---@type fun()|nil
 	local flipBar ---@type Frame|nil
@@ -493,6 +494,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		columnBusy = false, -- inside a resize trigger (guards repeated layout from one client resize)
 		renderBusy = false, -- inside RenderComp
 		maxOff = 0, -- the last scroll position of the competition list, as last drawn
+		textSize = nil, -- the text size the competition rows were last drawn at (the "Tu precio" slot follows it, #264)
 		lastColW = nil, -- the column (center) size the competition area was last laid out for
 		lastColH = nil,
 		lastPostW = nil, -- the posting box width last laid out (catches the width before the column reports it)
@@ -654,6 +656,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 		postBtn:SetPoint("BOTTOMLEFT", durSeg, "BOTTOMRIGHT", gap, 0)
 		return 0
 	end
+	-- The rows of the competition list are placed by the height of the "Tu precio" slot, which follows the text size (#264):
+	-- a size they were not drawn at places them again. Only on screen; a hidden view does it when it is shown.
+	local function RedrawForTextSize()
+		if RenderComp and root:IsShown() and compLayout.textSize ~= Theme.Text.FontOffset() then
+			RenderComp()
+		end
+	end
 	Theme.OnFontsChanged(function()
 		compLayout.Guarded("columnBusy", function()
 			FitMaxButton()
@@ -664,6 +673,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if LayoutCompArea then
 			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
 		end
+		RedrawForTextSize()
 	end)
 	-- The competition area follows both dimensions of the column: its width (also reported by the posting box) and its
 	-- height (a vertical resize of the window only changes the height).
@@ -700,7 +710,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 	compTitle:SetPoint("LEFT", 0, 0)
 	compTitle:SetText(Text("sell_competition"))
 
-	local RenderComp
 
 	local function AlertWarn(message)
 		-- Toast, not a modal: routine sell hints never cover the window.
@@ -1833,6 +1842,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		ShowEmptyState(false)
+		compLayout.textSize = Theme.Text.FontOffset()
 		if selectedItem.offers == nil then
 			selectedItem.offers, selectedItem.offersAwaited = {}, true
 		end
@@ -2611,8 +2621,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 	end
 
 	-- The accent of the competition rows and the bag rows is read at each draw: a palette change draws them again.
-	Theme.OnChange(function()
-		if RenderComp then RenderComp() end
+	Theme.OnChange(function(_, reason)
+		-- A new text size already placed the competition rows, when the theme refreshed the texts just before this.
+		local placed = reason == "uiFontOffset" and root:IsShown() and compLayout.textSize == Theme.Text.FontOffset()
+		if RenderComp and not placed then RenderComp() end
 		if RenderBags then RenderBags() end
 	end)
 	-- A text size change re-measures the bag rows: the name's room and the NPC tag's pill are as wide as their texts.
@@ -3267,6 +3279,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	if root.HookScript then
 		root:HookScript("OnShow", function()
 			LayoutCompArea(flipBar:IsShown())
+			RedrawForTextSize()
 		end)
 	end
 

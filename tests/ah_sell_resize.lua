@@ -384,6 +384,11 @@ return function(Test, AssertEq, AssertTrue)
 			Cleanup = Cleanup,
 			Resize = Resize,
 			SetFontOffset = SetFontOffset,
+			RunFontRefresh = function()
+				Theme.Text.ApplyAll()
+				for i = 1, #fontSubs do fontSubs[i]() end
+				client.Sync()
+			end,
 			Parent = parent,
 			Client = client,
 		}
@@ -798,6 +803,92 @@ return function(Test, AssertEq, AssertTrue)
 				Wheel(view, h, -1, 15)
 				AssertEq(fromTop, bar:GetOffset(), "window height " .. winH .. ": the bar's end is the wheel's end")
 			end
+		end)
+	end)
+
+	-- A text size change as the theme's refresh alone delivers it (no CONFIG_CHANGED, so no Theme.OnChange redraw).
+	local function RefreshTextSize(h, offset)
+		Agio.db.uiFontOffset = offset
+		h.RunFontRefresh()
+	end
+
+	-- A text size change as the client delivers it from the configuration: the saved preference repaints the theme, whose
+	-- refresh runs the views' text callbacks before the OnChange listeners.
+	local function SaveTextSize(h, offset)
+		local real = Theme.Text.Refresh
+		Theme.Text.Refresh = function()
+			real()
+			h.RunFontRefresh()
+		end
+		local ok, err = pcall(Agio.Config.Set, "uiFontOffset", offset)
+		Theme.Text.Refresh = real
+		AssertTrue(ok, tostring(err))
+		h.Client.Sync()
+	end
+
+	-- How many times the list of `view` placed the line (once per draw of its rows).
+	local function CountDraws(view, fn)
+		local Hint, draws = Agio.UI.SellPriceHint, 0
+		local real = Hint.PlaceHereLine
+		Hint.PlaceHereLine = function(line, box, ...)
+			if box == view.tourParts.compRows then draws = draws + 1 end
+			return real(line, box, ...)
+		end
+		local ok, err = pcall(fn)
+		Hint.PlaceHereLine = real
+		AssertTrue(ok, tostring(err))
+		return draws
+	end
+
+	for _, path in ipairs({
+		{ name = "a text refresh", change = RefreshTextSize },
+		{ name = "the saved preference", change = SaveTextSize },
+	}) do
+		Test("Sell price line #264: the tag ends where the row below starts after " .. path.name, function()
+			WithView({ winW = 1232, winH = 680, bags = LineBag(14), qty = 10 }, function(view, h)
+				for _, place in ipairs({ 1, 7, 15 }) do
+					SetPrice(view, h, PriceAt(place))
+					Wheel(view, h, 1, 15)
+					if place > 1 then
+						Wheel(view, h, -1, place == 15 and 15 or 3)
+					end
+					for _, step in ipairs({ { 4, 19 }, { 1, 16 } }) do
+						local where = "place " .. place .. ", size " .. step[1]
+						local draws = CountDraws(view, function() path.change(h, step[1]); h.Client.Sync() end)
+						local slots = Slots(view)
+						AssertTrue(LineIndex(slots) ~= nil, where .. ": the line is on screen")
+						AssertStacked(view, slots, step[2], where)
+						local i = LineIndex(slots)
+						local tagBottom = slots[i].top + slots[i].frame._tagBox:GetHeight()
+						if slots[i + 1] then
+							AssertEq(slots[i + 1].top, tagBottom, where .. ": the row below starts at the tag's bottom")
+						end
+						AssertEq(draws, 1, where .. ": the rows are drawn once per change")
+						local bar
+						for _, child in ipairs(view.tourParts.compRows._children) do
+							if rawget(child, "SetRange") then bar = child end
+						end
+						local offset = bar:GetOffset()
+						Wheel(view, h, -1, 15)
+						AssertEq(bar:GetMaxOffset(), bar:GetOffset(), where .. ": the bar ends where the wheel ends")
+						Wheel(view, h, 1, 15)
+						Wheel(view, h, -1, offset)
+					end
+				end
+			end)
+		end)
+	end
+
+	Test("Sell price line #264: a hidden Sell view takes the new slot when it is shown again", function()
+		WithView({ winW = 1232, winH = 680, bags = LineBag(3), qty = 10 }, function(view, h)
+			SetPrice(view, h, PriceAt(2))
+			view:Hide()
+			local draws = CountDraws(view, function() RefreshTextSize(h, 4) end)
+			AssertEq(draws, 0, "hidden: the text refresh draws nothing")
+			view:Show()
+			h.Client.Sync()
+			AssertStacked(view, Slots(view), 19, "shown again")
+			RefreshTextSize(h, 1)
 		end)
 	end)
 
