@@ -1069,6 +1069,11 @@ local function ApplyWindowLayer(f, strata, targetLevel)
   if type(f.SetFrameStrata) ~= "function" or type(f.SetFrameLevel) ~= "function" then
     return
   end
+  -- In combat the client refuses this on a window that holds a secure button (Disenchant), also while it is hidden: its next
+  -- show puts it in the right strata (EnsureFront).
+  if _G.InCombatLockdown and _G.InCombatLockdown() and type(f.IsProtected) == "function" and f:IsProtected() then
+    return
+  end
   local own = childStrata[f]
   if not own then
     own = setmetatable({}, { __mode = "k" })
