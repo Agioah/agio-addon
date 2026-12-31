@@ -167,6 +167,10 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Precio por unidad para «%s»\nUsa g, s o c (ej.: %s). Vacío para quitar.",
 			en = "Unit price for «%s»\nUse g, s or c (e.g. %s). Leave empty to remove.",
 		},
+		alert_thousands = {
+			es = "No uses separador de miles: escribe, por ejemplo, 1500g.",
+			en = "Do not use a thousands separator: type, for example, 1500g.",
+		},
 		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
 		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
 		alert_removed = { es = "Aviso quitado de %s.", en = "Alert removed from %s." },
@@ -2865,7 +2869,8 @@ F.AskPriceAlert = function(id)
 		EmitListsChanged()
 		F.Render()
 	end
-	local function Open(initial)
+	local function Open(initial, problem)
+		local body = T("alert_body", name, example)
 		local actions = nil
 		if current then
 			actions = {
@@ -2881,7 +2886,7 @@ F.AskPriceAlert = function(id)
 		Theme.Dialog.Show({
 			title = T("alert_title"),
 			width = 420,
-			body = T("alert_body", name, example),
+			body = problem and (problem .. "\n" .. body) or body,
 			input = { value = initial or "", placeholder = example, maxLetters = 32 },
 			actions = actions,
 			ok = { text = T("btn_save"), variant = "primary" },
@@ -2889,9 +2894,9 @@ F.AskPriceAlert = function(id)
 			onOk = function(dialog)
 				local raw = dialog:GetInput() or ""
 				local copper, reason = alerts.ParsePrice(raw)
-				if reason == "invalid" then
-					Toast(T("alert_invalid", example), "warn")
-					Open(raw)
+				if reason == "invalid" or reason == "thousands" then
+					Agio.Log("info", K.LOG, "alert.price.refused", "Price alert text refused", { reason = reason, itemID = id })
+					Open(raw, reason == "thousands" and T("alert_thousands") or T("alert_invalid", example))
 					return
 				end
 				Save(copper)

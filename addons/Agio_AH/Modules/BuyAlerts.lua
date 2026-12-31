@@ -32,8 +32,9 @@ local MAX_COPPER = (Agio.Money and Agio.Money.MAX_COPPER) or 99999999999
 
 ---@type table<number, number|number[]>
 local targets = {}
----@type table<number, boolean|table<number, boolean>>
-local fired = {}
+-- The once-per-drop state of each house (AH.GetOpenHouseKey), kept until the client is reloaded.
+---@type table<string, table<number, boolean|table<number, boolean>>>
+local firedByHouse = {}
 local hasAlerts = false
 ---@type table<number, number>|nil
 local scanMin = nil
@@ -52,6 +53,19 @@ local function IsHouseOpen()
 		return gate.IsAHOpen() == true
 	end
 	return false
+end
+
+--- The fired state of the open house.
+---@return table<number, boolean|table<number, boolean>>
+local function FiredHere()
+	local ah = Agio.AH
+	local key = ah and ah.GetOpenHouseKey and ah.GetOpenHouseKey() or "unknown"
+	local state = firedByHouse[key]
+	if not state then
+		state = {}
+		firedByHouse[key] = state
+	end
+	return state
 end
 
 local function IsSelfOwner(owner, ownerFullName)
@@ -85,7 +99,7 @@ local function FormatPrice(copper)
 end
 
 --- Parses a player-typed price string using g/s/c units (e.g. "10g 50s", "50s", "100c", "1.5g").
---- Returns copper (> 0), or nil and "empty" (when empty or zero) or "invalid".
+--- Returns copper (> 0), or nil and "empty" (when empty or zero), "thousands" (a thousands separator) or "invalid".
 ---@param text any
 ---@return number|nil copper
 ---@return string|nil reason
@@ -117,6 +131,10 @@ function BuyAlerts.ParsePrice(text)
 		end
 		seen[unit] = true
 		any = true
+		-- "1.500g" is one thousand five hundred to many players: never read it as 1.5.
+		if numStr:find("^%d+[%.%,]%d%d%d$") then
+			return nil, "thousands"
+		end
 		local normalized = (numStr:gsub(",", "."))
 		local n = tonumber(normalized)
 		if not n or n < 0 then
@@ -216,7 +234,8 @@ local function CollectContainer(map, container)
 	end
 end
 
-local function ApplyTargets(nextTargets)
+--- The fired state that still holds for new targets: a target that stays unchanged stays fired.
+local function CarryFired(fired, nextTargets)
 	local nextFired = {}
 	for id, target in pairs(nextTargets) do
 		local oldTarget = targets[id]
@@ -248,8 +267,14 @@ local function ApplyTargets(nextTargets)
 			end
 		end
 	end
+	return nextFired
+end
+
+local function ApplyTargets(nextTargets)
+	for house, fired in pairs(firedByHouse) do
+		firedByHouse[house] = CarryFired(fired, nextTargets)
+	end
 	targets = nextTargets
-	fired = nextFired
 	hasAlerts = next(targets) ~= nil
 end
 
@@ -280,15 +305,10 @@ function BuyAlerts.HasAlerts()
 	return hasAlerts
 end
 
---- Clears the once-per-drop fired state (e.g. when switching Auction House).
-function BuyAlerts.ResetState()
-	fired = {}
-end
-
 --- Clears all targets and fired state (for tests).
 function BuyAlerts.ClearTargets()
 	targets = {}
-	fired = {}
+	firedByHouse = {}
 	hasAlerts = false
 	scanMin = nil
 end
@@ -334,6 +354,7 @@ local function EvaluateOne(itemId, unitCopper, isOwner, outHits)
 	if type(unitCopper) ~= "number" or unitCopper <= 0 then
 		return false
 	end
+	local fired = FiredHere()
 	if type(target) == "number" then
 		if unitCopper <= target then
 			if not fired[itemId] then
@@ -507,8 +528,6 @@ end
 
 if Agio.Events and Agio.Events.On then
 	Agio.Events.On("AH_LISTS_CHANGED", BuyAlerts.Refresh)
-	Agio.Events.On("AH_HOUSE_CHANGED", BuyAlerts.ResetState)
-	Agio.Events.On("AUCTION_HOUSE_SHOW", BuyAlerts.Refresh)
 end
 
 BuyAlerts.Refresh()

@@ -146,6 +146,7 @@ if Agio.Strings and Agio.Strings.Register then
 		t_lists_empty_group = { es = "Listas de compra: grupo vacío", en = "Shopping lists: empty group" },
 		t_lists_alert_menu = { es = "Listas de compra: menú de aviso de precio", en = "Shopping lists: price alert menu" },
 		t_lists_alert_dialog = { es = "Listas de compra: diálogo de aviso de precio", en = "Shopping lists: price alert dialog" },
+		t_lists_alert_refused = { es = "Listas de compra: aviso de precio rechazado", en = "Shopping lists: price alert refused" },
 		t_mail = { es = "Correo: ventana de la bandeja", en = "Mail: inbox window" },
 	t_mail_bulk = { es = "Correo: ventana de envío masivo", en = "Mail: bulk send window" },
 	t_mail_contacts = { es = "Correo: ventana de contactos", en = "Mail: contacts window" },

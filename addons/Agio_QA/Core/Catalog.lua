@@ -862,8 +862,8 @@ Add("lists_alert_menu", "t_lists_alert_menu", function(ctx)
 	end)
 end)
 
--- Buy list price alert dialog (#222), showing an existing target price ready to edit or remove.
-Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
+-- Buy list price alert dialog (#222): an existing target price ready to edit or remove, or a refused price.
+local function AlertDialogScene(ctx, typed)
 	local QB = Agio.UI and Agio.UI.QuickBuyList
 	local BL = Agio.MODULES and Agio.MODULES.BuyLists
 	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
@@ -902,7 +902,13 @@ Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
 			end
 		end
 	end
-	local dlg = Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.Active and Agio.Theme.Dialog.Active() or _G["AgioThemeDialog"]
+	local dlg = Agio.Theme.Dialog.Active()
+	-- A refused price: the player's text is saved, and the dialog opens again saying why.
+	if dlg and dlg.input and typed then
+		dlg.input:SetText(typed)
+		dlg:Confirm()
+		dlg = Agio.Theme.Dialog.Active()
+	end
 	if dlg and dlg.box then
 		ctx.subject(dlg.box)
 	end
@@ -914,6 +920,14 @@ Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
 			Agio.Theme.Dialog.CloseActive()
 		end
 	end)
+end
+
+Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
+	AlertDialogScene(ctx)
+end)
+
+Add("lists_alert_refused", "t_lists_alert_refused", function(ctx)
+	AlertDialogScene(ctx, "1.500g")
 end)
 
 -- ---------------------------------------------------------------------------

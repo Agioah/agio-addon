@@ -396,4 +396,57 @@ return function(Test, AssertEq, AssertTrue)
 			Transfer.ClearUndo()
 		end)
 	end)
+
+	Test("BuyAlerts #222: a house closed and opened again does not fire the same drop twice (review B-3)", function()
+		WithMocks(function(toasts)
+			local origKey = Agio.AH.GetOpenHouseKey
+			local house = "horde"
+			Agio.AH.GetOpenHouseKey = function()
+				return house
+			end
+			BuyAlerts.SetTargetsForTests({ [14047] = 10000 })
+			BuyAlerts.CheckSearch(14047, 9000, false)
+			AssertEq(#toasts, 1, "first visit fires")
+			-- Closing and opening emit this event, as Core/AHHouse does.
+			Agio.Events.Emit("AH_HOUSE_CHANGED")
+			BuyAlerts.CheckSearch(14047, 9000, false)
+			AssertEq(#toasts, 1, "the next visit stays silent")
+			house = "neutral"
+			BuyAlerts.CheckSearch(14047, 9000, false)
+			AssertEq(#toasts, 2, "another house has its own state")
+			house = "horde"
+			BuyAlerts.CheckSearch(14047, 20000, false)
+			BuyAlerts.CheckSearch(14047, 9000, false)
+			AssertEq(#toasts, 3, "a reading above the target arms it again")
+			Agio.AH.GetOpenHouseKey = origKey
+		end)
+	end)
+
+	Test("BuyAlerts #222: a thousands separator is refused and the dialog says it (review B-7)", function()
+		for _, text in ipairs({ "1.500g", "1,500g", "10g 1.000c" }) do
+			local copper, reason = BuyAlerts.ParsePrice(text)
+			AssertEq(copper, nil, "refused: " .. text)
+			AssertEq(reason, "thousands", "reason: " .. text)
+		end
+		AssertEq(BuyAlerts.ParsePrice("1.50g"), 15000, "two decimals stay a fraction of gold")
+		if not (Quick and Quick.WindowForTests and _G.CreateFrame) then
+			return
+		end
+		WithMocks(function(toasts)
+			Agio.db.shoppingLists = { { id = "favorites", items = { { id = 14047 } }, groups = {} } }
+			Quick.SetActiveList("favorites")
+			local dialog = OpenAlertDialog()
+			local plain = dialog.bodyText:GetText()
+			dialog.input:SetText("1.500g")
+			dialog:Confirm()
+			local again = Agio.Theme.Dialog.Active()
+			AssertTrue(again ~= nil and again ~= dialog, "the dialog opens again")
+			AssertEq(again.input:GetText(), "1.500g", "with what was typed")
+			AssertTrue(again.bodyText:GetText() ~= plain, "and says why")
+			AssertTrue(again.bodyText:GetText():find("1500g", 1, true) ~= nil, "naming the form to type")
+			AssertEq(BuyLists.GetItemAlert(BuyLists.FavoriteList(), 14047), nil, "nothing saved")
+			AssertEq(#toasts, 0, "said in the dialog, not twice")
+			Agio.Theme.Dialog.CloseActive()
+		end)
+	end)
 end
