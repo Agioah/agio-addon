@@ -249,8 +249,12 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Full Scan: Continue after Auction House closed",
 		},
 		t_fullscan_continue_timeout = {
-			es = "Full Scan: Continuar tras falta de respuesta",
-			en = "Full Scan: Continue after timeout",
+			es = "Full Scan: Continuar tras falta de respuesta, con el turno gastado",
+			en = "Full Scan: Continue after no answer, with the turn spent",
+		},
+		t_fullscan_timeout_free_turn = {
+			es = "Full Scan: sin respuesta y con el turno libre",
+			en = "Full Scan: no answer, with the turn free",
 		},
 		t_fullscan_continue_pages = {
 			es = "Full Scan: Continuar tras una lectura por páginas incompleta",

@@ -1329,8 +1329,7 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
-		-- Continue reads by pages. A cut scan whose turn is free again is not offered here: the status has already cleared it,
-		-- so the press below asks for the full list.
+		-- Continue reads by pages. It is offered only while the turn is spent: with a free turn the press below asks for the full list.
 		if liveStatus and liveStatus.offerPageScan == true then
 			local started, pageReason = Agio.AuctionScanner.StartPageScan()
 			if not started then

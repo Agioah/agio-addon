@@ -95,10 +95,6 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Full Scan sin respuesta en %d s. Inténtalo más tarde.",
 			en = "Full Scan: no answer in %d s. Try again later.",
 		},
-		notice_timeout_offer = {
-			es = "Full Scan sin respuesta en %d s. Pulsa Continuar para leer por páginas.",
-			en = "Full Scan: no answer in %d s. Press Continue to read by pages.",
-		},
 		notice_page_stopped = {
 			es = "Lectura por páginas detenida. Se guardaron %d objetos (incompleta).",
 			en = "Page scan stopped. %d items saved (incomplete).",
@@ -200,7 +196,7 @@ function FullScan.ButtonLocked(status)
 	return Running(status) or status.otherAddon == true or (status.remainingCooldown or 0) > 0
 end
 
--- Label of the bottom Full Scan button: "Full Scan", "Continue" while the last scan of the open house is unfinished, or "Stop" while reading pages.
+-- Label of the bottom Full Scan button: "Full Scan", "Continue" while the last scan of the open house is unfinished and the turn is spent, or "Stop" while reading pages.
 ---@param status table|nil
 ---@return string
 function FullScan.ButtonLabel(status)
@@ -331,7 +327,7 @@ function FullScan.FinishNotice(payload)
 		message = T(spec.key, items, secs)
 	elseif payload.outcome == "timeout" then
 		local secs = (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120
-		message = T(payload.offerPageScan == true and "notice_timeout_offer" or "notice_timeout", secs)
+		message = T(spec.key, secs)
 	elseif payload.outcome == "cancelled" then
 		local leftSec = tonumber(payload.remainingCooldown)
 		local mins = (leftSec and leftSec > 0) and math.ceil(leftSec / 60) or CooldownMinutes()

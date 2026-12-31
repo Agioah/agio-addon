@@ -1169,7 +1169,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(finished[1].outcome, "timeout", "outcome timeout")
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle")
 			AssertEq(toasts[1].kind, "warn", "timeout is a warning")
-			AssertEq(toasts[1].message, "Full Scan: no answer in 120 s. Press Continue to read by pages.", "the timeout notice")
+			AssertEq(toasts[1].message, "Full Scan: no answer in 120 s. Try again later.", "the timeout notice")
 		end)
 	end)
 
@@ -1839,7 +1839,7 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Scanner.GetFullScanStatus().state, "idle", "the scan is idle")
 			AssertEq(Scanner.GetFullScanStatus().slow, false, "an ended scan carries no slow notice")
 			AssertEq(#SlowLogs(), 1, "the slow notice is logged once")
-			AssertEq(toasts[#toasts].message, "Full Scan: no answer in 120 s. Press Continue to read by pages.", "the timeout notice is the new text")
+			AssertEq(toasts[#toasts].message, "Full Scan: no answer in 120 s. Try again later.", "the timeout notice is the new text")
 			AssertEq(toasts[#toasts].kind, "warn", "the timeout is a warning")
 			AssertEq(BarShowsScan(), false, "the bar returns to the idle label after the timeout")
 			AssertEq(fits.last.text, IdleBarText(), "with the last scan text")
@@ -2161,13 +2161,16 @@ return function(Test, AssertEq, AssertTrue)
 
 			RunScan({ rows = TWO_ITEMS, readable = false }, function(timers)
 				local btn = scanBtn
-				-- 1. Trigger 120 s timeout -> offers page scan, never starts automatically
+				-- 1. Trigger 120 s timeout -> Full Scan while the turn is free, Continue once it is spent; never starts by itself
 				AssertEq(Scanner.StartFullScan(), true, "scan starts")
 				for _, t in ipairs(timers) do
 					if t.sec == 120 then t.cb() end
 				end
+				AssertEq(FullScanStatus.ButtonLabel(Scanner.GetFullScanStatus()), "Full Scan", "a free turn: the button says Full Scan")
+				Agio.History365.EnsureDB().meta.lastFullScanAt = _G.time()
+				Agio.Events.Emit("FULL_SCAN_STATE", Scanner.GetFullScanStatus())
 				local st = Scanner.GetFullScanStatus()
-				AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout")
+				AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout with the turn spent")
 				AssertEq(browseSent, 0, "no browse sent before player click")
 				AssertEq(FullScanStatus.ButtonLocked(st), false, "button unlocked for offer")
 				AssertEq(FullScanStatus.ButtonLabel(st), "Continue", "button says Continue")
@@ -2321,20 +2324,18 @@ return function(Test, AssertEq, AssertTrue)
 				Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
 				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "AH close stops page scan")
 				AssertEq(Scanner.GetFullScanStatus().unfinished, "pages", "AH close keeps Continue offered")
-				-- A free turn does not remove the Continue of a reading that did not finish (rule 4)...
+				-- With a free turn the button is Full Scan, whatever was left unfinished
 				Agio.History365.EnsureDB().meta.lastFullScanAt = nil
-				AssertEq(FullScanStatus.ButtonLabel(Scanner.GetFullScanStatus()), "Continue", "Continue stays with a free turn")
-				-- ...but a cut scan that no reading followed goes back to a normal Full Scan
-				Scanner.SetOfferPageScanForTests("closed", "horde")
-				AssertEq(Scanner.GetFullScanStatus().unfinished, nil, "turn free clears closed Continue")
-				AssertEq(FullScanStatus.ButtonLabel(Scanner.GetFullScanStatus()), "Full Scan", "button returns to Full Scan")
+				for _, left in ipairs({ "pages", "closed", "timeout" }) do
+					Scanner.SetOfferPageScanForTests(left, "horde")
+					local free = Scanner.GetFullScanStatus()
+					AssertEq(free.offerPageScan, false, left .. ": nothing is offered")
+					AssertEq(FullScanStatus.ButtonLabel(free), "Full Scan", left .. ": the button is Full Scan")
+					AssertEq(FullScanStatus.TooltipText(free):find("Continue", 1, true), nil, left .. ": the tooltip offers no Continue")
+				end
 			end)
 		end)
 		Restore()
-		Locale("esES")
-		local esMsg = FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
-		AssertEq(esMsg, "Full Scan sin respuesta en 120 s. Pulsa Continuar para leer por páginas.", "timeout offer notice in Spanish")
-		Locale("enUS")
 		if not ok then
 			error(err, 0)
 		end
@@ -2386,6 +2387,11 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		function ctl.Label()
 			return scanBtn._label:GetText()
+		end
+		-- The turn is spent from now, as after another addon's request, and the window reads it.
+		function ctl.SpendTurn()
+			Agio.History365.EnsureDB().meta.lastFullScanAt = ctl.clock
+			Agio.Events.Emit("FULL_SCAN_STATE", Scanner.GetFullScanStatus())
 		end
 		local ok, err = pcall(RunScan, opts, function(timers)
 			local replicate = Api.ReplicateItems
@@ -2464,10 +2470,41 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("Full Scan Continue (#231): after no answer it reads by pages, and closing in the middle offers it again", function()
+	Test("Full Scan Continue (#231): no answer leaves the turn free, so the button, its tooltip and the notice offer a Full Scan", function()
 		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl, timers)
 			NoAnswer(ctl, timers)
-			AssertEq(ctl.Label(), "Continue", "no answer in 120 s offers Continue")
+			AssertEq(ctl.Label(), "Full Scan", "the button")
+			AssertEq(#toasts, 2, "the start and the end, one notice each")
+			AssertEq(toasts[2].message, "Full Scan: no answer in 120 s. Try again later.", "the notice")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):find("Continue", 1, true), nil, "the tooltip")
+			ctl.Click()
+			AssertEq(ctl.replicates, 2, "one click asks for the full list again")
+			AssertEq(ctl.browses, 0, "without a search")
+		end)
+	end)
+
+	Test("Full Scan Continue (#231): an unfinished page reading goes back to Full Scan when the turn is free, with one click", function()
+		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl)
+			CutScan(ctl)
+			ctl.Open("horde")
+			ctl.Click()
+			ctl.Close()
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Continue", "the reading did not finish and the turn is spent")
+			ctl.Wait(900)
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Full Scan", "the turn is free")
+			ctl.Click()
+			AssertEq(ctl.replicates, 2, "one click asks for the full list")
+			AssertEq(ctl.browses, 1, "and reads no page")
+		end)
+	end)
+
+	Test("Full Scan Continue (#231): after no answer and with the turn spent it reads by pages, and closing in the middle offers it again", function()
+		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl, timers)
+			NoAnswer(ctl, timers)
+			ctl.SpendTurn()
+			AssertEq(ctl.Label(), "Continue", "no answer in 120 s offers Continue while the turn is spent")
 			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
 				"The server did not answer in 120 s. Continue will read by pages.", "the tooltip in English")
 			Locale("esES")
@@ -2490,6 +2527,7 @@ return function(Test, AssertEq, AssertTrue)
 		for _, case in ipairs({ "finished", "stopped" }) do
 			WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl, timers)
 				NoAnswer(ctl, timers)
+				ctl.SpendTurn()
 				ctl.Click()
 				AssertEq(ctl.Label(), "Stop", case .. ": reading")
 				if case == "finished" then

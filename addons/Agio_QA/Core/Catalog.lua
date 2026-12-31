@@ -1939,8 +1939,8 @@ Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
 
--- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil.
-local function FullScanStateScene(ctx, mode, ended)
+-- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil. The turn is spent unless `freeTurn` is true.
+local function FullScanStateScene(ctx, mode, ended, freeTurn)
 	local scanner = Agio.AuctionScanner
 	local f = AHWindow(ctx)
 	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
@@ -1951,12 +1951,12 @@ local function FullScanStateScene(ctx, mode, ended)
 	if Agio.AH then
 		Agio.AH.GetOpenHouseKey = function() return house end
 	end
-	if mode == "closed" and Agio.History365 and type(Agio.History365.EnsureDB) == "function" then
+	if Agio.History365 and type(Agio.History365.EnsureDB) == "function" then
 		local db = Agio.History365.EnsureDB()
 		if type(db.meta) ~= "table" then
 			db.meta = {}
 		end
-		ctx.swap(db.meta, "lastFullScanAt", (_G.time and _G.time() or 0) - 60)
+		ctx.swap(db.meta, "lastFullScanAt", freeTurn and 0 or (_G.time and _G.time() or 0) - 60)
 	end
 	scanner.SetOfferPageScanForTests(mode, house)
 	if ended and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
@@ -1978,7 +1978,11 @@ Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
 end)
 
 Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
-	FullScanStateScene(ctx, "timeout", { outcome = "timeout", offerPageScan = true })
+	FullScanStateScene(ctx, "timeout")
+end)
+
+Add("fullscan_timeout_free_turn", "t_fullscan_timeout_free_turn", function(ctx)
+	FullScanStateScene(ctx, "timeout", { outcome = "timeout" }, true)
 end)
 
 Add("fullscan_continue_pages", "t_fullscan_continue_pages", function(ctx)

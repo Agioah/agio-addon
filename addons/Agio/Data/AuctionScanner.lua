@@ -287,11 +287,6 @@ function Scanner.GetFullScanStatus(nowSec)
 	local rem = RemainingCooldown(nowSec)
 	local house = OpenHouseNow()
 	local unfinished = house and unfinishedByHouse[house] or nil
-	-- When the turn is free again after a cut scan that no page reading followed, the button returns to a normal Full Scan.
-	if house and unfinished == "closed" and rem <= 0 and fullState == "idle" and pageScanState == "idle" then
-		unfinishedByHouse[house] = nil
-		unfinished = nil
-	end
 	return {
 		state = state,
 		source = source,
@@ -306,8 +301,8 @@ function Scanner.GetFullScanStatus(nowSec)
 		otherAddon = fullState == "idle" and otherRequestedMs ~= nil and (NowMs() - otherRequestedMs) < OTHER_ADDON_MAX_SEC * 1000,
 		-- Unfinished scan state for the open house ("closed" | "timeout" | "pages" | nil).
 		unfinished = unfinished,
-		-- True when the open house offers Continue (page-by-page fallback or retry).
-		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil,
+		-- True when the open house offers Continue: the last resort while the turn is spent. A free turn always offers Full Scan.
+		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil and rem > 0,
 		pageScan = pageScanState,
 		pageProgress = pageScanPage,
 		pageTotal = pageScanTotalPages,
@@ -1047,14 +1042,12 @@ function Scanner.StartFullScan()
 						Agio.Log("info", "scanner", "fullscan.empty", "Full AH scan returned 0 items", { source = "own", attempts = ownEmptyAttempts, replicateEvents = replicateEvents }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanFinished("empty", 0)
 					else
-						-- Without a known house there is no Continue, and the notice does not offer it.
-						local offer = scanHouse ~= nil
 						if scanHouse then
 							unfinishedByHouse[scanHouse] = "timeout"
 						end
-						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents, offerPageScan = offer }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
+						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanState()
-						EmitFullScanFinished("timeout", 0, { offerPageScan = offer })
+						EmitFullScanFinished("timeout", 0)
 					end
 				end
 			end)

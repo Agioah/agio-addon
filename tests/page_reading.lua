@@ -49,7 +49,7 @@ return function(Test, AssertEq, AssertTrue)
 	-- Runs body(s) in a house with the invented server. s: the server's settings and records, and the player's actions.
 	-- opts: stock (what the house sells), delay, throttle (seconds the client is not ready after a request).
 	local function InHouse(opts, body)
-		local globals = { "C_AuctionHouse", "C_Timer", "CreateFrame", "GetTime", "GetLocale", "hooksecurefunc" }
+		local globals = { "C_AuctionHouse", "C_Timer", "CreateFrame", "GetTime", "GetLocale", "hooksecurefunc", "time" }
 		local saved = {}
 		for _, name in ipairs(globals) do
 			saved[name] = rawget(_G, name)
@@ -269,6 +269,12 @@ return function(Test, AssertEq, AssertTrue)
 			s.open = "horde"
 			Gate.SetAHOpen(true)
 		end
+		function s.SpendTurn()
+			H.EnsureDB().meta.lastFullScanAt = _G.time()
+		end
+		function s.FreeTurn()
+			H.EnsureDB().meta.lastFullScanAt = nil
+		end
 		function s.Savings()
 			local n = 0
 			for _ in pairs(s.saved) do n = n + 1 end
@@ -294,6 +300,7 @@ return function(Test, AssertEq, AssertTrue)
 				return t
 			end }
 			_G.GetTime = function() return s.now end
+			_G.time = function() return 1700000000 + math.floor(s.now) end
 			_G.GetLocale = function() return "enUS" end
 			_G.CreateFrame = function(kind)
 				local f = NewWidget(kind)
@@ -330,7 +337,7 @@ return function(Test, AssertEq, AssertTrue)
 				return sent, why
 			end
 			Scanner.ResetForTests()
-			H.EnsureDB().meta.lastFullScanAt = nil -- a free turn, whatever the tests before left
+			s.SpendTurn() -- Continue is offered only while a Full Scan has to wait
 			Gate.SetStateForTests(true, false)
 			Gate.ResetForTests()
 			Agio.Events.On("FULL_SCAN_FINISHED", function(payload)
@@ -573,7 +580,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Page reading (#231): Continue stays after a free turn, a lost answer and a close, and says why", function()
+	Test("Page reading (#231): Continue stays after a lost answer while the turn is spent, and says why", function()
 		InHouse({}, function(s)
 			s.Continue()
 			s.Wait(0.7)
@@ -581,17 +588,50 @@ return function(Test, AssertEq, AssertTrue)
 			s.ReadToTheEnd()
 			AssertEnd(s, "failed", s.Savings(), "Continue")
 			AssertEq(s.ReadingRequests(), 3 + 3, "the lost page was asked for three times")
-			AssertEq(Scanner.GetFullScanStatus().remainingCooldown, 0, "the turn is free")
-			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()),
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
 				"The page scan did not reach the end. Continue will start from the first page.", "the tooltip in English")
 			_G.GetLocale = function() return "esES" end
-			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()),
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
 				"La lectura por páginas no llegó al final. Continuar empezará desde la primera página.", "and in Spanish")
 			_G.GetLocale = function() return "enUS" end
 			s.lose, s.ended, s.toasts, s.saved = 0, {}, {}, {}
 			s.Continue()
 			s.Wait(0.4)
 			s.lose = 1
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+		end)
+	end)
+
+	Test("Page reading (#231): with a free turn the button is Full Scan after every unfinished end, and Stop while it reads", function()
+		local ends = {
+			{ name = "another search", outcome = "cancelled", run = function(s) s.Search("cloth") s.Wait(2) end },
+			{ name = "the close", outcome = "cancelled", run = function(s) s.Close() s.Wait(1) s.Open() end },
+			{ name = "no answer", outcome = "failed", run = function(s) s.lose = 99 s.ReadToTheEnd() end },
+		}
+		for _, case in ipairs(ends) do
+			InHouse({}, function(s)
+				s.Continue()
+				s.Wait(0.7)
+				s.FreeTurn()
+				AssertEq(s.Label(), "Stop", case.name .. ": the reading goes on when the turn becomes free")
+				local before = s.Savings()
+				s.Wait(0.6)
+				AssertTrue(s.Savings() > before, case.name .. ": and reads more pages")
+				case.run(s)
+				AssertEnd(s, case.outcome, s.Savings(), "Full Scan")
+				local status = Scanner.GetFullScanStatus()
+				AssertEq(FullScanStatus.ButtonLocked(status), false, case.name .. ": it takes the click")
+				AssertEq(FullScanStatus.TooltipText(status):find("Continue", 1, true), nil, case.name .. ": the tooltip offers no Continue")
+				AssertEq(s.toasts[1].message:find("Continue", 1, true), nil, case.name .. ": nor does the notice")
+				s.SpendTurn()
+				AssertEq(s.Label(), "Continue", case.name .. ": it is back only while a Full Scan has to wait again")
+			end)
+		end
+		InHouse({}, function(s)
+			s.Continue()
+			s.Wait(0.7)
+			s.FreeTurn()
 			s.ReadToTheEnd()
 			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
 		end)
@@ -701,11 +741,12 @@ return function(Test, AssertEq, AssertTrue)
 			local trace = {}
 			local ok, err = pcall(InHouse, { delay = ({ 0.1, 0.4, 1.5, 4 })[Random(4)], throttle = ({ 0, 0, 0.3, 1 })[Random(4)] }, function(s)
 				local readings = 0
-				local stopped = false
+				local stopped, free = false, false
 				-- Checks the end of a reading, or that it is still the only owner of the browse results.
 				local function Check()
 					if s.IsReading() then
 						AssertEq(#s.ended, 0, "no notice while it reads")
+						AssertEq(s.Label(), "Stop", "the button while it reads")
 						AssertEq(s.OthersSince(s.startIndex), 0, "it reads only while nobody else browses (rule 1)")
 						return
 					end
@@ -715,7 +756,7 @@ return function(Test, AssertEq, AssertTrue)
 					local outcome = s.ended[1] and s.ended[1].outcome or "none"
 					local finished = outcome == "done"
 					outcomes[outcome] = (outcomes[outcome] or 0) + 1
-					AssertEnd(s, outcome, s.Savings(), (finished or stopped) and "Full Scan" or "Continue")
+					AssertEnd(s, outcome, s.Savings(), (finished or stopped or free) and "Full Scan" or "Continue")
 					if finished then
 						AssertEq(s.Savings(), HOUSE_ITEMS, "finished means every item (rule 4)")
 						AssertEq(s.OthersSince(s.startIndex), 0, "and nobody else browsed")
@@ -739,10 +780,16 @@ return function(Test, AssertEq, AssertTrue)
 					{ "lose", function() s.lose = 1 end },
 					{ "outage", function() s.lose = 4 end },
 					{ "close", function() s.Close() s.Wait(1) s.Open() end },
+					{ "turn", function()
+						free = not free
+						if free then s.FreeTurn() else s.SpendTurn() end
+					end },
 					{ "stop", function() if s.IsReading() then stopped = true Scanner.StopPageScan() end end },
 				}
 				for _ = 1, 14 do
 					if not s.IsReading() and readings == 0 and Random(2) == 1 then
+						s.SpendTurn()
+						free = false
 						if s.Label() ~= "Continue" then
 							Scanner.SetOfferPageScanForTests("timeout", "horde")
 						end
