@@ -399,6 +399,63 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("NPC marks: marked items stay last in every order of the menu, and in either direction (#255)", function()
+		WithNpcSell(function(env)
+			local realCreate, realSave = Agio.UI.SellBagsPanel.Create, Agio.Config.SaveLayout
+			local callbacks = nil
+			Agio.UI.SellBagsPanel.Create = function(root, S)
+				callbacks = S
+				return realCreate(root, S)
+			end
+			Agio.Config.SaveLayout = function() end
+			local ok, err = pcall(function()
+				local prices = { ["i:201"] = 700, ["i:202"] = 900, ["i:203"] = 100, ["i:204"] = 300 }
+				env.prices = prices
+				env.npcBeats = { ["i:203"] = true, ["i:204"] = true }
+				Agio.PriceEngine.GetReference = function(key, opts)
+					if opts and opts.market then
+						return prices[key] + 1000, nil, "typical"
+					end
+					return prices[key], nil, "lowest"
+				end
+				local v = Open(env)
+				local function Named(id, name)
+					local item = Ore(id, 5, prices["i:" .. id])
+					item.name = name
+					return item
+				end
+				-- The marked ones are first in the bags, by name, by price and by % of market.
+				v.Show({ Named(204, "Bronze"), Named(202, "Zinc"), Named(203, "Adamantite"), Named(201, "Mithril") })
+				AssertEq(v.Order(), "i:202,i:201,i:204,i:203", "bag order: the marked ones last")
+				callbacks.SetSellOrder("name")
+				AssertEq(v.Order(), "i:201,i:202,i:203,i:204", "by name: the marked ones last, by name among themselves")
+				callbacks.SetSellOrder("price")
+				AssertEq(v.Order(), "i:201,i:202,i:203,i:204", "by price: the marked ones last, though they are the cheapest")
+				callbacks.SetSellOrder("mkt")
+				AssertEq(v.Order(), "i:201,i:202,i:203,i:204", "by % of market: the marked ones last")
+				callbacks.SetSellOrder("")
+				AssertEq(v.Order(), "i:202,i:201,i:204,i:203", "back to the bag order")
+			end)
+			Agio.UI.SellBagsPanel.Create, Agio.Config.SaveLayout = realCreate, realSave
+			AssertTrue(ok, tostring(err))
+		end)
+		-- The direction is a rule of the pure sort: the menu of the Sell list has no control to turn it.
+		local list = {
+			{ key = "a", id = 1, price = 500, npcPaysMore = true }, { key = "b", id = 2, price = 100 },
+			{ key = "c", id = 3, price = 900, npcPaysMore = true }, { key = "d", id = 4, price = 300 },
+		}
+		local function Keys(dir)
+			local sorted = Agio.MODULES.ItemListSort.Sort(list, { dir = dir }, function(it) return it.price end)
+			local out = {}
+			for i, it in ipairs(Agio.MODULES.SellPlanner.MarkedLast(sorted)) do
+				out[i] = it.key
+			end
+			return table.concat(out, ",")
+		end
+		AssertEq(Keys("asc"), "b,d,a,c", "ascending: the marked ones last")
+		AssertEq(Keys("desc"), "d,b,c,a", "descending: the marked ones still last, turned among themselves")
+	end)
+
 	Test("NPC marks: a marked row shows the red Sell to NPC tag, an unmarked row shows none", function()
 		WithNpcSell(function(env)
 			env.npcBeats = { ["i:203"] = true }

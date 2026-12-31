@@ -598,8 +598,8 @@ quantity rule, the unit selector and the price checks are the same in both.
   auction house request is sent per row. An item without a known price is not marked.
 - **Red tag.** A marked row shows the red tag `NPC` (en: `NPC`) in the skin's red token, between its name and its held
   count. Unmarked rows show no tag.
-- **Order.** A marked item keeps its place in the list: the sort toggles order every row, marked or not, as the prototype's
-  bag list does (`Polvo ilusorio` with its tag stays where the sort puts it). The mark adds the tag only.
+- **Order.** Marked items go last in the list, after every unmarked one, in any order of the menu and in either direction. The
+  marked ones keep that order among themselves. Only the items locked in the bags come after them.
 - **Selection.** An automatic selection never lands on a marked item while an unmarked one is left: the first draw, a
   selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting. A
   marked item is selected only by a click on its row, or when only marked items remain.
