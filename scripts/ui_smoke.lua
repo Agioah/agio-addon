@@ -3787,7 +3787,7 @@ do
 				Agio.Config.Set("uiFontOffset", 4)
 				local f = win.GetFrame()
 				if f and f.SetSize then
-					f:SetSize(760, 440)
+					f:SetSize(760, 540)
 				end
 				if f and f.RelayoutShell then
 					f:RelayoutShell()

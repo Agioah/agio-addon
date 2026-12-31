@@ -1,6 +1,6 @@
 -- Disenchant window (DisenchantWindow.lua, #203): two-block layout matching Professions and the approved mockup.
 -- Left: grid of disenchantable bag items worth more in materials than at auction (no row action buttons; only the small
--- icon-only ignore button to hide an item permanently). Right: next item breakdown, ONE secure button ("Disenchant next"),
+-- icon-only ignore button to hide an item permanently). A click on a row opens the materials it can give under it. Right: next item breakdown, ONE secure button ("Disenchant next"),
 -- list totals and session obtained materials. Opened with /ag disenchant.
 -- The rule above all others: a click never acts on an item that the player did not see as the next one. Every event that may
 -- change the item turns the button off at once; one fresh read of the bags in the next frame arms it again, and only when
@@ -26,8 +26,18 @@ local RECHECK_SEC = 1 -- an uncertain target is read again after this long
 local ICON_SIZE = 22
 local NEXT_ICON_SIZE = 32
 local ACTION_ICON = 16
-local MAX_SESSION_ROWS = 6
 local ACTION_RIGHT = -8
+local CHEVRON = 12
+local CHEVRON_RIGHT = -31 -- the chevron sits left of the hide icon
+local NAME_X = 10
+local TEXT_X = NAME_X + ICON_SIZE + 8 -- where the name of a row starts
+local NEED_MIN_NAME = 120 -- a need goes beside the name while the name keeps this much, and under it otherwise
+local MAT_ICON = 16
+local MAT_H = 22 -- a line of the materials block, at least
+local MAT_TOP, MAT_BOTTOM = 3, 5 -- the block's room above its first line and under its last one
+local QUALITY_RETRY_SEC, QUALITY_RETRIES = 0.5, 6 -- the client loads the quality of a material on request
+local ASIDE_SPARE = 10 -- the session may use this much of the margin over the footer
+local SESSION_TOP, SESSION_GAP = 10, 6 -- over the first row of the session, and between its rows: three materials fit at 540 px
 local OFF_ALPHA = 0.55
 
 local BLOCKED_TEXT_KEYS = {
@@ -76,7 +86,8 @@ local CAST_END = {
 ---@field _iconBox Frame
 ---@field _icon Texture
 ---@field _name FontString
----@field _mats FontString
+---@field _need FontString
+---@field _chev Texture
 ---@field _ah FontString
 ---@field _value FontString
 ---@field _diff FontString
@@ -84,7 +95,26 @@ local CAST_END = {
 ---@field _restore Button
 ---@field _sel Texture
 ---@field _sep Texture
+---@field _open boolean|nil what the chevron shows
 ---@field _item DisenchantRow|{ itemID: number, name: string, icon: number|string|nil, quality: number|nil }|nil
+
+---@class DisenchantMaterialRowFrame: Frame
+---@field _bg Texture
+---@field _iconBox Frame
+---@field _icon Texture
+---@field _name FontString
+---@field _amount FontString
+---@field _chance FontString
+---@field _sep Texture
+---@field _material DisenchantMaterialLine|nil
+
+-- What the grid draws, in order: a row, and under the open one a line for each material.
+---@class DisenchantEntry
+---@field item table|nil
+---@field material DisenchantMaterialLine|nil
+---@field top number the room above the content of a material line
+---@field last boolean|nil the last material of its block
+---@field h number
 
 local frame = nil ---@type AgioThemeWindowFrame|nil
 local eventFrame = nil ---@type Frame|nil
@@ -96,15 +126,21 @@ local refreshPending = false -- a read of the bags waits for the next frame
 local readAgain = false -- the next read marks the target uncertain: a click found another item
 local wakeAt = nil ---@type number|nil when a wait ends by itself
 local gate = nil ---@type DisenchantGateState|nil
-local scrollOffset = 0
+local scrollOffset = 0 -- entries of the grid above its first one
+local openId = nil ---@type string|nil the item whose materials are open (DisenchantGate.Identity)
+local openLines = {} ---@type DisenchantMaterialLine[]
+local qualityTries = 0
 local hiddenView = false -- the grid shows the hidden items, to restore them
 local currentPlan = nil ---@type DisenchantPlan|nil
 local session = nil ---@type { count: number, materials: table<number, number> }|nil
-local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, hiddenView?: boolean, setsUnreadable?: boolean, reason?: string, session?: { count: number, materials: table<number, number> } }|nil
+local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, hiddenView?: boolean, setsUnreadable?: boolean, reason?: string, openItem?: number, session?: { count: number, materials: table<number, number> } }|nil
 local lastSubtitle = nil ---@type string|nil
 local ui = {} ---@type table<string, any>
 local rows = {} ---@type DisenchantRowFrame[]
+local matRows = {} ---@type DisenchantMaterialRowFrame[]
 local sessionRows = {} ---@type { l: FontString, v: FontString }[]
+local sessionSummary = nil ---@type table|nil
+local asideStack = {} ---@type { region: table, gap: number }[] the aside from its top to the first session row, with the gap over each
 
 local function T(key, ...)
 	return Agio.Strings.T("prof", key, ...)
@@ -336,41 +372,69 @@ local function VerifyClick(target)
 	return true, nil
 end
 
---- The rows that fit in the box of the grid, never less than one.
-local function VisibleRows()
-	return math.max(1, math.floor(((ui.tableBox:GetHeight() or 0) - HEADER_H - 2) / ROW_H))
+--- The width of a text in the font of `role`, as the client measures it.
+local function Measured(role, text)
+	local probe = ui.probes[role]
+	probe:SetText(text)
+	return Agio.Theme.MeasureText(probe, 0)
+end
+
+--- The columns of money never get narrower than their header or their widest amount, at any text size.
+local function MeasureColumns()
+	local items = currentPlan and currentPlan.items or {}
+	local function Width(least, headerKey, field, format)
+		local longest = ""
+		for i = 1, #items do
+			local text = format(items[i][field])
+			if #text > #longest then
+				longest = text
+			end
+		end
+		return math.max(least, Measured("caps", Agio.Theme.Text.Caps(T(headerKey))), Measured("num", longest))
+	end
+	ui.widths = {
+		ah = Width(64, "de_col_auction", "ahValue", Money),
+		value = Width(64, "de_col_value", "deValue", Money),
+		diff = Width(86, "de_col_diff", "diff", SignedMoney),
+	}
+	-- The rows grow with the text only where a need has to go under the name.
+	local need, needH = 0, 0
+	for i = 1, #items do
+		if not items[i].skillOk then
+			need = math.max(need, Measured("fine", T("de_needs_skill", items[i].requiredSkill)))
+			needH = ui.probes.fine:GetStringHeight() or 0
+		end
+	end
+	Measured("body", "X")
+	ui.lineH = ui.probes.body:GetStringHeight() or 0
+	ui.needW, ui.needH = need, needH
 end
 
 local function LayoutColumns(width)
-	local actionW = 26
-	local diffW = 86
-	local valW = 64
-	local ahW = 64
+	local w = ui.widths
 	local gap = 8
-	local rightPad = 6
-	local diffX = width - rightPad - actionW - diffW
-	local valX = diffX - gap - valW
-	local ahX = valX - gap - ahW
-	local matW = 98
-	local matX = ahX - gap - matW
-	local nameX = 10
-	local nameW = math.max(120, matX - nameX - gap)
+	local diffX = width + CHEVRON_RIGHT - CHEVRON - gap - w.diff
+	local valX = diffX - gap - w.value
+	local ahX = valX - gap - w.ah
+	local nameW = ahX - gap - TEXT_X
+	local needBelow = ui.needW > 0 and nameW - gap - ui.needW < NEED_MIN_NAME
 	return {
-		nameX = nameX,
 		nameW = nameW,
-		matX = matX,
-		matW = matW,
 		ahX = ahX,
-		ahW = ahW,
+		ahW = w.ah,
 		valX = valX,
-		valW = valW,
+		valW = w.value,
 		diffX = diffX,
-		diffW = diffW,
-		actionRight = ACTION_RIGHT,
+		diffW = w.diff,
+		needBelow = needBelow,
+		rowH = needBelow and math.max(ROW_H, math.ceil(ui.lineH + ui.needH + 6)) or ROW_H,
 	}
 end
 
-local function ApplyRowLayout(row, cols)
+---@param row DisenchantRowFrame
+---@param cols table
+---@param item table
+local function ApplyRowLayout(row, cols, item)
 	row._sel:ClearAllPoints()
 	row._sel:SetAllPoints(row)
 
@@ -380,15 +444,23 @@ local function ApplyRowLayout(row, cols)
 	row._sep:SetHeight(1)
 
 	row._iconBox:ClearAllPoints()
-	row._iconBox:SetPoint("LEFT", row, "LEFT", cols.nameX, 0)
+	row._iconBox:SetPoint("LEFT", row, "LEFT", NAME_X, 0)
 
+	local needs = not hiddenView and not item.skillOk
+	local below = needs and cols.needBelow
+	local nameW = hiddenView and cols.diffX + cols.diffW - TEXT_X or cols.nameW
 	row._name:ClearAllPoints()
-	row._name:SetPoint("LEFT", row._iconBox, "RIGHT", 8, 0)
-	row._name:SetWidth(math.max(60, cols.nameW - ICON_SIZE - 10))
-
-	row._mats:ClearAllPoints()
-	row._mats:SetPoint("LEFT", row, "LEFT", cols.matX, 0)
-	row._mats:SetWidth(cols.matW)
+	row._need:ClearAllPoints()
+	if below then
+		row._name:SetPoint("TOPLEFT", row, "TOPLEFT", TEXT_X, -2)
+		row._need:SetPoint("TOPLEFT", row, "TOPLEFT", TEXT_X, -(ui.lineH + 4))
+	else
+		row._name:SetPoint("LEFT", row, "LEFT", TEXT_X, 0)
+		row._need:SetPoint("LEFT", row, "LEFT", cols.ahX - 8 - ui.needW, 0)
+	end
+	row._name:SetWidth(needs and not below and nameW - 8 - ui.needW or nameW)
+	row._need:SetWidth(below and nameW or ui.needW)
+	row._need:SetJustifyH(below and "LEFT" or "RIGHT")
 
 	row._ah:ClearAllPoints()
 	row._ah:SetPoint("LEFT", row, "LEFT", cols.ahX, 0)
@@ -403,10 +475,12 @@ local function ApplyRowLayout(row, cols)
 	row._diff:SetWidth(cols.diffW)
 
 	row._ignore:ClearAllPoints()
-	row._ignore:SetPoint("RIGHT", row, "RIGHT", cols.actionRight, 0)
+	row._ignore:SetPoint("RIGHT", row, "RIGHT", ACTION_RIGHT, 0)
 	row._restore:ClearAllPoints()
-	row._restore:SetPoint("RIGHT", row, "RIGHT", cols.actionRight, 0)
+	row._restore:SetPoint("RIGHT", row, "RIGHT", ACTION_RIGHT, 0)
 end
+
+local ToggleMaterials ---@type fun(item: DisenchantRow)
 
 local function EnsureRow(index)
 	local row = rows[index]
@@ -415,7 +489,6 @@ local function EnsureRow(index)
 	end
 	local Theme = Agio.Theme
 	row = _G.CreateFrame("Button", nil, ui.tableBox) --[[@as DisenchantRowFrame]]
-	row:SetHeight(ROW_H)
 	row._sel = row:CreateTexture(nil, "BACKGROUND")
 	row._sel:SetAllPoints(row)
 	Theme.Selection(row._sel, 0)
@@ -436,18 +509,24 @@ local function EnsureRow(index)
 	row._name:SetJustifyH("LEFT")
 	row._name:SetWordWrap(false)
 
-	row._mats = Theme.CreateText(row, "body", "muted")
-	row._mats:SetJustifyH("LEFT")
-	row._mats:SetWordWrap(false)
+	row._need = Theme.CreateText(row, "fine", "text")
+	row._need:SetWordWrap(false)
+
+	row._chev = row:CreateTexture(nil, "ARTWORK")
+	row._chev:SetSize(CHEVRON, CHEVRON)
+	row._chev:SetPoint("RIGHT", row, "RIGHT", CHEVRON_RIGHT, 0)
 
 	row._ah = Theme.CreateText(row, "num", "text")
 	row._ah:SetJustifyH("RIGHT")
+	row._ah:SetWordWrap(false)
 
 	row._value = Theme.CreateText(row, "num", "text")
 	row._value:SetJustifyH("RIGHT")
+	row._value:SetWordWrap(false)
 
 	row._diff = Theme.CreateText(row, "num", "green")
 	row._diff:SetJustifyH("RIGHT")
+	row._diff:SetWordWrap(false)
 
 	row._ignore = Agio.Kit.CreateIgnoreButton(row, ACTION_ICON, T("de_hide_item_tip"), function()
 		local item = row._item
@@ -466,6 +545,13 @@ local function EnsureRow(index)
 	end, { iconName = "eye", iconSize = 12, restAlpha = 0.6 })
 	row._restore:Hide()
 
+	-- Only the block: the next item and its button do not know about it.
+	row:RegisterForClicks("LeftButtonUp")
+	row:SetScript("OnClick", function(self)
+		if self._item and not hiddenView then
+			ToggleMaterials(self._item)
+		end
+	end)
 	row:SetScript("OnEnter", function(self)
 		local item = self._item
 		if item and Agio.Kit and type(Agio.Kit.ShowItemTooltip) == "function" then
@@ -491,10 +577,197 @@ local function EnsureRow(index)
 	return row
 end
 
-local HEADER_CELLS = { "hdrMats", "hdrAh", "hdrVal", "hdrDiff" }
+---@param index number
+---@return DisenchantMaterialRowFrame
+local function EnsureMaterialRow(index)
+	local line = matRows[index]
+	if line then
+		return line
+	end
+	local Theme = Agio.Theme
+	line = _G.CreateFrame("Frame", nil, ui.tableBox) --[[@as DisenchantMaterialRowFrame]]
+	line._bg = line:CreateTexture(nil, "BACKGROUND")
+	line._bg:SetAllPoints(line)
+	Theme.Color(line._bg, "track")
+	line._sep = line:CreateTexture(nil, "BORDER")
+	line._sep:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", 0, 0)
+	line._sep:SetPoint("BOTTOMRIGHT", line, "BOTTOMRIGHT", 0, 0)
+	line._sep:SetHeight(1)
+	local rule = Theme.Token("rule")
+	Theme.Color(line._sep, "fill", rule.r, rule.g, rule.b, rule.a)
+	line._iconBox = _G.CreateFrame("Frame", nil, line)
+	line._iconBox:SetSize(MAT_ICON, MAT_ICON)
+	line._icon = line._iconBox:CreateTexture(nil, "ARTWORK")
+	line._icon:SetPoint("TOPLEFT", 1, -1)
+	line._icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	line._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	Theme.PaintItemIcon(line._iconBox, nil, line._icon)
+	line._name = Theme.CreateText(line, "body", "text")
+	line._name:SetJustifyH("LEFT")
+	line._name:SetWordWrap(false)
+	line._amount = Theme.CreateText(line, "num", "text")
+	line._amount:SetJustifyH("RIGHT")
+	line._amount:SetWordWrap(false)
+	line._chance = Theme.CreateText(line, "num", "muted")
+	line._chance:SetJustifyH("RIGHT")
+	line._chance:SetWordWrap(false)
+	line._iconBox:EnableMouse(true)
+	line._iconBox:SetScript("OnEnter", function(self)
+		local material = line._material
+		if material then
+			Agio.Kit.ShowItemTooltip(self, { itemID = material.itemID, id = material.itemID, name = material.name })
+		end
+	end)
+	line._iconBox:SetScript("OnLeave", Agio.Kit.HideItemTooltip)
+	matRows[index] = line
+	return line
+end
 
---- Draws the rows that fit from the scroll offset: the items of the plan, or the hidden ones.
-local function RenderRows()
+--- One material of the open item. The amount ends under the value and the chance under the difference.
+---@param line DisenchantMaterialRowFrame
+---@param entry DisenchantEntry
+---@param cols table
+local function DrawMaterial(line, entry, cols)
+	local material = entry.material
+	---@cast material DisenchantMaterialLine
+	line._material = material
+	-- The middle of the content: the block's own room above it and under it is not even.
+	local contentH = math.max(MAT_H, ui.lineH + 6)
+	local y = -(entry.top + contentH / 2)
+	local nameX = TEXT_X + MAT_ICON + 8
+	line._iconBox:ClearAllPoints()
+	line._iconBox:SetPoint("LEFT", line, "TOPLEFT", TEXT_X, y)
+	line._name:ClearAllPoints()
+	line._name:SetPoint("LEFT", line, "TOPLEFT", nameX, y)
+	line._name:SetWidth(cols.valX - 8 - nameX)
+	line._amount:ClearAllPoints()
+	line._amount:SetPoint("LEFT", line, "TOPLEFT", cols.valX, y)
+	line._amount:SetWidth(cols.valW)
+	line._chance:ClearAllPoints()
+	line._chance:SetPoint("LEFT", line, "TOPLEFT", cols.diffX, y)
+	line._chance:SetWidth(cols.diffW)
+	line._icon:SetTexture(material.icon)
+	Agio.Theme.PaintItemIcon(line._iconBox, material.quality)
+	line._name:SetText(material.name)
+	ColorName(line._name, material.quality)
+	line._amount:SetText(material.amount)
+	line._sep:SetShown(entry.last == true)
+	line._chance:SetText(material.percent > 0 and T("de_chance", material.percent) or T("de_chance_low"))
+end
+
+--- Reads the materials of the open item again. The block closes when its item is not in the list any more.
+local function ReadOpenItem()
+	local items = currentPlan and currentPlan.items or {}
+	for i = 1, #items do
+		if openId and items[i].hasMaterials and Agio.DisenchantGate.Identity(items[i]) == openId then
+			openLines = Agio.DisenchantPlanner.MaterialLines(items[i].itemID)
+			return
+		end
+	end
+	openId, openLines = nil, {}
+end
+
+--- The rows of the list, with the materials of the open one under it.
+---@param list table[]
+---@param rowH number
+---@return DisenchantEntry[]
+local function BuildEntries(list, rowH)
+	local entries = {}
+	local matH = math.max(MAT_H, ui.lineH + 6)
+	for i = 1, #list do
+		entries[#entries + 1] = { item = list[i], top = 0, h = rowH }
+		if openId and not hiddenView and Agio.DisenchantGate.Identity(list[i]) == openId then
+			for j = 1, #openLines do
+				local top, last = j == 1 and MAT_TOP or 0, j == #openLines
+				entries[#entries + 1] = { material = openLines[j], top = top, last = last, h = top + matH + (last and MAT_BOTTOM or 0) }
+			end
+		end
+	end
+	return entries
+end
+
+--- The offset that shows the last entries whole, with no empty room under them that an entry could take.
+---@param entries DisenchantEntry[]
+---@param room number
+---@return number
+local function LastOffset(entries, room)
+	local used, first = 0, #entries + 1
+	while first > 1 and used + entries[first - 1].h <= room do
+		first = first - 1
+		used = used + entries[first].h
+	end
+	return math.min(first - 1, math.max(0, #entries - 1))
+end
+
+--- Scrolls down just enough to show the entries `from` to `to` whole; `from` stays in sight when they do not fit.
+---@param entries DisenchantEntry[]
+---@param from number
+---@param to number
+---@param room number
+local function Reveal(entries, from, to, room)
+	if scrollOffset > from - 1 then
+		scrollOffset = from - 1
+		return
+	end
+	local used = 0
+	for i = scrollOffset + 1, to do
+		used = used + entries[i].h
+	end
+	while used > room and scrollOffset < from - 1 do
+		scrollOffset = scrollOffset + 1
+		used = used - entries[scrollOffset].h
+	end
+end
+
+---@param row DisenchantRowFrame
+---@param item table
+---@param cols table
+---@param plan DisenchantPlan
+local function DrawRow(row, item, cols, plan)
+	local Theme = Agio.Theme
+	row._item = item
+	ApplyRowLayout(row, cols, item)
+	Theme.PaintItemIcon(row._iconBox, item.quality)
+	row._icon:SetTexture(item.icon or 134400)
+	row._name:SetText(item.name)
+	ColorName(row._name, item.quality)
+	local listed = not hiddenView
+	local alpha = 1
+	if listed then
+		alpha = item.skillOk and 1 or OFF_ALPHA
+		-- Where not even its own line has room for the words, the number stays.
+		local whole = not cols.needBelow or ui.needW <= cols.nameW
+		row._need:SetText(item.skillOk and "" or whole and T("de_needs_skill", item.requiredSkill) or tostring(item.requiredSkill))
+		row._ah:SetText(Money(item.ahValue))
+		row._value:SetText(Money(item.deValue))
+		row._diff:SetText(SignedMoney(item.diff))
+		ColorGain(row._diff, item.diff)
+		local open = openId ~= nil and Agio.DisenchantGate.Identity(item) == openId
+		if row._open ~= open then
+			row._open = open
+			Theme.Icons.Bind(row._chev, open and "chevron_up" or "chevron_down", "muted")
+		end
+	end
+	row._iconBox:SetAlpha(alpha)
+	row._name:SetAlpha(alpha)
+	row._ah:SetAlpha(alpha)
+	row._value:SetAlpha(alpha)
+	row._diff:SetAlpha(alpha)
+	row._need:SetShown(listed and not item.skillOk)
+	row._chev:SetShown(listed and item.hasMaterials)
+	row._ah:SetShown(listed)
+	row._value:SetShown(listed)
+	row._diff:SetShown(listed)
+	row._ignore:SetShown(listed)
+	row._restore:SetShown(hiddenView)
+	Theme.Selection(row._sel, item == plan.target and 1 or 0)
+end
+
+local HEADER_CELLS = { "hdrAh", "hdrVal", "hdrDiff" }
+
+--- Draws what fits from the scroll offset: the items of the plan with the open one's materials, or the hidden items.
+---@param reveal boolean|nil show the open item and its materials whole
+local function RenderRows(reveal)
 	local plan = currentPlan
 	if not plan or not ui.tableBox then
 		return
@@ -504,11 +777,21 @@ local function RenderRows()
 	if #hiddenItems == 0 then
 		hiddenView = false
 	end
-	local list = hiddenView and hiddenItems or plan.items
-	local fit = VisibleRows()
-	scrollOffset = math.max(0, math.min(scrollOffset, #list - fit))
+	local cols = LayoutColumns((ui.tableBox:GetWidth() or 0) - 2)
+	local room = math.max(cols.rowH, (ui.tableBox:GetHeight() or 0) - HEADER_H - 2)
+	local entries = BuildEntries(hiddenView and hiddenItems or plan.items, cols.rowH)
+	if reveal then
+		for i = 1, #entries do
+			if entries[i].item and Agio.DisenchantGate.Identity(entries[i].item) == openId then
+				Reveal(entries, i, i + #openLines, room)
+				break
+			end
+		end
+	end
+	local last = LastOffset(entries, room)
+	scrollOffset = math.max(0, math.min(scrollOffset, last))
 	if ui.scroll then
-		ui.scroll:SetRange(#list, fit)
+		ui.scroll:SetRange(#entries, #entries - last)
 		ui.scroll:SetOffset(scrollOffset, true)
 	end
 
@@ -519,46 +802,141 @@ local function RenderRows()
 	ui.hiddenBtn:SetShown(not hiddenView and plan.hiddenCount > 0)
 	ui.backBtn:SetShown(hiddenView)
 
-	local cols = LayoutColumns((ui.tableBox:GetWidth() or 0) - 2)
-	local drawn = math.min(fit, #list)
-	for i = 1, drawn do
-		local item = list[i + scrollOffset]
-		local row = EnsureRow(i)
-		row._item = item
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", ui.header, "BOTTOMLEFT", 0, -(i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", ui.header, "BOTTOMRIGHT", 0, -(i - 1) * ROW_H)
-		ApplyRowLayout(row, cols)
-		Theme.PaintItemIcon(row._iconBox, item.quality)
-		row._icon:SetTexture(item.icon or 134400)
-		row._name:SetText(item.name)
-		ColorName(row._name, item.quality)
-		local alpha = 1
-		if not hiddenView then
-			alpha = item.skillOk and 1 or OFF_ALPHA
-			row._mats:SetText(item.skillOk and item.matSummary or T("de_needs_skill", item.requiredSkill))
-			row._ah:SetText(Money(item.ahValue))
-			row._value:SetText(Money(item.deValue))
-			row._diff:SetText(SignedMoney(item.diff))
-			ColorGain(row._diff, item.diff)
+	local y, usedRows, usedLines = 0, 0, 0
+	for i = scrollOffset + 1, #entries do
+		local entry = entries[i]
+		if y + entry.h > room then
+			break
 		end
-		row._iconBox:SetAlpha(alpha)
-		row._name:SetAlpha(alpha)
-		row._ah:SetAlpha(alpha)
-		row._value:SetAlpha(alpha)
-		row._diff:SetAlpha(alpha)
-		row._mats:SetShown(not hiddenView)
-		row._ah:SetShown(not hiddenView)
-		row._value:SetShown(not hiddenView)
-		row._diff:SetShown(not hiddenView)
-		row._ignore:SetShown(not hiddenView)
-		row._restore:SetShown(hiddenView)
-		Theme.Selection(row._sel, item == plan.target and 1 or 0)
-		row:Show()
+		local shown
+		if entry.item then
+			usedRows = usedRows + 1
+			shown = EnsureRow(usedRows)
+			DrawRow(shown, entry.item, cols, plan)
+		else
+			usedLines = usedLines + 1
+			shown = EnsureMaterialRow(usedLines)
+			DrawMaterial(shown, entry, cols)
+		end
+		shown:ClearAllPoints()
+		shown:SetPoint("TOPLEFT", ui.header, "BOTTOMLEFT", 0, -y)
+		shown:SetPoint("TOPRIGHT", ui.header, "BOTTOMRIGHT", 0, -y)
+		shown:SetHeight(entry.h)
+		shown:Show()
+		y = y + entry.h
 	end
-	for i = drawn + 1, #rows do
+	for i = usedRows + 1, #rows do
 		rows[i]._item = nil
 		rows[i]:Hide()
+	end
+	for i = usedLines + 1, #matRows do
+		matRows[i]._material = nil
+		matRows[i]:Hide()
+	end
+end
+
+--- The client loads the quality of a material on request: the open block is drawn again until it has every colour.
+local function RetryQuality()
+	local missing = false
+	for i = 1, #openLines do
+		missing = missing or openLines[i].quality == nil
+	end
+	if not missing or qualityTries >= QUALITY_RETRIES then
+		return
+	end
+	qualityTries = qualityTries + 1
+	local id = openId
+	After(QUALITY_RETRY_SEC, function()
+		if isOpen and id == openId then
+			ReadOpenItem()
+			RenderRows()
+			RetryQuality()
+		end
+	end)
+end
+
+--- Opens the materials of an item under its row, or closes them. One item is open at a time.
+---@param item DisenchantRow
+function ToggleMaterials(item)
+	if not item.hasMaterials then
+		return
+	end
+	local id = Agio.DisenchantGate.Identity(item)
+	openId = id ~= openId and id or nil
+	ReadOpenItem()
+	Log("debug", "row.toggled", "The materials of an item opened or closed", {
+		itemID = item.itemID, open = openId ~= nil, materials = #openLines,
+	})
+	RenderRows(openId ~= nil)
+	qualityTries = 0
+	RetryQuality()
+end
+
+local function EnsureSessionRow(index)
+	local row = sessionRows[index]
+	if row then
+		return row
+	end
+	local Theme, aside = Agio.Theme, ui.aside
+	local l = Theme.CreateText(aside, "body", "muted")
+	l:SetPoint("TOPLEFT", index == 1 and ui.sessionHdr or sessionRows[index - 1].l, "BOTTOMLEFT", 0, index == 1 and -SESSION_TOP or -SESSION_GAP)
+	l:SetJustifyH("LEFT")
+	l:SetWordWrap(false)
+	local v = Theme.CreateText(aside, "num", "text")
+	v:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
+	v:SetPoint("TOP", l, "TOP", 0, 0)
+	v:SetJustifyH("RIGHT")
+	row = { l = l, v = v }
+	sessionRows[index] = row
+	return row
+end
+
+--- The session under the totals: what does not fit over the footer is counted in one line, so nothing runs over it.
+local function RenderSession()
+	local summary = sessionSummary
+	local lineH = ui.lineH + SESSION_GAP
+	local used = SESSION_TOP - SESSION_GAP
+	for i = 1, #asideStack do
+		local region = asideStack[i].region
+		local h = region.GetStringHeight and region:GetStringHeight() or region:GetHeight()
+		used = used + asideStack[i].gap + (h or 0)
+	end
+	local room = (ui.aside:GetHeight() or 0) + ASIDE_SPARE - used
+	local fit = summary and summary.count > 0 and math.floor(room / lineH) or 0
+	ui.sessionSep:SetShown(fit > 0)
+	ui.sessionHdr:SetShown(fit > 0)
+	local lines = {}
+	if fit > 0 then
+		local items = summary.items
+		local whole = #items + 1 <= fit and #items or fit - 2
+		if whole < 1 and #items > 0 then
+			-- Room for one or two lines: the materials are only counted.
+			lines[1] = { T(#items == 1 and "mat_count_one" or "mat_count", #items), summary.totalValue }
+		else
+			for i = 1, whole do
+				lines[i] = { string.format("%d× %s", items[i].qty, items[i].name), items[i].totalValue }
+			end
+			if whole < #items then
+				local rest = nil
+				for i = whole + 1, #items do
+					rest = items[i].totalValue and (rest or 0) + items[i].totalValue or rest
+				end
+				lines[#lines + 1] = { T("de_session_more", #items - whole), rest }
+			end
+			lines[#lines + 1] = { T("de_total_materials"), summary.totalValue }
+		end
+	end
+	for i = 1, #lines do
+		local row = EnsureSessionRow(i)
+		row.l:SetText(lines[i][1])
+		row.v:SetText(lines[i][2] and Money(lines[i][2]) or "—")
+		row.l:SetPoint("RIGHT", ui.aside, "RIGHT", -math.max(84, Agio.Theme.MeasureText(row.v, 0) + 8), 0)
+		row.l:Show()
+		row.v:Show()
+	end
+	for i = #lines + 1, #sessionRows do
+		sessionRows[i].l:Hide()
+		sessionRows[i].v:Hide()
 	end
 end
 
@@ -566,6 +944,7 @@ local function Layout()
 	if not frame or not ui.body then
 		return
 	end
+	MeasureColumns()
 	local w = ui.body:GetWidth() or 600
 	local h = ui.body:GetHeight() or 460
 	local leftW = math.max(360, w - PAD_X * 2)
@@ -586,10 +965,7 @@ local function Layout()
 
 	local cols = LayoutColumns(leftW - 2)
 	ui.hdrObj:ClearAllPoints()
-	ui.hdrObj:SetPoint("LEFT", ui.header, "LEFT", cols.nameX, 0)
-	ui.hdrMats:ClearAllPoints()
-	ui.hdrMats:SetPoint("LEFT", ui.header, "LEFT", cols.matX, 0)
-	ui.hdrMats:SetWidth(cols.matW)
+	ui.hdrObj:SetPoint("LEFT", ui.header, "LEFT", NAME_X, 0)
 	ui.hdrAh:ClearAllPoints()
 	ui.hdrAh:SetPoint("LEFT", ui.header, "LEFT", cols.ahX, 0)
 	ui.hdrAh:SetWidth(cols.ahW)
@@ -605,6 +981,7 @@ local function Layout()
 	ui.filterNote:SetWidth(leftW)
 	ui.leftOutNote:SetWidth(leftW)
 	RenderRows()
+	RenderSession()
 end
 
 ---@param on boolean
@@ -617,14 +994,20 @@ end
 local function BuildAside(aside)
 	local Theme = Agio.Theme
 	ui.aside = aside
+	asideStack = {}
+	local function Stack(region, gap)
+		asideStack[#asideStack + 1] = { region = region, gap = gap }
+	end
 
 	ui.nextHdr = Theme.CreateText(aside, "caps", "muted")
 	ui.nextHdr:SetPoint("TOPLEFT", aside, "TOPLEFT", 0, 0)
+	Stack(ui.nextHdr, 0)
 	Theme.Text.SetComposed(ui.nextHdr, function() return Theme.Text.Caps(T("de_next_header")) end)
 
 	ui.nextIconBox = _G.CreateFrame("Frame", nil, aside)
 	ui.nextIconBox:SetSize(NEXT_ICON_SIZE, NEXT_ICON_SIZE)
 	ui.nextIconBox:SetPoint("TOPLEFT", ui.nextHdr, "BOTTOMLEFT", 0, -10)
+	Stack(ui.nextIconBox, 10)
 	ui.nextIcon = ui.nextIconBox:CreateTexture(nil, "ARTWORK")
 	ui.nextIcon:SetPoint("TOPLEFT", 1, -1)
 	ui.nextIcon:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -640,6 +1023,7 @@ local function BuildAside(aside)
 	local function AddKV(anchor, offsetY, labelKey, isGain)
 		local l = Theme.CreateText(aside, "body", "muted")
 		l:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, offsetY)
+		Stack(l, -offsetY)
 		l:SetText(T(labelKey))
 		local v = Theme.CreateText(aside, "num", isGain and "green" or "text")
 		v:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
@@ -656,6 +1040,8 @@ local function BuildAside(aside)
 	ui.nextExpected:SetPoint("TOPLEFT", ui.nextGainL, "BOTTOMLEFT", 0, -10)
 	ui.nextExpected:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.nextExpected:SetJustifyH("LEFT")
+	ui.nextExpected:SetWordWrap(false)
+	Stack(ui.nextExpected, 10)
 
 	local btnW = math.max(ASIDE_W, aside:GetWidth() or ASIDE_W)
 	secureBtn = Agio.UI.DisenchantButton.Create(aside, {
@@ -691,21 +1077,25 @@ local function BuildAside(aside)
 	secureBtn:SetPoint("TOPLEFT", ui.nextExpected, "BOTTOMLEFT", 0, -12)
 	secureBtn:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.actionBtn = secureBtn
+	Stack(secureBtn, 12)
 
 	ui.clickNote = Theme.CreateText(aside, "dim", "muted")
 	ui.clickNote:SetPoint("TOPLEFT", secureBtn, "BOTTOMLEFT", 0, -8)
 	ui.clickNote:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
 	ui.clickNote:SetJustifyH("LEFT")
 	ui.clickNote:SetWordWrap(true)
+	Stack(ui.clickNote, 8)
 
 	local ruleTok = Theme.Token("rule")
 	ui.asideSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.asideSep:SetPoint("TOPLEFT", ui.clickNote, "BOTTOMLEFT", 0, -16)
 	ui.asideSep:SetSize(ASIDE_W, 1)
+	Stack(ui.asideSep, 16)
 	Theme.Color(ui.asideSep, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
 
 	ui.listHdr = Theme.CreateText(aside, "caps", "muted")
 	ui.listHdr:SetPoint("TOPLEFT", ui.asideSep, "BOTTOMLEFT", 0, -14)
+	Stack(ui.listHdr, 14)
 	Theme.Text.SetComposed(ui.listHdr, function() return Theme.Text.Caps(T("de_list_header")) end)
 
 	ui.totalCountL, ui.totalCountV = AddKV(ui.listHdr, -10, "de_total_items", false)
@@ -715,29 +1105,23 @@ local function BuildAside(aside)
 	ui.sessionSep = aside:CreateTexture(nil, "ARTWORK")
 	ui.sessionSep:SetPoint("TOPLEFT", ui.totalGainL, "BOTTOMLEFT", 0, -16)
 	ui.sessionSep:SetSize(ASIDE_W, 1)
+	Stack(ui.sessionSep, 16)
 	Theme.Color(ui.sessionSep, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
 
 	ui.sessionHdr = Theme.CreateText(aside, "caps", "muted")
 	ui.sessionHdr:SetPoint("TOPLEFT", ui.sessionSep, "BOTTOMLEFT", 0, -14)
+	Stack(ui.sessionHdr, 14)
 	Theme.Text.SetComposed(ui.sessionHdr, function() return Theme.Text.Caps(T("de_session_header")) end)
 
 	sessionRows = {}
-	local anchor = ui.sessionHdr
-	for i = 1, MAX_SESSION_ROWS do
-		local l = Theme.CreateText(aside, "body", "muted")
-		l:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, i == 1 and -10 or -8)
-		l:SetPoint("RIGHT", aside, "RIGHT", -84, 0)
-		l:SetJustifyH("LEFT")
-		l:SetWordWrap(false)
-		local v = Theme.CreateText(aside, "num", "text")
-		v:SetPoint("RIGHT", aside, "RIGHT", 0, 0)
-		v:SetPoint("TOP", l, "TOP", 0, 0)
-		v:SetJustifyH("RIGHT")
-		l:Hide()
-		v:Hide()
-		sessionRows[i] = { l = l, v = v }
-		anchor = l
-	end
+end
+
+---@param items number
+---@param hidden number
+---@return string
+local function StatusText(items, hidden)
+	return T(items == 1 and "de_count_items_one" or "de_count_items", items)
+		.. " · " .. T(hidden == 1 and "de_count_hidden_one" or "de_count_hidden", hidden)
 end
 
 local function Build()
@@ -752,10 +1136,7 @@ local function Build()
 		sizeKey = "disenchant",
 		aside = BuildAside,
 		status = function()
-			if currentPlan then
-				return T("de_footer_counts", currentPlan.totals.count, currentPlan.hiddenCount)
-			end
-			return T("de_footer_counts", 0, 0)
+			return StatusText(currentPlan and currentPlan.totals.count or 0, currentPlan and currentPlan.hiddenCount or 0)
 		end,
 		relayout = Layout,
 		escape = true,
@@ -764,6 +1145,12 @@ local function Build()
 		end,
 	})
 	ui.body = frame.content
+	-- Hidden texts that only measure.
+	ui.probes = {}
+	for _, role in ipairs({ "body", "num", "caps", "fine" }) do
+		ui.probes[role] = Theme.CreateText(ui.body, role, "text")
+		ui.probes[role]:Hide()
+	end
 
 	ui.tableBox = _G.CreateFrame("Frame", nil, ui.body)
 	Theme.Paint(ui.tableBox, "inset")
@@ -773,9 +1160,6 @@ local function Build()
 
 	ui.hdrObj = Theme.CreateText(ui.header, "caps", "muted")
 	Theme.Text.SetComposed(ui.hdrObj, function() return Theme.Text.Caps(T("de_col_item")) end)
-	ui.hdrMats = Theme.CreateText(ui.header, "caps", "muted")
-	Theme.Text.SetComposed(ui.hdrMats, function() return Theme.Text.Caps(T("de_col_materials")) end)
-	ui.hdrMats:SetJustifyH("LEFT")
 	ui.hdrAh = Theme.CreateText(ui.header, "caps", "muted")
 	Theme.Text.SetComposed(ui.hdrAh, function() return Theme.Text.Caps(T("de_col_auction")) end)
 	ui.hdrAh:SetJustifyH("RIGHT")
@@ -848,6 +1232,7 @@ local function Build()
 		end
 	end)
 
+	-- A new text size changes every measure; a hidden window is laid out when it opens.
 	if Theme.Windows and type(Theme.Windows.Register) == "function" then
 		Theme.Windows.Register(LAYOUT_KEY, {
 			frame = frame,
@@ -862,6 +1247,7 @@ end
 local function Render(plan)
 	local Theme = Agio.Theme
 	currentPlan = plan
+	ReadOpenItem()
 
 	local count = plan.totals.count
 	local subtitle
@@ -914,40 +1300,10 @@ local function Render(plan)
 	ui.totalGainV:SetText(SignedMoney(plan.totals.totalGain))
 	ColorGain(ui.totalGainV, plan.totals.totalGain)
 
-	local summary = Agio.DisenchantPlanner.SummarizeSession(session)
-	local showSession = summary.count > 0
-	ui.sessionSep:SetShown(showSession)
-	ui.sessionHdr:SetShown(showSession)
-	local usedRows = 0
-	if showSession then
-		local maxItems = math.min(#summary.items, MAX_SESSION_ROWS - 1)
-		for i = 1, maxItems do
-			local e = summary.items[i]
-			local sr = sessionRows[i]
-			if sr then
-				sr.l:SetText(string.format("%d× %s", e.qty, e.name))
-				sr.v:SetText(e.totalValue and Money(e.totalValue) or "—")
-				sr.l:Show()
-				sr.v:Show()
-				usedRows = i
-			end
-		end
-		local totalRow = sessionRows[usedRows + 1]
-		if totalRow then
-			totalRow.l:SetText(T("de_total_materials"))
-			totalRow.v:SetText(Money(summary.totalValue))
-			totalRow.l:Show()
-			totalRow.v:Show()
-			usedRows = usedRows + 1
-		end
-	end
-	for i = usedRows + 1, #sessionRows do
-		sessionRows[i].l:Hide()
-		sessionRows[i].v:Hide()
-	end
+	sessionSummary = Agio.DisenchantPlanner.SummarizeSession(session)
 
 	if frame and frame.SetStatus then
-		frame:SetStatus(T("de_footer_counts", plan.totals.count, plan.hiddenCount))
+		frame:SetStatus(StatusText(plan.totals.count, plan.hiddenCount))
 	end
 
 	Layout()
@@ -1047,6 +1403,7 @@ function DisenchantWindow.Open()
 	readAgain = false
 	wakeAt = nil
 	scrollOffset = 0
+	openId, openLines, qualityTries = nil, {}, 0
 	hiddenView = dataOverride ~= nil and dataOverride.hiddenView == true
 	gate = Agio.DisenchantGate.New()
 	session = (dataOverride and dataOverride.session) or Agio.DisenchantPlanner.NewSession()
@@ -1058,6 +1415,10 @@ function DisenchantWindow.Open()
 	end
 	Log("info", "window.open", "Disenchant window opened")
 	DisenchantWindow.Refresh()
+	local first = dataOverride and dataOverride.openItem and currentPlan and currentPlan.items[dataOverride.openItem]
+	if first then
+		ToggleMaterials(first)
+	end
 end
 
 --- Clears the button, stops the events and hides the frame: the part of a close that the combat lockdown refuses.
@@ -1131,8 +1492,7 @@ function DisenchantWindow.LayoutMetricsForTests()
 		bodyWidth = w,
 		titleLeft = titleLeft,
 		tableLeft = tableLeft,
-		nameWidth = cols.nameW,
-		nameTextWidth = math.max(60, cols.nameW - ICON_SIZE - 10),
+		nameTextWidth = cols.nameW,
 	}
 end
 
@@ -1146,9 +1506,11 @@ function DisenchantWindow.ResetForTests()
 	wakeAt = nil
 	gate = nil
 	scrollOffset = 0
+	openId, openLines, qualityTries = nil, {}, 0
 	hiddenView = false
 	currentPlan = nil
 	session = nil
+	sessionSummary = nil
 	dataOverride = nil
 	if frame then
 		frame:Hide()

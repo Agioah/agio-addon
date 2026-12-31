@@ -52,6 +52,7 @@ What changed for players in each version. The section of a version is also its t
   on **Disenchant next** disenchants one item, always the one shown, and the window sums the materials you get (#203).
 - It leaves out epics, soulbound items, saved equipment sets, items locked by your bag addon, items with no auction price and
   the ones you hide, which you can bring back. It closes when combat starts (#203).
+- A click on an item of the Disenchant list opens the materials it can give, each with its amount and its chance (#203).
 
 ### Search
 

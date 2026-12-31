@@ -14,6 +14,7 @@ local ENCHANTING_SKILL_LINE = 333
 local EPIC_QUALITY = 4
 local BACKPACK_BAG = 0
 local MAX_CARRIED_BAG = 4
+local NO_MATERIALS = "—" -- the summary of an item whose materials are not known
 
 -- Decided by the owner for this version (#203): soulbound items are left out of the list and counted in its note.
 Planner.LEAVE_OUT_SOULBOUND = true
@@ -49,6 +50,7 @@ Planner.LEAVE_OUT_SOULBOUND = true
 ---@field deValue number
 ---@field diff number
 ---@field matSummary string
+---@field hasMaterials boolean the materials it can give are known
 ---@field requiredSkill number|nil
 ---@field playerSkill number|nil
 ---@field skillOk boolean
@@ -145,17 +147,64 @@ local function MarketPrice(itemID)
 	return nil
 end
 
+--- The amount of one expected material: "1", or "1–2".
+local function AmountText(row)
+	local minQ = tonumber(row.min) or 1
+	local maxQ = tonumber(row.max) or minQ
+	return minQ == maxQ and tostring(minQ) or (tostring(minQ) .. "–" .. tostring(maxQ))
+end
+
+---@class DisenchantMaterialLine
+---@field itemID number
+---@field name string
+---@field icon number|string
+---@field quality number|nil nil while the client has not loaded the item (asking for it requests it)
+---@field amount string
+---@field percent number the chance as a whole percentage; 0 when it is below 1 %
+
+--- Every material an item can give, the highest chance first (Agio.Disenchant.ExpectedMaterials, as the item tooltip's value).
+---@param itemID number
+---@return DisenchantMaterialLine[]
+function Planner.MaterialLines(itemID)
+	local de = Agio.Disenchant
+	local source = de and type(de.ExpectedMaterials) == "function" and de.ExpectedMaterials(itemID) or {}
+	local sorted = {}
+	for i = 1, #source do
+		sorted[i] = source[i]
+	end
+	table.sort(sorted, function(a, b)
+		if (a.chance or 0) ~= (b.chance or 0) then
+			return (a.chance or 0) > (b.chance or 0)
+		end
+		return a.material < b.material
+	end)
+	local lines = {}
+	for i = 1, #sorted do
+		local row = sorted[i]
+		local percent = (row.chance or 0) * 100
+		lines[i] = {
+			itemID = row.material,
+			name = ItemName(row.material),
+			icon = ItemIcon(row.material),
+			quality = Agio.ItemInfo and Agio.ItemInfo.Quality(row.material) or nil,
+			amount = AmountText(row),
+			percent = percent < 1 and 0 or math.floor(percent + 0.5),
+		}
+	end
+	return lines
+end
+
 --- Builds the single-line summary of the most likely expected material (e.g. "1–2 Essence").
 ---@param itemID number
 ---@return string
 function Planner.MaterialSummary(itemID)
 	local de = Agio.Disenchant
 	if not (de and type(de.ExpectedMaterials) == "function") then
-		return "—"
+		return NO_MATERIALS
 	end
 	local rows = de.ExpectedMaterials(itemID)
 	if type(rows) ~= "table" or #rows == 0 then
-		return "—"
+		return NO_MATERIALS
 	end
 	local best = rows[1]
 	for i = 2, #rows do
@@ -163,11 +212,7 @@ function Planner.MaterialSummary(itemID)
 			best = rows[i]
 		end
 	end
-	local minQ = tonumber(best.min) or 1
-	local maxQ = tonumber(best.max) or minQ
-	local range = minQ == maxQ and tostring(minQ) or (tostring(minQ) .. "–" .. tostring(maxQ))
-	local name = ItemName(best.material)
-	return range .. " " .. name
+	return AmountText(best) .. " " .. ItemName(best.material)
 end
 
 --- True when a bag addon locks the item (Agio.BagLock, the one adapter Sell and Mail ask too).
@@ -394,6 +439,7 @@ function Planner.BuildPlan(bagItems, opts)
 							local requiredSkill = desc and desc.skill and desc.skill.required or nil
 							local playerSkill = state.skillRank
 							local skillOk = (requiredSkill == nil) or (type(playerSkill) == "number" and playerSkill >= requiredSkill)
+							local matSummary = Planner.MaterialSummary(itemID)
 							rows[#rows + 1] = {
 								bag = entry.bag,
 								slot = entry.slot,
@@ -408,7 +454,8 @@ function Planner.BuildPlan(bagItems, opts)
 								ahValue = ahValue,
 								deValue = deValue,
 								diff = diff,
-								matSummary = Planner.MaterialSummary(itemID),
+								matSummary = matSummary,
+								hasMaterials = matSummary ~= NO_MATERIALS,
 								requiredSkill = requiredSkill,
 								playerSkill = playerSkill,
 								skillOk = skillOk,

@@ -562,12 +562,24 @@ registers no bag, loot, lock, cast, equipment or combat events and allocates no 
 slash command. The command with the window already open only raises it: the session stays.
 
 - **Layout (two blocks, as in Professions):** a `Theme.Window.Create` shell (`disenchant`, layout key `disenchant`, frame
-  `AgioDisenchantFrame`, size 920×540, min 760×440, max 1300×860).
+  `AgioDisenchantFrame`, size 920×540, min 760×540, max 1300×860; a smaller saved size is raised when the window opens).
   - Left block: title (**Desencantar** / **Disenchant**), subtitle with the count of profitable items, a grid of bag slots
-    with columns **OBJECT**, **MATERIALS**, **AUCTION**, **VALUE**, **DIFFERENCE** and an icon-only hide button
+    with columns **OBJECT**, **AUCTION**, **VALUE**, **DIFFERENCE**, a chevron and an icon-only hide button
     (`Agio.Kit.CreateIgnoreButton`), and a footer note explaining the default exclusions. There are no action buttons in
-    the rows. The next item is highlighted. The grid draws the rows that fit in its box and scrolls with the mouse wheel
-    and the slim scroll bar, so no row leaves the box at any size.
+    the rows. The next item is highlighted. The columns of money are never narrower than their header or their widest
+    amount, at any text size; the name takes the rest and is cut with an ellipsis. The grid draws what fits in its box and
+    scrolls with the mouse wheel and the slim scroll bar, so nothing leaves the box at any size.
+  - **Materials of an item (decided by the owner, 2026-12-31):** a click on a row opens a block under it, which pushes the
+    rows below down; a second click closes it, and only one row is open at a time. The block has one line for each material
+    the item can give, the highest chance first: icon (with the item tooltip), name in its quality colour, amount (`1–2`) and
+    chance (`75 %`, a whole percentage, `<1 %` below one). No headings, totals or prices. The chances are those of
+    `Agio.Disenchant.ExpectedMaterials`. The shared `chevron_down` icon of the sort menus says that the row opens and is
+    `chevron_up` while it is open; an item with no known materials has no chevron and does not open.
+  - The click on a row only opens the block: it never disenchants, and the next item, the secure button and its place stay as
+    they are. The hide icon keeps its own click. The open block follows its item (`DisenchantGate.Identity`) through every
+    read and sort, and closes when the item leaves the list or the window closes.
+  - The scroll counts rows and material lines: its end shows the last one whole, and opening a row near the bottom scrolls
+    just enough to show its block whole.
   - The note has a second line with how many items were left out because they are soulbound, locked by a bag addon, or have
     no auction price; it shows only when one of the three is not 0.
   - **Hidden items:** while there are hidden items, the header has the eye-off icon over the hide icons, as in Top sellers. It
@@ -577,8 +589,11 @@ slash command. The command with the window already open only raises it: the sess
     material summary (e.g. `1–2 Essence`), the single secure button **Disenchant next** / **Desencantar siguiente**, and a
     one-line note (`One click per item in the list.` or the active blocked reason). Below it, **WHOLE LIST** totals
     (items, expected materials value, total gain), and **SESSION** materials obtained during the current open session with
-    quantities and market value once at least one disenchant records materials.
-  - Window footer: `<N> items · <M> hidden`.
+    quantities and market value once at least one disenchant records materials. Three materials and their total fit at the
+    smallest height with the default text size. When they do not fit (more materials, larger text, a longer note), one line
+    counts the rest with its value (`2 more materials`); with room for only one or two lines, the materials are only counted
+    (`5 materials`), and with no room the session is not drawn. Nothing runs over the footer.
+  - Window footer: `<N> items · <M> hidden`, with `1 item` and `1 hidden` in the singular.
 - **Reused core pieces:** `Agio.ItemCatalog.IsDisenchantable`, `Agio.Disenchant.Describe`,
   `Agio.Disenchant.ExpectedMaterials` (reuses the reference and measured tables), `Agio.DisenchantLearning` (emits optional
   `quantities, itemId` on `DISENCHANT_RECORDED`), `Agio.PriceEngine` (market reference only), `Agio.PlayerSkills`
@@ -594,9 +609,9 @@ slash command. The command with the window already open only raises it: the sess
 - **Sorting:** highest gain (`deValue - ahValue`) first, then `deValue` descending, name ascending, bag and slot ascending.
   Each bag slot is its own entry so equal items are disenchanted one at a time. After them go the items that the game
   refused in this session, in the order of the refusals, and last the items above the player's Enchanting skill.
-- **Items above the player's skill** stay in the list, dimmed, with the skill they need in place of the materials, and are
-  never the next one. `low_skill` blocks only when no item has enough skill; the aside then shows the item that needs the
-  least.
+- **Items above the player's skill** stay in the list, dimmed, with the skill they need beside the name (under it when the name
+  would keep less than 120 px), and are never the next one. They open their materials like the others. `low_skill` blocks
+  only when no item has enough skill; the aside then shows the item that needs the least.
 - **Target verification:** at the click, and on every new read, the planner verifies the exact bag slot against the planned
   target (`bag`, `slot`, `itemID`, `itemGUID`, `link`, `stackCount`, and not locked, by the client or by a bag addon). Any
   mismatch turns the button off, and the bags are read again after 1 s, so the wait ends by itself.
