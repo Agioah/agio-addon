@@ -168,8 +168,8 @@ if Agio.Strings and Agio.Strings.Register then
 			en = "Unit price for «%s»\nUse g, s or c (e.g. %s). Leave empty to remove.",
 		},
 		alert_thousands = {
-			es = "No uses separador de miles: escribe, por ejemplo, 1500g.",
-			en = "Do not use a thousands separator: type, for example, 1500g.",
+			es = "No uses separador de miles: escribe, por ejemplo, %s.",
+			en = "Do not use a thousands separator: type, for example, %s.",
 		},
 		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
 		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
@@ -2896,7 +2896,7 @@ F.AskPriceAlert = function(id)
 				local copper, reason = alerts.ParsePrice(raw)
 				if reason == "invalid" or reason == "thousands" then
 					Agio.Log("info", K.LOG, "alert.price.refused", "Price alert text refused", { reason = reason, itemID = id })
-					Open(raw, reason == "thousands" and T("alert_thousands") or T("alert_invalid", example))
+					Open(raw, reason == "thousands" and T("alert_thousands", alerts.FormatInput(15000000)) or T("alert_invalid", example))
 					return
 				end
 				Save(copper)
