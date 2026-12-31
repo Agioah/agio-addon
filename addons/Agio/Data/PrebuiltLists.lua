@@ -435,7 +435,8 @@ local function KeepInUndo(store, keys)
 	end
 end
 
---- Applies a selection (the Welcome, or Import): enables selected presets, clears their tombstones, and runs Sync.
+--- Applies a selection (the Welcome, or Import): enables selected presets, clears their deleted mark, and runs Sync. The record
+--- of removed items is cleared only for a list that was missing (a confirmed Reset clears its own).
 --- Unchecked presets are left untouched so existing player lists are never deleted. The lists it imports (the player did not
 --- have them) stay through the undo of older edits.
 ---@param store table|nil
@@ -452,10 +453,11 @@ function PrebuiltLists.ApplySelection(store, selection)
 		if selection[key] == true then
 			if not PrebuiltLists.IsPresent(store, key) then
 				imported[#imported + 1] = key
+				-- Only a list that is missing comes back complete: the items removed from one that is there stay out.
+				state.deletedItems[key] = nil
 			end
 			state.enabled[key] = true
 			state.deletedPresets[key] = nil
-			state.deletedItems[key] = nil
 		end
 	end
 	local result = PrebuiltLists.Sync(store)

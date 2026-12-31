@@ -707,6 +707,26 @@ Test("Welcome lists: an older undo keeps the lists the finish imported, and undo
 	end)
 end)
 
+Test("Welcome lists: finishing again keeps out the items the player removed (#260)", function()
+	WindowStubs({}, function()
+		local Prebuilt, Model = Agio.PrebuiltLists, Agio.MODULES.BuyLists
+		Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+		Prebuilt.ApplySelection(Agio.db, { dungeon_healer = true })
+		local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		local removed = healer.items[2].id
+		Model.RemoveItemEverywhere(healer, removed)
+		local before = #healer.items
+		Welcome.ForTests.reset()
+		Welcome.Open("command")
+		Welcome.ForTests.finish()
+		Model.GetLists()
+		healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		AssertEq(#healer.items, before, "the removed item stays out")
+		AssertTrue(not Model.HasItem(healer, removed), "it is not in the list")
+		Welcome.ForTests.reset()
+	end)
+end)
+
 Test("Welcome lists: reopening shows the lists that exist now, and the first run's defaults are not used", function()
 	WindowStubs({}, function()
 		Agio.Config.Set("welcomeStatus", { state = "skipped", at = 1 })

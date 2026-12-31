@@ -1142,7 +1142,8 @@ auction house.
   written. Favorites and the unresolved group keep their own translated labels.
 - **Deleted ready-made lists (#260).** Agio remembers which prebuilt lists the player deleted, and which items the player removed
   from one (`Agio.db.shoppingListPresets`), so neither a reload nor an update brings them back. Only the player does: with the
-  Welcome, or with **Load selected** in Configuration > Auction House > Ready-made lists, which also puts a prebuilt list that is
+  Welcome (a list the player does not have comes back complete; finishing it again never brings back an item removed from a
+  list that is there), or with **Load selected** in Configuration > Auction House > Ready-made lists, which also puts a prebuilt list that is
   there back to its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). A prebuilt list created while another list
   holds its name takes a suffix, as the next rule says.
 - **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either

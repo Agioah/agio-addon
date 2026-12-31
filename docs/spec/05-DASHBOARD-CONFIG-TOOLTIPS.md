@@ -793,7 +793,7 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
        each list is ticked when it exists now and the player has not deleted it. A list the player deleted (tombstone) is not
        ticked, and finishing the welcome does not create it again; the player ticks it to bring it back, or loads it from
        Configuration > Auction House (see "Auction House page"). Finishing creates a ticked list, or merges its new items into the
-       list that exists (`Agio.PrebuiltLists.ApplySelection`).
+       list that exists (`Agio.PrebuiltLists.ApplySelection`); an item the player removed from that list stays out.
      - Names in both languages (`names`), so each list's name in the shopping lists window follows the language of Agio at
        once: "Consumibles de raid" / "Raid consumables", and
        "Mazmorra: sanador" / "Dungeon: healer", "Mazmorra: tanque" / "Dungeon: tank", "Mazmorra: DPS mágico" / "Dungeon:
