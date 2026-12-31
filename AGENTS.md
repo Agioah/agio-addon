@@ -23,6 +23,7 @@ mise run check          # the checks of CI, except the ZIP and the git history (
 mise run package && mise exec -- node scripts/zip-smoke.mjs dist/Agio-Release.zip && mise run check:history
 mise run test           # the offline tests, in parallel parts
 mise run test:changed   # only the tests of what changed
+mise run test:jump      # the offline tests with a jumping clock, as on a busy PC (a job of CI)
 mise run dev            # syntax check and development build into the game (AGIO_WOW_DIR)
 ```
 

@@ -7,7 +7,7 @@
 -- (880 x 642 for browse, its own saved size; the QA fit and its Teardown). Only synthetic items are used
 -- (obviously fake ids and names). Loaded by tests/run.lua, which passes its helpers in. It is loaded last: it builds the
 -- window with a fake client, and no later test may find that window built.
-return function(Test, AssertEq, AssertTrue)
+return function(Test, AssertEq, AssertTrue, OnCleanup)
 	local Agio = _G.Agio
 	local AH = Agio.AH
 	local Gate = AH.Gate
@@ -294,6 +294,21 @@ return function(Test, AssertEq, AssertTrue)
 		local realRef = Agio.PriceEngine.GetReference
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			Agio.PriceEngine.GetReference = realRef
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
+		_G.debugprofilestop = function() return 0 end
 		Agio.PriceEngine.GetKnownItemKeys = function() return KEYS end
 		Agio.PriceEngine.GetReference = function(key)
 			if type(key) == "string" and key:match("^i:91000[1234]$") then
@@ -317,23 +332,30 @@ return function(Test, AssertEq, AssertTrue)
 		local browse = f._viewOf("buy"):BrowseLayoutForTests()
 		AssertEq(browse.categories, 2, "classes 0 and 7 have a named item; the item without a name adds none")
 		AssertEq(browse.categoriesShown, true, "the Categories tab is offered")
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		Agio.PriceEngine.GetReference = realRef
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 
 	Test("Browse window: no category picked shows no list and asks for one", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
 		local many = {}
 		for i = 1, 60 do
 			many[i] = "i:" .. tostring(920000 + i)
 		end
+		_G.debugprofilestop = function() return 0 end
 		Agio.PriceEngine.GetKnownItemKeys = function() return many end
 		BI.ReadKnown = function(id) return "Objeto " .. tostring(id), 7, 7 end
 		_G.C_Item = {
@@ -354,12 +376,6 @@ return function(Test, AssertEq, AssertTrue)
 		local state = buy:BrowseLoadStateForTests()
 		AssertEq(state.total, 0, "no category picked: the item list is empty")
 		AssertTrue(state.empty ~= nil, "the item list asks the player to pick a category")
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 
 	Test("Browse open without sales data: Más vendidos is not offered, the mode switch is hidden and the list is Categorías", function()
@@ -386,8 +402,36 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Browse window: a picked category loads its rows lazily by chunks while keeping the full list count", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRef = Agio.PriceEngine.GetReference
+		local realListPrices = Agio.PriceEngine.GetListPrices
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
+		local buy = f._viewOf("buy")
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			Agio.PriceEngine.GetReference = realRef
+			Agio.PriceEngine.GetListPrices = realListPrices
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			if buy and buy.SetItemOrderForTests then
+				buy:SetItemOrderForTests("")
+			end
+			if type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" then
+				Agio.db.windowLayout.ah.buyListTab = savedLayout
+			end
+			Agio.MODULES.ListPrices.Forget()
+			Agio.UI.BuyView.KeepCategoryForTests(nil)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
+		-- Fixed clock so a busy PC never cuts the sort slice mid-test (tests/run.lua has no C_Timer).
+		_G.debugprofilestop = function() return 0 end
 		local many = {}
 		for i = 1, 60 do
 			many[i] = "i:" .. tostring(920000 + i)
@@ -405,13 +449,12 @@ return function(Test, AssertEq, AssertTrue)
 			GetItemSubClassInfo = function() return "General" end,
 		}
 		BI.Invalidate("test")
-		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
 		-- The category saved for the session ("b:7" is the class 7 of the fake items) is the one the list reads.
 		Agio.UI.BuyView.KeepCategoryForTests("b:7")
 		BI.Get()
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
-		local buy = f._viewOf("buy")
+		buy = f._viewOf("buy")
 		-- Leave the tab and come back, as a click does: the category's list is read again.
 		buy:SelectModeForTests("topsellers")
 		buy:SelectModeForTests("categories")
@@ -434,14 +477,12 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(buy:BrowseLoadStateForTests().loaded, 60, "and every row is now loaded")
 		-- Every order of the menu loads in parts too: the whole list is ordered, and only the rows needed are built. The prices
 		-- go down as the id goes up, so the cheapest item is the last one of the category.
-		local listRef = Agio.PriceEngine.GetReference
 		Agio.PriceEngine.GetReference = function(key, opts)
 			if opts and opts.market then
 				return 100000, 0, "typical"
 			end
 			return 2000000 - Agio.ItemKey.ToID(key), 0, "lowest"
 		end
-		local listPrices = Agio.PriceEngine.GetListPrices
 		Agio.PriceEngine.GetListPrices = function(key)
 			return 2000000 - Agio.ItemKey.ToID(key), 100000
 		end
@@ -468,18 +509,6 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(ordered[1].id, highest, order .. ": the cheapest item of the whole category is first")
 			end
 		end
-		buy:SetItemOrderForTests("")
-		Agio.PriceEngine.GetReference = listRef
-		Agio.PriceEngine.GetListPrices = listPrices
-		Agio.MODULES.ListPrices.Forget()
-		Agio.UI.BuyView.KeepCategoryForTests(nil)
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		Agio.PriceEngine.GetReference = realRef
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 	Test("Browse window: the minimap menu has the item finder first, then Ver subasta with Agio Sync", function()
 		local MinimapMenu = Agio.UI.MinimapMenu
@@ -1593,7 +1622,7 @@ return function(Test, AssertEq, AssertTrue)
 	local function WithPriceFeed(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
 		local realRef = Agio.PriceEngine.GetReference
-		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		local realItemApi, realTimer, realClock = _G.C_Item, _G.C_Timer, _G.debugprofilestop
 		local realCategories, realCopy = _G.AuctionCategories, Agio.Config.GetCategoryCopy()
 		local keys = {}
 		local env = { keys = keys, queue = {}, reads = 0 }
@@ -1603,6 +1632,7 @@ return function(Test, AssertEq, AssertTrue)
 			classes[i] = { name = "Clase " .. FEED_CLASSES[i], filters = { { classID = FEED_CLASSES[i] } } }
 		end
 		local ok, err = pcall(function()
+			_G.debugprofilestop = function() return 0 end
 			_G.AuctionCategories = classes
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
 			Agio.PriceEngine.GetReference = function(key)
@@ -1632,7 +1662,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
 		Agio.PriceEngine.GetReference = realRef
-		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.C_Item, _G.C_Timer, _G.debugprofilestop = realItemApi, realTimer, realClock
 		_G.AuctionCategories = realCategories
 		Agio.Config.SetCategoryCopy(realCopy)
 		BI.Invalidate("test")
