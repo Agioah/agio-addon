@@ -1,0 +1,776 @@
+-- Offline tests of the page reading behind Continue (#231): the real scanner, request gate, query service, Sniper and Buy tab run
+-- against an invented server. It answers in order after a delay, in pages of 100, throttles the client after a request, and can
+-- lose or delay an answer. The house sells 1000 items (ids 800001 and up); the lists of the player have items of their own (ids
+-- 700001 and up), so a row of the reading in a list of the player is seen at once. How the real server orders its answers is an
+-- assumption (docs/spec/02, "Page-by-page fallback"). Loaded by tests/run.lua, which passes its helpers in.
+return function(Test, AssertEq, AssertTrue)
+	local Agio = _G.Agio
+	local Scanner, Gate, Query, Api = Agio.AuctionScanner, Agio.AH.Gate, Agio.AH.Query, Agio.AH.Api
+	local FullScanStatus, Sniper = Agio.UI.FullScanStatus, Agio.MODULES.SniperEngine
+	local HOUSE_ITEMS, PAGE = 1000, 100
+	local READING_FROM = 800000
+
+	local function NewWidget(kind, parent)
+		local w = { _kind = kind, _parent = parent, _shown = true, _text = "", _scripts = {} }
+		return setmetatable(w, { __index = function(_, k)
+			if type(k) ~= "string" or not k:match("^%u") then
+				return nil
+			end
+			if k == "CreateTexture" or k == "CreateFontString" or k == "CreateMaskTexture" then
+				return function(self) return NewWidget("Texture", self) end
+			end
+			if k == "IsShown" or k == "IsVisible" then return function(self) return self._shown end end
+			if k == "Show" then return function(self) self._shown = true end end
+			if k == "Hide" then return function(self) self._shown = false end end
+			if k == "SetShown" then return function(self, v) self._shown = v and true or false end end
+			if k == "SetText" then return function(self, v) self._text = tostring(v or "") end end
+			if k == "GetText" then return function(self) return self._text end end
+			if k == "SetScript" then return function(self, ev, fn) self._scripts[ev] = fn end end
+			if k == "GetScript" then return function(self, ev) return self._scripts[ev] end end
+			if k == "GetWidth" or k == "GetHeight" or k == "GetStringWidth" then return function() return 200 end end
+			if k == "GetLeft" or k == "GetRight" or k == "GetTop" or k == "GetBottom" then return function() return 100 end end
+			if k == "GetFrameLevel" or k == "GetID" or k == "GetScale" or k == "GetEffectiveScale" or k == "GetAlpha" then
+				return function() return 1 end
+			end
+			if k == "IsEnabled" or k == "HasFocus" or k == "IsMouseOver" then return function() return false end end
+			return function() end
+		end })
+	end
+
+	local function Stock(first, count, basePrice)
+		local out = {}
+		for i = 1, count do
+			out[i] = { itemKey = { itemID = first + i, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 },
+				minPrice = basePrice + i, totalQuantity = 1 }
+		end
+		return out
+	end
+
+	-- Runs body(s) in a house with the invented server. s: the server's settings and records, and the player's actions.
+	-- opts: stock (what the house sells), delay, throttle (seconds the client is not ready after a request).
+	local function InHouse(opts, body)
+		local globals = { "C_AuctionHouse", "C_Timer", "CreateFrame", "GetTime", "GetLocale", "hooksecurefunc" }
+		local saved = {}
+		for _, name in ipairs(globals) do
+			saved[name] = rawget(_G, name)
+		end
+		local H, L = Agio.History365, Agio.HouseLatest
+		local real = {
+			notify = Agio.Kit.Notify, house = Agio.AH.GetOpenHouseKey, categories = Query.GetCategories, keep = Agio.db.ahCategoryCopy,
+			browse = Query.Browse, more = Query.RequestMoreBrowse, recordFor = L.RecordFor, recordScan = H.RecordScan, viewed = H.MarkViewed, wasOpen = Gate.IsAHOpen(),
+			lastFullScanAt = H.EnsureDB().meta.lastFullScanAt,
+		}
+		local s = {
+			now = 5000, delay = opts.delay or 0.3, throttle = opts.throttle or 0, stock = opts.stock or Stock(READING_FROM, HOUSE_ITEMS, 100),
+			lose = 0, sent = {}, saved = {}, writes = 0, viewed = {}, toasts = {}, ended = {}, timers = {}, lastAnswerAt = 0, readyAt = 0, order = 0,
+			open = "horde", visit = 1, ticks = {}, reads = 0,
+		}
+		local client = { results = {}, list = nil }
+
+		local function After(sec, fn)
+			s.order = s.order + 1
+			s.timers[#s.timers + 1] = { at = s.now + (sec or 0), order = s.order, fn = fn }
+		end
+		-- One answer of the server, after every answer already on its way.
+		local function Answer(fn)
+			if s.lose > 0 then
+				s.lose = s.lose - 1
+				return
+			end
+			s.lastAnswerAt = math.max(s.lastAnswerAt, s.now + s.delay)
+			-- A request made before the Auction House closed is never answered (the ledger of the query service relies on it).
+			local visit = s.visit
+			After(s.lastAnswerAt - s.now, function()
+				if s.open and visit == s.visit then
+					fn()
+				end
+			end)
+		end
+		local function Took(kind)
+			s.sent[#s.sent + 1] = { kind = kind, reading = s.sender == "pagescan" }
+			s.readyAt = s.now + s.throttle
+			After(s.throttle, function() Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_THROTTLED_SYSTEM_READY") end)
+		end
+		local function Extend()
+			local from = #client.results
+			for i = from + 1, math.min(from + PAGE, #client.list) do
+				client.results[i] = client.list[i]
+			end
+		end
+		-- What the server sells for a query: the reading asks for everything.
+		local function ListOf(query)
+			if query.searchString ~= "" then
+				return Stock(700000, 3, 50)
+			end
+			if query.itemClassFilters then
+				return Stock(710000, 250, 50)
+			end
+			if s.sender ~= "pagescan" then
+				return Stock(720000, 250, 50) -- the Sniper asks for everything too: its rows are told apart
+			end
+			return s.stock
+		end
+		local function Ready()
+			return s.now >= s.readyAt
+		end
+		local ah = {
+			IsThrottledMessageSystemReady = Ready,
+			SendBrowseQuery = function(query)
+				if not Ready() then return end
+				local list = ListOf(query)
+				Took("browse")
+				Answer(function()
+					client.list, client.results = list, {}
+					Extend()
+					Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				end)
+			end,
+			SearchForItemKeys = function(keys)
+				if not Ready() then return end
+				local list = {}
+				for i, key in ipairs(keys) do
+					list[i] = { itemKey = key, minPrice = 70, totalQuantity = 1 }
+				end
+				Took("keys")
+				Answer(function()
+					client.list, client.results = list, {}
+					Extend()
+					Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				end)
+			end,
+			RequestMoreBrowseResults = function()
+				if not Ready() then return end
+				Took("more")
+				Answer(function()
+					if client.list then
+						Extend()
+						Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+					end
+				end)
+			end,
+			SendSearchQuery = function(itemKey)
+				if not Ready() then return end
+				Took("item")
+				Answer(function() Agio.Events.FireWoWEventForTests("ITEM_SEARCH_RESULTS_UPDATED", itemKey) end)
+			end,
+			GetBrowseResults = function()
+				s.reads = s.reads + 1
+				local out = {}
+				for i = 1, #client.results do out[i] = client.results[i] end
+				return out
+			end,
+			HasFullBrowseResults = function() return client.list ~= nil and #client.results >= #client.list end,
+			GetItemKeyInfo = function(key) return { itemName = "Item " .. key.itemID, quality = 1, iconFileID = 1, isCommodity = false } end,
+			GetNumItemSearchResults = function() return 0 end,
+			GetNumReplicateItems = function() return s.replicate or 0 end,
+			GetReplicateItemInfo = function() return nil end,
+			ReplicateItems = function() end,
+		}
+		s.client = ah
+
+		function s.IsReading()
+			return Scanner.GetFullScanStatus().pageScan ~= "idle"
+		end
+		function s.Label()
+			return FullScanStatus.ButtonLabel(Scanner.GetFullScanStatus())
+		end
+		-- No list of the player ever holds a row of the reading, and no such item counts as viewed (rule 3).
+		function s.CheckLists(when)
+			for _, row in ipairs(s.root:GetBrowseItems() or {}) do
+				AssertTrue(tonumber(row.id) < READING_FROM, when .. ": item " .. tostring(row.id) .. " of the reading is in the player's list")
+			end
+			AssertEq(next(s.viewed), nil, when .. ": an item of the reading counts as viewed")
+		end
+		-- Lets `sec` seconds pass: the timers and the answers run in their order.
+		function s.Wait(sec)
+			local stop = s.now + sec
+			while true do
+				local best = nil
+				for i = 1, #s.timers do
+					local t = s.timers[i]
+					if t.at <= stop and (best == nil or t.at < s.timers[best].at
+						or (t.at == s.timers[best].at and t.order < s.timers[best].order)) then
+						best = i
+					end
+				end
+				if not best then
+					break
+				end
+				local t = table.remove(s.timers, best)
+				s.now = math.max(s.now, t.at)
+				t.fn()
+				for _, frame in ipairs(s.ticks) do
+					local tick = frame._scripts.OnUpdate
+					if tick then tick(frame, 1) end
+				end
+				s.CheckLists("while time passes")
+			end
+			s.now = stop
+		end
+		function s.Continue()
+			return Scanner.StartPageScan()
+		end
+		function s.ReadToTheEnd()
+			local limit = s.now + 900
+			while s.IsReading() and s.now < limit do
+				s.Wait(1)
+			end
+			AssertTrue(not s.IsReading(), "the reading ends")
+		end
+		function s.Search(text)
+			local box = s.root:SearchBoxForTests()
+			box:SetText(text)
+			Agio.Theme.Fields.SubmitSearch(box)
+		end
+		function s.Category()
+			s.root:SearchBoxForTests():SetText("")
+			s.root:PickCategoryForTests("b:7")
+		end
+		function s.ClickItem(id)
+			Query.SearchItem(Api.MakeItemKey(id or 700001, 0, 0), "buy")
+		end
+		function s.Refresh()
+			return Query.SearchItemKeys({ Api.MakeItemKey(700001, 0, 0) })
+		end
+		-- The real Sniper scans the weapons: its tick frame runs with the clock.
+		function s.StartSniper()
+			Sniper.ResetForTests()
+			s.collectTicks = true
+			AssertEq(Sniper.Start(), true, "the Sniper starts")
+			s.collectTicks = false
+		end
+		-- The requests of the reading, and the browse queries of anybody else after the first `from` requests.
+		function s.ReadingRequests()
+			local n = 0
+			for _, r in ipairs(s.sent) do n = n + (r.reading and 1 or 0) end
+			return n
+		end
+		function s.OthersSince(from)
+			local n = 0
+			for i = from + 1, #s.sent do
+				n = n + ((s.sent[i].kind ~= "item" and not s.sent[i].reading) and 1 or 0)
+			end
+			return n
+		end
+		function s.Purchase(sec)
+			Gate.BeginPurchaseHold("commodity")
+			Gate.SetBusy(true, "commodity")
+			After(sec, function()
+				Gate.SetBusy(false)
+				Gate.EndPurchaseHold("result")
+			end)
+		end
+		function s.Close()
+			s.open, s.visit = nil, s.visit + 1
+			Gate.SetAHOpen(false)
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
+		end
+		function s.Open()
+			s.open = "horde"
+			Gate.SetAHOpen(true)
+		end
+		function s.Savings()
+			local n = 0
+			for _ in pairs(s.saved) do n = n + 1 end
+			return n
+		end
+
+		local listening = true
+		local ok, err = pcall(function()
+			Agio.Events.Emit("AH_CLOSED")
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
+			_G.C_AuctionHouse = ah
+			_G.hooksecurefunc = function(tbl, name, fn)
+				local orig = tbl[name]
+				tbl[name] = function(...)
+					local r = orig(...)
+					fn(...)
+					return r
+				end
+			end
+			_G.C_Timer = { After = After, NewTimer = function(sec, fn)
+				local t = { Cancel = function(self) self.off = true end }
+				After(sec, function() if not t.off then fn() end end)
+				return t
+			end }
+			_G.GetTime = function() return s.now end
+			_G.GetLocale = function() return "enUS" end
+			_G.CreateFrame = function(kind)
+				local f = NewWidget(kind)
+				if s.collectTicks then s.ticks[#s.ticks + 1] = f end
+				return f
+			end
+			Agio.Kit.Notify = function(message, kind) s.toasts[#s.toasts + 1] = { message = message, kind = kind } end
+			Agio.AH.GetOpenHouseKey = function() return s.open end
+			Query.GetCategories = function()
+				return { { id = "b:7", name = "Weapons", filters = { { classID = 7 } }, subCategories = {} } }
+			end
+			L.RecordFor = function(house, key, copper)
+				if tonumber(key:match("^i:(%d+)")) > READING_FROM then
+					AssertEq(house, "horde", "the house of the reading")
+					s.saved[key], s.writes = copper, s.writes + 1
+				end
+				return true
+			end
+			H.RecordScan = function() end
+			H.MarkViewed = function(key)
+				if (tonumber(tostring(key):match("(%d+)")) or 0) > READING_FROM then s.viewed[key] = true end
+			end
+			-- The server's record says who sent each request: the sender the caller names to the query service.
+			Query.Browse = function(text, filters, implicit, owner, byName)
+				s.sender = owner
+				local sent, why = real.browse(text, filters, implicit, owner, byName)
+				s.sender = nil
+				return sent, why
+			end
+			Query.RequestMoreBrowse = function(owner)
+				s.sender = owner
+				local sent, why = real.more(owner)
+				s.sender = nil
+				return sent, why
+			end
+			Scanner.ResetForTests()
+			H.EnsureDB().meta.lastFullScanAt = nil -- a free turn, whatever the tests before left
+			Gate.SetStateForTests(true, false)
+			Gate.ResetForTests()
+			Agio.Events.On("FULL_SCAN_FINISHED", function(payload)
+				if listening then s.ended[#s.ended + 1] = payload end
+			end)
+			s.root = Agio.UI.BuyView.Create(NewWidget("Frame"), NewWidget("Frame"), function() end)
+			s.root:SelectModeForTests("categories")
+			Scanner.SetOfferPageScanForTests("timeout", "horde")
+			body(s)
+		end)
+		listening = false
+		pcall(Sniper.Stop, "test")
+		Sniper.ResetForTests()
+		if s.root then
+			s.root:SelectItemForTests(nil)
+			s.root:Hide()
+		end
+		Agio.Events.Emit("AH_CLOSED")
+		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
+		client.list, client.results = {}, {}
+		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- the results are of no reading any more
+		Scanner.ResetForTests()
+		for _, name in ipairs(globals) do
+			_G[name] = saved[name]
+		end
+		Agio.Kit.Notify, Agio.AH.GetOpenHouseKey, Query.GetCategories = real.notify, real.house, real.categories
+		Query.Browse, Query.RequestMoreBrowse = real.browse, real.more
+		Agio.db.ahCategoryCopy = real.keep
+		H.EnsureDB().meta.lastFullScanAt = real.lastFullScanAt
+		L.RecordFor, H.RecordScan, H.MarkViewed = real.recordFor, real.recordScan, real.viewed
+		Gate.ResetForTests()
+		Gate.SetStateForTests(real.wasOpen, false)
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	-- The one end of a reading: its event, its notice and the button say the same (rules 1, 4 and 5).
+	local function AssertEnd(s, outcome, items, label)
+		AssertEq(#s.ended, 1, "one end")
+		AssertEq(s.ended[1].outcome, outcome, "how it ended")
+		AssertEq(s.ended[1].pageScan, true, "marked as a page reading")
+		AssertEq(s.ended[1].items, items, "the items it saved")
+		AssertEq(s.Savings(), items, "are the ones in the house")
+		AssertEq(#s.toasts, 1, "one notice")
+		AssertEq(s.toasts[1].message, (FullScanStatus.FinishNotice(s.ended[1])), "the notice of that end")
+		AssertTrue(s.toasts[1].message:find(tostring(items), 1, true) ~= nil, "with its number: " .. s.toasts[1].message)
+		AssertEq(s.Label(), label, "the button")
+	end
+
+	Test("Page reading (#231): alone it reads the 1000 items, once each, and says how long it took", function()
+		InHouse({ delay = 0.4 }, function(s)
+			AssertEq(s.Continue(), true, "Continue starts it")
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+			AssertEq(s.writes, HOUSE_ITEMS, "each item is saved once")
+			AssertEq(#s.sent, 10, "ten requests for ten pages")
+			AssertEq(s.reads, 10, "and the results are read once per page: no list converts them again")
+			AssertTrue(math.abs(s.ended[1].durationSec - 4) < 0.001, "10 pages of 0.4 s: " .. s.ended[1].durationSec)
+			AssertEq(s.toasts[1].message, "Page scan finished: 1000 items updated in 4s", "the notice")
+			AssertEq(s.ended[1].house, "horde", "the house of the reading")
+		end)
+	end)
+
+	-- The player's actions that send a browse query, each through the real caller.
+	local BROWSE_ACTIONS = {
+		{ name = "a text search", run = function(s) s.Search("cloth") end },
+		{ name = "a category", run = function(s) s.Category() end },
+		{ name = "a page of the list", run = function() Api.RequestMoreBrowseResults() end },
+		{ name = "the Sniper", saved = 400, run = function(s) s.StartSniper() end },
+		{ name = "a list refresh", run = function(s) s.Refresh() end },
+		{ name = "another addon", run = function(s) s.client.SendBrowseQuery({ searchString = "cloth" }) end },
+	}
+
+	Test("Page reading (#231): any other browse query ends it at once; it saves, says so once and never starts again by itself", function()
+		for _, action in ipairs(BROWSE_ACTIONS) do
+			InHouse({ delay = 0.4 }, function(s)
+				s.Continue()
+				s.Wait(1.3)
+				AssertEq(s.Savings(), 300, action.name .. ": three pages read")
+				action.run(s)
+				s.Wait(2)
+				AssertEq(s.IsReading(), false, action.name .. ": the reading is over")
+				-- The Sniper sends its first query a moment after it starts: the page on its way comes before.
+				local saved = action.saved or 300
+				AssertEnd(s, "cancelled", saved, "Continue")
+				local requests = s.ReadingRequests()
+				AssertTrue(requests <= saved / PAGE + 1, action.name .. ": no request after the one on its way")
+				Sniper.Stop("test")
+				s.Wait(60)
+				AssertEq(s.ReadingRequests(), requests, action.name .. ": it does not start again by itself")
+				AssertEnd(s, "cancelled", saved, "Continue")
+				s.ended, s.toasts, s.saved = {}, {}, {}
+				s.Continue()
+				s.ReadToTheEnd()
+				AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+			end)
+		end
+	end)
+
+	Test("Page reading (#231): its answers never enter the player's search, on time or late", function()
+		for _, case in ipairs({ { name = "the first answer on its way", at = 0.1 }, { name = "a page on its way", at = 1.3 } }) do
+			for _, delay in ipairs({ 0.4, 1.2, 6 }) do
+				InHouse({ delay = delay }, function(s)
+					s.Continue()
+					s.Wait(case.at * delay / 0.4)
+					s.Search("cloth")
+					s.Wait(30) -- CheckLists runs after every event
+					local name = case.name .. ", " .. delay .. " s"
+					AssertEq(#s.root:GetBrowseItems(), 3, name .. ": the search has its own three items")
+					AssertEq(#s.ended, 1, name .. ": one end")
+					AssertEq(s.Label(), "Continue", name .. ": Continue stays")
+				end)
+			end
+		end
+	end)
+
+	Test("Page reading (#231): the Sniper and the quick list leave its answers alone", function()
+		InHouse({ delay = 4 }, function(s)
+			s.Continue()
+			s.Wait(0.5)
+			s.StartSniper()
+			for i = 1, 6 do
+				_G.C_Timer.After(i * 0.1, function() end) -- the Sniper works on its frames, which run with the clock
+			end
+			s.Wait(1)
+			AssertEq((Sniper.GetState()), "QUERYING", "the Sniper waits for its own answer")
+			local asked = #s.sent
+			s.Wait(2.7)
+			AssertEq((Sniper.GetState()), "QUERYING", "the late first page of the reading is not that answer")
+			AssertEq(#s.sent, asked, "so it asks for nothing more")
+			s.Wait(1)
+			AssertTrue(Sniper.GetState() ~= "QUERYING" or #s.sent > asked, "its own answer is")
+		end)
+		InHouse({}, function(s)
+			-- A list window of its own, whose client events are kept here instead of in the hub.
+			local UI, Events, handlers = Agio.UI, Agio.Events, {}
+			local list, register, on = UI.QuickBuyList, Events.RegisterWoWEvent, Events.On
+			Events.RegisterWoWEvent = function(name, fn) handlers[name] = fn end
+			Events.On = function() end
+			local ok, err = pcall(function()
+				assert(loadfile("Agio_AH/UI/QuickBuyList.lua"))()
+				UI.QuickBuyList.Show()
+			end)
+			UI.QuickBuyList, Events.RegisterWoWEvent, Events.On = list, register, on
+			assert(ok, err)
+			local OnBrowse = handlers.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED
+			s.Continue()
+			s.Wait(0.4)
+			local reads = s.reads
+			OnBrowse()
+			AssertEq(s.reads, reads, "a page of the reading is not read by the list")
+			s.Refresh()
+			s.Wait(1)
+			reads = s.reads
+			OnBrowse()
+			AssertEq(s.reads, reads + 1, "the answer of a price refresh is")
+		end)
+	end)
+
+	Test("Page reading (#231): an answer of an earlier search is not taken for its first page", function()
+		for _, delay in ipairs({ 0.4, 4 }) do
+			InHouse({ delay = delay }, function(s)
+				s.Search("cloth")
+				s.Wait(0.2)
+				s.Continue()
+				s.ReadToTheEnd()
+				AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+				AssertEq(#s.root:GetBrowseItems(), 3, "and the search has its own items")
+			end)
+		end
+		-- The answer of that search is lost: the reading waits for it 15 s, not for ever.
+		InHouse({}, function(s)
+			s.lose = 1
+			s.Search("cloth")
+			s.Wait(0.2)
+			s.Continue()
+			s.Wait(14)
+			AssertEq(s.ReadingRequests(), 0, "it waits while the answer can still come")
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+		end)
+	end)
+
+	Test("Page reading (#231): item clicks, a purchase and the throttle only pause it", function()
+		InHouse({ delay = 0.4, throttle = 0.6 }, function(s)
+			s.Continue()
+			for i = 1, 10 do
+				s.Wait(1.1)
+				s.ClickItem(700000 + i)
+			end
+			s.Purchase(4)
+			s.Wait(2)
+			AssertEq(Scanner.GetFullScanStatus().pageScan, "paused", "it gives way to the purchase")
+			AssertEq(#s.ended, 0, "ten clicks and a purchase do not end it")
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+			AssertEq(s.ReadingRequests(), 10, "it went on with the same pages: none is read twice")
+		end)
+		-- A player's search that waits for the client goes first, then ends the reading.
+		InHouse({ delay = 0.4, throttle = 0.6 }, function(s)
+			s.Continue()
+			s.Wait(0.5)
+			s.Search("cloth")
+			s.Wait(10)
+			AssertEnd(s, "cancelled", 100, "Continue")
+			AssertEq(#s.root:GetBrowseItems(), 3, "the search went out and has its items")
+		end)
+		-- A client that never gets ready again: the wait has an end.
+		InHouse({}, function(s)
+			s.Continue()
+			s.Wait(0.4)
+			local saved = s.Savings()
+			s.readyAt = math.huge
+			s.Wait(119)
+			AssertEq(s.IsReading(), true, "it waits")
+			s.Wait(20)
+			AssertEnd(s, "cancelled", saved + 100, "Continue")
+		end)
+	end)
+
+	Test("Page reading (#231): closing or stopping while a page waits gives one notice, with the right number", function()
+		for _, case in ipairs({ { name = "close", label = "Continue" }, { name = "stop", label = "Full Scan" } }) do
+			InHouse({ delay = 0.4 }, function(s)
+				s.Continue()
+				s.Wait(0.5)
+				s.Purchase(5)
+				s.Wait(1)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "paused", case.name .. ": the page waits")
+				if case.name == "close" then
+					s.Close()
+					s.Wait(1)
+					s.Open()
+				else
+					Scanner.StopPageScan()
+				end
+				s.Wait(30)
+				AssertEnd(s, "cancelled", 200, case.label)
+			end)
+		end
+	end)
+
+	Test("Page reading (#231): Continue stays after a free turn, a lost answer and a close, and says why", function()
+		InHouse({}, function(s)
+			s.Continue()
+			s.Wait(0.7)
+			s.lose = 99
+			s.ReadToTheEnd()
+			AssertEnd(s, "failed", s.Savings(), "Continue")
+			AssertEq(s.ReadingRequests(), 3 + 3, "the lost page was asked for three times")
+			AssertEq(Scanner.GetFullScanStatus().remainingCooldown, 0, "the turn is free")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()),
+				"The page scan did not reach the end. Continue will start from the first page.", "the tooltip in English")
+			_G.GetLocale = function() return "esES" end
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()),
+				"La lectura por páginas no llegó al final. Continuar empezará desde la primera página.", "and in Spanish")
+			_G.GetLocale = function() return "enUS" end
+			s.lose, s.ended, s.toasts, s.saved = 0, {}, {}, {}
+			s.Continue()
+			s.Wait(0.4)
+			s.lose = 1
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+		end)
+	end)
+
+	Test("Page reading (#231): the lowest price of an item with several levels is the one saved, and bids are no price", function()
+		local stock = Stock(READING_FROM, 600, 1000)
+		for i, copper in ipairs({ 500, 90000 }) do
+			stock[#stock + 1] = { itemKey = { itemID = 899999, itemLevel = i * 10, itemSuffix = 0 }, minPrice = copper, totalQuantity = 1 }
+		end
+		for i = 1, 398 do
+			stock[#stock + 1] = { itemKey = { itemID = 890000 + i, itemLevel = 0, itemSuffix = 0 }, minPrice = 0, totalQuantity = 1 }
+		end
+		InHouse({ stock = stock }, function(s)
+			s.Continue()
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", 601, "Full Scan")
+			AssertEq(s.saved["i:899999"], 500, "500, not 90000")
+		end)
+	end)
+
+	Test("Page reading (#231): an empty house finishes, and other addons hear of no Full Scan", function()
+		local Bridge = Agio.AuctionApi
+		local notify, told = Bridge.NotifyUpdate, 0
+		Bridge.NotifyUpdate = function() told = told + 1 end
+		local ok, err = pcall(function()
+			InHouse({ stock = {} }, function(s)
+				s.Continue()
+				s.ReadToTheEnd()
+				AssertEnd(s, "empty", 0, "Full Scan")
+				AssertEq(s.toasts[1].message, "Page scan finished: 0 items updated in 0s", "it does not speak of a Full Scan")
+			end)
+			InHouse({}, function(s)
+				s.Continue()
+				s.ReadToTheEnd()
+			end)
+			AssertEq(told, 0, "a page reading is not announced")
+			Agio.Events.Emit("FULL_SCAN_FINISHED", { outcome = "done", items = 0, durationSec = 0 })
+			AssertEq(told, 1, "a Full Scan is")
+		end)
+		Bridge.NotifyUpdate = notify
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
+	Test("Page reading (#231): a late list ends it only when that list is really read", function()
+		for _, case in ipairs({ "purchase", "close" }) do
+			InHouse({}, function(s)
+				s.Continue()
+				s.Wait(0.4)
+				s.lose = 99
+				s.ReadToTheEnd()
+				s.replicate = 2
+				Agio.Events.FireWoWEventForTests("REPLICATE_ITEM_LIST_UPDATE")
+				AssertEq(s.Label(), "Continue", case .. ": the first event of the list changes nothing")
+				s.Wait(0.2)
+				if case == "close" then
+					s.Close()
+				else
+					s.Purchase(3)
+				end
+				s.Wait(5)
+				s.Open()
+				AssertEq(s.Label(), "Continue", case .. ": the list was not read, Continue stays")
+			end)
+		end
+		InHouse({ delay = 0.4 }, function(s)
+			s.Continue()
+			s.Wait(0.6)
+			s.replicate = 2
+			Agio.Events.FireWoWEventForTests("REPLICATE_ITEM_LIST_UPDATE")
+			AssertEq(s.IsReading(), true, "the reading goes on while the list settles")
+			s.Wait(5)
+			AssertEq(s.IsReading(), false, "the list is read: the pages end")
+			AssertEq(#s.ended, 2, "one end each")
+			AssertEq(s.ended[1].pageScan, true, "the page reading")
+			AssertEq(s.ended[2].outcome, "done", "and the full list")
+			AssertEq(s.Label(), "Full Scan", "a finished Full Scan removes Continue")
+		end)
+	end)
+
+	Test("Page reading (#231): with an unknown house there is no Continue and the notice offers none", function()
+		InHouse({}, function(s)
+			Scanner.ResetForTests()
+			Agio.History365.EnsureDB().meta.lastFullScanAt = nil
+			s.open = nil
+			AssertEq(Scanner.StartFullScan(), true, "a Full Scan starts")
+			s.Wait(121)
+			AssertEq(s.ended[1] and s.ended[1].outcome, "timeout", "no answer")
+			AssertEq(s.toasts[1].message, "Full Scan: no answer in 120 s. Try again later.", "the notice")
+			AssertEq(s.Label(), "Full Scan", "the button")
+		end)
+	end)
+
+	-- Many orders of player actions during readings, with fixed seeds: whatever the player does, rules 1 to 5 hold. The server
+	-- changes its delay, throttles and loses answers. CheckLists (rule 3) runs after every event.
+	Test("Page reading (#231): 150 orders of player actions keep the five rules", function()
+		local seed
+		local function Random(n)
+			seed = (seed * 16807) % 2147483647
+			return seed % n + 1
+		end
+		local outcomes = {}
+		for run = 1, 150 do
+			seed = run * 7919
+			local trace = {}
+			local ok, err = pcall(InHouse, { delay = ({ 0.1, 0.4, 1.5, 4 })[Random(4)], throttle = ({ 0, 0, 0.3, 1 })[Random(4)] }, function(s)
+				local readings = 0
+				local stopped = false
+				-- Checks the end of a reading, or that it is still the only owner of the browse results.
+				local function Check()
+					if s.IsReading() then
+						AssertEq(#s.ended, 0, "no notice while it reads")
+						AssertEq(s.OthersSince(s.startIndex), 0, "it reads only while nobody else browses (rule 1)")
+						return
+					end
+					if readings == 0 then
+						return
+					end
+					local outcome = s.ended[1] and s.ended[1].outcome or "none"
+					local finished = outcome == "done"
+					outcomes[outcome] = (outcomes[outcome] or 0) + 1
+					AssertEnd(s, outcome, s.Savings(), (finished or stopped) and "Full Scan" or "Continue")
+					if finished then
+						AssertEq(s.Savings(), HOUSE_ITEMS, "finished means every item (rule 4)")
+						AssertEq(s.OthersSince(s.startIndex), 0, "and nobody else browsed")
+					end
+					local requests = s.ReadingRequests()
+					s.Wait(20)
+					AssertEq(s.ReadingRequests(), requests, "it never starts again by itself (rule 1)")
+					AssertEq(#s.ended, 1, "nor says it twice (rule 5)")
+					readings = 0
+				end
+				local actions = {
+					{ "search", function() s.Search("cloth") end },
+					{ "category", function() s.Category() end },
+					{ "refresh", function() s.Refresh() end },
+					{ "more", function() Query.RequestMoreBrowse() end },
+					{ "item", function() s.ClickItem(700000 + Random(9)) end },
+					{ "item", function() s.ClickItem(700000 + Random(9)) end },
+					{ "item", function() s.ClickItem(700000 + Random(9)) end },
+					{ "buy", function() s.Purchase(Random(4)) end },
+					{ "buy", function() s.Purchase(Random(4)) end },
+					{ "lose", function() s.lose = 1 end },
+					{ "outage", function() s.lose = 4 end },
+					{ "close", function() s.Close() s.Wait(1) s.Open() end },
+					{ "stop", function() if s.IsReading() then stopped = true Scanner.StopPageScan() end end },
+				}
+				for _ = 1, 14 do
+					if not s.IsReading() and readings == 0 and Random(2) == 1 then
+						if s.Label() ~= "Continue" then
+							Scanner.SetOfferPageScanForTests("timeout", "horde")
+						end
+						s.ended, s.toasts, s.saved, stopped, s.startIndex = {}, {}, {}, false, #s.sent
+						AssertEq(s.Continue(), true, "Continue starts")
+						trace[#trace + 1] = "Continue"
+						readings = 1
+					end
+					local wait = Random(30) / 10
+					trace[#trace + 1] = wait .. "s"
+					s.Wait(wait)
+					Check()
+					if Random(3) > 1 then
+						local action = actions[Random(#actions)]
+						trace[#trace + 1] = action[1]
+						action[2]()
+						Check()
+					end
+				end
+				s.ReadToTheEnd()
+				Check()
+			end)
+			if not ok then
+				error("run " .. run .. " (" .. table.concat(trace, " ") .. "): " .. tostring(err), 0)
+			end
+		end
+		AssertTrue((outcomes.done or 0) >= 10 and (outcomes.cancelled or 0) >= 10 and (outcomes.failed or 0) >= 1,
+			"the orders reach every kind of end: " .. tostring(outcomes.done) .. " finished, " .. tostring(outcomes.cancelled)
+			.. " ended before, " .. tostring(outcomes.failed) .. " with no answer")
+	end)
+end

@@ -1939,7 +1939,8 @@ Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
 	ReadyListsScreen(ctx, true)
 end)
 
-local function FullScanStateScene(ctx, mode, showTimeoutNotice)
+-- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil.
+local function FullScanStateScene(ctx, mode, ended)
 	local scanner = Agio.AuctionScanner
 	local f = AHWindow(ctx)
 	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
@@ -1958,8 +1959,8 @@ local function FullScanStateScene(ctx, mode, showTimeoutNotice)
 		ctx.swap(db.meta, "lastFullScanAt", (_G.time and _G.time() or 0) - 60)
 	end
 	scanner.SetOfferPageScanForTests(mode, house)
-	if showTimeoutNotice and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
-		local msg, kind = Agio.UI.FullScanStatus.FinishNotice({ outcome = "timeout", offerPageScan = true })
+	if ended and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
+		local msg, kind = Agio.UI.FullScanStatus.FinishNotice(ended)
 		if msg then
 			Agio.Kit.Notify(msg, kind)
 		end
@@ -1973,13 +1974,17 @@ local function FullScanStateScene(ctx, mode, showTimeoutNotice)
 end
 
 Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
-	FullScanStateScene(ctx, "closed", false)
+	FullScanStateScene(ctx, "closed")
 end)
 
 Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
-	FullScanStateScene(ctx, "timeout", true)
+	FullScanStateScene(ctx, "timeout", { outcome = "timeout", offerPageScan = true })
+end)
+
+Add("fullscan_continue_pages", "t_fullscan_continue_pages", function(ctx)
+	FullScanStateScene(ctx, "pages", { outcome = "cancelled", pageScan = true, items = 300 })
 end)
 
 Add("fullscan_page_reading", "t_fullscan_page_reading", function(ctx)
-	FullScanStateScene(ctx, "reading", false)
+	FullScanStateScene(ctx, "reading")
 end)

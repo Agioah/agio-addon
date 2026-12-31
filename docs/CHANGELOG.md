@@ -28,6 +28,8 @@ What changed for players in each version. The section of a version is also its t
 - When the Auction House closes in the middle of a Full Scan, or the server does not answer in 120 s, the button says
   **Continue**: it reads the auctions page by page with normal searches. It only starts with your click, gives way while you
   act and can be stopped. It does not count as a complete Full Scan (#231).
+- The reading by pages ends as soon as you search or browse something else: it keeps what it read, says how many items it saved,
+  and **Continue** starts it again from the first page. Your searches never fill with its items (#231).
 
 ### Sniper
 

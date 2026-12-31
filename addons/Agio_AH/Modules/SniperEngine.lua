@@ -1132,7 +1132,7 @@ local function AccumulateBrowseItems(fresh)
 end
 
 local function OnBrowseResults(eventName)
-	if state ~= STATE_QUERYING then
+	if state ~= STATE_QUERYING or Agio.AH.Query.IsPageScanAnswer() then
 		return
 	end
 	-- Additional pages arrive as `..._ADDED`. They finish a normal browse, but a BiS item-keys batch is answered by

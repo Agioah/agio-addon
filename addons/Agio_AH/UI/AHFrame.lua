@@ -1289,6 +1289,25 @@ local function BuildFrame()
 		self:SetAlpha(fullScanRunning and 1.0 or (fullScanLocked and FULL_SCAN_DISABLED_ALPHA or FULL_SCAN_REST_ALPHA))
 		Theme.Tooltip.Hide()
 	end)
+	-- A refused press, of Full Scan or of Continue, shows one toast with its reason.
+	local function NotifyScanRefusal(reason)
+		if reason == Agio.Enums.PurchaseRefusal.AH_CLOSED then
+			Agio.Kit.Notify(FullScanText("start_ah_closed"), "warn")
+		elseif reason == Agio.Enums.PurchaseRefusal.BUSY then
+			Agio.Kit.Notify(FullScanText("start_busy"), "warn")
+		elseif reason == Agio.Enums.PurchaseRefusal.THROTTLED then
+			Agio.Kit.Notify(FullScanText("start_throttled"), "warn")
+		elseif reason == "running" then
+			Agio.Kit.Notify(FullScanText("start_running"), "info")
+		elseif reason == "limited_account" then
+			Agio.Kit.Notify(FullScanText("start_limited_account"), "warn")
+		elseif reason == "unsupported" then
+			Agio.Kit.Notify(FullScanText("start_unsupported"), "error")
+		elseif type(reason) == "number" and reason > 0 then
+			Agio.Kit.Notify(FullScanText("start_cooldown", math.ceil(reason / 60)), "info")
+		end
+		-- A start refused by the client (replicate_failed) is announced by FULL_SCAN_FINISHED, not here.
+	end
 	fullScanBtn:SetScript("OnClick", function()
 		if not Agio.AuctionScanner or not Agio.AuctionScanner.StartFullScan then
 			Agio.Log("error", "ah", "fullscan.press.refused", "Full Scan press refused: the scanner is missing", { reason = "no_scanner" })
@@ -1299,7 +1318,7 @@ local function BuildFrame()
 		-- Stop works even while the Sniper is running (B1).
 		if liveStatus and (liveStatus.pageScan == "running" or liveStatus.pageScan == "paused") then
 			if Agio.AuctionScanner.StopPageScan then
-				Agio.AuctionScanner.StopPageScan("player_stop")
+				Agio.AuctionScanner.StopPageScan()
 			end
 			SyncFullScanButton()
 			return
@@ -1313,29 +1332,17 @@ local function BuildFrame()
 		-- Continue reads by pages. A cut scan whose turn is free again is not offered here: the status has already cleared it,
 		-- so the press below asks for the full list.
 		if liveStatus and liveStatus.offerPageScan == true then
-			Agio.AuctionScanner.StartPageScan()
+			local started, pageReason = Agio.AuctionScanner.StartPageScan()
+			if not started then
+				NotifyScanRefusal(pageReason)
+			end
 			SyncFullScanButton()
 			return
 		end
 		-- Every refusal of the scanner is logged there (fullscan.blocked, with the busy, throttle and Sniper state).
 		local ok, reason = Agio.AuctionScanner.StartFullScan()
 		if not ok then
-			if reason == Agio.Enums.PurchaseRefusal.AH_CLOSED then
-				Agio.Kit.Notify(FullScanText("start_ah_closed"), "warn")
-			elseif reason == Agio.Enums.PurchaseRefusal.BUSY then
-				Agio.Kit.Notify(FullScanText("start_busy"), "warn")
-			elseif reason == Agio.Enums.PurchaseRefusal.THROTTLED then
-				Agio.Kit.Notify(FullScanText("start_throttled"), "warn")
-			elseif reason == "running" then
-				Agio.Kit.Notify(FullScanText("start_running"), "info")
-			elseif reason == "limited_account" then
-				Agio.Kit.Notify(FullScanText("start_limited_account"), "warn")
-			elseif reason == "unsupported" then
-				Agio.Kit.Notify(FullScanText("start_unsupported"), "error")
-			elseif type(reason) == "number" and reason > 0 then
-				Agio.Kit.Notify(FullScanText("start_cooldown", math.ceil(reason / 60)), "info")
-			end
-			-- A start refused by the client (replicate_failed) is announced by FULL_SCAN_FINISHED, not here.
+			NotifyScanRefusal(reason)
 		else
 			Agio.Kit.Notify(FullScanText("start_started"), "info")
 		end

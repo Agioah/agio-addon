@@ -76,29 +76,27 @@ local gateHooked = false
 local replicateHooked = false
 local debugRowHook = nil -- optional dev row hook; nil in normal play
 
--- Page-by-page fallback state after a 120 s Full Scan timeout (#231). Starts only on player click.
-local PAGE_SCAN_TIMEOUT_SEC = 10
-local PAGE_SCAN_MAX_RETRIES = 2
-local PAGE_SCAN_MAX_RESTARTS = 2
-local PAGE_SCAN_PAUSE_SEC = 0.5
--- Per-house in-memory unfinished scan state (#231): "closed" | "timeout" | nil.
+-- The page reading behind Continue (#231, rules in docs/spec/02 "Page-by-page fallback"). Starts only on a player click.
+local PAGE_ANSWER_SEC = 10
+local PAGE_MAX_RETRIES = 2
+local PAGE_PAUSE_SEC = 0.5
+-- A reading that could not ask for its next page for this long in a row ends: every wait has an end.
+local PAGE_WAIT_MAX_SEC = FULL_SCAN_TIMEOUT_SEC
+-- Why Continue is offered, per house and in memory only: "closed" | "timeout" (the Full Scan) | "pages" (a page reading that did
+-- not reach the end) | nil.
 local unfinishedByHouse = {}
 local pageScanState = "idle" -- "idle" | "running" | "paused"
 local pageScanHouse = nil
-local pageScanCause = nil -- why the reading was offered ("closed" | "timeout"): offered again when the Auction House closes in the middle
 local pageScanStartMs = 0
 local pageScanOp = nil
-local pageScanPage = 0
+local pageScanPage = 0 -- pages read
 local pageScanTotalPages = 0
-local pageScanItems = {} -- canonical itemKey string -> true (distinct count only)
+local pageScanItems = {} -- item key string -> the lowest price of this reading
 local pageScanCount = 0
-local pageScanCursor = 0 -- entries already consumed from Api.GetBrowseResults()
-local pageScanGen = 0 -- bumped on every send, stop, pause, or invalidation
-local pageScanWaiting = nil -- "browse" | "more" | nil
-local pageScanLedgerMark = nil -- Query.BrowseLedger().sent right after our own SendBrowseQuery
-local pageScanBrowseInvalid = false -- true when a player browse/search superseded our browse buffer
-local pageScanRetries = 0 -- consecutive unanswered / stalled attempts on the current request
-local pageScanRestarts = 0 -- consecutive restarts from page 1 caused by player browse/search
+local pageScanCursor = 0 -- entries of the client's results already read
+local pageScanGen = 0 -- bumped by every request, pause and end: a timer acts only while it is still the latest
+local pageScanRetries = 0 -- requests in a row that brought nothing
+local pageScanWaitMs = nil -- GetTime() ms when the current wait for the next request started
 
 -- Passive Daily Scanner runtime state
 local passiveRunning = false
@@ -289,7 +287,7 @@ function Scanner.GetFullScanStatus(nowSec)
 	local rem = RemainingCooldown(nowSec)
 	local house = OpenHouseNow()
 	local unfinished = house and unfinishedByHouse[house] or nil
-	-- Rule 3: when the turn is free again after a cut scan, clear it so the button returns to a normal Full Scan.
+	-- When the turn is free again after a cut scan that no page reading followed, the button returns to a normal Full Scan.
 	if house and unfinished == "closed" and rem <= 0 and fullState == "idle" and pageScanState == "idle" then
 		unfinishedByHouse[house] = nil
 		unfinished = nil
@@ -306,7 +304,7 @@ function Scanner.GetFullScanStatus(nowSec)
 		slow = fullState == "waiting" and fullSlow,
 		-- True while the scanner is idle after another addon's ReplicateItems request, younger than 120 s and no list read since.
 		otherAddon = fullState == "idle" and otherRequestedMs ~= nil and (NowMs() - otherRequestedMs) < OTHER_ADDON_MAX_SEC * 1000,
-		-- Unfinished scan state for the open house ("closed" | "timeout" | nil).
+		-- Unfinished scan state for the open house ("closed" | "timeout" | "pages" | nil).
 		unfinished = unfinished,
 		-- True when the open house offers Continue (page-by-page fallback or retry).
 		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil,
@@ -445,33 +443,29 @@ local function ShouldPauseFullScan()
 	return false
 end
 
-local SchedulePageResume, FinishPageScan
+local FinishPageScan
+
+local function ResetPageScanState()
+	pageScanGen = pageScanGen + 1
+	pageScanState = "idle"
+	pageScanHouse = nil
+	pageScanStartMs = 0
+	pageScanOp = nil
+	pageScanPage = 0
+	pageScanTotalPages = 0
+	pageScanItems = {}
+	pageScanCount = 0
+	pageScanCursor = 0
+	pageScanRetries = 0
+	pageScanWaitMs = nil
+end
 
 local function OnGateRequestSent(kind)
 	if not GIVE_WAY_KINDS[kind] then
 		return
 	end
-	if fullState == "processing" or fullState == "writing" or fullState == "paused" then
+	if fullState == "processing" or fullState == "writing" or fullState == "paused" or pageScanState ~= "idle" then
 		lastPlayerRequestMs = NowMs()
-		return
-	end
-	if pageScanState == "running" or pageScanState == "paused" then
-		lastPlayerRequestMs = NowMs()
-		-- A player browse or search replaces the client's browse buffer: never consume that answer as ours.
-		if kind == "browse" or kind == "search" then
-			pageScanBrowseInvalid = true
-			pageScanWaiting = nil
-			pageScanLedgerMark = nil
-			pageScanGen = pageScanGen + 1
-			if pageScanRestarts >= PAGE_SCAN_MAX_RESTARTS then
-				FinishPageScan("cancelled", "player_browse_limit", "fullscan.page.stopped", "Page-by-page fallback stopped after repeated player searches", "info")
-				return
-			end
-			pageScanRestarts = pageScanRestarts + 1
-			pageScanState = "paused"
-			EmitFullScanState()
-			SchedulePageResume(pageScanGen)
-		end
 	end
 end
 
@@ -852,6 +846,8 @@ local function ReadExternalAfterSettle()
 		EmitFullScanState()
 		return
 	end
+	-- The full list is better than the pages: their reading ends here, when the list is really read (#231).
+	FinishPageScan("cancelled", "late_full_list")
 	BeginFullScan("external", "processing")
 	EmitFullScanState()
 	Agio.Log("info", "scanner", "fullscan.external.started", "Reading a replicate list that no press of ours waits for", { source = "external", house = scanHouse }, nil, fullOp)
@@ -944,18 +940,6 @@ end
 local function OnReplicateItemListUpdate()
 	replicateGen = replicateGen + 1
 	replicateEvents = replicateEvents + 1
-	-- Only stop the page scan / clear the offer when the late full list is actually readable with items (B5).
-	local LateApi = Agio.AH and Agio.AH.Api
-	local openH = OpenHouseNow()
-	if ((openH and unfinishedByHouse[openH] ~= nil) or pageScanState ~= "idle") and LateApi and LateApi.CanReadReplicated() and (LateApi.GetNumReplicateItems() or 0) > 0 then
-		if pageScanState ~= "idle" then
-			Scanner.StopPageScan("late_full_list")
-		end
-		if openH then
-			unfinishedByHouse[openH] = nil
-		end
-		EmitFullScanState()
-	end
 	if fullState == "waiting" then
 		local evNow = NowMs()
 		if firstEventMs == nil then
@@ -1063,12 +1047,14 @@ function Scanner.StartFullScan()
 						Agio.Log("info", "scanner", "fullscan.empty", "Full AH scan returned 0 items", { source = "own", attempts = ownEmptyAttempts, replicateEvents = replicateEvents }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanFinished("empty", 0)
 					else
+						-- Without a known house there is no Continue, and the notice does not offer it.
+						local offer = scanHouse ~= nil
 						if scanHouse then
 							unfinishedByHouse[scanHouse] = "timeout"
 						end
-						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents, offerPageScan = true }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
+						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents, offerPageScan = offer }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanState()
-						EmitFullScanFinished("timeout", 0, { offerPageScan = true })
+						EmitFullScanFinished("timeout", 0, { offerPageScan = offer })
 					end
 				end
 			end)
@@ -1099,9 +1085,7 @@ end
 -- prices already in the client but mark the scan as partial so it is never saved as complete. A list that finished arriving
 -- (reading/writing already started) stays complete. The cooldown counts from our request.
 local function OnAuctionHouseClosed()
-	if pageScanState ~= "idle" then
-		Scanner.StopPageScan("ah_closed")
-	end
+	FinishPageScan("cancelled", "ah_closed")
 	if fullState ~= "waiting" or fullSource ~= "own" then
 		return
 	end
@@ -1395,22 +1379,7 @@ function Scanner.ResetForTests()
 	ownListSettling = false
 	fullPartial = false
 	unfinishedByHouse = {}
-	pageScanState = "idle"
-	pageScanHouse = nil
-	pageScanCause = nil
-	pageScanStartMs = 0
-	pageScanOp = nil
-	pageScanPage = 0
-	pageScanTotalPages = 0
-	pageScanItems = {}
-	pageScanCount = 0
-	pageScanCursor = 0
-	pageScanGen = pageScanGen + 1
-	pageScanWaiting = nil
-	pageScanLedgerMark = nil
-	pageScanBrowseInvalid = false
-	pageScanRetries = 0
-	pageScanRestarts = 0
+	ResetPageScanState()
 	debugRowHook = nil
 	passiveRunning = false
 	externalIngestRunning = false
@@ -1646,339 +1615,229 @@ function Scanner.SetDebugRowHook(fn)
 	debugRowHook = type(fn) == "function" and fn or nil
 end
 
-local function CancelParkedPageRequest()
-	local gate = Agio.AH and Agio.AH.Gate
-	if gate and type(gate.CancelUser) == "function" then
-		gate.CancelUser(Agio.Enums.PurchaseRefusal.CANCELLED, function(kind)
-			return kind == "refresh"
-		end)
-	end
-end
+local PAGE_END_LOGS = {
+	done = { "fullscan.page.done", "Page reading finished (not a Full Scan)", "info" },
+	empty = { "fullscan.page.empty", "Page reading finished: the house has no auctions", "info" },
+	failed = { "fullscan.page.timeout", "Page reading ended: the server did not answer", "warn" },
+	cancelled = { "fullscan.page.stopped", "Page reading ended before the last page", "info" },
+}
 
-local function ResetPageScanState()
-	pageScanGen = pageScanGen + 1
-	pageScanState = "idle"
-	pageScanHouse = nil
-	pageScanCause = nil
-	pageScanOp = nil
-	pageScanItems = {}
-	pageScanCount = 0
-	pageScanPage = 0
-	pageScanTotalPages = 0
-	pageScanCursor = 0
-	pageScanWaiting = nil
-	pageScanLedgerMark = nil
-	pageScanBrowseInvalid = false
-	pageScanRetries = 0
-	pageScanRestarts = 0
-end
-
-FinishPageScan = function(outcome, reason, logEvent, logMsg, level)
+-- The one end of a page reading: nothing happens without a reading, so it is announced once. `info` joins the log record.
+---@param outcome "done"|"empty"|"failed"|"cancelled"
+---@param reason string
+---@param info table|nil
+---@return boolean ended, number itemsSaved
+FinishPageScan = function(outcome, reason, info)
 	if pageScanState == "idle" then
 		return false, 0
 	end
-	CancelParkedPageRequest()
-	local itemsSaved = pageScanCount
-	local house = pageScanHouse
-	local cause = pageScanCause
-	local op = pageScanOp
+	local itemsSaved, house, op, pages = pageScanCount, pageScanHouse, pageScanOp, pageScanPage
 	local durMs = math.max(0, NowMs() - pageScanStartMs)
 	ResetPageScanState()
 	if house then
-		if reason == "ah_closed" then
-			-- The cause stays: a request without an answer starts no turn, so "closed" would be cleared at once.
-			unfinishedByHouse[house] = cause or "closed"
-		elseif outcome == "done" or reason == "player_stop" or reason == "late_full_list" then
-			unfinishedByHouse[house] = nil
-		end
+		local finished = outcome == "done" or outcome == "empty" or reason == "player_stop"
+		unfinishedByHouse[house] = not finished and "pages" or nil
 	end
 	if house and itemsSaved > 0 and Agio.HouseLatest then
 		Agio.HouseLatest.Notify(house, nil, "pagescan")
 	end
-	Agio.Log(level or "info", "scanner", logEvent, logMsg, {
-		reason = reason,
-		itemsUpdated = itemsSaved,
-		house = house,
-	}, durMs, op)
+	local data = { reason = reason, itemsUpdated = itemsSaved, pages = pages, house = house }
+	for k, v in pairs(info or {}) do
+		data[k] = v
+	end
+	local log = PAGE_END_LOGS[outcome]
+	Agio.Log(log[3], "scanner", log[1], log[2], data, durMs, op)
 	EmitFullScanState()
-	EmitFullScanFinished(outcome, itemsSaved, { pageScan = true, partial = true })
+	EmitFullScanFinished(outcome, itemsSaved, {
+		pageScan = true, partial = true, source = "own", house = house, durationSec = durMs / 1000,
+	})
 	return true, itemsSaved
 end
 
+-- Any other browse query, of any kind and sender, takes the client's browse results: the reading ends (rule 1).
+local function OnBrowseSent(request, owner)
+	if owner ~= "pagescan" then
+		FinishPageScan("cancelled", "other_query", { request = request, owner = owner })
+	end
+end
+
+-- Saves the rows of the client's browse results after `fromPos` and returns how many rows the client holds. The key joins the
+-- levels of an item, so only the lowest price of the reading is saved.
+---@param fromPos number
+---@return number total
 local function RecordBrowseRows(fromPos)
-	local Api = Agio.AH and Agio.AH.Api
-	if not Api or type(Api.GetBrowseResults) ~= "function" then
-		return 0, 0
-	end
-	local raw = Api.GetBrowseResults()
-	if type(raw) ~= "table" then
-		return 0, 0
-	end
-	local total = #raw
-	local startIdx = math.max(1, (tonumber(fromPos) or 0) + 1)
-	if startIdx > total then
-		return 0, total
-	end
+	local Api = Agio.AH.Api
+	local raw = Api.GetBrowseResults() or {}
 	local house = pageScanHouse
 	local stamp = NowSec()
 	local todayKey = DayKey(stamp)
 	local history = WritesHistory(house) and HistoryNow("pagescan.write") or nil
-	local added = 0
-	for i = startIdx, total do
+	for i = fromPos + 1, #raw do
 		local entry = raw[i]
 		local itemKey = type(entry) == "table" and entry.itemKey or nil
-		if type(itemKey) == "table" and tonumber(itemKey.itemID) and itemKey.itemID > 0 then
-			local keyStr = Api.KeyString and Api.KeyString(itemKey) or ("i:" .. tostring(itemKey.itemID))
-			local minPrice = tonumber(entry.minPrice) or 0
-			local qty = tonumber(entry.totalQuantity) or 0
-			if minPrice > 0 then
+		local minPrice = itemKey and tonumber(entry.minPrice) or 0
+		if type(itemKey) == "table" and (tonumber(itemKey.itemID) or 0) > 0 and minPrice > 0 then
+			local key = Api.KeyString(itemKey)
+			local known = pageScanItems[key]
+			if not known then
+				pageScanCount = pageScanCount + 1
+			end
+			if not known or minPrice < known then
+				pageScanItems[key] = minPrice
 				if house and Agio.HouseLatest then
-					Agio.HouseLatest.RecordFor(house, keyStr, minPrice, stamp)
+					Agio.HouseLatest.RecordFor(house, key, minPrice, stamp)
 				end
 				if history then
-					history.RecordScan(keyStr, minPrice, qty, 1, todayKey, nil, nil, house)
+					history.RecordScan(key, minPrice, tonumber(entry.totalQuantity) or 0, 1, todayKey, nil, nil, house)
 				end
-				if not pageScanItems[keyStr] then
-					pageScanItems[keyStr] = true
-					pageScanCount = pageScanCount + 1
-				end
-				added = added + 1
 			end
 		end
 	end
-	return added, total
+	return #raw
 end
 
-local SendNextPageRequest
-
-SchedulePageResume = function(gen)
-	if not (_G.C_Timer and type(_G.C_Timer.After) == "function") then
-		return
-	end
-	_G.C_Timer.After(PAGE_SCAN_PAUSE_SEC, function()
-		Agio.SafeCall("scanner", "fullscan.page.resume", function()
-			if pageScanState == "idle" or gen ~= pageScanGen then
-				return
-			end
-			SendNextPageRequest()
-		end)
-	end)
+-- What holds the next page: the player's actions, the Sniper, a purchase, a waiting player request, the client's throttle, and
+-- before the first page an earlier browse query whose answer can still arrive. Asked before the gate, which logs each refusal.
+---@return boolean
+local function PageMustWait()
+	local Gate, Query = Agio.AH.Gate, Agio.AH.Query
+	return SniperActive() or ShouldPauseFullScan() or MessageSystemThrottled()
+		or Gate.IsPurchaseHeld() or Gate.HasWaitingUser()
+		or (pageScanPage == 0 and not Query.IsBrowseSettled())
 end
 
-local function ArmPageWatchdog(gen, kind)
-	if not (_G.C_Timer and type(_G.C_Timer.After) == "function") then
-		return
-	end
-	_G.C_Timer.After(PAGE_SCAN_TIMEOUT_SEC, function()
-		Agio.SafeCall("scanner", "fullscan.page.timeout", function()
-			if pageScanState == "idle" or gen ~= pageScanGen then
-				return
-			end
-			if pageScanRetries < PAGE_SCAN_MAX_RETRIES then
-				pageScanRetries = pageScanRetries + 1
-				Agio.Log("warn", "scanner", "fullscan.page.retry", "No browse answer; retrying page scan request", {
-					kind = kind,
-					retry = pageScanRetries,
-				}, PAGE_SCAN_TIMEOUT_SEC * 1000, pageScanOp)
-				if kind == "browse" then
-					pageScanBrowseInvalid = true
-				end
-				SendNextPageRequest()
-				return
-			end
-			FinishPageScan("failed", "timeout", "fullscan.page.timeout", "Page-by-page fallback stopped: server did not answer", "warn")
-		end)
-	end)
-end
+local RequestPage
 
-local function SendPageKind(kind)
-	local Query = Agio.AH and Agio.AH.Query
-	if not Query then
-		return false, "no_query"
-	end
-	if kind == "browse" then
-		local ok, reason = Query.Browse("", nil, nil, "pagescan")
-		if not ok then
-			return false, reason
-		end
-		pageScanGen = pageScanGen + 1
-		local gen = pageScanGen
-		pageScanWaiting = "browse"
-		pageScanBrowseInvalid = false
-		pageScanCursor = 0
-		pageScanLedgerMark = Query.BrowseLedger().sent
-		pageScanState = "running"
-		EmitFullScanState()
-		ArmPageWatchdog(gen, "browse")
-		return true, nil
-	end
-	local ok, reason = Query.RequestMoreBrowse("pagescan")
-	if not ok then
-		return false, reason
-	end
+-- Runs fn after `sec` unless another request, pause or end came first. A client with no timer ends the reading.
+local function PageTimer(sec, ctx, fn)
 	pageScanGen = pageScanGen + 1
 	local gen = pageScanGen
-	pageScanWaiting = "more"
+	local armed = Agio.AH.Api.After(sec, function()
+		Agio.SafeCall("scanner", ctx, function()
+			if pageScanState ~= "idle" and gen == pageScanGen then
+				fn()
+			end
+		end)
+	end)
+	if not armed then
+		FinishPageScan("cancelled", "no_timer")
+	end
+end
+
+local function WaitForPage()
+	local now = NowMs()
+	pageScanWaitMs = pageScanWaitMs or now
+	if now - pageScanWaitMs >= PAGE_WAIT_MAX_SEC * 1000 then
+		FinishPageScan("cancelled", "wait_limit")
+		return
+	end
+	if pageScanState ~= "paused" then
+		pageScanState = "paused"
+		EmitFullScanState()
+	end
+	PageTimer(PAGE_PAUSE_SEC, "fullscan.page.resume", RequestPage)
+end
+
+local function OnPageUnanswered()
+	if pageScanRetries >= PAGE_MAX_RETRIES then
+		FinishPageScan("failed", "no_answer")
+		return
+	end
+	pageScanRetries = pageScanRetries + 1
+	Agio.Log("warn", "scanner", "fullscan.page.retry", "No new rows for the page: asking again", {
+		page = pageScanPage + 1, retry = pageScanRetries,
+	}, PAGE_ANSWER_SEC * 1000, pageScanOp)
+	RequestPage()
+end
+
+-- Asks for the page after the ones read, or waits and asks for the same one later.
+RequestPage = function()
+	if PageMustWait() then
+		WaitForPage()
+		return
+	end
+	local Query, Refusal = Agio.AH.Query, Agio.Enums.PurchaseRefusal
+	local ok, reason
+	if pageScanPage == 0 then
+		ok, reason = Query.Browse("", nil, nil, "pagescan")
+	else
+		ok, reason = Query.RequestMoreBrowse("pagescan")
+	end
+	if reason == Refusal.BUSY or reason == Refusal.THROTTLED then
+		WaitForPage()
+		return
+	end
+	if not ok then
+		FinishPageScan("cancelled", "send_failed", { refusal = reason })
+		return
+	end
+	pageScanWaitMs = nil
 	pageScanState = "running"
 	EmitFullScanState()
-	ArmPageWatchdog(gen, "more")
-	return true, nil
+	PageTimer(PAGE_ANSWER_SEC, "fullscan.page.timeout", OnPageUnanswered)
 end
 
-SendNextPageRequest = function()
-	if pageScanState == "idle" then
+-- An answer of the reading's own query (the query service tells it from the others): its first page, or the next ones.
+---@param first boolean
+local function OnPageAnswer(first)
+	if pageScanState == "idle" or (pageScanPage == 0 and not first) then
 		return
 	end
-	if SniperActive() or ShouldPauseFullScan() then
-		pageScanState = "paused"
-		EmitFullScanState()
-		SchedulePageResume(pageScanGen)
-		return
+	if first then
+		pageScanPage, pageScanCursor = 0, 0
 	end
-	local needBrowse = (pageScanPage == 0) or pageScanBrowseInvalid
-	local kind = needBrowse and "browse" or "more"
-	local ok, reason = SendPageKind(kind)
-	if ok then
-		return
-	end
-	local gate = Agio.AH and Agio.AH.Gate
-	if gate and type(gate.ParkUser) == "function" then
-		local parkGen = pageScanGen
-		pageScanState = "paused"
-		EmitFullScanState()
-		gate.ParkUser("refresh", reason, function()
-			if pageScanState == "idle" or parkGen ~= pageScanGen then
-				return false
-			end
-			return SendPageKind(kind)
-		end, {
-			automatic = true,
-			onDrop = function(dropReason)
-				if pageScanState == "idle" or parkGen ~= pageScanGen then
-					return
-				end
-				FinishPageScan("failed", dropReason or "dropped", "fullscan.page.dropped", "Page-by-page fallback stopped: request dropped", "warn")
-			end,
-		})
-		return
-	end
-	FinishPageScan("failed", reason or "send_failed", "fullscan.page.failed", "Page-by-page fallback could not send browse query", "warn")
-end
-
-local function OnPageBrowseUpdated()
-	if pageScanState == "idle" or pageScanWaiting ~= "browse" then
-		return
-	end
-	if pageScanBrowseInvalid then
-		return
-	end
-	local Query = Agio.AH and Agio.AH.Query
-	local ledger = Query and type(Query.BrowseLedger) == "function" and Query.BrowseLedger() or nil
-	if ledger and pageScanLedgerMark and ledger.sent ~= pageScanLedgerMark then
-		return
-	end
-	pageScanWaiting = nil
-	pageScanLedgerMark = nil
-	pageScanRetries = 0
-	pageScanGen = pageScanGen + 1
-	pageScanPage = pageScanPage + 1
-	local added, total = RecordBrowseRows(0)
+	local total = RecordBrowseRows(pageScanCursor)
+	local grew = total > pageScanCursor
+	local full = Agio.AH.Api.HasFullBrowseResults() == true
 	pageScanCursor = total
-	local Api = Agio.AH and Agio.AH.Api
-	local full = Api and type(Api.HasFullBrowseResults) == "function" and Api.HasFullBrowseResults() == true
-	if total == 0 then
-		FinishPageScan("empty", "empty_browse", "fullscan.page.empty", "Page-by-page fallback returned no auctions", "info")
-		return
-	end
-	if full or not (Api and Api.Has and Api.Has("RequestMoreBrowseResults")) then
-		FinishPageScan("done", "complete", "fullscan.page.done", "Page-by-page fallback scan finished (not a Full Scan)", "info")
-		return
-	end
-	if added == 0 then
-		Agio.Log("debug", "scanner", "fullscan.page.zero_priced", "Browse page had no positive unit prices", { page = pageScanPage }, nil, pageScanOp)
-	end
-	EmitFullScanState()
-	SendNextPageRequest()
-end
-
-local function OnPageBrowseAdded()
-	if pageScanState == "idle" or pageScanWaiting ~= "more" or pageScanBrowseInvalid then
-		return
-	end
-	pageScanWaiting = nil
-	pageScanGen = pageScanGen + 1
-	local added, total = RecordBrowseRows(pageScanCursor)
-	pageScanCursor = total
-	local Api = Agio.AH and Agio.AH.Api
-	local full = Api and type(Api.HasFullBrowseResults) == "function" and Api.HasFullBrowseResults() == true
-	if full then
-		pageScanRetries = 0
+	if grew or full then
 		pageScanPage = pageScanPage + 1
-		FinishPageScan("done", "complete", "fullscan.page.done", "Page-by-page fallback scan finished (not a Full Scan)", "info")
-		return
+		pageScanRetries = 0
 	end
-	if added == 0 then
-		if pageScanRetries < PAGE_SCAN_MAX_RETRIES then
-			pageScanRetries = pageScanRetries + 1
-			SendNextPageRequest()
-			return
-		end
-		FinishPageScan("failed", "empty_page", "fullscan.page.timeout", "Page-by-page fallback stopped: empty page with more results pending", "warn")
-		return
+	if full then
+		FinishPageScan(total > 0 and "done" or "empty", "complete")
+	elseif grew then
+		RequestPage()
 	end
-	pageScanRetries = 0
-	pageScanPage = pageScanPage + 1
-	EmitFullScanState()
-	SendNextPageRequest()
+	-- Nothing new and more to come: the timer that is running asks again.
 end
 
---- Starts the optional page-by-page fallback scan offered after a 120 s timeout (#231).
---- Starts only on an explicit player click, sends real browse queries through Agio.AH.Query,
---- and never marks the house as fully scanned (#246).
+--- Starts the page reading that Continue offers after an unfinished Full Scan (#231): only on a player click, with normal
+--- browse queries. It never marks the house as fully scanned (#246).
 ---@return boolean started, string|nil reason
 function Scanner.StartPageScan()
+	local reason = nil
 	if pageScanState ~= "idle" or fullState ~= "idle" then
-		return false, "running"
+		reason = "running"
+	elseif not Agio.AH.Gate.IsAHOpen() then
+		reason = Agio.Enums.PurchaseRefusal.AH_CLOSED
+	elseif SniperActive() then
+		reason = "sniper"
 	end
-	if Agio.AH and Agio.AH.Gate and not Agio.AH.Gate.IsAHOpen() then
-		return false, Agio.Enums.PurchaseRefusal.AH_CLOSED
-	end
-	if SniperActive() then
-		return false, "sniper"
+	if reason then
+		Agio.Log("info", "scanner", "fullscan.page.blocked", "Page reading cannot start", { reason = reason })
+		return false, reason
 	end
 	EnsureGateListener()
-	pageScanHouse = OpenHouseNow()
-	pageScanCause = pageScanHouse and unfinishedByHouse[pageScanHouse] or nil
-	if pageScanHouse then
-		unfinishedByHouse[pageScanHouse] = nil
-	end
+	Agio.AH.Api.OnBrowseSent(OnBrowseSent)
+	ResetPageScanState()
 	pageScanState = "running"
+	pageScanHouse = OpenHouseNow()
 	pageScanStartMs = NowMs()
 	pageScanOp = Agio.NewOp and Agio.NewOp("pagescan") or nil
-	pageScanPage = 0
-	pageScanTotalPages = 0
-	pageScanItems = {}
-	pageScanCount = 0
-	pageScanCursor = 0
-	pageScanWaiting = nil
-	pageScanLedgerMark = nil
-	pageScanBrowseInvalid = false
-	pageScanRetries = 0
-	pageScanRestarts = 0
 	lastPlayerRequestMs = nil
 	giveWayStartedMs = nil
 	giveWayBlocked = false
-	Agio.Log("info", "scanner", "fullscan.page.started", "Started page-by-page fallback scan", { house = pageScanHouse }, nil, pageScanOp)
+	Agio.Log("info", "scanner", "fullscan.page.started", "Started the page reading", { house = pageScanHouse }, nil, pageScanOp)
 	EmitFullScanState()
-	SendNextPageRequest()
+	RequestPage()
 	return true, nil
 end
 
---- Stops an active page-by-page fallback scan, keeping already-read prices without marking the scan complete (#246).
----@param reason string|nil
+--- Stops the page reading by the player's wish: what was read is kept and Continue is not offered again.
 ---@return boolean stopped, number itemsSaved
-function Scanner.StopPageScan(reason)
-	return FinishPageScan("cancelled", reason or "player_stop", "fullscan.page.stopped", "Page-by-page fallback scan stopped (incomplete)", "info")
+function Scanner.StopPageScan()
+	return FinishPageScan("cancelled", "player_stop")
 end
 
 -- Test seam: puts the scanner into an unfinished/page-reading state for QA preview scenes.
@@ -1998,7 +1857,7 @@ function Scanner.SetOfferPageScanForTests(on, houseOverride)
 	if not house then
 		return
 	end
-	if on == "closed" or on == "timeout" then
+	if on == "closed" or on == "timeout" or on == "pages" then
 		unfinishedByHouse[house] = on
 	elseif on == true then
 		unfinishedByHouse[house] = "timeout"
@@ -2008,8 +1867,7 @@ function Scanner.SetOfferPageScanForTests(on, houseOverride)
 	EmitFullScanState()
 end
 
-Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnPageBrowseUpdated)
-Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnPageBrowseAdded)
+Agio.Events.On("AH_PAGE_SCAN_ANSWER", OnPageAnswer)
 
 -- Registered once at load, so the list is read whoever requested it (our press or another addon's scan).
 Agio.Events.RegisterWoWEvent("REPLICATE_ITEM_LIST_UPDATE", OnReplicateItemListUpdate)

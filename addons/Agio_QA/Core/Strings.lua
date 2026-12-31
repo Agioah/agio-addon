@@ -252,6 +252,10 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Full Scan: Continuar tras falta de respuesta",
 			en = "Full Scan: Continue after timeout",
 		},
+		t_fullscan_continue_pages = {
+			es = "Full Scan: Continuar tras una lectura por páginas incompleta",
+			en = "Full Scan: Continue after an incomplete page scan",
+		},
 		t_fullscan_page_reading = {
 			es = "Full Scan: leyendo por páginas",
 			en = "Full Scan: reading by pages",

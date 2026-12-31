@@ -44,6 +44,10 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "El servidor no respondió en %d s. Continuar leerá por páginas.",
 			en = "The server did not answer in %d s. Continue will read by pages.",
 		},
+		tip_continue_pages = {
+			es = "La lectura por páginas no llegó al final. Continuar empezará desde la primera página.",
+			en = "The page scan did not reach the end. Continue will start from the first page.",
+		},
 		tip_scan = {
 			es = "Lee todas las subastas de la casa abierta. Se puede repetir cada %d minutos.",
 			en = "Reads every auction of the open house. It can be repeated every %d minutes.",
@@ -266,6 +270,8 @@ function FullScan.TooltipText(status, block, lastScan)
 		local text
 		if status.unfinished == "closed" then
 			text = T("tip_continue_closed_pages")
+		elseif status.unfinished == "pages" then
+			text = T("tip_continue_pages")
 		else
 			local secs = (Agio.AuctionScanner and Agio.AuctionScanner.TIMEOUT_SEC) or 120
 			text = T("tip_continue_timeout_pages", secs)
@@ -315,7 +321,7 @@ function FullScan.FinishNotice(payload)
 		local items = math.floor(tonumber(payload.items) or 0)
 		message = T("notice_page_timeout", items)
 		return message, "warn"
-	elseif payload.pageScan == true and payload.outcome == "done" then
+	elseif payload.pageScan == true and (payload.outcome == "done" or payload.outcome == "empty") then
 		local items = math.floor(tonumber(payload.items) or 0)
 		local secs = math.floor((tonumber(payload.durationSec) or 0) + 0.5)
 		message = T("notice_page_done", items, secs)

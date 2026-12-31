@@ -185,18 +185,51 @@ local function NoteBrowseSent()
 	browseSent = browseSent + 1
 end
 
+-- The page reading of the scanner (owner "pagescan"): the number in the ledger of its last query, and whether the results the
+-- client holds now are of the reading. The answers come in the order of the queries, so the number of an answer names its query.
+local pageScanSent = nil
+local pageScanResults = false
+
+local function EmitPageScanAnswer(first)
+	if pageScanResults then
+		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", first)
+	end
+end
+
 --- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
 local function OnBrowseAnswer()
 	browseAnswered = math.min(browseAnswered + 1, browseSent)
+	pageScanResults = pageScanSent ~= nil and browseAnswered == pageScanSent
+	EmitPageScanAnswer(true)
 end
 
---- The Auction House closed: no answer of an earlier query arrives any more.
+local function OnBrowseMore()
+	EmitPageScanAnswer(false)
+end
+
+--- True while the browse results the client holds are of the scanner's page reading, also after the reading ended: a browse
+--- event is then no answer to a list of the player. The views ask it at the top of their browse handlers.
+---@return boolean
+function Query.IsPageScanAnswer()
+	return pageScanResults
+end
+
+--- True when no answer of an earlier browse query can arrive any more: all were answered, or the last one is lost.
+---@return boolean
+function Query.IsBrowseSettled()
+	local now = _G.GetTime and _G.GetTime() or 0
+	return browseAnswered >= browseSent or (lastBrowseAt ~= nil and now - lastBrowseAt >= BROWSE_LOST_SEC)
+end
+
+--- The Auction House closed: no answer of an earlier query arrives any more. The results the client holds stay whose they were.
 local function OnBrowseHouseClosed()
 	browseAnswered = browseSent
+	pageScanSent = nil
 end
 
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowseAnswer)
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnBrowseMore)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnBrowseHouseClosed)
 end
 
@@ -244,9 +277,12 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 		filters = filtersArr,
 		itemClassFilters = classFilters,
 	}
-	local ok = Api.SendBrowseQuery(query)
+	local ok = Api.SendBrowseQuery(query, owner)
 	if ok then
 		NoteBrowseSent()
+		if owner == "pagescan" then
+			pageScanSent = browseSent
+		end
 	end
 	return ok
 end
@@ -269,7 +305,7 @@ function Query.RequestMoreBrowse(owner)
 	if not gateOk then
 		return false, refusal
 	end
-	return Api.RequestMoreBrowseResults() == true, nil
+	return Api.RequestMoreBrowseResults(owner) == true, nil
 end
 
 --- Item keys one price refresh batch carries: the limit of one SearchForItemKeys request.

@@ -3768,6 +3768,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 	-- Live C_AuctionHouse event handlers
 	if Agio.Events and Agio.Events.RegisterWoWEvent then
 		local function HandleBrowseResults()
+			-- An answer of the page reading, on time or late, never enters a list of the player (#231).
+			if Agio.AH.Query.IsPageScanAnswer() then return end
 			-- The answer of a check (OfferCheck) of a silent search is its own: it never fills Categories nor the price refresh.
 			local fresh = nil
 			if N.offerCheck and N.offerCheck.IsChecking() then
