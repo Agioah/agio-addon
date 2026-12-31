@@ -1562,6 +1562,14 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
     for 15 s, `BROWSE_LOST_SEC`), or when the answer is the same as the one before, which belonged to something else (the game may
     repeat an event), or when it holds less than another answer of the same request. Then the batch goes on waiting. An answer
     in doubt only for being equal is asked again 3.5 s later, and an equal answer to that new request proves it.
+  - **Open questions.** The core keeps which browse queries can still be answered (`Query.OpenBrowsesAtAnswer`, the ones that were
+    open when the answer came). A module closes its own query (`Query.CloseBrowse`) as soon as it has its answer or gives it up:
+    the Sniper (also on a pause, a stop or a new scan), the check of a clicked item, a price refresh and a batch. The Sniper and a
+    single search cannot tell their answers apart, so an answer closes their oldest open query, except when its items were asked
+    for by somebody else by their keys (`Query.CloseAnsweredBrowse`). An answer that comes after its module gave up is unknown.
+    A single search that another search replaced stays open for its 15 s.
+  - **A late page.** More results of an answer (`AUCTION_HOUSE_BROWSE_RESULTS_ADDED`) prove a batch only when that batch waits and
+    asked for the rest of its answer. Otherwise they are a page of an earlier search: only their quotes are taken.
   - **A partial answer** asks the game for the rest of the same batch, at once and before any other batch.
   - **Tries.** A batch is asked 3 times at most. Only a request the game accepted is a try. A refused one (throttle, a purchase, a
     price refresh) is sent again after 0.5 s four times and then every 5 s; after 30 refusals in a row the job ends.

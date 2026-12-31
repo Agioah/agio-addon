@@ -2107,7 +2107,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 			end,
 			more = N.RequestMore,
 			sent = function() return Query.BrowseLedger().sent end,
-			open = Query.OpenBrowses,
+			open = Query.OpenBrowsesAtAnswer,
 			close = Query.CloseBrowse,
 			after = After,
 			-- Each answer is read by a page job of its own: the rows are converted over frames, and an item is listed once.
@@ -2182,6 +2182,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				browseAwaiting = sent ~= false
 				if browseAwaiting then
 					N.known.sent = Agio.AH.Query.BrowseLedger().sent
+					N.known.asked = N.known.asked or {}
+					N.known.asked[#N.known.asked + 1] = N.known.sent
 					if job.pages == 0 then
 						After(FIRST_PAGE_SEC, job.watch)
 					end
@@ -2275,7 +2277,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		if job and job.multi then
 			local answer = Agio.AH.Query.BeginBrowseAnswer(0)
 			if answer then
-				Agio.MODULES.SearchBatches.Answer(job.multi, answer, Agio.AH.Query.IsBrowseRepeated())
+				Agio.MODULES.SearchBatches.Answer(job.multi, answer, Agio.AH.Query.IsBrowseRepeated(), Agio.AH.Query.IsBrowseMore())
 			end
 			return
 		end
@@ -2301,6 +2303,11 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 		end
 		N.known.cancelledBatches = nil
 		browseAwaiting = false
+		-- The answer can be the one of an earlier search of the player: the oldest question is closed first. The event of an answer
+		-- that comes twice closes none.
+		if N.known.asked and not Agio.AH.Query.IsBrowseMore() and not Agio.AH.Query.IsBrowseRepeated() then
+			Agio.AH.Query.CloseAnsweredBrowse(N.known.asked)
+		end
 		KB.Answer(job, session, session.full)
 	end
 	end

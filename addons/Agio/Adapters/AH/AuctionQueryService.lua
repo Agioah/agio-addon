@@ -172,13 +172,20 @@ local lastBrowseClean = false
 local lastBrowseAt = nil
 local lastBrowseGap = nil -- the seconds between the last query sent and the one before it
 -- The numbers of the queries that may still be answered, oldest first (Query.OpenBrowses). The game does not say which question an
--- answer belongs to, so with two open an answer closes none: each leaves after BROWSE_LOST_SEC, or when its owner knows (CloseBrowse).
+-- answer belongs to, so with two open an answer closes none here: its owner closes its own once it has its answer or gives up
+-- (CloseBrowse, CloseAnsweredBrowse). One that nobody closes leaves after BROWSE_LOST_SEC.
 local openBrowses = {}
 local openBrowseAt = {} -- when each of them was sent, by number
+-- The searches by item keys of the last BROWSE_LOST_SEC, open or not, oldest first: { number, at, keys }. They tell whose items an
+-- answer holds.
+local keySearches = {}
+-- The questions that were open when the last answer came: what its listeners close while they handle it does not change it.
+local openAtAnswer = {}
 -- What the last browse answer held, and whether the one before held the same: the client may send the event of an answer twice.
 -- false: unknown (more results of the same query, or an answer too long to compare).
 local lastBrowseContent = false ---@type string|false
 local lastBrowseRepeated = false
+local lastBrowseMore = false -- the last event brought more results of an answer (AUCTION_HOUSE_BROWSE_RESULTS_ADDED)
 local COMPARED_ENTRIES = 200
 
 --- The queries whose time is over get no answer any more.
@@ -186,10 +193,57 @@ local function DropOldBrowses(now)
 	while openBrowses[1] and now - openBrowseAt[openBrowses[1]] >= BROWSE_LOST_SEC do
 		openBrowseAt[table.remove(openBrowses, 1)] = nil
 	end
+	while keySearches[1] and now - keySearches[1].at >= BROWSE_LOST_SEC do
+		table.remove(keySearches, 1)
+	end
+end
+
+--- True when a search by item keys asked for every item of the answer.
+local function AskedForAll(search, raw)
+	local asked = {}
+	for i = 1, #search.keys do
+		asked[search.keys[i].itemID or 0] = true
+	end
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		if not asked[type(key) == "table" and key.itemID or -1] then
+			return false
+		end
+	end
+	return true
+end
+
+--- True when the answer in the client can be the one of that query. A search by item keys names only the items it asked for, and
+--- an answer whose items a search by keys asked for is not the one of a search by text or category. An empty answer can be anyone's.
+local function CanAnswer(number)
+	local raw = Api.GetBrowseResults() or {}
+	if #raw == 0 then
+		return true
+	end
+	local others = false
+	for i = 1, #keySearches do
+		local search = keySearches[i]
+		if search.number == number then
+			return AskedForAll(search, raw)
+		end
+		others = others or AskedForAll(search, raw)
+	end
+	return not others
+end
+
+--- Keeps which questions could have sent the answer that comes now.
+local function NoteOpenAtAnswer()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	-- A new table: a listener may still hold the list of the answer before.
+	openAtAnswer = {}
+	for i = 1, #openBrowses do
+		openAtAnswer[i] = openBrowses[i]
+	end
 end
 
 --- Counts a browse query that the client accepted.
-local function NoteBrowseSent()
+---@param itemKeys table[]|nil the item keys it asks for
+local function NoteBrowseSent(itemKeys)
 	local now = _G.GetTime and _G.GetTime() or 0
 	if browseAnswered < browseSent and lastBrowseAt and now - lastBrowseAt >= BROWSE_LOST_SEC then
 		Agio.Log("debug", "ah.query", "browse.lost", "Browse queries with no answer given up", { count = browseSent - browseAnswered })
@@ -201,6 +255,9 @@ local function NoteBrowseSent()
 	browseSent = browseSent + 1
 	DropOldBrowses(now)
 	openBrowses[#openBrowses + 1], openBrowseAt[browseSent] = browseSent, now
+	if itemKeys then
+		keySearches[#keySearches + 1] = { number = browseSent, at = now, keys = itemKeys }
+	end
 end
 
 --- What the client's browse results hold, as one text; false when they are too many to compare.
@@ -221,24 +278,26 @@ end
 --- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
 local function OnBrowseAnswer()
 	browseAnswered = math.min(browseAnswered + 1, browseSent)
+	lastBrowseMore = false
 	local content = BrowseContent()
 	lastBrowseRepeated = content ~= false and content == lastBrowseContent
 	lastBrowseContent = content
-	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
-	if #openBrowses == 1 and not lastBrowseRepeated then
+	NoteOpenAtAnswer()
+	if #openBrowses == 1 and not lastBrowseRepeated and CanAnswer(openBrowses[1]) then
 		openBrowses, openBrowseAt = {}, {}
 	end
 end
 
 --- More results of the same query arrived: it is no repeat, and nothing is read for it.
 local function OnBrowseMore()
-	lastBrowseContent, lastBrowseRepeated = false, false
+	lastBrowseContent, lastBrowseRepeated, lastBrowseMore = false, false, true
+	NoteOpenAtAnswer()
 end
 
 --- The Auction House closed: no answer of an earlier query arrives any more.
 local function OnBrowseHouseClosed()
 	browseAnswered = browseSent
-	openBrowses, openBrowseAt = {}, {}
+	openBrowses, openBrowseAt, keySearches, openAtAnswer = {}, {}, {}, {}
 	lastBrowseContent, lastBrowseRepeated = false, false
 end
 
@@ -267,19 +326,51 @@ function Query.OpenBrowses()
 	return openBrowses
 end
 
+--- The numbers of the queries that could have sent the browse answer that just came, oldest first: every listener of the event
+--- reads the same list, also after another one closed its question.
+---@return number[] read only
+function Query.OpenBrowsesAtAnswer()
+	return openAtAnswer
+end
+
 --- True when the browse answer that just came holds the same as the one before: it may be the same event, sent twice.
 ---@return boolean
 function Query.IsBrowseRepeated()
 	return lastBrowseRepeated
 end
 
---- That query gets no answer any more: it was answered, or its time is over.
+--- True when the event that just came brought more results of an answer, not a new answer.
+---@return boolean
+function Query.IsBrowseMore()
+	return lastBrowseMore
+end
+
+--- That query gets no answer any more: its owner has the answer, or has given up.
 ---@param number number
+---@return boolean closed false when it was not open
 function Query.CloseBrowse(number)
 	for i = 1, #openBrowses do
 		if openBrowses[i] == number then
 			table.remove(openBrowses, i)
 			openBrowseAt[number] = nil
+			return true
+		end
+	end
+	return false
+end
+
+--- An answer came for an owner that cannot tell which of its queries it answers: the oldest one it can be of is closed. An answer
+--- with the items that somebody else asked for by their keys closes none.
+---@param numbers number[] the owner's queries, oldest first; the ones that are no longer open are removed
+function Query.CloseAnsweredBrowse(numbers)
+	for i = #numbers, 1, -1 do
+		if not openBrowseAt[numbers[i]] then
+			table.remove(numbers, i)
+		end
+	end
+	for i = 1, #numbers do
+		if CanAnswer(numbers[i]) then
+			Query.CloseBrowse(table.remove(numbers, i))
 			return
 		end
 	end
@@ -380,7 +471,7 @@ function Query.SearchItemKeys(itemKeys)
 	end
 	local ok = Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
 	if ok then
-		NoteBrowseSent()
+		NoteBrowseSent(itemKeys)
 	end
 	return ok
 end

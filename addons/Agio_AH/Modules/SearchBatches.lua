@@ -44,8 +44,8 @@ end
 ---   send(keys) -> ok, reason: asks the game for the items of a batch
 ---   more() -> ok, reason: asks the game for the rest of the last answer
 ---   sent() -> number: the number of the last browse query sent (Query.BrowseLedger)
----   open() -> number[]: the browse queries of anybody that may still be answered (Query.OpenBrowses)
----   close(number): that query was answered (Query.CloseBrowse)
+---   open() -> number[]: the browse queries of anybody that could have sent the answer that came (Query.OpenBrowsesAtAnswer)
+---   close(number): that query has its answer (Query.CloseBrowse)
 ---   after(seconds, fn): runs fn later
 ---   read(session, done): lists the live quotes of an answer over frames, then calls done
 ---   wanted(again) -> boolean: the player needs more rows (`again`: the batch was asked before)
@@ -215,6 +215,7 @@ local function Send(job, b)
 	b.heard, b.unproved, b.moreAt, b.most = false, false, nil, 0
 	b.number = job.deps.sent()
 	job.own[b.number] = true
+	b.numbers[#b.numbers + 1] = b.number
 	job.current, job.asking, job.started, job.refusals = b, false, true, 0
 	local send = { batch = b }
 	job.sends[#job.sends + 1] = send
@@ -284,7 +285,8 @@ function SearchBatches.Start(job, hits, perBatch, makeKey)
 			if not b or b.size >= perBatch then
 				b = {
 					index = #job.batches + 1, state = STATE.NOT_SENT, tries = 0, size = 0, keys = {}, hits = {}, names = {}, got = {},
-					gotCount = 0, heard = false, unproved = false, resting = false, moreAt = nil, most = 0, echoTry = nil, number = nil,
+					gotCount = 0, heard = false, unproved = false, resting = false, moreAt = nil, most = 0, doubtTry = nil,
+					number = nil, numbers = {},
 				}
 				job.batches[b.index] = b
 			end
@@ -362,6 +364,10 @@ local function Prove(job, b, how)
 			break
 		end
 	end
+	-- The batch has its answer: none of its questions stays open for the next search.
+	for i = 1, #b.numbers do
+		job.deps.close(b.numbers[i])
+	end
 	if job.current == b then
 		job.current = nil
 		job.token = job.token + 1
@@ -403,7 +409,8 @@ end
 ---@param job table
 ---@param session table from Query.BeginBrowseAnswer(0)
 ---@param repeated boolean the answer before it was the same one
-function SearchBatches.Answer(job, session, repeated)
+---@param added boolean|nil the event brings more results of an answer, not a new answer
+function SearchBatches.Answer(job, session, repeated, added)
 	if job.cancelled then
 		return
 	end
@@ -412,7 +419,7 @@ function SearchBatches.Answer(job, session, repeated)
 	if not b then
 		Log("info", "stale", "An answer of another question was ignored", { entries = #raw, reason = reason })
 		job.lastFor = nil
-		if reason ~= "empty" and not repeated then
+		if reason ~= "empty" and not repeated and not added then
 			CloseOther(job)
 		end
 		return
@@ -426,12 +433,16 @@ function SearchBatches.Answer(job, session, repeated)
 		end
 	end
 	local grew = b.gotCount > before
+	-- More results nobody asked for this batch are a late page of an earlier search.
+	local latePage = added == true and not (job.current == b and b.moreAt)
 	-- A full answer never holds less than another answer of the same request.
 	local shorter = #raw < b.most
-	b.most = math.max(b.most, #raw)
-	-- Two earlier questions can repeat the same answer, so an equal one is no proof in the try that was in doubt: the next try is.
-	local echo = repeated and (job.lastFor ~= b or b.echoTry == b.tries)
-	b.echoTry = echo and b.tries or nil
+	if not latePage then
+		b.most = math.max(b.most, #raw)
+	end
+	-- The same answer can come again from the earlier question it was in doubt for, so an equal one is no proof in the try that was
+	-- in doubt: the next try is.
+	local echo = repeated and (job.lastFor ~= b or b.doubtTry == b.tries)
 	job.lastFor = b
 	job.silent = 0
 	b.heard = true
@@ -448,6 +459,12 @@ function SearchBatches.Answer(job, session, repeated)
 	if b.gotCount >= b.size then
 		return Prove(job, b, "complete")
 	end
+	if latePage then
+		Log("info", "doubtful", "A late page of an earlier search holds items of a batch: only its quotes are taken", {
+			batch = b.index, try = b.tries, live = b.gotCount, items = b.size, page = true,
+		})
+		return
+	end
 	if not session.full then
 		if job.current == b then
 			AskMore(job, b, #raw, grew)
@@ -455,6 +472,7 @@ function SearchBatches.Answer(job, session, repeated)
 		return
 	end
 	local other = shorter or OtherCouldAnswer(job, b, #raw == 0)
+	b.doubtTry = (echo or other) and b.tries or nil
 	if not echo and not other then
 		return Prove(job, b, "full")
 	end

@@ -62,6 +62,8 @@ local statusMessage = nil
 local listeners = {}
 
 local queryToken = 0
+-- The numbers of the browse queries of the scan that have no answer yet, oldest first (Query.BrowseLedger).
+local openQuestions = {}
 local catQueue = {}
 local catCursor = 1
 local currentCat = nil
@@ -1032,6 +1034,19 @@ local function ProcessSearchResults()
 	SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_reviewed", candidateIdx, #candidates, #results))
 end
 
+-- A browse query of the scan went out: its number is kept until it has its answer or the scan gives it up.
+local function NoteQuestion()
+	openQuestions[#openQuestions + 1] = Agio.AH.Query.BrowseLedger().sent
+end
+
+-- The scan gave up its browse queries (no answer in time, a pause, a stop, a new scan): none of them stays open.
+local function GiveUpQuestions()
+	for i = 1, #openQuestions do
+		Agio.AH.Query.CloseBrowse(openQuestions[i])
+	end
+	openQuestions = {}
+end
+
 local function Watchdog(myToken, what)
 	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
 		_G.C_Timer.After(WATCHDOG_SEC, function()
@@ -1042,6 +1057,7 @@ local function Watchdog(myToken, what)
 				local catName = (currentCat and currentCat.name) or "Global"
 				Agio.Log("warn", "ah.sniper", "browse.watchdog", "Sniper browse timed out", { category = currentCat and currentCat.name })
 				queryToken = queryToken + 1
+				GiveUpQuestions()
 				retryAt = 0
 				keyBatchPending = false
 				-- No answer in time confirms nothing: the rows of the timed-out category go until a live browse confirms them.
@@ -1163,6 +1179,10 @@ local function AccumulateBrowseItems(fresh)
 end
 
 local function OnBrowseResults(eventName)
+	-- Also when the scan went on already (it took an answer of somebody else): this can be the answer of its query.
+	if eventName ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and #openQuestions > 0 then
+		Agio.AH.Query.CloseAnsweredBrowse(openQuestions)
+	end
 	if state ~= STATE_QUERYING then
 		return
 	end
@@ -1363,6 +1383,7 @@ local function RestartRun()
 		return
 	end
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	catCursor = 1
 	currentCat = catQueue[1]
@@ -1496,6 +1517,7 @@ local function Step()
 				WaitTurn()
 				return
 			end
+			NoteQuestion()
 			retryAt = 0
 			Watchdog(myToken, catName)
 			return
@@ -1512,6 +1534,7 @@ local function Step()
 			WaitTurn()
 			return
 		end
+		NoteQuestion()
 		moreBrowseRequests = 0
 		retryAt = 0
 		Watchdog(myToken, catName)
@@ -1555,6 +1578,7 @@ local function EnsureRuntimeHooks()
 		Agio.Events.RegisterWoWEvent("COMMODITY_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
+			GiveUpQuestions()
 			-- Every lot in the list was read from this house, so closing it empties the list, whatever the state of the scan.
 			-- The scan keeps its place (its candidates are searched again when the house opens); a row comes back only when
 			-- its lot is still for sale.
@@ -1749,6 +1773,7 @@ function SniperEngine.Pause(reason)
 		FinishCandidate()
 	end
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	SetState(STATE_PAUSED, reason or Agio.Strings.T("ah_sniper", "status_paused"))
 end
@@ -1768,6 +1793,7 @@ end
 
 function SniperEngine.Stop(reason)
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	currentCat = nil
 	currentCandidate = nil
@@ -1799,6 +1825,7 @@ end
 --- to the test's own event and frame functions.
 function SniperEngine.ResetForTests()
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	state = STATE_IDLE
 	statusMessage = nil
 	eventsBound = false
