@@ -2333,6 +2333,190 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	-- ---------------------------------------------------------------------
+	-- Continue (#231): each case starts at the window's button and at a real end of the scan, never at a test seam
+	-- ---------------------------------------------------------------------
+
+	-- Runs fn(ctl, timers) with a house that opens and closes, a clock and a browse that only counts its requests.
+	local function WithContinue(opts, fn)
+		local savedHouse, savedTime = Agio.AH.GetOpenHouseKey, _G.time
+		local saved = { Has = Api.Has, SendBrowseQuery = Api.SendBrowseQuery, GetBrowseResults = Api.GetBrowseResults,
+			HasFullBrowseResults = Api.HasFullBrowseResults, IsMessageSystemReady = Api.IsMessageSystemReady }
+		local t0 = now
+		local ctl = { house = "horde", clock = 1700009000, browses = 0, replicates = 0 }
+		Agio.AH.GetOpenHouseKey = function() return ctl.house end
+		_G.time = function() return ctl.clock end
+		Api.Has = function(name)
+			if name == "SendBrowseQuery" or name == "HasFullBrowseResults" then
+				return true
+			end
+			return saved.Has(name)
+		end
+		Api.SendBrowseQuery = function()
+			ctl.browses = ctl.browses + 1
+			return true
+		end
+		Api.GetBrowseResults = function()
+			return { { itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 20 } }
+		end
+		Api.HasFullBrowseResults = function() return true end
+		Api.IsMessageSystemReady = function() return true end
+		function ctl.Wait(sec)
+			now, ctl.clock = now + sec, ctl.clock + sec
+		end
+		function ctl.Close()
+			ctl.house = nil
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
+		end
+		function ctl.Open(house)
+			ctl.house = house
+			Gate.SetStateForTests(true, false)
+			Agio.Events.Emit("FULL_SCAN_STATE", Scanner.GetFullScanStatus())
+		end
+		function ctl.Click()
+			AssertTrue(scanBtn:IsEnabled(), "the button takes the click")
+			scanBtn:GetScript("OnClick")(scanBtn)
+		end
+		function ctl.Label()
+			return scanBtn._label:GetText()
+		end
+		local ok, err = pcall(RunScan, opts, function(timers)
+			local replicate = Api.ReplicateItems
+			Api.ReplicateItems = function()
+				ctl.replicates = ctl.replicates + 1
+				return replicate()
+			end
+			Agio.Events.Emit("FULL_SCAN_STATE", Scanner.GetFullScanStatus())
+			fn(ctl, timers)
+		end)
+		for name, orig in pairs(saved) do
+			Api[name] = orig
+		end
+		Agio.AH.GetOpenHouseKey, _G.time, now = savedHouse, savedTime, t0
+		Locale("enUS")
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	-- The 120 s of a request pass without an answer.
+	local function NoAnswer(ctl, timers)
+		ctl.Click()
+		ctl.Wait(120)
+		for _, t in ipairs(timers) do
+			if t.sec == 120 and not t.fired then
+				t.fired = true
+				t.cb()
+			end
+		end
+	end
+
+	-- The Auction House closes 12 s after the press, before the list arrives.
+	local function CutScan(ctl)
+		ctl.Click()
+		ctl.Wait(12)
+		ctl.Close()
+	end
+
+	Test("Full Scan Continue (#231): a scan cut by closing keeps Continue for its house only, and the click reads by pages", function()
+		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl)
+			AssertEq(ctl.Label(), "Full Scan", "a normal button first")
+			CutScan(ctl)
+			ctl.Open("neutral")
+			AssertEq(ctl.Label(), "Full Scan", "another house does not show Continue")
+			ctl.Close()
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Continue", "the house of the cut scan does")
+			AssertEq(ctl.browses, 0, "nothing starts by itself")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()),
+				"The scan was cut off when the Auction House closed. Continue will read by pages.\nYou can scan again in 15 min.", "the tooltip in English")
+			Locale("esES")
+			Agio.Events.Emit("FULL_SCAN_STATE", Scanner.GetFullScanStatus())
+			AssertEq(ctl.Label(), "Continuar", "the label in Spanish")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
+				"El escaneo se cortó al cerrar la subasta. Continuar leerá por páginas.", "the tooltip in Spanish")
+			Locale("enUS")
+			ctl.Click()
+			AssertEq(ctl.browses, 1, "the turn is spent: the click sends a normal search")
+			AssertEq(ctl.replicates, 1, "and does not ask for the full list again")
+			AssertEq(ctl.Label(), "Stop", "the button stops the reading")
+		end)
+	end)
+
+	Test("Full Scan Continue (#231): with the turn free again the button is a Full Scan that asks for the full list", function()
+		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl)
+			CutScan(ctl)
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Continue", "Continue while the turn is spent")
+			ctl.Wait(900)
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Full Scan", "a normal Full Scan once it is free")
+			ctl.Click()
+			AssertEq(ctl.replicates, 2, "the click asks for the full list again")
+			AssertEq(ctl.browses, 0, "without a search")
+		end)
+	end)
+
+	Test("Full Scan Continue (#231): after no answer it reads by pages, and closing in the middle offers it again", function()
+		WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl, timers)
+			NoAnswer(ctl, timers)
+			AssertEq(ctl.Label(), "Continue", "no answer in 120 s offers Continue")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
+				"The server did not answer in 120 s. Continue will read by pages.", "the tooltip in English")
+			Locale("esES")
+			AssertEq(FullScanStatus.TooltipText(Scanner.GetFullScanStatus()):match("^[^\n]+"),
+				"El servidor no respondió en 120 s. Continuar leerá por páginas.", "the tooltip in Spanish")
+			Locale("enUS")
+			ctl.Click()
+			AssertEq(ctl.browses, 1, "the click reads by pages")
+			ctl.Close()
+			AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "the close ends the reading")
+			ctl.Open("horde")
+			AssertEq(ctl.Label(), "Continue", "Continue again")
+			ctl.Click()
+			AssertEq(ctl.browses, 2, "the pages start again")
+			AssertEq(ctl.replicates, 1, "the full list is not asked for again")
+		end)
+	end)
+
+	Test("Full Scan Continue (#231): a reading that ends or that the player stops goes back to Full Scan", function()
+		for _, case in ipairs({ "finished", "stopped" }) do
+			WithContinue({ rows = TWO_ITEMS, readable = false }, function(ctl, timers)
+				NoAnswer(ctl, timers)
+				ctl.Click()
+				AssertEq(ctl.Label(), "Stop", case .. ": reading")
+				if case == "finished" then
+					Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+				else
+					ctl.Click()
+				end
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", case .. ": the reading is over")
+				AssertEq(ctl.Label(), "Full Scan", case .. ": no Continue is left")
+			end)
+		end
+	end)
+
+	Test("Full Scan Continue (#231): a list cut while it arrives offers it, a list that was complete at the close does not", function()
+		for _, case in ipairs({ { events = 1, label = "Continue" }, { events = 2, label = "Full Scan" } }) do
+			WithContinue({ rows = TWO_ITEMS }, function(ctl, timers)
+				ctl.Click()
+				for _ = 1, case.events do
+					ctl.Wait(0.1)
+					Scanner.HandleReplicateListForTests()
+				end
+				if case.events > 1 then
+					ctl.Wait(0.4)
+				end
+				ctl.Close()
+				FireSettle(timers)
+				RunTimers(timers)
+				AssertEq(finished[1].outcome, case.events > 1 and "done" or "cancelled", case.events .. " events: how the scan ended")
+				ctl.Open("horde")
+				AssertEq(ctl.Label(), case.label, case.events .. " events: the button")
+			end)
+		end
+	end)
+
 	-- Put the client back for the tests that run after this file.
 	_G.CreateFrame, _G.GetTime, _G.GetLocale, _G.UIParent = realCreateFrame, realGetTime, realGetLocale, realUIParent
 	Agio.Kit.Notify = realNotify

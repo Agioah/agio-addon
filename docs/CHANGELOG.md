@@ -9,8 +9,7 @@ What changed for players in each version. The section of a version is also its t
 - Agio reads the prices that AHDB and Auctionator have already saved, by itself, when one of them is installed. They only fill
   what Agio does not know yet: a price read by Agio or by Agio Sync always wins when it is newer. They also fill the empty
   days of the price chart (#100).
-- TradeSkillMaster prices are read through Agio_Import with their real date, following the same 14-day limit and Full Scan
-  absence rules as AHDB and Auctionator (#230).
+- The prices of TradeSkillMaster are read in the same way, with their real date (#230).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
 
@@ -25,8 +24,9 @@ What changed for players in each version. The section of a version is also its t
 - On a trial account it says at once that a Full Scan does not work, instead of waiting two minutes (#227).
 - If the Auction House closes while the list is still arriving, the prices already read are kept, but the scan is no longer
   counted as complete (#246).
-- When a Full Scan gets no answer in 120 s, Agio offers to read page by page with normal searches on your click. It gives way
-  while you act, can be stopped without marking a partial read as complete, and still accepts a late full list (#231).
+- When the Auction House closes in the middle of a Full Scan, or the server does not answer in 120 s, the button says
+  **Continue**: it reads the auctions page by page with normal searches. It only starts with your click, gives way while you
+  act and can be stopped. It does not count as a complete Full Scan (#231).
 
 ### Sniper
 

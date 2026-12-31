@@ -1310,15 +1310,10 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
-		if liveStatus and (liveStatus.offerPageScan == true or liveStatus.unfinished ~= nil) then
-			if liveStatus.unfinished == "closed" and (liveStatus.remainingCooldown or 0) <= 0 then
-				local ok = Agio.AuctionScanner.StartFullScan()
-				if ok then
-					Agio.Kit.Notify(FullScanText("start_started"), "info")
-				end
-			elseif Agio.AuctionScanner.StartPageScan then
-				Agio.AuctionScanner.StartPageScan()
-			end
+		-- Continue reads by pages. A cut scan whose turn is free again is not offered here: the status has already cleared it,
+		-- so the press below asks for the full list.
+		if liveStatus and liveStatus.offerPageScan == true then
+			Agio.AuctionScanner.StartPageScan()
 			SyncFullScanButton()
 			return
 		end

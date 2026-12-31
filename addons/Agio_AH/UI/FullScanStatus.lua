@@ -196,7 +196,7 @@ function FullScan.ButtonLocked(status)
 	return Running(status) or status.otherAddon == true or (status.remainingCooldown or 0) > 0
 end
 
--- Label of the bottom Full Scan button: "Full Scan", or "Scan pages" when offered after timeout, or "Stop" while reading pages.
+-- Label of the bottom Full Scan button: "Full Scan", "Continue" while the last scan of the open house is unfinished, or "Stop" while reading pages.
 ---@param status table|nil
 ---@return string
 function FullScan.ButtonLabel(status)

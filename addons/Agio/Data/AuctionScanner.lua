@@ -85,6 +85,7 @@ local PAGE_SCAN_PAUSE_SEC = 0.5
 local unfinishedByHouse = {}
 local pageScanState = "idle" -- "idle" | "running" | "paused"
 local pageScanHouse = nil
+local pageScanCause = nil -- why the reading was offered ("closed" | "timeout"): offered again when the Auction House closes in the middle
 local pageScanStartMs = 0
 local pageScanOp = nil
 local pageScanPage = 0
@@ -1396,6 +1397,7 @@ function Scanner.ResetForTests()
 	unfinishedByHouse = {}
 	pageScanState = "idle"
 	pageScanHouse = nil
+	pageScanCause = nil
 	pageScanStartMs = 0
 	pageScanOp = nil
 	pageScanPage = 0
@@ -1657,6 +1659,7 @@ local function ResetPageScanState()
 	pageScanGen = pageScanGen + 1
 	pageScanState = "idle"
 	pageScanHouse = nil
+	pageScanCause = nil
 	pageScanOp = nil
 	pageScanItems = {}
 	pageScanCount = 0
@@ -1677,12 +1680,14 @@ FinishPageScan = function(outcome, reason, logEvent, logMsg, level)
 	CancelParkedPageRequest()
 	local itemsSaved = pageScanCount
 	local house = pageScanHouse
+	local cause = pageScanCause
 	local op = pageScanOp
 	local durMs = math.max(0, NowMs() - pageScanStartMs)
 	ResetPageScanState()
 	if house then
 		if reason == "ah_closed" then
-			unfinishedByHouse[house] = "closed"
+			-- The cause stays: a request without an answer starts no turn, so "closed" would be cleared at once.
+			unfinishedByHouse[house] = cause or "closed"
 		elseif outcome == "done" or reason == "player_stop" or reason == "late_full_list" then
 			unfinishedByHouse[house] = nil
 		end
@@ -1943,6 +1948,7 @@ function Scanner.StartPageScan()
 	end
 	EnsureGateListener()
 	pageScanHouse = OpenHouseNow()
+	pageScanCause = pageScanHouse and unfinishedByHouse[pageScanHouse] or nil
 	if pageScanHouse then
 		unfinishedByHouse[pageScanHouse] = nil
 	end
