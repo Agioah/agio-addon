@@ -402,7 +402,15 @@ function PriceEngine.GetAvailability()
 	local webHistory = adapter ~= nil and type(adapter.HasWebHistory) == "function" and adapter.HasWebHistory() or false
 	local imports = Agio.Imports
 	local extDetected = imports ~= nil and type(imports.IsDetected) == "function" and imports.IsDetected("tradeskillmaster") == true or false
-	local extHasData = imports ~= nil and extDetected and type(imports.HasData) == "function" and imports.HasData("tradeskillmaster") == true or false
+	-- B4: Check the adapter directly when Agio_Import is disabled or its reader failed so real data never triggers a no-app notice.
+	local extHasData = false
+	if extDetected then
+		if imports ~= nil and type(imports.HasData) == "function" and imports.HasData("tradeskillmaster") == true then
+			extHasData = true
+		elseif adapter ~= nil and type(adapter.HasExternalData) == "function" and adapter.HasExternalData() == true then
+			extHasData = true
+		end
+	end
 	return {
 		provider = provider,
 		providerSource = provider and (stats and stats.source or "provider") or nil,

@@ -1370,20 +1370,15 @@ local function ReadExternalApiItem(key)
 	end
 	local lowest = PositiveCopper(Query("DBMinBuyout"))
 	local typical = PositiveCopper(Query("DBMarket"))
-	local recent = PositiveCopper(Query("DBRecent"))
 	local longTerm = PositiveCopper(Query("DBHistorical"))
-	local numAuctions = Query("DBNumAuctions")
-	local listings = (type(numAuctions) == "number" and numAuctions > 0) and math.floor(numAuctions + 0.5) or nil
 	local sold = Query("DBRegionSoldPerDay")
-	if not (lowest or typical or recent or longTerm or listings or sold) then
+	if not (lowest or typical or longTerm or sold) then
 		return nil
 	end
 	return {
 		lowest = lowest,
 		typical = typical,
-		recent = recent,
 		longTerm = longTerm,
-		listings = listings,
 		salesPerDay = sold,
 		source = "provider",
 		fromApp = true,
@@ -1391,6 +1386,7 @@ local function ReadExternalApiItem(key)
 end
 
 --- Reads the external addon's house-scoped item row (own house only; region values excluded).
+--- Also reads DBRecent and DBNumAuctions for Agio_Import when desktop app data with a timestamp is present.
 ---@param key string
 ---@return table|nil
 function Bridge.ReadExternalApiItem(key)
@@ -1398,12 +1394,28 @@ function Bridge.ReadExternalApiItem(key)
 	if not row then
 		return nil
 	end
+	local recent, listings = nil, nil
+	if HasExternalApi() then
+		local root = _G[EXT_SURFACE_NAME]
+		local id = ParseExtItemID(key)
+		if id and type(root) == "table" and type(root.GetCustomPriceValue) == "function" then
+			local itemStr = "i:" .. tostring(id)
+			local okR, vR = Agio.SafeCall("provider", "external.recent", root.GetCustomPriceValue, "DBRecent", itemStr)
+			if okR then
+				recent = PositiveCopper(vR)
+			end
+			local okN, vN = Agio.SafeCall("provider", "external.listings", root.GetCustomPriceValue, "DBNumAuctions", itemStr)
+			if okN and type(vN) == "number" and vN > 0 then
+				listings = math.floor(vN + 0.5)
+			end
+		end
+	end
 	return {
 		lowest = row.lowest,
 		median = row.typical,
-		recent = row.recent,
+		recent = recent,
 		longTerm = row.longTerm,
-		listings = row.listings,
+		listings = listings,
 	}
 end
 

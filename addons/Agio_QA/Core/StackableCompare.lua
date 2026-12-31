@@ -122,15 +122,78 @@ function QA.CompareStackable(searchRows, fullRows)
 end
 
 --- Single entry point for dev tools (including a future /ag qa command).
+--- Runs comparison against provided `searchRows` synchronously, or walks the 10 items via Agio.AH.Query.SearchItem
+--- when `searchRows` is nil and delivers `(rows, report)` to `onDone`. Never writes to chat.
 ---@param searchRows table<number, table>|nil
 ---@param fullRows table<number, table>|nil
----@return table[] rows, string report
-function QA.RunStackableCheck(searchRows, fullRows)
-	local rows, report = QA.CompareStackable(searchRows, fullRows)
-	if Agio.Print then
-		Agio.Print(report)
+---@param onDone fun(rows: table[], report: string)|nil
+---@return table[]|nil rows, string|nil report
+function QA.RunStackableCheck(searchRows, fullRows, onDone)
+	if type(searchRows) == "table" then
+		local rows, report = QA.CompareStackable(searchRows, fullRows)
+		if type(onDone) == "function" then
+			onDone(rows, report)
+		end
+		return rows, report
 	end
-	return rows, report
+	local full = type(fullRows) == "table" and fullRows or lastFullScan
+	if next(full) == nil then
+		QA.StartStackableCapture()
+		return nil, "capture_started"
+	end
+	local query = Agio.AH and Agio.AH.Query
+	local api = Agio.AH and Agio.AH.Api
+	if not (query and type(query.SearchItem) == "function" and api) then
+		local rows, report = QA.CompareStackable({}, full)
+		if type(onDone) == "function" then
+			onDone(rows, report)
+		end
+		return rows, report
+	end
+	local collected = {}
+	local idx = 1
+	local function Finish()
+		if type(onDone) == "function" then
+			local rows, report = QA.CompareStackable(collected, full)
+			onDone(rows, report)
+		end
+	end
+	local function Step()
+		local item = DEFAULT_ITEMS[idx]
+		if not item then
+			Finish()
+			return
+		end
+		idx = idx + 1
+		local ok = query.SearchItem({ itemID = item.id, itemLevel = 0, itemSuffix = 0 }, "qa_stackable")
+		if not ok then
+			Finish()
+			return
+		end
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0.5, function()
+				local results = type(api.GetCommoditySearchResults) == "function" and api.GetCommoditySearchResults(item.id) or nil
+				if type(results) == "table" and #results > 0 then
+					local minP, qty = nil, 0
+					for i = 1, #results do
+						local r = results[i]
+						local p = tonumber(r.unitPrice)
+						local q = tonumber(r.quantity) or 0
+						if p and p > 0 and (not minP or p < minP) then
+							minP = p
+						end
+						qty = qty + q
+					end
+					collected[item.id] = { min = minP, totalQty = qty, listings = #results }
+				end
+				Step()
+			end)
+		else
+			Step()
+		end
+	end
+	Step()
+	return nil, "running"
 end
 
 QA.STACKABLE_ITEMS = DEFAULT_ITEMS

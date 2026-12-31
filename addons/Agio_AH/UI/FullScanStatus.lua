@@ -34,7 +34,7 @@ if Agio.Strings and Agio.Strings.Register then
 		phase_no_answer = { es = "Sin respuesta del servidor, esperando", en = "No answer from the server, waiting" },
 		phase_page_scan = { es = "Leyendo por páginas...", en = "Reading page by page..." },
 		button_idle = { es = "Full Scan", en = "Full Scan" },
-		button_page_scan = { es = "Buscar por páginas", en = "Scan pages" },
+		button_page_scan = { es = "Por páginas", en = "By pages" },
 		button_page_stop = { es = "Detener", en = "Stop" },
 		tip_scan = {
 			es = "Lee todas las subastas de la casa abierta. Se puede repetir cada %d minutos.",

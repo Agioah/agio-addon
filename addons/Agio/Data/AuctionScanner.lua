@@ -79,6 +79,7 @@ local debugRowHook = nil -- optional dev row hook; nil in normal play
 -- Page-by-page fallback state after a 120 s Full Scan timeout (#231). Starts only on player click.
 local PAGE_SCAN_TIMEOUT_SEC = 10
 local PAGE_SCAN_MAX_RETRIES = 2
+local PAGE_SCAN_MAX_RESTARTS = 2
 local PAGE_SCAN_PAUSE_SEC = 0.5
 local offerPageScan = false
 local pageScanState = "idle" -- "idle" | "running" | "paused"
@@ -95,6 +96,7 @@ local pageScanWaiting = nil -- "browse" | "more" | nil
 local pageScanLedgerMark = nil -- Query.BrowseLedger().sent right after our own SendBrowseQuery
 local pageScanBrowseInvalid = false -- true when a player browse/search superseded our browse buffer
 local pageScanRetries = 0 -- consecutive unanswered / stalled attempts on the current request
+local pageScanRestarts = 0 -- consecutive restarts from page 1 caused by player browse/search
 
 -- Passive Daily Scanner runtime state
 local passiveRunning = false
@@ -431,7 +433,7 @@ local function ShouldPauseFullScan()
 	return false
 end
 
-local SchedulePageResume
+local SchedulePageResume, FinishPageScan
 
 local function OnGateRequestSent(kind)
 	if not GIVE_WAY_KINDS[kind] then
@@ -449,6 +451,11 @@ local function OnGateRequestSent(kind)
 			pageScanWaiting = nil
 			pageScanLedgerMark = nil
 			pageScanGen = pageScanGen + 1
+			if pageScanRestarts >= PAGE_SCAN_MAX_RESTARTS then
+				FinishPageScan("cancelled", "player_browse_limit", "fullscan.page.stopped", "Page-by-page fallback stopped after repeated player searches", "info")
+				return
+			end
+			pageScanRestarts = pageScanRestarts + 1
 			pageScanState = "paused"
 			EmitFullScanState()
 			SchedulePageResume(pageScanGen)
@@ -918,8 +925,9 @@ end
 local function OnReplicateItemListUpdate()
 	replicateGen = replicateGen + 1
 	replicateEvents = replicateEvents + 1
-	-- A late full list always wins over a pending page-scan offer or an active page-by-page fallback (#231).
-	if offerPageScan or pageScanState ~= "idle" then
+	-- Only stop the page scan / clear the offer when the late full list is actually readable with items (B5).
+	local LateApi = Agio.AH and Agio.AH.Api
+	if (offerPageScan or pageScanState ~= "idle") and LateApi and LateApi.CanReadReplicated() and (LateApi.GetNumReplicateItems() or 0) > 0 then
 		if pageScanState ~= "idle" then
 			Scanner.StopPageScan("late_full_list")
 		end
@@ -1378,6 +1386,7 @@ function Scanner.ResetForTests()
 	pageScanLedgerMark = nil
 	pageScanBrowseInvalid = false
 	pageScanRetries = 0
+	pageScanRestarts = 0
 	debugRowHook = nil
 	passiveRunning = false
 	externalIngestRunning = false
@@ -1636,9 +1645,10 @@ local function ResetPageScanState()
 	pageScanLedgerMark = nil
 	pageScanBrowseInvalid = false
 	pageScanRetries = 0
+	pageScanRestarts = 0
 end
 
-local function FinishPageScan(outcome, reason, logEvent, logMsg, level)
+FinishPageScan = function(outcome, reason, logEvent, logMsg, level)
 	if pageScanState == "idle" then
 		return false, 0
 	end
@@ -1917,6 +1927,10 @@ function Scanner.StartPageScan()
 	pageScanLedgerMark = nil
 	pageScanBrowseInvalid = false
 	pageScanRetries = 0
+	pageScanRestarts = 0
+	lastPlayerRequestMs = nil
+	giveWayStartedMs = nil
+	giveWayBlocked = false
 	Agio.Log("info", "scanner", "fullscan.page.started", "Started page-by-page fallback scan", { house = pageScanHouse }, nil, pageScanOp)
 	EmitFullScanState()
 	SendNextPageRequest()

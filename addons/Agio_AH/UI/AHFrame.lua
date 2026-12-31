@@ -1295,18 +1295,19 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_no_scanner"), "error")
 			return
 		end
-		local sniper = Agio.MODULES and Agio.MODULES.SniperEngine
-		if sniper and sniper.IsActive and sniper.IsActive() then
-			Agio.Log("info", "ah", "fullscan.press.refused", "Full Scan press refused: the Sniper is active", { reason = "sniper" })
-			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
-			return
-		end
 		local liveStatus = (Agio.AuctionScanner.GetFullScanStatus and Agio.AuctionScanner.GetFullScanStatus()) or fullScanStatus
+		-- Stop works even while the Sniper is running (B1).
 		if liveStatus and (liveStatus.pageScan == "running" or liveStatus.pageScan == "paused") then
 			if Agio.AuctionScanner.StopPageScan then
 				Agio.AuctionScanner.StopPageScan("player_stop")
 			end
 			SyncFullScanButton()
+			return
+		end
+		local sniper = Agio.MODULES and Agio.MODULES.SniperEngine
+		if sniper and sniper.IsActive and sniper.IsActive() then
+			Agio.Log("info", "ah", "fullscan.press.refused", "Full Scan press refused: the Sniper is active", { reason = "sniper" })
+			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
 		if liveStatus and liveStatus.offerPageScan == true then

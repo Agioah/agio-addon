@@ -53,7 +53,15 @@ local function Read(houseKey, itemKey)
 		return nil
 	end
 	local mp = Provider()
-	local fn = mp and mp.ReadExternalApiItem
+	if not mp then
+		return nil
+	end
+	-- B2/B3: Without a real timestamp from the desktop app file, never invent "now" and never issue extra API calls.
+	local dlTime = (type(mp.GetExternalDownloadTime) == "function" and tonumber(mp.GetExternalDownloadTime())) or 0
+	if dlTime <= 0 then
+		return nil
+	end
+	local fn = mp.ReadExternalApiItem
 	if type(fn) ~= "function" then
 		return nil
 	end
@@ -61,7 +69,7 @@ local function Read(houseKey, itemKey)
 	if type(row) ~= "table" then
 		return nil
 	end
-	row.at = NowSec()
+	row.at = dlTime
 	return row
 end
 

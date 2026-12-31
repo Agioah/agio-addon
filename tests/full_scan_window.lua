@@ -2177,7 +2177,7 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(st.offerPageScan, true, "offerPageScan is true after 120 s timeout")
 				AssertEq(browseSent, 0, "no browse sent before player click")
 				AssertEq(FullScanStatus.ButtonLocked(st), false, "button unlocked for offer")
-				AssertEq(FullScanStatus.ButtonLabel(st), "Scan pages", "button says Scan pages")
+				AssertEq(FullScanStatus.ButtonLabel(st), "By pages", "button says By pages")
 
 				-- 2. Click the REAL window button -> sends SendBrowseQuery
 				AssertTrue(btn:IsEnabled(), "button is enabled before click")
@@ -2261,22 +2261,42 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(timeoutKind, "warn", "lost-answer notice is warn")
 				AssertTrue(timeoutMsg:find("did not answer", 1, true) ~= nil, "clear lost-answer notice")
 
-				-- 8. Stop button stops cleanly without marking complete
+				-- 8. Stop button works even while the Sniper is active (B1) and never calls MarkFullScan
 				Scanner.SetOfferPageScanForTests(true)
 				btn:GetScript("OnClick")(btn)
 				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan started")
+				local savedSniper = Agio.MODULES and Agio.MODULES.SniperEngine
+				Agio.MODULES = Agio.MODULES or {}
+				Agio.MODULES.SniperEngine = { IsActive = function() return true end }
 				btn:GetScript("OnClick")(btn)
-				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "Stop button stops page scan")
+				Agio.MODULES.SniperEngine = savedSniper
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "Stop button stops page scan even while Sniper runs")
 				AssertEq(finished[#finished].outcome, "cancelled", "Stop emits cancelled")
 				AssertEq(markFullCalled, false, "Stop never calls MarkFullScan")
 
-				-- 9. Late full list clears offer / stops page scan
+				-- 8b. Repeated player browse queries stop the page scan instead of restarting at page 1 forever (B1)
+				Scanner.SetOfferPageScanForTests(true)
+				btn:GetScript("OnClick")(btn)
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan started for restart limit")
+				Agio.AH.Query.Browse("p1", nil, nil, "browse")
+				Agio.AH.Query.Browse("p2", nil, nil, "browse")
+				Agio.AH.Query.Browse("p3", nil, nil, "browse")
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "page scan stops after repeated player browses")
+				AssertEq(finished[#finished].outcome, "cancelled", "restart cap emits cancelled")
+
+				-- 9. Late EMPTY replicate list leaves offer/pages untouched (B5); late READABLE list stops them
 				Scanner.SetOfferPageScanForTests(true)
 				btn:GetScript("OnClick")(btn)
 				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "page scan active")
+				-- RunScan was created with readable = false: late empty/unreadable list must NOT cancel page scan
 				Scanner.HandleReplicateListForTests()
-				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "late full list stops page scan")
-				AssertEq(Scanner.GetFullScanStatus().offerPageScan, false, "late full list clears offer")
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "running", "unreadable/empty late list keeps page scan running")
+				local savedCanRead = Api.CanReadReplicated
+				Api.CanReadReplicated = function() return true end
+				Scanner.HandleReplicateListForTests()
+				Api.CanReadReplicated = savedCanRead
+				AssertEq(Scanner.GetFullScanStatus().pageScan, "idle", "late readable full list stops page scan")
+				AssertEq(Scanner.GetFullScanStatus().offerPageScan, false, "late readable full list clears offer")
 			end)
 		end)
 		Restore()
