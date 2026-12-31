@@ -483,13 +483,14 @@ end
 
 _G.CreateFrame = NewFrame
 
--- A label's width as the client measures it: a font string of the stub is about 7 px per character. Other objects have no
--- measure (nil), as before.
+-- A label's width as the client measures it: a font string of the stub is about 7 px per character. The colour codes are not
+-- drawn, so they take no room. Other objects have no measure (nil), as before.
 function FrameProto:GetStringWidth()
 	if self.__type ~= "FontString" then
 		return nil
 	end
-	return #tostring(self.__text or "") * 7
+	local drawn = tostring(self.__text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	return #drawn * 7
 end
 
 -- A label's height as the client measures it: one line of its font size (size * 1.25 px). The stub does not wrap text.
