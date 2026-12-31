@@ -823,18 +823,84 @@ return function(ctx)
 			AssertEq(Imports.Get("horde", "i:9003").lowest, 700, "AHDB of yesterday wins over undated TSM")
 			AssertEq(Imports.Get("horde", "i:9003").quantity, 40, "AHDB quantity preserved")
 			AssertEq(Imports.Get("horde", "i:9003").lowestFrom, "AHDB", "source is AHDB")
-			-- B3: GetPrice must make at most 4 calls to TSM_API (no more than 4a35603)
-			local calls = 0
-			_G.TSM_API = {
-				GetCustomPriceValue = function(src, itemStr)
-					calls = calls + 1
-					if itemStr == "i:9004" then return tsmValues[src] end
-					return nil
-				end,
-			}
-			PE.GetPrice("i:9004", TODAY)
-			AssertTrue(calls <= 4, "GetPrice must not make more than 4 TSM_API calls (got " .. tostring(calls) .. ")")
 			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
+		end)
+	end)
+
+	-- The real adapter answers here (WithEnv replaces its readers): the app's file dates the house, the addon's API has the item.
+	-- body(calls): the API calls so far, as "source item".
+	local function WithRealAdapter(downloadTime, body)
+		local Bridge = Agio.MarketProvider
+		local real = {}
+		for _, name in ipairs({ "GetItemPrices", "GetHouseItemPrices" }) do
+			real[name] = Bridge[name]
+		end
+		local savedCurrent, savedLoaded = Agio.Characters.GetCurrent, _G.IsAddOnLoaded
+		local savedRules, savedAddOns, savedCVar = _G.C_GameRules, _G.C_AddOns, _G.GetCVar
+		local calls = {}
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					calls[#calls + 1] = src .. " " .. itemStr
+					return ({ DBMinBuyout = 1000, DBMarket = 1500, DBHistorical = 1400, DBRegionSoldPerDay = 12.5 })[src]
+				end,
+			},
+		}, function()
+			for name, fn in pairs(real) do
+				Bridge[name] = fn
+			end
+			_G.C_GameRules, _G.C_AddOns = nil, nil
+			_G.IsAddOnLoaded = function() return false end
+			_G.GetCVar = function(name) return name == "Portal" and "US" or nil end
+			Agio.Characters.GetCurrent = function() return { faction = "Horde", realm = "Normal" } end
+			Bridge.ResetForTests()
+			local ok, err = pcall(function()
+				if downloadTime then
+					Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde", "return {downloadTime=" .. downloadTime
+						.. ",fields={\"itemString\",\"minBuyout\"},data={{9100,6U}}}") -- 222 in base 32
+				end
+				LoadTsmReader()
+				body(calls)
+			end)
+			Agio.Characters.GetCurrent, _G.IsAddOnLoaded, _G.GetCVar = savedCurrent, savedLoaded, savedCVar
+			_G.C_GameRules, _G.C_AddOns = savedRules, savedAddOns
+			Bridge.ResetForTests()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end
+
+	Test("Import (#230): the main price takes the other addon's price only with a date of at most 14 days", function()
+		for _, case in ipairs({
+			{ name = "no date" }, { name = "20 days", days = 20 }, { name = "1 day", days = 1, lowest = 1000, typical = 1500, file = 222 },
+		}) do
+			WithRealAdapter(case.days and NOW - case.days * 86400, function()
+				local pe = PE.GetPrice("i:9101", TODAY)
+				AssertEq(pe.lowest, case.lowest, case.name .. ": the lowest")
+				AssertEq(pe.typical, case.typical, case.name .. ": the market value")
+				AssertEq(pe.lowestAgeDays, case.lowest and case.days or nil, case.name .. ": the age")
+				AssertEq(pe.lowestFrom, case.lowest and "TradeSkillMaster" or nil, case.name .. ": through the reader of every source")
+				AssertEq(pe.longTerm, nil, case.name .. ": nothing else of the addon")
+				local quote = PE.GetHouseQuote("i:9101", "horde")
+				AssertEq(quote and quote.lowest, case.lowest, case.name .. ": the quote of the house says the same")
+				AssertEq(PE.GetPrice("i:9100", TODAY).lowest, case.file, case.name .. ": the item of the app's file")
+			end)
+		end
+	end)
+
+	Test("Import (#230): one price asks the other addon 3 times, and once when its prices have no date", function()
+		WithRealAdapter(NOW - 3600, function(calls)
+			AssertEq(PE.GetPrice("i:9101", TODAY).lowest, 1000, "the price of the addon")
+			table.sort(calls)
+			AssertEq(table.concat(calls, ", "), "DBMarket i:9101, DBMinBuyout i:9101, DBRegionSoldPerDay i:9101",
+				"the lowest, the market value and the demand, each once")
+		end)
+		WithRealAdapter(nil, function(calls)
+			PE.GetPrice("i:9101", TODAY)
+			AssertEq(table.concat(calls, ", "), "DBRegionSoldPerDay i:9101", "with no date only the demand is asked for")
 		end)
 	end)
 end

@@ -35,10 +35,13 @@ return function(ctx)
 	local DATA = { "minBuyout", "numAuctions", "marketValueRecent" }
 	local SALE = { "regionSale", "regionSoldPerDay", "regionSalePercent" }
 
+	-- The clock of these tests: some hours after the newest file they use, which is so inside the 14-day limit.
+	local NOW = 1728010800
+
 	-- Runs `body` as a Horde character of the Normal house in the US, with no other price addon. Login(false) forgets who the
 	-- character is, as before the login. Everything is restored, also after an error.
 	local function WithCharacter(body)
-		local names = { "C_GameRules", "GetCVar", "C_CVar", "C_AddOns", "IsAddOnLoaded", API }
+		local names = { "time", "C_GameRules", "GetCVar", "C_CVar", "C_AddOns", "IsAddOnLoaded", API }
 		local before = {}
 		for i = 1, #names do
 			before[names[i]] = rawget(_G, names[i])
@@ -49,6 +52,7 @@ return function(ctx)
 		local ok, err = pcall(function()
 			_G.C_GameRules, _G.C_CVar, _G.C_AddOns, _G[API] = nil, nil, nil, nil
 			_G.IsAddOnLoaded = function() return false end
+			_G.time = function() return NOW end
 			_G.GetCVar = function(name) return name == "Portal" and "US" or nil end
 			Agio.Characters.GetCurrent = function()
 				return known and { faction = "Horde", realm = "Normal" } or {}
@@ -145,22 +149,26 @@ return function(ctx)
 		end)
 	end)
 
-	Test("Desktop-app data: an item without a price of the house asks the other addon", function()
+	Test("Desktop-app data: the other addon is asked for the demand only, and only when nobody else has it (#230)", function()
 		WithCharacter(function()
 			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(1728000000, DATA, { { 13468, 222, 2, 223 } }))
 			Bridge.IngestExternalAppData("AUCTIONDB_REGION_SALE", REGION, Block(1728000000, SALE, { { 13464, 1, 2500, 5 } }))
 			local asked = {}
 			_G[API] = {
 				GetCustomPriceValue = function(source, item)
-					asked[item] = true
-					return source == "DBMarket" and 777 or nil
+					asked[#asked + 1] = item .. " " .. source
+					return 777
 				end,
 			}
 			AssertEq(Bridge.GetItemPrices("i:13468").typical, 223, "the file has the price")
-			AssertEq(asked["i:13468"], nil, "so the addon is not asked")
 			local got = Bridge.GetItemPrices("i:13464")
-			AssertEq(got and got.typical, 777, "the addon's price of the house")
-			AssertEq(got and got.salesPerDay, 2.5, "with the region's demand")
+			AssertEq(got and got.typical, nil, "an undated price of the addon never enters here")
+			AssertEq(got and got.salesPerDay, 2.5, "the file has the region's demand")
+			AssertEq(#asked, 0, "so the addon is not asked")
+			got = Bridge.GetItemPrices("i:13465")
+			AssertEq(got and got.salesPerDay, 777, "an item the file does not know: the demand of the addon")
+			AssertEq(got and (got.lowest or got.typical or got.longTerm), nil, "and no price")
+			AssertEq(table.concat(asked, ","), "i:13465 DBRegionSoldPerDay", "with one call")
 		end)
 	end)
 
@@ -256,7 +264,7 @@ return function(ctx)
 			AssertEq(got and got.listings, 2, "numAuctions")
 			AssertEq(got and got.source, "provider", "source")
 			AssertEq(Bridge.GetItemPrices("i:13464").typical, 8, "the recent value when there is no market value")
-			AssertEq(Bridge.GetItemPrices("i:765").lowest, 12, "a commodity of the region-wide house")
+			AssertEq(Bridge.GetItemPrices("i:765"), nil, "a commodity price of the region is not a price of the house")
 			AssertEq(Bridge.GetExternalDownloadTime(), 1728003600, "the newest price block; a broken one does not count")
 		end)
 	end)
@@ -320,7 +328,7 @@ return function(ctx)
 
 			local dl1 = 1728000000 -- 2024-10-04 00:00:00 UTC -> day 20000, hour 480000
 			local day1 = math.floor(dl1 / 86400)
-			Bridge.IngestExternalAppData("AUCTIONDB_COMMODITY_DATA", REGION,
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE,
 				[[return {downloadTime=1728000000,fields={"itemString","minBuyout","numAuctions","marketValueRecent"},data={{13468,1000,3,2000}}}]])
 			Agio.History365.MarkViewed("i:13468", day1)
 
@@ -336,7 +344,7 @@ return function(ctx)
 			Agio.History365.RecordScan("i:13468", 900, 45, 7, day1)
 
 			-- Newer downloadTime (next hour) updates hourly & daily mkt while preserving user scan qty/listings
-			Bridge.IngestExternalAppData("AUCTIONDB_COMMODITY_DATA", REGION,
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE,
 				[[return {downloadTime=1728003600,fields={"itemString","minBuyout","numAuctions","marketValueRecent"},data={{13468,1100,4,2500}}}]])
 			local r3 = Agio.AuctionScanner.RunExternalIngestForTests()
 			AssertEq(r3.skipped, false, "newer downloadTime ingested")
@@ -435,7 +443,7 @@ return function(ctx)
 		end)
 	end)
 
-	Test("Desktop-app data without a date (price API) keeps the age of Agio Sync", function()
+	Test("Desktop-app data: a price with no date is no price, and it takes no age from Agio Sync (#230)", function()
 		WithCharacter(function()
 			FreshHistory()
 			local today = H.TodayKey()
@@ -449,10 +457,54 @@ return function(ctx)
 			}
 			WithSyncBook({ [99477] = { typical = 1024 } }, 1, function()
 				local pe = PE.GetPrice("i:13477", today)
-				AssertEq(pe.typical, 950, "the API's market value")
-				AssertEq(pe.typicalAgeDays, 1, "no date in the API: the age of Agio Sync, as before")
-				AssertEq(pe.typicalSource, "provider", "fresh by that age")
+				AssertEq(pe.typical, nil, "the API's undated market value")
+				AssertEq(pe.lowest, nil, "the API's undated lowest")
+				AssertEq(pe.typicalAgeDays, nil, "no price, no age")
 			end)
+			Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(0, DATA, { { 13482, 222, 2, 223 } }))
+			AssertEq(PE.GetPrice("i:13482", today).lowest, nil, "a file with no date")
+		end)
+	end)
+
+	Test("Desktop-app file: 14 days are the limit, for the own house and for the other faction's (#230)", function()
+		for _, case in ipairs({ { days = 14, counts = true }, { days = 15, counts = false }, { days = 20, counts = false } }) do
+			WithCharacter(function()
+				FreshHistory()
+				local at = NOW - case.days * 86400
+				local name = case.days .. " days"
+				Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(at, DATA, { { 13483, 222, 2, 223 } }))
+				Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Alliance", Block(at, DATA, { { 13483, 333, 2, 334 } }))
+				Bridge.IngestExternalAppData("AUCTIONDB_REGION_SALE", REGION, Block(at, SALE, { { 13483, 1, 2500, 5 } }))
+				local pe = PE.GetPrice("i:13483", H.TodayKey())
+				AssertEq(pe.lowest, case.counts and 222 or nil, name .. ": the lowest")
+				AssertEq(pe.typical, case.counts and 223 or nil, name .. ": the market value")
+				AssertEq(pe.lowestAgeDays, case.counts and case.days or nil, name .. ": its age")
+				AssertEq(pe.salesPerDay, 2.5, name .. ": the demand is no price and stays")
+				local own, other = PE.GetHouseQuote("i:13483", "horde"), PE.GetHouseQuote("i:13483", "alliance")
+				AssertEq(own and own.lowest, case.counts and 222 or nil, name .. ": the own house")
+				AssertEq(other and other.lowest, case.counts and 333 or nil, name .. ": the other house")
+				AssertEq(PE.HasMarketData("horde"), case.counts, name .. ": market data of the own house")
+				AssertEq(PE.HasMarketData("alliance"), case.counts, name .. ": market data of the other house")
+				AssertEq(#Bridge.GetExternalHouseKeys("horde"), case.counts and 1 or 0, name .. ": the items of the house")
+			end)
+		end
+	end)
+
+	Test("Desktop-app file: a region block gives neither a price nor a date to the house (#230)", function()
+		WithCharacter(function()
+			FreshHistory()
+			local ingest = Bridge.IngestExternalAppData
+			AssertEq(ingest("AUCTIONDB_COMMODITY_DATA", REGION, Block(NOW, DATA, { { 13484, 55, 1, 66 }, { 13485, 55, 1, 66 } })), false, "not kept")
+			ingest("AUCTIONDB_COMMODITY_SCAN_STAT", REGION, Block(NOW, { "marketValue" }, { { 13484, 66 } }))
+			ingest("AUCTIONDB_COMMODITY_HISTORICAL", REGION, Block(NOW, { "historical" }, { { 13484, 77 } }))
+			local pe = PE.GetPrice("i:13484", H.TodayKey())
+			AssertEq(pe.lowest or pe.typical or pe.longTerm, nil, "only region blocks: no price")
+			AssertEq(PE.GetHouseQuote("i:13484", "horde"), nil, "nor a quote of the house")
+			AssertEq(PE.HasMarketData("horde"), false, "nor market data")
+			ingest("AUCTIONDB_NON_COMMODITY_DATA", HOUSE, Block(NOW - 3 * 86400, DATA, { { 13485, 1000, 1, 1100 } }))
+			pe = PE.GetPrice("i:13485", H.TodayKey())
+			AssertEq(pe.lowest, 1000, "the price of the house block")
+			AssertEq(pe.lowestAgeDays, 3, "with the date of the house block")
 		end)
 	end)
 
@@ -524,7 +576,7 @@ return function(ctx)
 				end,
 			}
 			local got = Bridge.GetItemPrices("i:13480")
-			AssertEq(got and got.lowest, 900, "the API's lowest")
+			AssertEq(got and got.lowest, nil, "the API's price comes only through Agio.Imports")
 			AssertEq(got and got.salesPerDay, 7.5, "units per day as the API gives them")
 			AssertEq(got and got.fromApp, true, "a desktop-app row")
 			AssertEq(got and got.asOfHour, nil, "undated")
