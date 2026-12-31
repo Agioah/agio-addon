@@ -150,7 +150,7 @@ return function(Test, AssertEq, AssertTrue)
 			local box = NewWidget("Frame")
 			local listWheel = 0
 			box._scripts.OnMouseWheel = function(_, delta) listWheel = listWheel + delta end
-			local line = Hint.CreateHereLine(box, 30)
+			local line = Hint.CreateHereLine(box)
 			AssertEq(line._scripts.OnClick, nil, "no click handler: a click on the line does nothing")
 			AssertEq(line._scripts.OnEnter, nil, "no tooltip on the line")
 			line._scripts.OnMouseWheel(line, 1)
@@ -161,7 +161,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	TestHint("Sell price line: it is drawn in its slot, hides from its click and a click never moves it", function()
 		local box = NewWidget("Frame")
-		local line = Hint.CreateHereLine(box, 30)
+		local line = Hint.CreateHereLine(box)
 		AssertEq(line._scripts.OnClick, nil, "the line has no click handler")
 		AssertEq(line._tag._text, Agio.Strings.T("ah", "sell_here_tag"), "the tag reads Tu precio")
 		WithMotion(true, function()
@@ -178,7 +178,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	TestHint("Sell price line: with the animations off the line lands at once, and a move without a click does not slide", function()
 		local box = NewWidget("Frame")
-		local line = Hint.CreateHereLine(box, 30)
+		local line = Hint.CreateHereLine(box)
 		WithMotion(false, function()
 			Hint.PlaceHereLine(line, box, 60, -6, false)
 			line:Show()
@@ -187,11 +187,72 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(line._top, 30, "the line is at its place at once")
 		end)
 		WithMotion(true, function()
-			local other = Hint.CreateHereLine(box, 30)
+			local other = Hint.CreateHereLine(box)
 			Hint.PlaceHereLine(other, box, 60, -6, false)
 			other:Show()
 			Hint.PlaceHereLine(other, box, 90, -6, false)
 			AssertEq(Agio.Motion.IsProgressing(other), false, "a move that is not a row click does not slide")
 		end)
+	end)
+
+	TestHint("Sell price line (#264): thin slot is 16 px at default text size and grows at larger sizes", function()
+		local saved = Agio.Config.Get("uiFontOffset")
+		local ok, err = pcall(function()
+			for offset, height in pairs({ [0] = 16, [1] = 16, [2] = 17, [4] = 19 }) do
+				Agio.Config.Set("uiFontOffset", offset)
+				AssertEq(Hint.HereLineHeight(), height, "slot height at text size " .. offset)
+			end
+		end)
+		Agio.Config.Set("uiFontOffset", saved)
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
+	TestHint("Sell price line (#264): rows below move only by the slot height, with no overlap with either height", function()
+		local SP = Agio.MODULES.SellPlanner
+		local rowH = 30
+		for _, hereH in ipairs({ 16, 19 }) do
+			-- Without the line: every offer sits at (row - 1) * 30.
+			AssertEq(SP.CompRowTop(nil, 1, rowH, hereH), 0, "no line row 1 at 0")
+			AssertEq(SP.CompRowTop(nil, 2, rowH, hereH), 30, "no line row 2 at 30")
+			AssertEq(SP.CompRowTop(nil, 3, rowH, hereH), 60, "no line row 3 at 60")
+
+			-- First place (hereAt = 1): slot occupies [0, hereH), first offer starts at hereH.
+			AssertEq(SP.CompSlotHeight(1, 1, rowH, hereH), hereH, "first slot uses hereH")
+			AssertEq(SP.CompRowTop(1, 1, rowH, hereH), 0, "first slot starts at 0")
+			AssertEq(SP.CompRowTop(1, 2, rowH, hereH), hereH, "offer below first slot moves only by hereH")
+			AssertEq(SP.CompRowTop(1, 3, rowH, hereH), hereH + rowH, "second offer keeps rowH spacing")
+
+			-- Middle place (hereAt = 2): offer 1 at 0, slot at [30, 30+hereH), offer 2 at 30+hereH.
+			local midTop = SP.CompRowTop(2, 2, rowH, hereH)
+			local nextTop = SP.CompRowTop(2, 3, rowH, hereH)
+			AssertEq(midTop, rowH, "middle slot starts right after offer 1")
+			AssertEq(nextTop, rowH + hereH, "offer after middle slot starts at slot bottom (no overlap)")
+			AssertEq(nextTop - (midTop + hereH), 0, "zero gap and zero overlap below tag")
+
+			-- Last place (hereAt = 6 for 5 offers): slot sits right after offer 5.
+			AssertEq(SP.CompRowTop(6, 6, rowH, hereH), 5 * rowH, "last slot sits below last offer")
+			AssertEq(SP.CompTotalHeight(5, 6, rowH, hereH), 5 * rowH + hereH, "total height adds only hereH")
+		end
+	end)
+
+	TestHint("Sell price line (#264): last row stays whole at the end of the scroll", function()
+		local SP = Agio.MODULES.SellPlanner
+		local rowH = 30
+		local hereH = 16
+		local boxH = 150
+		-- 8 offers + 1 thin slot = 9 drawn rows, slot at index 2 (height 16).
+		local totalRows = 9
+		local hereAt = 2
+		local maxOff = SP.CompMaxScroll(totalRows, hereAt, boxH, rowH, hereH)
+		local vis = SP.CompVisibleCount(totalRows, hereAt, maxOff, boxH, rowH, hereH)
+		-- Sum the visible heights from maxOff + 1 to the end: must fit inside boxH and include row totalRows.
+		local sum = 0
+		for r = maxOff + 1, math.min(totalRows, maxOff + vis) do
+			sum = sum + SP.CompSlotHeight(hereAt, r, rowH, hereH)
+		end
+		AssertTrue(sum <= boxH, "visible rows at end of scroll fit inside boxH")
+		AssertEq(maxOff + vis, totalRows, "last row is visible and whole at max scroll")
 	end)
 end

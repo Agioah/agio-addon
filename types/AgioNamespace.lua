@@ -1203,6 +1203,7 @@ Agio = nil
 
 ---@class AgioQAPrototype
 ---@field CanScale fun(): boolean
+---@field Copy fun(v: any): any
 ---@field Enter fun(swap: fun(owner: table, key: string, value: any)): integer
 ---@field Fit fun(frame: table)
 ---@field Restore fun()
@@ -1246,6 +1247,7 @@ Agio = nil
 ---@field Create function
 ---@field Fit function
 ---@field FitButton function
+---@field FontOffset fun(): number
 ---@field Measure function
 ---@field OnFontsChanged function
 ---@field Refresh function

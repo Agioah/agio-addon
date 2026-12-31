@@ -337,6 +337,102 @@ function SellPlanner.OfferRowAt(hereAt, row)
 	return row
 end
 
+--- Height of drawn row `row` in the Sell competition list (#264): `hereH` for the thin "Tu precio" line, `rowH` for offers.
+---@param hereAt integer|nil
+---@param row integer
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompSlotHeight(hereAt, row, rowH, hereH)
+	if hereAt ~= nil and row == hereAt then
+		return hereH
+	end
+	return rowH
+end
+
+--- Top offset (px, 0-based) of drawn row `row` from the start of the Sell competition list (#264).
+--- Rows below the thin "Tu precio" slot move down only by `hereH`, never by a full `rowH`.
+---@param hereAt integer|nil
+---@param row integer
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompRowTop(hereAt, row, rowH, hereH)
+	if row <= 1 then
+		return 0
+	end
+	if hereAt ~= nil and row > hereAt then
+		return (row - 2) * rowH + hereH
+	end
+	return (row - 1) * rowH
+end
+
+--- Total content height (px) of the Sell competition list including the thin "Tu precio" slot when shown (#264).
+---@param offerCount integer
+---@param hereAt integer|nil
+---@param rowH number
+---@param hereH number
+---@return number
+function SellPlanner.CompTotalHeight(offerCount, hereAt, rowH, hereH)
+	local total = math.max(0, offerCount) * rowH
+	if hereAt ~= nil then
+		total = total + hereH
+	end
+	return total
+end
+
+--- Largest 0-based scroll offset such that every row from `offset + 1` to the end fits in `boxH` (#264).
+--- Keeps the last visible row whole at the end of the scroll.
+---@param totalRows integer
+---@param hereAt integer|nil
+---@param boxH number
+---@param rowH number
+---@param hereH number
+---@return integer
+function SellPlanner.CompMaxScroll(totalRows, hereAt, boxH, rowH, hereH)
+	if totalRows <= 0 then
+		return 0
+	end
+	local h = math.max(rowH, boxH)
+	local sum = 0
+	local first = totalRows
+	for r = totalRows, 1, -1 do
+		local rh = SellPlanner.CompSlotHeight(hereAt, r, rowH, hereH)
+		if sum + rh > h and r < totalRows then
+			break
+		end
+		sum = sum + rh
+		first = r
+	end
+	return math.max(0, first - 1)
+end
+
+--- Number of whole rows that fit inside `boxH` starting at 0-based `scrollOff` (#264).
+---@param totalRows integer
+---@param hereAt integer|nil
+---@param scrollOff integer
+---@param boxH number
+---@param rowH number
+---@param hereH number
+---@return integer
+function SellPlanner.CompVisibleCount(totalRows, hereAt, scrollOff, boxH, rowH, hereH)
+	if totalRows <= 0 then
+		return 0
+	end
+	local h = math.max(rowH, boxH)
+	local sum = 0
+	local count = 0
+	for r = scrollOff + 1, totalRows do
+		local rh = SellPlanner.CompSlotHeight(hereAt, r, rowH, hereH)
+		if count > 0 and sum + rh > h then
+			break
+		end
+		sum = sum + rh
+		count = count + 1
+	end
+	return math.max(1, count)
+end
+
 --- The line shows only while the competition list keeps its price order (the prototype shows it with the price sort, or with
 --- none). `sortKey` nil or "price" with `descending` not true keeps it; any other column sort removes it.
 ---@param sortKey string|nil

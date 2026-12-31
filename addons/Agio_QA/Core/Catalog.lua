@@ -2094,13 +2094,13 @@ Add("ah_buy_too_low_flip", "t_ah_buy_too_low_flip", function(ctx)
 	BuyWithOffers(ctx, BaitOffersBuy(Fixtures.SELECTED), true, false)
 end)
 
-Add("ah_sell_step", "t_ah_sell_step", function(ctx)
+local function SetupSellStepScene(ctx, unitCopper)
 	if not SetupSellTab(ctx) then
-		return
+		return nil
 	end
 	local view = AHView("sell")
 	if not view then
-		return
+		return nil
 	end
 	local sample = Fixtures.SELECTED
 	local bags = view:GetBagItems()
@@ -2116,7 +2116,7 @@ Add("ah_sell_step", "t_ah_sell_step", function(ctx)
 	end
 	if not target then
 		ctx.notice("n_no_view")
-		return
+		return nil
 	end
 	local baitOffers = BaitOffersSell(target.itemKey or { itemID = target.id, itemLevel = 0, itemSuffix = 0 })
 	local Query = Agio.AH and Agio.AH.Query
@@ -2126,6 +2126,30 @@ Add("ah_sell_step", "t_ah_sell_step", function(ctx)
 	target.offers = baitOffers
 	target.offersAwaited = nil
 	view:SelectItemForTests(target)
+	if unitCopper ~= nil and type(view.PriceBoxForTests) == "function" then
+		local input = view:PriceBoxForTests()
+		if input and type(input.SetCopper) == "function" then
+			input:SetCopper(unitCopper)
+		elseif input and input.gold and input.silver and input.copper then
+			local g = math.floor(unitCopper / 10000)
+			local s = math.floor((unitCopper % 10000) / 100)
+			local c = unitCopper % 100
+			input.gold:SetText(tostring(g))
+			input.silver:SetText(tostring(s))
+			input.copper:SetText(tostring(c))
+			local onChange = input.copper.GetScript and input.copper:GetScript("OnTextChanged")
+			if onChange then
+				onChange(input.copper, true)
+			end
+		end
+	end
+	return view
+end
+
+Add("ah_sell_step", "t_ah_sell_step", function(ctx)
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
 	local warn = FindPriceWarning(ahWindow)
 	local onEnter = warn and warn:GetScript("OnEnter") or nil
 	if onEnter then
@@ -2135,6 +2159,43 @@ Add("ah_sell_step", "t_ah_sell_step", function(ctx)
 		if _G.GameTooltip and _G.GameTooltip.Hide then
 			_G.GameTooltip:Hide()
 		end
+	end)
+end)
+
+Add("ah_sell_here_first", "t_ah_sell_here_first", function(ctx)
+	SetupSellStepScene(ctx, 2000)
+end)
+
+Add("ah_sell_here_middle", "t_ah_sell_here_middle", function(ctx)
+	SetupSellStepScene(ctx, 13000)
+end)
+
+Add("ah_sell_here_last", "t_ah_sell_here_last", function(ctx)
+	SetupSellStepScene(ctx, 20000)
+end)
+
+Add("ah_sell_step_900", "t_ah_sell_step_900", function(ctx)
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
+	SetupSellWidth(ctx, 900, 0.23)
+end)
+
+Add("ah_sell_step_large_text", "t_ah_sell_step_large_text", function(ctx)
+	-- The scene first: its swaps keep a redraw of every window away from the player's stores. Then the largest text size,
+	-- in the session's throwaway settings.
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
+	ctx.swap(Agio.db, "uiFontOffset", 4)
+	Agio.Theme.Text.Refresh()
+	-- The texts are drawn again once the player's settings are back. A window fills the stores of a new profile as it draws,
+	-- so this draw reads a throwaway copy of the saved data and the player's is left as it was.
+	ctx.onRestored(function()
+		local real = Agio.db
+		Agio.db = QA.Prototype.Copy(real)
+		Agio.SafeCall("qa", "test.redraw", Agio.Theme.Text.Refresh)
+		Agio.db = real
 	end)
 end)
 
@@ -2212,13 +2273,13 @@ local function BuySubtitleScene(ctx, itemId, infoTuple, tipLines, extraFields)
 end
 
 Add("ah_buy_header_gear", "t_ah_buy_header_gear", function(ctx)
-	BuySubtitleScene(ctx, 14136, { "Capa de seda de araña", "link", 3, 57, 52, "Armor", "Cloth", 1, "INVTYPE_CLOAK", 133768, 12000, 4, 1, 2 })
+	BuySubtitleScene(ctx, 10776, { "Capa de seda de araña", "link", 3, 57, 52, "Armor", "Cloth", 1, "INVTYPE_CLOAK", 133768, 12000, 4, 1, 2 })
 end)
 
 Add("ah_buy_header_bag", "t_ah_buy_header_bag", function(ctx)
 	BuySubtitleScene(
 		ctx,
-		14156,
+		900008,
 		{ "Bolsa de tela lunar", "link", 1, 50, 0, "Container", "Bolsa", 1, "INVTYPE_BAG", 133658, 10000, 1, 0, 2 },
 		{ { leftText = "Bolsa de tela lunar" }, { leftText = "14 Slot Bolsa" } },
 		{ slots = 14 }

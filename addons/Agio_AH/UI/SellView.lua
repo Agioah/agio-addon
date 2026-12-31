@@ -492,6 +492,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		boxBusy = false, -- inside SyncCompBoxSize's redraw
 		columnBusy = false, -- inside a resize trigger (guards repeated layout from one client resize)
 		renderBusy = false, -- inside RenderComp
+		maxOff = 0, -- the last scroll position of the competition list, as last drawn
 		lastColW = nil, -- the column (center) size the competition area was last laid out for
 		lastColH = nil,
 		lastPostW = nil, -- the posting box width last laid out (catches the width before the column reports it)
@@ -1136,7 +1137,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		if not selectedItem or not selectedItem.offers then return end
-		local maxOff = math.max(0, (hint.displayCount or #selectedItem.offers) - visibleCompRows)
+		local SP = Agio.MODULES.SellPlanner
+		local totalOffers = hint.displayCount or #selectedItem.offers
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local maxOff = SP.CompMaxScroll(totalOffers, hint.hereAt, compBox:GetHeight() or 280, COMP_ROW_H, hereH)
 		local nextOff = math.max(0, math.min(maxOff, compScrollOffset - delta))
 		if nextOff ~= compScrollOffset then
 			compScrollOffset = nextOff
@@ -1680,11 +1684,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		compLayout.boxW, compLayout.boxH = w, h
-		local nextVis = math.max(1, math.floor(h / COMP_ROW_H))
-		local visChanged = nextVis ~= visibleCompRows
-		if visChanged then
-			visibleCompRows = nextVis
-		end
+		-- The thin "Tu precio" slot makes the count of whole rows depend on more than h / row height (#264): a change of
+		-- it, or of the last scroll position, redraws.
+		local SP = Agio.MODULES.SellPlanner
+		local total, hereH = hint.displayCount or 0, Agio.UI.SellPriceHint.HereLineHeight()
+		local nextVis = SP.CompVisibleCount(total, hint.hereAt, compScrollOffset, h, COMP_ROW_H, hereH)
+		local nextMax = SP.CompMaxScroll(total, hint.hereAt, h, COMP_ROW_H, hereH)
+		local visChanged = nextVis ~= visibleCompRows or nextMax ~= (compLayout.maxOff or 0)
 		if compLayout.renderBusy or compLayout.boxBusy then
 			return
 		end
@@ -1721,7 +1727,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- column; it also keeps the head plus at least two whole rows. When the room is smaller than that the card keeps
 		-- its usable minimum and the column clips its bottom (the card never moves up over the posting box).
 		local room = (center:GetHeight() or 0) - cardY
-		local rowsH = selectedItem and selectedItem.offers and (hint.displayCount or #selectedItem.offers) * COMP_ROW_H or 0
+		local SP = Agio.MODULES.SellPlanner
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local rowsH = selectedItem and selectedItem.offers and SP.CompTotalHeight(#selectedItem.offers, hint.hereAt, COMP_ROW_H, hereH) or 0
 		local minCardH = 2 + COMP_HDR_H + compRowsBottom + COMP_MIN_ROWS * COMP_ROW_H
 		local wanted = math.max(COMP_CARD_MIN_H, minCardH, 2 + COMP_HDR_H + rowsH + compRowsBottom)
 		local height = wanted
@@ -1900,15 +1908,19 @@ function SellView.Create(parent, sideChart, executePurchase)
 		) or nil
 
 		COMP_ROW_H = Theme.Num("rowh") or 30
-		visibleCompRows = math.max(1, math.floor((compBox:GetHeight() or 280) / COMP_ROW_H))
-		local maxCompOff = math.max(0, totalOffers - visibleCompRows)
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local boxH = compBox:GetHeight() or 280
+		local maxCompOff = SP.CompMaxScroll(totalOffers, hereAt, boxH, COMP_ROW_H, hereH)
 		if compScrollOffset > maxCompOff then compScrollOffset = maxCompOff end
 		if compScrollOffset < 0 then compScrollOffset = 0 end
+		visibleCompRows = SP.CompVisibleCount(totalOffers, hereAt, compScrollOffset, boxH, COMP_ROW_H, hereH)
+		compLayout.maxOff = maxCompOff
 		if compScrollBar then
-			compScrollBar:SetRange(totalOffers, visibleCompRows)
+			-- The bar ends where the wheel ends: the rows of the last page, which may differ from those on screen.
+			compScrollBar:SetRange(totalOffers, totalOffers - maxCompOff)
 			compScrollBar:SetOffset(compScrollOffset, true)
 		end
-		local rightPad = (compScrollBar and totalOffers > visibleCompRows) and -SCROLL_W or 0
+		local rightPad = (compScrollBar and maxCompOff > 0) and -SCROLL_W or 0
 
 		local cumQty = 0
 		for pre = 1, math.min(compScrollOffset, totalOffers) do
@@ -1926,7 +1938,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local acc = Theme.Token("acc")
 
 		local hereSlotShown = false
-		for slot = 1, math.min(visibleCompRows, totalOffers) do
+		local firstTop = SP.CompRowTop(hereAt, compScrollOffset + 1, COMP_ROW_H, hereH)
+		for slot = 1, math.min(visibleCompRows, totalOffers - compScrollOffset) do
 			local idx = slot + compScrollOffset
 			local oi = SP.OfferRowAt(hereAt, idx)
 			local offer = oi and offers[oi] or nil
@@ -1934,6 +1947,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			if offer then
 				cumQty = cumQty + (tonumber(offer.qty) or 1)
 			end
+			local rowTop = SP.CompRowTop(hereAt, idx, COMP_ROW_H, hereH) - firstTop
 			local row = compRows[slot]
 			if not row then
 				row = CreateFrame("Button", nil, compBox)
@@ -1970,16 +1984,18 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 			row:ClearAllPoints()
 			row:SetHeight(COMP_ROW_H)
-			row:SetPoint("TOPLEFT", compBox, "TOPLEFT", 0, -((slot - 1) * COMP_ROW_H))
-			row:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", rightPad, -((slot - 1) * COMP_ROW_H))
+			row:SetPoint("TOPLEFT", compBox, "TOPLEFT", 0, -rowTop)
+			row:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", rightPad, -rowTop)
 
 			if not offer then
-				-- The player's price line takes this slot: the pooled row stays hidden and the line sits in its place.
+				-- The player's price line takes a thin slot of its own (#264), sized to its tag height.
 				row:Hide()
 				Agio.UI.OfferGrid.PlacePriceWarning(row, nil, false)
-				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox, COMP_ROW_H)
-				hint.hereLine:SetHeight(COMP_ROW_H)
-				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, (slot - 1) * COMP_ROW_H, rightPad, hint.slideNext)
+				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox)
+				if hint.hereLine._syncSize then
+					hint.hereLine._syncSize()
+				end
+				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, rowTop, rightPad, hint.slideNext)
 				hint.hereLine:Show()
 				hereSlotShown = true
 			else

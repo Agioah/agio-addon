@@ -48,6 +48,8 @@ What changed for players in each version. The section of a version is also its t
 - Buy and Sell offers: a warning triangle appears before a unit price that is under half the median of the first five offers,
   and Sell opens its price box on the next offer instead of the bait price. The tooltip explains why and names the price Sell
   used (#221).
+- Sell: the "Your price" line in the competition list now takes a thin slot as tall as its tag instead of a full row, keeping
+  the list compact without overlapping row text (#264).
 - Buy: the refresh button dims with the reason beside it while the game is not taking requests, returns by itself when ready,
   and retries once if the game stays busy for more than 8 seconds. Clicking the dimmed button neither loses nor repeats a
   request (#219).
