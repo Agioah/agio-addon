@@ -638,7 +638,8 @@ One column of sections:
   - After loading, the ticks are cleared, one toast says how many lists were loaded and `AH_LISTS_CHANGED` is emitted once, so an
     open shopping lists window and the Auction House follow. A confirmed load that resets a list clears the session undo stack of
     the shopping lists, so the lists window offers no undo of a state from before the reset. A load that only imports missing lists
-    keeps the undo stack, and undoing an earlier edit does not remove or change the imported lists. The section reads the lists when the button is pressed, so it always
+    keeps the undo stack, and undoing an earlier edit does not remove or change the imported lists, except that the undo of a
+    list's deletion brings back the list as it was deleted (see `03-AH-UI-AND-FLIP-RADAR.md`, "Editar como texto"). The section reads the lists when the button is pressed, so it always
     works on the lists of that moment, also after a change made in the shopping lists window.
   - The ticks are not a preference: nothing is ticked when the page or the search opens (a redraw of what is open, after a
     preference or a change of look, keeps them), they are not saved, and **Save**, **Cancel**, **Reset

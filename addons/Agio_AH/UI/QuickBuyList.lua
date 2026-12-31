@@ -2344,9 +2344,10 @@ end
 
 --- The undo snapshot of an edit, taken before it runs with the active list. It is kept with Commit only when the edit
 --- succeeds, so a refused edit leaves no "Deshacer" entry.
-local function Snap(label)
+--- `deletes` is the id of the list the edit deletes, when it deletes one.
+local function Snap(label, deletes)
 	local active = ActiveList()
-	return Transfer().Capture(label, active and active.id or nil)
+	return Transfer().Capture(label, active and active.id or nil, deletes)
 end
 
 local function Commit(snapshot)
@@ -2854,7 +2855,7 @@ F.AskDeleteList = function()
 			if not TopListOf(list) then
 				return
 			end
-			local snap = Snap(T("undo_delete_list", label))
+			local snap = Snap(T("undo_delete_list", label), list.id)
 			local ok, why = Model().DeleteNode(list)
 			if not ok then
 				Toast(RefuseNameText(why, label), "warn")

@@ -331,6 +331,43 @@ local function NewNamesOf(raw, preset)
 	return BuyLists.FreeNames(siblings, name, names)
 end
 
+--- What the store records about one prebuilt list: whether it is ticked, deleted, and which items the player removed.
+--- Reads the store only. RestoreState puts it back, for the undo of a deletion.
+---@param store table|nil
+---@param key string
+---@return { enabled: boolean|nil, deleted: boolean|nil, items: table<number, boolean>|nil }
+function PrebuiltLists.CaptureState(store, key)
+	local state = PrebuiltLists.EnsureState(store)
+	local items = nil
+	if type(state.deletedItems[key]) == "table" then
+		items = {}
+		for id, value in pairs(state.deletedItems[key]) do
+			items[id] = value
+		end
+	end
+	return { enabled = state.enabled[key], deleted = state.deletedPresets[key], items = items }
+end
+
+---@param store table|nil
+---@param key string
+---@param saved { enabled: boolean|nil, deleted: boolean|nil, items: table<number, boolean>|nil }
+function PrebuiltLists.RestoreState(store, key, saved)
+	local state = PrebuiltLists.EnsureState(store)
+	state.enabled[key] = saved.enabled
+	state.deletedPresets[key] = saved.deleted
+	local items = nil
+	if saved.items then
+		items = {}
+		for id, value in pairs(saved.items) do
+			items[id] = value
+		end
+	end
+	state.deletedItems[key] = items
+	if Agio.Log then
+		Agio.Log("info", LOG, "preset.state_restored", "Restored the recorded state of a ready-made list", { preset = key })
+	end
+end
+
 --- Silently creates missing enabled preset lists and merges new preset items not blocked by tombstones.
 ---@param store table|nil
 ---@return table { created = integer, merged = integer }

@@ -963,6 +963,61 @@ return function(RunTest, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
+	-- The player's own changes on the healer list, deleted and loaded again from the settings.
+	local function DeleteAndLoadHealer(cfg)
+		local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		local snapshot = Transfer.Capture("Borrar lista", nil, healer.id)
+		AssertTrue(Model.DeleteNode(healer), "the list is deleted")
+		Transfer.Commit(snapshot)
+		Tick(cfg, "dungeon_healer")
+		Load(cfg)
+		AssertEq(ItemsOf(Prebuilt.FindList(Agio.db, "dungeon_healer")), table.concat(ORIGINAL, ","), "the original copy is loaded")
+	end
+
+	local function HealerNow()
+		Model.GetLists() -- a read syncs the ready-made lists, as the game does
+		local list = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		local groups = {}
+		for i, g in ipairs(list.groups) do groups[i] = g.name .. ":" .. ItemsOf(g) end
+		return ItemsOf(list) .. "/" .. table.concat(groups, ";")
+	end
+
+	Test("Ready-made lists: undo of a delete brings back the player's list after the same list was loaded again (#260)", function(cfg)
+		local before = HealerNow()
+		DeleteAndLoadHealer(cfg)
+		AssertEq(Transfer.UndoLabel(), "Borrar lista", "the delete is still the step to undo")
+		AssertTrue(Transfer.Undo(), "undone")
+		AssertEq(HealerNow(), before, "with the items and groups, and without the items the player had removed")
+	end)
+
+	Test("Ready-made lists: undo goes in order, later edits of the loaded copy first, and older steps keep the restored list (#260)", function(cfg)
+		local own = Agio.db.shoppingLists[2]
+		Transfer.Record("Antes de borrar", own.id)
+		local before = HealerNow()
+		DeleteAndLoadHealer(cfg)
+		Transfer.Record("Editar copia", nil)
+		Model.AddItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), 2592)
+		AssertTrue(Transfer.Undo(), "the edit of the copy")
+		AssertEq(ItemsOf(Prebuilt.FindList(Agio.db, "dungeon_healer")), table.concat(ORIGINAL, ","), "gives the copy")
+		AssertTrue(Transfer.Undo(), "the delete")
+		AssertEq(HealerNow(), before, "gives the player's list")
+		AssertTrue(Transfer.Undo(), "the step older than the delete")
+		AssertEq(HealerNow(), before, "does not change the restored list")
+	end)
+
+	Test("Ready-made lists: two delete and load rounds each bring back their own list (#260)", function(cfg)
+		local first = HealerNow()
+		DeleteAndLoadHealer(cfg)
+		local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+		Model.AddItem(healer, 2592)
+		local second = HealerNow()
+		DeleteAndLoadHealer(cfg)
+		AssertTrue(Transfer.Undo(), "the second delete")
+		AssertEq(HealerNow(), second, "gives the second list")
+		AssertTrue(Transfer.Undo(), "the first delete")
+		AssertEq(HealerNow(), first, "gives the first list")
+	end)
+
 	Test("Title bar logo: both the real message modal and the real settings confirmation box draw the (A) logo and settings re-places it on look change (#261)", function(cfg)
 		-- 1) Real settings confirmation box.
 		Tick(cfg, "dungeon_healer")

@@ -823,6 +823,33 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Buy lists: undo of a ready-made list's deletion brings back the player's list after it was loaded again (#260)", function()
+		Env(function()
+			Reset()
+			local db, Prebuilt = Agio.db, Agio.PrebuiltLists
+			local saved = db.shoppingListPresets
+			db.shoppingListPresets = nil
+			local ok, err = pcall(function()
+				Prebuilt.ApplySelection(db, { dungeon_healer = true })
+				local list = Prebuilt.FindList(db, "dungeon_healer")
+				local total = #list.items
+				Model.RemoveItemEverywhere(list, list.items[1].id)
+				Quick.SetActiveList(list.id)
+				OpenLists()
+				MenuClick(T("menu_delete_list"))
+				AnswerConfirm()
+				Prebuilt.Import(db, { "dungeon_healer" })
+				Agio.MODULES.BuyListsTransfer.PreserveInUndo({ list.id })
+				OpenLists()
+				MenuClick(T("menu_undo", T("undo_delete_list", Model.LabelOf(list))))
+				Model.GetLists()
+				AssertEq(#Prebuilt.FindList(db, "dungeon_healer").items, total - 1, "without the item the player had removed")
+			end)
+			db.shoppingListPresets = saved
+			if not ok then error(err, 0) end
+		end)
+	end)
+
 	-- ---------------------------------------------------------------------------
 	-- Search, suggestions, order and status
 	-- ---------------------------------------------------------------------------

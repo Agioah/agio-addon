@@ -36,7 +36,8 @@ local MAX_ID, TERM_MAX = 2147483647, 100
 
 local LOG = "ah.lists"
 
---- The session undo stack: { label, lists = copy of Agio.db.shoppingLists, active = active list id }. Never saved.
+--- The session undo stack: { label, lists = copy of Agio.db.shoppingLists, active = active list id }, and for the deletion of
+--- a list { deletes = its id, preset = { key, state } of a ready-made list }. Never saved.
 local history = {}
 
 local function Trim(s)
@@ -105,16 +106,25 @@ end
 --- until Commit, so an edit that is refused leaves no "Deshacer" entry behind.
 ---@param label string|nil
 ---@param active string|nil
+---@param deletes string|nil the id of the list this edit deletes: undo brings that list back as it is now
 ---@return table|nil snapshot nil without a store
-function Transfer.Capture(label, active)
-	if not Store() then
+function Transfer.Capture(label, active, deletes)
+	local db = Store()
+	if not db then
 		return nil
 	end
-	return {
+	local snapshot = {
 		label = tostring(label or ""),
 		lists = Lists().CopyTree(Model().GetLists()),
 		active = active,
+		deletes = deletes,
 	}
+	local Prebuilt = Agio.PrebuiltLists
+	local key = deletes and Prebuilt and Prebuilt.KeyFromListId(deletes) or nil
+	if key then
+		snapshot.preset = { key = key, state = Prebuilt.CaptureState(db, key) }
+	end
+	return snapshot
 end
 
 --- Keeps a snapshot from Capture on the undo stack. Call it only when the edit succeeded.
@@ -138,8 +148,9 @@ function Transfer.ClearUndo()
 	end
 end
 
---- Copies the current live version of each given list id into every snapshot currently on the undo stack, so undoing an
---- earlier edit never removes or changes a list imported after that edit.
+--- Copies the current live version of each given list id into the snapshots on the undo stack, so undoing an earlier edit
+--- never removes or changes a list imported after that edit. The snapshot of that list's own deletion keeps it as it was
+--- deleted, and the snapshots older than the deletion take that version, so they do not change the list it brings back.
 ---@param listIds string[]
 ---@return number preserved count of live lists synced into existing snapshots
 function Transfer.PreserveInUndo(listIds)
@@ -167,20 +178,26 @@ function Transfer.PreserveInUndo(listIds)
 		return 0
 	end
 	local copyTree = Lists().CopyTree
-	for s = 1, #history do
-		local snapLists = history[s].lists
-		if type(snapLists) == "table" then
-			for id, liveList in pairs(live) do
-				local replaced = false
+	local deletions = 0
+	for id, liveList in pairs(live) do
+		-- Newest first: `kept` is what the steps older than the one at hand must leave in place.
+		local kept = liveList
+		for s = #history, 1, -1 do
+			local snapshot = history[s]
+			local snapLists = snapshot.lists
+			if type(snapLists) == "table" then
+				local at = nil
 				for j = 1, #snapLists do
 					if type(snapLists[j]) == "table" and snapLists[j].id == id then
-						snapLists[j] = copyTree(liveList)
-						replaced = true
+						at = j
 						break
 					end
 				end
-				if not replaced then
-					snapLists[#snapLists + 1] = copyTree(liveList)
+				if snapshot.deletes == id and at then
+					kept = snapLists[at]
+					deletions = deletions + 1
+				else
+					snapLists[at or (#snapLists + 1)] = copyTree(kept)
 				end
 			end
 		end
@@ -188,6 +205,7 @@ function Transfer.PreserveInUndo(listIds)
 	Agio.Log("info", LOG, "undo.preserved", "Kept imported lists across existing undo snapshots", {
 		count = preserved,
 		snapshots = #history,
+		deletionsKept = deletions,
 	})
 	return preserved
 end
@@ -220,6 +238,9 @@ function Transfer.Undo()
 		return false, "no_store"
 	end
 	db.shoppingLists = Lists().CopyTree(last.lists)
+	if last.preset then
+		Agio.PrebuiltLists.RestoreState(db, last.preset.key, last.preset.state)
+	end
 	Agio.Log("info", LOG, "edit.undone", "Last list edit undone", { label = last.label })
 	return true, nil, last.active
 end
