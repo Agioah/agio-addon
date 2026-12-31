@@ -518,6 +518,7 @@ local function BuildConfigContent(parent)
 	---@field _scrollBar AgioSlimScrollBar|nil the scroll bar of the content
 	---@field EnsureBuilt fun(self: AgioConfigContent)
 	---@field ResetSearch fun(self: AgioConfigContent)
+	---@field CancelConfirm fun(self: AgioConfigContent)
 	---@field GetSearchResults fun(self: AgioConfigContent): table[]
 	---@field GetSearchIndex fun(self: AgioConfigContent): table
 	---@field CanSelectPage fun(self: AgioConfigContent, pageKey: string): boolean
@@ -743,9 +744,17 @@ local function BuildConfigContent(parent)
 	Theme.OnFontsChanged(LayoutHeader)
 	LayoutHeader()
 
+	local scrollListeners = {}
+	local function NotifyScroll()
+		for i = 1, #scrollListeners do
+			Agio.SafeCall("config", "page.scroll", scrollListeners[i])
+		end
+	end
+
 	local scrollWrap, scrollFrame, scrollChild, scrollBar = Agio.UI.CreateSlimScrollFrame(contentPanel, {
 		barWidth = SCROLL_BAR_W,
 		wheelStep = 34,
+		onScroll = NotifyScroll,
 	})
 	-- The scroll builder returns nil only outside the client (no CreateFrame); this window is built in the client.
 	---@cast scrollWrap AgioKitScrollContainer
@@ -783,7 +792,8 @@ local function BuildConfigContent(parent)
 	---@class AgioThemeConfirmBox: Frame
 	---@field titleBar Frame
 	local confirmBox = CreateFrame("Frame", nil, confirmOverlay) --[[@as AgioThemeConfirmBox]]
-	confirmBox:SetSize(380, 128)
+	local CONFIRM_W, CONFIRM_H = 380, 128
+	confirmBox:SetSize(CONFIRM_W, CONFIRM_H)
 	confirmBox:SetPoint("CENTER")
 
 	local pendingConfirmFn = nil
@@ -806,10 +816,16 @@ local function BuildConfigContent(parent)
 	local confirmTitle = Agio.Theme.Text.Create(confirmBar, "bar_title", Agio.Theme.TitleBar.Value("title_size", 12))
 	confirmTitle:SetWordWrap(false)
 	Agio.Theme.TitleBar.Place(confirmBox, confirmBar, confirmTitle, confirmClose, { titleInset = 10, closeInset = 4 })
+	if Theme.OnChange then
+		Theme.OnChange(function()
+			confirmBar:SetHeight(Agio.Theme.TitleBar.Height())
+			Agio.Theme.TitleBar.Place(confirmBox, confirmBar, confirmTitle, confirmClose, { titleInset = 10, closeInset = 4 })
+		end)
+	end
 
 	local confirmMsg = Theme.CreateText(confirmContent, "text", 11)
 	confirmMsg:SetPoint("TOPLEFT", confirmBar, "BOTTOMLEFT", 13, -10)
-	confirmMsg:SetPoint("RIGHT", confirmContent, "RIGHT", -14, 0)
+	confirmMsg:SetWidth(CONFIRM_W - 2 * 14)
 	confirmMsg:SetJustifyH("LEFT")
 	confirmMsg:SetWordWrap(true)
 
@@ -831,6 +847,7 @@ local function BuildConfigContent(parent)
 		confirmOverlay:Hide()
 	end })
 	confirmCancelBtn:SetPoint("RIGHT", confirmOkBtn, "LEFT", -8, 0)
+	confirmCancelBtn._agioConfirmCancel = true
 	Theme.Paint(confirmBox, "popup", { kind = "modal" })
 
 	-- The buttons size to their labels (the OK label is set per prompt) and are measured again on a font change.
@@ -838,9 +855,22 @@ local function BuildConfigContent(parent)
 		Theme.FitButton(confirmOkBtn, 150)
 		Theme.FitButton(confirmCancelBtn, 92)
 	end
-	FitConfirmButtons()
+	-- The message is centred in the room of the usual box, between the bar (and its 11 px) and the buttons. When it needs more
+	-- lines than that room holds (a long text, a large text size) the box grows by the difference, so it is never cut.
+	local function FitConfirmBox()
+		local room = CONFIRM_H - 2 * (confirmBar:GetHeight() + 11)
+		confirmMsg:SetHeight(0)
+		local textH = math.max(room, MeasureText(confirmMsg, "GetStringHeight", 14))
+		confirmMsg:SetHeight(textH)
+		confirmBox:SetHeight(CONFIRM_H + textH - room)
+	end
+	local function FitConfirm()
+		FitConfirmButtons()
+		FitConfirmBox()
+	end
+	FitConfirm()
 	if Theme.OnFontsChanged then
-		Theme.OnFontsChanged(FitConfirmButtons)
+		Theme.OnFontsChanged(FitConfirm)
 	end
 
 	-- Shows the modal inside this window; `onOk` runs only when the player confirms (Cancel discards it).
@@ -848,10 +878,10 @@ local function BuildConfigContent(parent)
 		confirmTitle:SetText(title)
 		confirmMsg:SetText(message)
 		confirmOkBtn._label:SetText(okLabel)
-		FitConfirmButtons()
 		pendingConfirmFn = onOk
 		confirmOverlay:Show()
 		Agio.Theme.Text.OnContainerShown(confirmOverlay)
+		FitConfirm()
 	end
 
 	-- Bottom fixed action bar
@@ -1247,6 +1277,7 @@ local function BuildConfigContent(parent)
 		if key == ActiveKey() then
 			scrollWrap:UpdateScroll(contentH)
 			PlaceSave(right)
+			NotifyScroll()
 		end
 	end
 	-- A row of buttons that flows (FlowButtons) and keeps its page in step: it re-flows on every font change and on
@@ -1283,6 +1314,7 @@ local function BuildConfigContent(parent)
 		local api = {}
 		local section = nil               -- the current section: { title, emitted }
 		local panel = nil                 -- the panel of the current section: its rows are drawn on it
+		local openBlocks = nil            -- the frames of the current section when it has no panel (Section, `open`)
 
 		-- A panel is the box of one section. Its marker is tracked before the section's rows (it has no height), and the box is
 		-- created with the section, so it is drawn under the controls that the rows build afterwards.
@@ -1297,6 +1329,7 @@ local function BuildConfigContent(parent)
 		local function Track(f, h)
 			local entry = { frame = f, h = h, panel = panel }
 			tracked[#tracked + 1] = entry
+			if openBlocks then openBlocks[#openBlocks + 1] = f end
 			return entry
 		end
 
@@ -1530,14 +1563,15 @@ local function BuildConfigContent(parent)
 		---@param title string
 		---@param bare boolean|nil true for a block that carries its own title: no heading above its panel
 		---@param titleKey string|nil the key of the section's title (the guided tour finds the section by it)
-		function api.Section(title, bare, titleKey)
+		---@param open boolean|nil true for a block that draws its own cards: they stand on the page, with no panel around them
+		function api.Section(title, bare, titleKey, open)
 			if index then
 				section = { title = title, emitted = true }
 				return
 			end
 			if filter then
 				section = { title = title, emitted = false }
-				panel = NewPanel()
+				panel = not open and NewPanel() or nil
 				return
 			end
 			-- A section starts a new block: a gap above it (not above the first one).
@@ -1549,10 +1583,11 @@ local function BuildConfigContent(parent)
 			if not bare then
 				heading = EmitSectionHeader(title)
 			end
-			panel = NewPanel()
+			panel = not open and NewPanel() or nil
+			openBlocks = open and {} or nil
 			if reg then
 				reg.sections[#reg.sections + 1] = title
-				reg.groups[titleKey or title] = { heading = heading, panel = panel }
+				reg.groups[titleKey or title] = { heading = heading, panel = panel, blocks = openBlocks }
 			end
 		end
 
@@ -2150,6 +2185,24 @@ local function BuildConfigContent(parent)
 	-- Rebuilds a dynamic page (its rows come from saved data) in place, after a change made on it.
 	pageCtx.RefreshPage = function(key)
 		if builtPages[key] then RebuildPage(key) end
+	end
+	pageCtx.OnScroll = function(fn)
+		if type(fn) == "function" then
+			scrollListeners[#scrollListeners + 1] = fn
+		end
+	end
+	pageCtx.IsEntryInView = function(entry, pageKey)
+		if not entry or pageKey ~= ActiveKey() or not root:IsVisible() then
+			return false
+		end
+		local viewH = scrollFrame:GetHeight() or 0
+		if viewH <= 0 or entry.y == nil then
+			return false
+		end
+		local top = -entry.y
+		local h = entry.h or (entry.frame and entry.frame:GetHeight()) or 0
+		local offset = scrollBar:GetOffset() or 0
+		return top < offset + viewH and (top + h) > offset
 	end
 	-- The Agio Sync status line of the Datos page (its provider line, or the "not detected" text): read by the Arbitrage page.
 	pageCtx.SyncStatusText = function()
@@ -3032,6 +3085,14 @@ local function BuildConfigContent(parent)
 		SyncActionBar()
 	end
 
+	--- Closes any open confirmation modal without running its callback.
+	function root:CancelConfirm()
+		if pendingConfirmFn or confirmOverlay:IsShown() then
+			pendingConfirmFn = nil
+			confirmOverlay:Hide()
+		end
+	end
+
 	--- Closes the search: the dropdown, the full results page and the text of the box. The caller shows the page it needs.
 	function root:ResetSearch()
 		CloseDropdown()
@@ -3117,11 +3178,13 @@ local function BuildConfigContent(parent)
 		return not searchView and activeModule == pageKey and IsModuleEnabled(MODULE_BY_KEY[pageKey]) and registry[pageKey] ~= nil
 	end
 
-	-- The record of a section (its heading and its panel) of a page on screen, by its title key; nil when there is none.
+	-- The record of a section (its heading and its panel, or its blocks when it has none) of a page on screen, by its title key;
+	-- nil when there is none.
 	local function GroupOf(pageKey, titleKey)
 		if not PageOnScreen(pageKey) then return nil end
 		local group = registry[pageKey].groups[titleKey]
-		if not group or not group.panel or not group.panel:IsShown() then return nil end
+		local body = group and (group.panel or (group.blocks and group.blocks[1]))
+		if not body or not body:IsShown() then return nil end
 		return group
 	end
 
@@ -3153,6 +3216,7 @@ local function BuildConfigContent(parent)
 			local frames = {}
 			if group.heading then frames[#frames + 1] = group.heading.frame end
 			frames[#frames + 1] = group.panel
+			for _, block in ipairs(group.blocks or {}) do frames[#frames + 1] = block end
 			return frames
 		end
 		local rows = RowsOf(pageKey, zone.rows or {})
@@ -3252,6 +3316,7 @@ local function BuildConfigFrame()
 	end)
 	f:HookScript("OnHide", function()
 		cfgView:ResetSearch()
+		cfgView:CancelConfirm()
 	end)
 
 	-- The settings window is the one window a style change keeps open: it lays its page out again (RelayoutInPlace).

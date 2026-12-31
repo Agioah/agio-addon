@@ -1861,3 +1861,80 @@ for i = 1, #CONFIG_PAGE_KEYS do
 		end
 	end, { pageKey })
 end
+
+-- The Ready-made lists section of the Auction House page (#260), over throwaway lists: the raid list and the healer list are
+-- there, the tank list was deleted, and the others were never imported. The raid list and two roles, healer and tank, are ticked.
+-- With `ask`, the button was pressed: the question names the two lists that are there.
+local function ReadyListsScreen(ctx, ask)
+	local CW = Agio.UI and Agio.UI.ConfigWindow
+	local Prebuilt = Agio.PrebuiltLists
+	if not Need(ctx, "Agio", Agio.db and Prebuilt and CW and CW.RevealZone) then
+		return
+	end
+	if not Need(ctx, "Agio_AH", Agio.MODULES and Agio.MODULES.BuyLists) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	ctx.swap(Agio.db, "shoppingListPresets", {})
+	Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_healer", "dungeon_tank" })
+	if ask then
+		-- Really change the present lists so the reset confirmation question has changes to warn about.
+		local Model = Agio.MODULES.BuyLists
+		Model.AddItem(Prebuilt.FindList(Agio.db, "raid_consumes"), 2592)
+		Model.AddItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), 2592)
+	end
+	Agio.MODULES.BuyLists.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_tank"))
+	-- A window that shows the lists follows a load made while the scene is open: it reads the player's own lists at the end.
+	ctx.onRestored(function()
+		Agio.Events.Emit("AH_LISTS_CHANGED")
+	end)
+	ctx.open("AgioConfigFrame", function()
+		Agio.UI.OpenConfig("qa")
+	end)
+	if not CW.SelectPage("ah", "qa") then
+		ctx.notice("n_no_page", "ah")
+		return
+	end
+	CW.RevealZone("ah", { section = "cfg_sec_ah_lists" })
+	local frame = CW.GetFrame()
+	-- The cards, the chips and the button carry a mark (ConfigAH.lua): a label is not unique in the window.
+	local function Marked(mark)
+		return FindFrames(frame, function(f)
+			return f._readyLists == mark
+		end)[1]
+	end
+	local function SetTicks(on)
+		-- Click the dungeon roles first and the raid list last so the items panel shows the 23 raid items with their names and scroll bar.
+		for _, key in ipairs({ "dungeon_healer", "dungeon_tank", "raid_consumes" }) do
+			local control = Marked(key)
+			local ticked = control and (control._active == true or (control.check ~= nil and control.check.mark:IsShown()))
+			if control and ticked ~= on then
+				Click(control)
+			end
+		end
+	end
+	SetTicks(true)
+	-- A settings window that the player already had open stays open: no tick of the scene is left on it.
+	ctx.onClose(function()
+		SetTicks(false)
+	end)
+	if not ask then
+		return
+	end
+	Click(Marked("load"))
+	-- The question closes by its own Cancel, so nothing is loaded.
+	ctx.onClose(function()
+		local box = FindFrames(frame, function(f)
+			return f._agioConfirmCancel == true
+		end)[1]
+		Click(box)
+	end)
+end
+
+Add("config_ready_lists", "t_config_lists", function(ctx)
+	ReadyListsScreen(ctx, false)
+end)
+
+Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
+	ReadyListsScreen(ctx, true)
+end)

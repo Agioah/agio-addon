@@ -246,8 +246,8 @@ skin, accent or class colour at once, and it is right at login.
   on their page, grouped under a header "Page · Section". A module that is off contributes no rows. With no match the view reads
   "Nothing matches." Clearing the text returns to the page on screen.
 - **Reset this page** (`cfg_reset_page`). It asks for confirmation inside the window. Then every preference the page shows goes
-  back to its schema default as an unsaved change: Save keeps it, Cancel undoes it. Window state and the module switch are not
-  reset. The button is greyed on the About page (no preference), on a module that is off and in the search results. On the
+  back to its schema default as an unsaved change: Save keeps it, Cancel undoes it. Window state, the module switch and the
+  shopping lists are not reset. The button is greyed on the About page (no preference), on a module that is off and in the search results. On the
   Auction House page it also covers the offer grid and the Buy split (see "Auction House page").
 - **Save and Cancel.** Each control writes its key through `Agio.Config.Set` as the player changes it. **Save** keeps the changes
   and makes them the new baseline (toast "Configuration saved"). **Cancel** restores every preference the window carries to the
@@ -589,7 +589,7 @@ ver, arrástralas o usa las flechas para ordenarlas. Elige la alineación de cad
 
 ### Auction House page (`ah`, `Agio/UI/Config/ConfigAH.lua`)
 
-One column of four sections:
+One column of sections:
 
 - **Buy** (es: Comprar):
   - **Before buying** (`cfg_ah_confirm`): **Ask** (`"ask"`, `ahAskMode`: every purchase asks in the confirm modal first) or **Quick**
@@ -608,6 +608,43 @@ One column of four sections:
   `sniperMaxCrowdLots`, `sniperCategories`, `sniperBisClasses`, `sniperSubCategories`; see `03-AH-UI-AND-FLIP-RADAR.md`, "Sniper
   rules"), and this page does not show them: Save, Cancel and the page's reset leave them alone (the exception in `AGENTS.md`).
 - **Columns** (es: Columnas): the offer grid, built only while `Agio_AH` runs. See "Column chooser".
+- **Ready-made lists** (es: Listas prehechas, `cfg_sec_ah_lists`), the last section of the page: loads again the shopping lists that
+  Agio delivers (the catalogue of `Agio.PrebuiltLists`, see "Shopping lists" in the Welcome). Built only while `Agio_AH` runs, as
+  Columns.
+  - Look: the body of the lists step of the Welcome (step 7), without repeating its kicker, title or subtitle (the section heading
+    does that job). Drawn by the shared `Agio.UI.ListCards` component (cards and items panel), with the same two-column proportion
+    (`1fr` / `0.9fr`, separated by the look's `gap`).
+    - Left column: **Raid consumables (23)** with its description, the "Recommended" badge and its tick box; under it **Cheap
+      dungeons** with its description, the count of picked lists, the hint and the five role chips; under them the line about more
+      lists on agioah.com. Same order, texts, sizes, gaps and picked state as the Welcome.
+    - Right column: the **Que trae (N)** (`s_lists_has`) panel with the icons and names of the items of the list clicked last, its
+      own scroll (which hands the wheel to the settings page scroll frame when empty or at either end), item tooltips, dimmed while
+      that list is not ticked. Its height matches the left column height (never taller), so the items scroll inside it. When the
+      window is too narrow for two readable columns, the items panel stacks under the left column with a fixed height.
+    - Names and icons not yet loaded fill in when the client answers (`GET_ITEM_INFO_RECEIVED`); nothing is requested while the
+      section is not on screen. Each window owns its own panel state (rows, clicked list and events).
+  - Under both columns, one line: the help text at the left ("The ones you already have go back to their original items. Favorites
+    and your lists are not touched."; it wraps in a narrow window) and the button **Load selected** (es: Cargar elegidas) at the
+    right, disabled while nothing is ticked.
+  - **Load selected** loads every ticked list. A list that is missing (never imported, or deleted) comes back complete, with the
+    items the player had removed from it, at the end of the lists. A list that is there holds its original items again, in their
+    order: the items the player added, the changes and the groups are gone; it keeps its place and its name.
+  - When at least one ticked list would lose player changes (an added or removed item, a different order, any group, or any extra
+    field on an item; a new name alone is kept by **Reset** and is not a loss), the question comes first, once, inside the window,
+    and names only those lists as the shopping lists window does (the player's name, when a list was renamed). With no such list,
+    they load at once with no question. **Cancel** changes nothing, not even the missing lists, and keeps the ticks. A list that
+    the question did not name is never reset if it would lose changes: one that changed or came back while the question was open
+    stays as it is. Untouched lists still count as loaded in the toast.
+  - After loading, the ticks are cleared, one toast says how many lists were loaded and `AH_LISTS_CHANGED` is emitted once, so an
+    open shopping lists window and the Auction House follow. A confirmed load that resets a list clears the session undo stack of
+    the shopping lists, so the lists window offers no undo of a state from before the reset. A load that only imports missing lists
+    keeps the undo stack, and undoing an earlier edit does not remove or change the imported lists, except that the undo of a
+    list's deletion brings back the list as it was deleted (see `03-AH-UI-AND-FLIP-RADAR.md`, "Editar como texto"). The section reads the lists when the button is pressed, so it always
+    works on the lists of that moment, also after a change made in the shopping lists window.
+  - The ticks are not a preference: nothing is ticked when the page or the search opens (a redraw of what is open, after a
+    preference or a change of look, keeps them), they are not saved, and **Save**, **Cancel**, **Reset
+    this page** and **Reset all settings** neither depend on them nor touch the lists. Favorites, the player's own lists and the
+    ready-made lists that are not ticked are never touched.
 - **Reset this page** on this page also resets the offer grid, as one unsaved change: its columns and their order
   (`offerColumns`, `offerColumnOrder`) and the Buy split (`buyNavSplitRatio`). **Cancel** undoes it, and **Save** keeps it.
   Buy lists no longer have a scope preference: Favorites is one fixed account list inside `shoppingLists` (see
@@ -754,8 +791,9 @@ keys the settings use, and a module switch goes through `Agio.Modules.SetEnabled
        step or in a tooltip of it.
      - Opening: on a first run the defaults above are ticked. On any other opening (`/agio welcome`, the About page button)
        each list is ticked when it exists now and the player has not deleted it. A list the player deleted (tombstone) is not
-       ticked, and finishing the welcome does not create it again; the player ticks it to bring it back. Finishing creates a
-       ticked list, or merges its new items into the list that exists (`Agio.PrebuiltLists.ApplySelection`).
+       ticked, and finishing the welcome does not create it again; the player ticks it to bring it back, or loads it from
+       Configuration > Auction House (see "Auction House page"). Finishing creates a ticked list, or merges its new items into the
+       list that exists (`Agio.PrebuiltLists.ApplySelection`); an item the player removed from that list stays out.
      - Names in both languages (`names`), so each list's name in the shopping lists window follows the language of Agio at
        once: "Consumibles de raid" / "Raid consumables", and
        "Mazmorra: sanador" / "Dungeon: healer", "Mazmorra: tanque" / "Dungeon: tank", "Mazmorra: DPS mágico" / "Dungeon:

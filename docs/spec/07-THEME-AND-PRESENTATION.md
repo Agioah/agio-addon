@@ -26,7 +26,7 @@ the fonts and the live switch. Planned work is tracked in GitHub milestones and 
 - `Paint.lua`: the one painter, `Theme.Paint(frame, role, opts)`, with the prototype roles; plus `Theme.Color`,
   `Theme.Tint`, `Theme.Stripe`, `Theme.Selection` and `Theme.SetActive`.
 - `Icons.lua` over the generated `IconsData.lua`: the prototype glyphs in `Agio/Media/Icons/`, the window-name aliases,
-  the content textures (`agio`, `minimap`, `agio_mark`, and `minimap_mark`, the white minimap mark tinted with `acc`),
+  the content textures (`agio`, `agio_mark`, and `minimap_mark`, the white minimap mark tinted with `acc`),
   `Icons.Get`, `Has`, `Path`, `Apply`, `Bind` and
   `Theme.Icon(tex, name, token)`.
 - `Frames.lua`: shared frame helpers, labels, borders, the title bar placement and the tabs inside helper.
@@ -53,8 +53,8 @@ activeId, onSelect)`).
   (`Add`, `Remove`, `Text`, `DisplayName`, `Shown`), their registration at load (`Load`) and the fallback of a colour that is
   no longer registered (`Fallback`). It returns the new saved list; the configuration saves it.
 - `Components/`: `Button` (variants, icon, close, native, tab), `Fields` (EditBox, SearchBox, money input), `Choice`
-  (minimal picker), `Panels` (panel, popup, section header, scroll frame, KPI card), `Table`, `Toast`, `Tooltip`,
-  `Menu` and `Dialog`.
+  (minimal picker), `Cards` (the card of a choice: title, description, icon, tick box, and its layout), `Panels` (panel, popup,
+  section header, scroll frame, KPI card), `Table`, `Toast`, `Tooltip`, `Menu` and `Dialog`.
 
 `Agio.Skin`, `UI/Skin/` and the old skin bridges no longer exist. The former skins are archived at the git tag
 `archive/skins-compat`.
@@ -156,8 +156,9 @@ Window code never calls `SetColorTexture`, never fixes a font size, never compar
 `Theme.Navigation()` when a layout decision needs it. Guarded by `tests/theme_neutral.lua`.
 
 Components live in `UI/Theme/Components/`: buttons (default, primary, danger, good, ghost, small, icon button, close,
-native, tab), fields (EditBox, SearchBox with the shared placeholder and tooltip, g/s/c money input), panels (panel,
-inset, popup, section header, scroll frame, KPI card), table, toast, tooltip, minimal pickers, menu and dialog. Their
+native, tab), fields (EditBox, SearchBox with the shared placeholder and tooltip, g/s/c money input), cards (the card of a
+choice, with its icon and its tick box: the Welcome and the Ready-made lists of the settings), panels (panel, inset, popup,
+section header, scroll frame, KPI card), table, toast, tooltip, minimal pickers, menu and dialog. Their
 texts are i18n keys with es and en; their icons come from the icon registry. Window code uses these components and never
 builds Blizzard panel/button/search/scroll templates.
 
@@ -174,7 +175,9 @@ colours; the default accent follows the active variation's `acc` token.
 - **Icons:** every UI glyph is one of the prototype glyphs generated in `IconsData.lua` (`Theme.Icon(tex, name, token)`,
   `Agio.Theme.Icons.Apply/Bind/Get/Has/Path`). Window names are aliases in `Icons.lua` (`blocked` -> `eyeoff`,
   `close` -> `x`, `favorite` -> `star`, `menu_*` -> the prototype menu icons, and so on). Content textures (`agio`,
-  `minimap`, `agio_mark`, `minimap_mark`) keep their own files. An unknown icon name logs one warn and draws `dot`. Every
+  `agio_mark`, `minimap_mark`) keep their own files. `agio` (`Media/agio.png`, the IconTexture of every `.toc`) is the
+  `(A)` mark at 128 x 128 RGBA in the default Noche copper accent (`#dca77f`) with a `#161b26` disc, generated from the
+  prototype's `.lg` by `design:addon-icon` in `agio-viewer`. An unknown icon name logs one warn and draws `dot`. Every
   bundled icon path is generated; `tests/theme_tokens.lua` checks that every path exists.
 - **Fonts:** Inter, Barlow Semi Condensed, Manrope and Marcellus TTF files in `addons/Agio/Media/Fonts/`; `Fonts.lua`
   maps each text role to family, weight and size per variation. Text renders through `Agio.Theme.Text`.
@@ -197,7 +200,8 @@ colours; the default accent follows the active variation's `acc` token.
   from `Theme.Window.SIZES` (the table of `design/DECISIONS.md`) and `windowLayout.<layoutKey or key>` memory. The title
   bar height comes from the `tbh` token; left/centre alignment comes from `ta`; title weight, size and colour come from
   the traits. `Theme.TitleBar.Place`, `Height`, `Value`, `ContentY` and `LeftOfClose` are the shared helpers used by the
-  windows.
+  windows. `Theme.TitleBar.Place` defaults its logo to the `(A)` mark painted by `Theme.Paint(frame, "logo")`, so every box
+  and modal follows the active look and accent colour; passing `logo = false` shows no logo.
 - The window exposes its bars as `titleBar` and `footerBar` (also `titlebar` and `footer`), its texts as `titleText` and
   `title`, and paints itself with the `window` role through `Theme.Paint`, so the title and footer bands take the look's
   tones and follow a look change. A section with `aside = false` hides the aside; its header and content take the

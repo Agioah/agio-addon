@@ -172,6 +172,8 @@ if Agio.Strings and Agio.Strings.Register then
 		t_deals = { es = "Arbitraje: filas", en = "Deals: rows" },
 		t_deals_refresh = { es = "Arbitraje: casa abierta, actualizar precios", en = "Deals: house open, refresh prices" },
 		t_welcome_step = { es = "Bienvenida: paso %d de 9", en = "Welcome: step %d of 9" },
+		t_config_lists = { es = "Configuración: listas prehechas, una lista y dos roles marcados", en = "Configuration: ready-made lists, one list and two roles ticked" },
+		t_config_lists_reset = { es = "Configuración: listas prehechas, pregunta antes de restablecer", en = "Configuration: ready-made lists, the question before a reset" },
 		t_config_page = { es = "Configuración: página %s", en = "Configuration: page %s" },
 		t_about_report = { es = "Acerca: reportar un error", en = "About: report an error" },
 		t_about_web = { es = "Acerca: web", en = "About: website" },

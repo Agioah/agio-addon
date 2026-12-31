@@ -1332,6 +1332,7 @@ Agio = nil
 ---@field AccentKey fun(): string
 ---@field ActiveKey fun(): string
 ---@field Button table
+---@field Cards table the card of a choice (Theme/Components/Cards.lua)
 ---@field Choice table
 ---@field Color fun(tex: Texture, key: string, r?: number|table, g?: number, b?: number, a?: number)
 ---@field Column table

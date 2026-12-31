@@ -1140,6 +1140,15 @@ auction house.
   takes both names when Agio creates it; a list stored before keeps its plain name (no migration). A list or group the player
   creates or renames has no `names`, so its name is never translated: a player's "Pociones" or "Consumibles de raid" stays as
   written. Favorites and the unresolved group keep their own translated labels.
+- **Deleted ready-made lists (#260).** Agio remembers which prebuilt lists the player deleted, and which items the player removed
+  from one (`Agio.db.shoppingListPresets`), so neither a reload nor an update brings them back. Only the player does: with the
+  Welcome (a list the player does not have comes back complete; finishing it again never brings back an item removed from a
+  list that is there), or with **Load selected** in Configuration > Auction House > Ready-made lists, which also puts a prebuilt list that is
+  there back to its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). An item leaves a prebuilt list as removed by any way:
+  removing it, moving it to another list (dragging it there too), or saving a text that no longer has it. Moving it back, adding it
+  by hand or writing it again in the text clears that record; a move inside the same list, or deleting one of its groups, removes
+  nothing. **Undo** brings back the item and the record as they were. A prebuilt list created while another list
+  holds its name takes a suffix, as the next rule says.
 - **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either
   language. A name a sibling holds, in its plain name or in either `names` entry, is taken, for a create, a rename, an import
   and a text edit alike; the fixed Favorites name and the unresolved name are reserved in both languages. A repeated name takes
@@ -1195,7 +1204,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 "groups":[{"name","items":[...]}]}]}` through `Agio.Json` and `BuyListsTransfer`; unresolved texts are kept and reported. An
   item of a list holds only its item id (or its text, when it matches no item): a list has no wanted units and no maximum
   price per item. An imported text that still carries `want` or `maxPrice` imports its items and ignores those two fields. Edits, imports and Undo keep the whole store in the session undo stack (`BuyListsTransfer`, up to 30 steps,
-  never saved) with the label of the last edit.
+  never saved) with the label of the last edit. A confirmed load of ready-made lists from Settings > Auction House that resets a list clears the session undo stack, so no earlier undo can bring that list back; a load that only imports missing lists keeps the undo stack, and undoing an earlier edit never removes or changes the imported lists. The lists the Welcome imports follow the same rule (`Agio.PrebuiltLists.ApplySelection`); a list the player already had does not count as imported. When an undo brings back another list with the label of an imported one, the player's list keeps its name and the ready-made one takes a free name (the suffix of the one-label rule). One step is different: **Undo** of a list's deletion brings the list back as it was when it was deleted, with the player's items, groups and removed items, also when the same list was loaded again since; the loaded copy, which can be loaded at any time, is replaced. Steps are taken in order, so later edits of the loaded copy are undone first. Steps older than the deletion do not change the list it brought back.
 - **Status bar.** At the bottom of the window: `Precios del último escaneo` before any completed refresh,
   `Actualizando precios: x de y` while the price refresh runs (it covers every list and subgroup, active list prices first,
   through `PriceRefresh` with owner `quick`), `Precios actualizados ahora` within the first minute and `Precios de hace N min`
