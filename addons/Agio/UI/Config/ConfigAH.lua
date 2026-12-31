@@ -325,6 +325,7 @@ function Page.Create(ctx)
 	---@field entry AgioReadyListsEntry|nil
 	---@field sync (fun())|nil
 	---@field layout (fun())|nil
+	---@field moving boolean|nil true while a redraw re-parents the block: that is not an opening
 
 	-- The section's block: the Welcome step 7 body (cards + agioah.com line on the left, scrollable "Que trae (N)" panel on the
 	-- right at the left column's height, stacked when narrow) and under them the help text and the button.
@@ -332,8 +333,10 @@ function Page.Create(ctx)
 		local key = api.LayoutKey
 		local cached = listBlocks[key] ---@type AgioReadyListsBlock|nil
 		if cached then
+			cached.moving = true
 			cached.block:SetParent(page)
 			cached.block:Show()
+			cached.moving = false
 			cached.entry = api.Track(cached.block, cached.entry and cached.entry.h or 1)
 			if cached.sync then cached.sync() end
 			ctx.LayoutPage(key)
@@ -473,9 +476,10 @@ function Page.Create(ctx)
 				Theme.Window.Resized(block, "config.lists", Layout)
 			end
 		end)
-		-- Nothing is ticked when the page opens, and missing items fill in when shown and in view.
+		-- Nothing is ticked when the page or the search opens (a redraw keeps the ticks), and missing items fill in when shown
+		-- and in view.
 		block:SetScript("OnShow", function()
-			ClearTicks()
+			if not cached.moving then ClearTicks() end
 			itemsPanel:RefreshItems()
 		end)
 		if ctx.OnScroll then

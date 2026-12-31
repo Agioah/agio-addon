@@ -640,7 +640,8 @@ One column of sections:
     the shopping lists, so the lists window offers no undo of a state from before the reset. A load that only imports missing lists
     keeps the undo stack, and undoing an earlier edit does not remove or change the imported lists. The section reads the lists when the button is pressed, so it always
     works on the lists of that moment, also after a change made in the shopping lists window.
-  - The ticks are not a preference: nothing is ticked when the page opens, they are not saved, and **Save**, **Cancel**, **Reset
+  - The ticks are not a preference: nothing is ticked when the page or the search opens (a redraw of what is open, after a
+    preference or a change of look, keeps them), they are not saved, and **Save**, **Cancel**, **Reset
     this page** and **Reset all settings** neither depend on them nor touch the lists. Favorites, the player's own lists and the
     ready-made lists that are not ticked are never touched.
 - **Reset this page** on this page also resets the offer grid, as one unsaved change: its columns and their order

@@ -914,6 +914,19 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(afterPanel, firstPanel, "search redraws reuse the same items panel frame")
 	end)
 
+	Test("Ready-made lists: a redraw of the search results keeps the ticks (#260)", function(cfg)
+		local content = Agio.UI.ConfigWindow.GetFrame().content
+		content._searchBox:SetText("lista")
+		local onText = content._searchBox:GetScript("OnTextChanged")
+		onText(content._searchBox, true)
+		content._seeAll:Click()
+		AssertEq(content:GetPageKey(), "__search", "search results open")
+		Tick(cfg, "raid_consumes", "dungeon_tank")
+		Agio.Config.Set("safeBuyMaxPctMarket", 130)
+		AssertEq(Ticked(cfg), "raid_consumes,dungeon_tank", "the redraw keeps the ticks")
+		AssertEq(Control(cfg, "load"):IsEnabled(), true, "and Load selected stays enabled")
+	end)
+
 	Test("Ready-made lists: a row that takes a new item drops the old item's colour (#260)", function(cfg)
 		local realShown = Agio.ItemInfo.Shown
 		local realQuality = Agio.ItemInfo.Quality
