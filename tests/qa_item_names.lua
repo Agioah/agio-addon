@@ -385,6 +385,29 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	Test("QA items: the Disenchant scenes read no item outside the samples, with no exception", function()
+		local restoreClient = InstallStandIns()
+		local scenes = 0
+		local seen = UnknownLogs(function()
+			for i = 1, #QA.Catalog do
+				if QA.Catalog[i].id:find("^disenchant_") then
+					scenes = scenes + 1
+					QA.RunTest(i)
+					if QA.Catalog[i].id == "disenchant_open" then
+						AssertEq(Client.GetItemQualityByID(20725), 4, "a material has its quality")
+					end
+					QA.Close()
+				end
+			end
+		end)
+		restoreClient()
+		AssertTrue(scenes > 15, "the Disenchant scenes ran")
+		for i = 1, #seen do
+			AssertTrue(false, "a Disenchant scene reads item " .. tostring(seen[i].itemID) .. ", which is not a sample")
+		end
+		AssertEq(Fixtures.SampleById(20725), nil, "the materials are samples only while the scene is open")
+	end)
+
 	-- Every field of a client table (a function or a value it holds), for the no-write check.
 	local function FieldsOf(t)
 		local out = {}

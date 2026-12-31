@@ -2022,9 +2022,11 @@ local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extr
 		openItem = more.openItem,
 		session = sampleSession,
 	})
+	Fixtures.SetMaterials(true)
 	ctx.onClose(function()
 		win.SetDataSource(nil)
 		win.Close()
+		Fixtures.SetMaterials(false)
 	end)
 	ctx.open("AgioDisenchantFrame", function()
 		win.Open()

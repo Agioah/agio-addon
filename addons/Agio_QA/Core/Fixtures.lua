@@ -270,6 +270,23 @@ local ALL = {}
 for i = 1, #SAMPLES do
 	ALL[#ALL + 1] = SAMPLES[i]
 end
+-- The enchanting materials of the Disenchant scenes that the prototype does not have: the client's names in both languages and
+-- its quality. They are samples only while one of those scenes is open (Fixtures.SetMaterials), they have no price in the price
+-- tables, and with no icon art in the repository they show the question mark.
+local MATERIALS = {
+	{ proto = "fragmento_luminoso", id = 14344, name = "Large Brilliant Shard", es = "Fragmento luminoso grande", quality = 3, kind = { 7, 12 } },
+	{ proto = "esencia_inferior", id = 16202, name = "Lesser Eternal Essence", es = "Esencia eterna inferior", quality = 2, kind = { 7, 12 } },
+	{ proto = "cristal_nexus", id = 20725, name = "Nexus Crystal", es = "Cristal Nexus", quality = 4, kind = { 7, 12 } },
+}
+
+--- Turns the enchanting materials of the Disenchant scenes on or off. Off by default.
+---@param on boolean
+function Fixtures.SetMaterials(on)
+	for i = 1, #MATERIALS do
+		BY_ID[MATERIALS[i].id] = on and MATERIALS[i] or nil
+	end
+end
+
 --- The item the prototype shows selected in the Auction House Buy window (Tela rúnica, Runecloth).
 Fixtures.SELECTED = BY_PROTO.tela
 
