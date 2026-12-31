@@ -1,6 +1,6 @@
 -- Offline tests of the Disenchant window (#203): Core/DisenchantPlanner.lua, UI/DisenchantButton.lua,
 -- UI/DisenchantWindow.lua and Core/Disenchant.lua ExpectedMaterials. Covers safety exclusions, equal-item identity checks
--- (GUID, bag/slot, link, stack, locked), every blocked state, single-item macro format, session tracking, combat lockdown
+-- (GUID, bag/slot, link, stack, locked), every blocked state, session tracking, combat lockdown
 -- refusal on protected attributes, and zero-cost closed state. Loaded by tests/run.lua.
 return function(Test, AssertEq, AssertTrue)
 	local Agio = _G.Agio
@@ -229,13 +229,6 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("disenchant window: MacroText targets one exact bag slot", function()
-		AssertEq(Planner.MacroText("Disenchant", 0, 5), "/cast Disenchant\n/use 0 5", "single bag slot macro")
-		AssertEq(Planner.MacroText("", 0, 5), nil, "empty spell rejected")
-		AssertEq(Planner.MacroText("Disenchant", -1, 5), nil, "negative bag rejected")
-		AssertEq(Planner.MacroText("Disenchant", 0, 0), nil, "zero slot rejected")
-	end)
-
 	Test("disenchant window: session tracker sums obtained materials and market value", function()
 		WithMocks({
 			ahValue = { [11175] = 40000, [11137] = 5000 },
@@ -255,7 +248,7 @@ return function(Test, AssertEq, AssertTrue)
 		local attrCalls = 0
 		local fakeBtn = {
 			_disabled = true,
-			_macro = nil,
+			_armed = nil,
 			_target = nil,
 			SetAttribute = function(_, k, v)
 				attrCalls = attrCalls + 1
@@ -266,20 +259,22 @@ return function(Test, AssertEq, AssertTrue)
 		local target = Item({ bag = 0, slot = 2, itemID = 800001, itemGUID = "G1" })
 
 		WithMocks({ inCombat = true }, function()
-			local ok, reason = Button.ApplyTarget(fakeBtn, target, "Disenchant", true)
+			local ok, reason = Button.ApplyTarget(fakeBtn, target)
 			AssertTrue(not ok, "refused in combat")
 			AssertEq(reason, "in_combat", "in_combat reason")
 			AssertEq(attrCalls, 0, "no SetAttribute call during combat")
 		end)
 
 		WithMocks({ inCombat = false }, function()
-			local ok = Button.ApplyTarget(fakeBtn, target, "Disenchant", true)
+			local ok = Button.ApplyTarget(fakeBtn, target)
 			AssertTrue(ok, "armed out of combat")
-			AssertEq(attrs.type, "macro", "type macro set")
-			AssertEq(attrs.macrotext, "/cast Disenchant\n/use 0 2", "exact macrotext set")
+			AssertEq(attrs.type, "spell", "a spell, never a macro")
+			AssertEq(attrs.spell, 13262, "Disenchant by id")
+			AssertEq(attrs["target-bag"], 0, "exact bag")
+			AssertEq(attrs["target-slot"], 2, "exact slot")
 			Button.Clear(fakeBtn, "test")
 			AssertEq(attrs.type, nil, "type cleared")
-			AssertEq(attrs.macrotext, nil, "macrotext cleared")
+			AssertEq(attrs["target-slot"], nil, "slot cleared")
 		end)
 	end)
 

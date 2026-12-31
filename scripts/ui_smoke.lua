@@ -760,6 +760,7 @@ local PROF = {
 	"Agio_Professions/Core/ProfessionCooldowns.lua",
 	"Agio_Professions/Core/ProfessionCache.lua",
 	"Agio_Professions/Core/CraftQueue.lua",
+	"Agio_Professions/Core/DisenchantGate.lua",
 	"Agio_Professions/Core/DisenchantPlanner.lua",
 	"Agio_Professions/Modules/CraftProfit.lua",
 	"Agio_Professions/UI/ProfessionsOverlay.lua",

@@ -2,6 +2,9 @@
 -- Left: grid of disenchantable bag items worth more in materials than at auction (no row action buttons; only the small
 -- icon-only ignore button to hide an item permanently). Right: next item breakdown, ONE secure button ("Disenchant next"),
 -- list totals and session obtained materials. Opened with /ag disenchant.
+-- The rule above all others: a click never acts on an item that the player did not see as the next one. Every event that may
+-- change the item turns the button off at once; one fresh read of the bags in the next frame arms it again, and only when
+-- Agio.DisenchantGate says that the item was seen.
 -- With the window closed, zero bag/loot/lock/cast/combat events are registered and no frame exists at login.
 -- Spec: docs/spec/08-PROFESSIONS-HUB.md section 13.
 local Agio = _G.Agio or {}
@@ -18,11 +21,14 @@ local ASIDE_W = 248
 local PAD_X = 0
 local HEADER_H = 26
 local ROW_H = 34
-local MAX_ROWS = 12
+local WHEEL_ROWS = 3
+local RECHECK_SEC = 1 -- an uncertain target is read again after this long
 local ICON_SIZE = 22
 local NEXT_ICON_SIZE = 32
 local ACTION_ICON = 16
 local MAX_SESSION_ROWS = 6
+local ACTION_RIGHT = -8
+local OFF_ALPHA = 0.55
 
 local BLOCKED_TEXT_KEYS = {
 	no_enchanting = "de_blocked_no_enchanting",
@@ -32,6 +38,9 @@ local BLOCKED_TEXT_KEYS = {
 	loot_open = "de_blocked_loot_open",
 	casting = "de_blocked_casting",
 	target_uncertain = "de_blocked_target_uncertain",
+	new_target = "de_blocked_new_target",
+	sets_unreadable = "de_blocked_sets_unreadable",
+	spell_waiting = "de_blocked_spell_waiting",
 	empty = "de_blocked_empty",
 }
 
@@ -39,17 +48,28 @@ local WATCHED_EVENTS = {
 	"BAG_UPDATE_DELAYED",
 	"ITEM_LOCK_CHANGED",
 	"PLAYER_EQUIPMENT_CHANGED",
+	"EQUIPMENT_SETS_CHANGED",
 	"LOOT_OPENED",
 	"LOOT_CLOSED",
 	"UNIT_SPELLCAST_START",
 	"UNIT_SPELLCAST_STOP",
 	"UNIT_SPELLCAST_FAILED",
+	"UNIT_SPELLCAST_FAILED_QUIET",
 	"UNIT_SPELLCAST_INTERRUPTED",
 	"UNIT_SPELLCAST_SUCCEEDED",
 	"UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_CHANNEL_STOP",
 	"PLAYER_REGEN_DISABLED",
-	"PLAYER_REGEN_ENABLED",
+}
+
+-- The end of a cast, as the gate names it.
+local CAST_END = {
+	UNIT_SPELLCAST_STOP = "stopped",
+	UNIT_SPELLCAST_CHANNEL_STOP = "stopped",
+	UNIT_SPELLCAST_SUCCEEDED = "succeeded",
+	UNIT_SPELLCAST_FAILED = "failed",
+	UNIT_SPELLCAST_FAILED_QUIET = "failed",
+	UNIT_SPELLCAST_INTERRUPTED = "interrupted",
 }
 
 ---@class DisenchantRowFrame: Button
@@ -61,19 +81,26 @@ local WATCHED_EVENTS = {
 ---@field _value FontString
 ---@field _diff FontString
 ---@field _ignore Button
+---@field _restore Button
 ---@field _sel Texture
 ---@field _sep Texture
----@field _item DisenchantRow|nil
+---@field _item DisenchantRow|{ itemID: number, name: string, icon: number|string|nil, quality: number|nil }|nil
 
 local frame = nil ---@type AgioThemeWindowFrame|nil
 local eventFrame = nil ---@type Frame|nil
 local secureBtn = nil ---@type DisenchantSecureButton|nil
 local isOpen = false
 local lootOpenFlag = false
-local castingFlag = false
+local pendingClose = false -- closed during the combat lockdown: it ends at PLAYER_REGEN_ENABLED
+local refreshPending = false -- a read of the bags waits for the next frame
+local readAgain = false -- the next read marks the target uncertain: a click found another item
+local wakeAt = nil ---@type number|nil when a wait ends by itself
+local gate = nil ---@type DisenchantGateState|nil
+local scrollOffset = 0
+local hiddenView = false -- the grid shows the hidden items, to restore them
 local currentPlan = nil ---@type DisenchantPlan|nil
 local session = nil ---@type { count: number, materials: table<number, number> }|nil
-local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, spellName?: string, session?: { count: number, materials: table<number, number> } }|nil
+local dataOverride = nil ---@type { bagItems: DisenchantBagItem[], state: DisenchantState, equipmentSet?: table<string, boolean>, hidden?: table<number, boolean>, hiddenView?: boolean, setsUnreadable?: boolean, reason?: string, session?: { count: number, materials: table<number, number> } }|nil
 local lastSubtitle = nil ---@type string|nil
 local ui = {} ---@type table<string, any>
 local rows = {} ---@type DisenchantRowFrame[]
@@ -141,10 +168,104 @@ local function ColorGain(fs, diff)
 	Theme.SetTextColor(fs, c[1], c[2], c[3], c[4])
 end
 
+local function Now()
+	return type(_G.GetTime) == "function" and _G.GetTime() or 0
+end
+
+local function InCombat()
+	return type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() == true
+end
+
+local function After(seconds, fn)
+	local timer = _G.C_Timer
+	if timer and type(timer.After) == "function" then
+		timer.After(seconds, function()
+			Agio.SafeCall(LOG, "window.timer", fn)
+		end)
+	end
+end
+
 local function UnregisterEvents()
 	if eventFrame then
 		eventFrame:UnregisterAllEvents()
 	end
+end
+
+--- Reads the bags once in the next frame, however many events ask for it.
+local function ScheduleRefresh()
+	if refreshPending then
+		return
+	end
+	refreshPending = true
+	After(0, function()
+		refreshPending = false
+		DisenchantWindow.Refresh()
+	end)
+end
+
+--- Something may have changed the item: the button is off until the bags are read again.
+local function Invalidate(reason)
+	Agio.UI.DisenchantButton.Clear(secureBtn, reason)
+	ScheduleRefresh()
+end
+
+--- Reads the bags again when a wait ends, `seconds` from now. An earlier read already set covers it.
+local function WakeIn(seconds, now)
+	local due = now + math.max(0.01, seconds)
+	if wakeAt and wakeAt <= due and wakeAt > now then
+		return
+	end
+	wakeAt = due
+	After(due - now, function()
+		if wakeAt == due then
+			wakeAt = nil
+			DisenchantWindow.Refresh()
+		end
+	end)
+end
+
+---@param row DisenchantRow|nil
+local function NotifyRefused(row)
+	if row then
+		Agio.Kit.Notify(T("de_refused_toast", row.name), "warn")
+	end
+end
+
+---@param event string
+---@param unit any
+---@param castGUID any
+---@param spellID any
+local function OnEvent(event, unit, castGUID, spellID)
+	if pendingClose then
+		if event == "PLAYER_REGEN_ENABLED" then
+			DisenchantWindow.FinishClose()
+		end
+		return
+	end
+	if not isOpen or not gate then
+		return
+	end
+	if event == "PLAYER_REGEN_DISABLED" then
+		-- Sent before the lockdown: the last moment to clear the button and to hide a window that holds a secure one.
+		DisenchantWindow.Close("combat_start")
+		return
+	end
+	if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+		if unit ~= "player" then
+			return
+		end
+		Agio.DisenchantGate.CastStarted(gate, castGUID, spellID, Now())
+	elseif CAST_END[event] then
+		if unit ~= "player" then
+			return
+		end
+		NotifyRefused(Agio.DisenchantGate.CastEnded(gate, CAST_END[event], castGUID, spellID, Now()))
+	elseif event == "LOOT_OPENED" then
+		lootOpenFlag = true
+	elseif event == "LOOT_CLOSED" then
+		lootOpenFlag = false
+	end
+	Invalidate(event)
 end
 
 local function EnsureEventFrame()
@@ -152,48 +273,8 @@ local function EnsureEventFrame()
 		return eventFrame
 	end
 	eventFrame = _G.CreateFrame("Frame", nil, _G.UIParent)
-	eventFrame:SetScript("OnEvent", function(_, event, unit)
-		if not isOpen then
-			return
-		end
-		if event == "PLAYER_REGEN_DISABLED" then
-			if Agio.UI.DisenchantButton then
-				Agio.UI.DisenchantButton.Clear(secureBtn, "combat_start")
-			end
-			DisenchantWindow.Refresh({ uncertain = false })
-			return
-		end
-		if event == "LOOT_OPENED" then
-			lootOpenFlag = true
-			DisenchantWindow.Refresh()
-			return
-		end
-		if event == "LOOT_CLOSED" then
-			lootOpenFlag = false
-			DisenchantWindow.Refresh()
-			return
-		end
-		if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-			if unit == "player" then
-				castingFlag = true
-				DisenchantWindow.Refresh()
-			end
-			return
-		end
-		if event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED"
-			or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
-			if unit == "player" then
-				castingFlag = false
-				DisenchantWindow.Refresh()
-			end
-			return
-		end
-		-- BAG_UPDATE_DELAYED, ITEM_LOCK_CHANGED, PLAYER_EQUIPMENT_CHANGED, PLAYER_REGEN_ENABLED:
-		-- immediately disarm until the fresh scan verifies the slot identity.
-		if Agio.UI.DisenchantButton then
-			Agio.UI.DisenchantButton.Clear(secureBtn, event)
-		end
-		DisenchantWindow.Refresh()
+	eventFrame:SetScript("OnEvent", function(_, event, ...)
+		Agio.SafeCall(LOG, "window.event", OnEvent, event, ...)
 	end)
 	return eventFrame
 end
@@ -202,7 +283,8 @@ local function RegisterEvents()
 	local ef = EnsureEventFrame()
 	ef:UnregisterAllEvents()
 	for i = 1, #WATCHED_EVENTS do
-		ef:RegisterEvent(WATCHED_EVENTS[i])
+		-- One event that this client does not know must not leave the others out.
+		Agio.SafeCall(LOG, "window.register_event", ef.RegisterEvent, ef, WATCHED_EVENTS[i])
 	end
 end
 
@@ -217,27 +299,46 @@ local function BlockedReasonText(reason, target)
 	return T(key)
 end
 
-local function VerifyLiveTarget()
-	local Planner = Agio.DisenchantPlanner
-	if dataOverride then
-		local t = currentPlan and currentPlan.target or nil
-		if not t then
-			return false, "no_target"
-		end
-		for i = 1, #dataOverride.bagItems do
-			local b = dataOverride.bagItems[i]
-			if b.bag == t.bag and b.slot == t.slot then
-				return Planner.VerifyTarget(b, t)
-			end
-		end
-		return false, "missing"
+--- The last check, inside the click and before the cast: the item of the button is the one on screen and it is still there.
+---@param target DisenchantRow the item the button is armed on
+---@return boolean ok
+---@return string|nil reason
+local function VerifyClick(target)
+	local Planner, Gate = Agio.DisenchantPlanner, Agio.DisenchantGate
+	if not gate or not currentPlan or not currentPlan.canDisenchant or Gate.Key(currentPlan.target) ~= Gate.Key(target) then
+		return false, "target_uncertain"
 	end
-	local t = currentPlan and currentPlan.target or nil
-	if not t then
-		return false, "no_target"
+	local state = Planner.Reader.PlayerState({ lootOpen = lootOpenFlag, isCasting = Gate.IsCasting(gate) })
+	if state.inCombat then
+		return false, "in_combat"
+	elseif state.isCasting then
+		return false, "casting"
+	elseif state.lootOpen then
+		return false, "loot_open"
+	elseif state.bagsFull then
+		return false, "bags_full"
+	elseif Planner.Reader.SpellIsTargeting() then
+		return false, "spell_waiting"
 	end
-	local live = Planner.Reader.ReadSlot(t.bag, t.slot)
-	return Planner.VerifyTarget(live, t)
+	local live = Planner.Reader.ReadSlot(target.bag, target.slot)
+	local ok, why = Planner.VerifyTarget(live, target)
+	if ok and live and live.isBound and Planner.LEAVE_OUT_SOULBOUND then
+		ok, why = false, "soulbound"
+	elseif ok and Planner.IsBagLocked(target.itemID) then
+		ok, why = false, "bag_locked"
+	end
+	if not ok then
+		Log("warn", "click.target_changed", "The item changed before the click", { itemID = target.itemID, reason = why })
+		return false, "target_uncertain"
+	end
+	-- From here the click is in flight: the events of its cast can come before the click ends.
+	Gate.Click(gate, target, Now())
+	return true, nil
+end
+
+--- The rows that fit in the box of the grid, never less than one.
+local function VisibleRows()
+	return math.max(1, math.floor(((ui.tableBox:GetHeight() or 0) - HEADER_H - 2) / ROW_H))
 end
 
 local function LayoutColumns(width)
@@ -265,7 +366,7 @@ local function LayoutColumns(width)
 		valW = valW,
 		diffX = diffX,
 		diffW = diffW,
-		actionRight = -8,
+		actionRight = ACTION_RIGHT,
 	}
 end
 
@@ -303,6 +404,8 @@ local function ApplyRowLayout(row, cols)
 
 	row._ignore:ClearAllPoints()
 	row._ignore:SetPoint("RIGHT", row, "RIGHT", cols.actionRight, 0)
+	row._restore:ClearAllPoints()
+	row._restore:SetPoint("RIGHT", row, "RIGHT", cols.actionRight, 0)
 end
 
 local function EnsureRow(index)
@@ -350,12 +453,18 @@ local function EnsureRow(index)
 		local item = row._item
 		if item then
 			SetHidden(item.itemID, true)
-			if Agio.Kit and Agio.Kit.Notify then
-				Agio.Kit.Notify(T("de_hidden_toast", item.name), "info")
-			end
+			Agio.Kit.Notify(T("de_hidden_toast", item.name), "info")
 			DisenchantWindow.Refresh()
 		end
 	end, { iconSize = 12, restAlpha = 0.55 })
+	row._restore = Agio.Kit.CreateIgnoreButton(row, ACTION_ICON, T("de_restore_item_tip"), function()
+		local item = row._item
+		if item then
+			SetHidden(item.itemID, false)
+			DisenchantWindow.Refresh()
+		end
+	end, { iconName = "eye", iconSize = 12, restAlpha = 0.6 })
+	row._restore:Hide()
 
 	row:SetScript("OnEnter", function(self)
 		local item = self._item
@@ -363,6 +472,9 @@ local function EnsureRow(index)
 			Agio.Kit.ShowItemTooltip(self, { itemID = item.itemID, id = item.itemID, link = item.link, name = item.name })
 			if _G.GameTooltip and type(_G.GameTooltip.AddLine) == "function" and item.matSummary and item.matSummary ~= "" then
 				_G.GameTooltip:AddLine(T("de_expected_mat", item.matSummary), 0.78, 0.80, 0.85)
+				if item.skillOk == false then
+					_G.GameTooltip:AddLine(T("de_blocked_low_skill", item.requiredSkill), 0.78, 0.80, 0.85)
+				end
 				if type(_G.GameTooltip.Show) == "function" then
 					_G.GameTooltip:Show()
 				end
@@ -379,6 +491,77 @@ local function EnsureRow(index)
 	return row
 end
 
+local HEADER_CELLS = { "hdrMats", "hdrAh", "hdrVal", "hdrDiff" }
+
+--- Draws the rows that fit from the scroll offset: the items of the plan, or the hidden ones.
+local function RenderRows()
+	local plan = currentPlan
+	if not plan or not ui.tableBox then
+		return
+	end
+	local Theme = Agio.Theme
+	local hiddenItems = hiddenView and Agio.DisenchantPlanner.HiddenItems(HiddenStore()) or {}
+	if #hiddenItems == 0 then
+		hiddenView = false
+	end
+	local list = hiddenView and hiddenItems or plan.items
+	local fit = VisibleRows()
+	scrollOffset = math.max(0, math.min(scrollOffset, #list - fit))
+	if ui.scroll then
+		ui.scroll:SetRange(#list, fit)
+		ui.scroll:SetOffset(scrollOffset, true)
+	end
+
+	Theme.Text.SetComposed(ui.hdrObj, function() return Theme.Text.Caps(T(hiddenView and "de_hidden_view" or "de_col_item")) end)
+	for i = 1, #HEADER_CELLS do
+		ui[HEADER_CELLS[i]]:SetShown(not hiddenView)
+	end
+	ui.hiddenBtn:SetShown(not hiddenView and plan.hiddenCount > 0)
+	ui.backBtn:SetShown(hiddenView)
+
+	local cols = LayoutColumns((ui.tableBox:GetWidth() or 0) - 2)
+	local drawn = math.min(fit, #list)
+	for i = 1, drawn do
+		local item = list[i + scrollOffset]
+		local row = EnsureRow(i)
+		row._item = item
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", ui.header, "BOTTOMLEFT", 0, -(i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", ui.header, "BOTTOMRIGHT", 0, -(i - 1) * ROW_H)
+		ApplyRowLayout(row, cols)
+		Theme.PaintItemIcon(row._iconBox, item.quality)
+		row._icon:SetTexture(item.icon or 134400)
+		row._name:SetText(item.name)
+		ColorName(row._name, item.quality)
+		local alpha = 1
+		if not hiddenView then
+			alpha = item.skillOk and 1 or OFF_ALPHA
+			row._mats:SetText(item.skillOk and item.matSummary or T("de_needs_skill", item.requiredSkill))
+			row._ah:SetText(Money(item.ahValue))
+			row._value:SetText(Money(item.deValue))
+			row._diff:SetText(SignedMoney(item.diff))
+			ColorGain(row._diff, item.diff)
+		end
+		row._iconBox:SetAlpha(alpha)
+		row._name:SetAlpha(alpha)
+		row._ah:SetAlpha(alpha)
+		row._value:SetAlpha(alpha)
+		row._diff:SetAlpha(alpha)
+		row._mats:SetShown(not hiddenView)
+		row._ah:SetShown(not hiddenView)
+		row._value:SetShown(not hiddenView)
+		row._diff:SetShown(not hiddenView)
+		row._ignore:SetShown(not hiddenView)
+		row._restore:SetShown(hiddenView)
+		Theme.Selection(row._sel, item == plan.target and 1 or 0)
+		row:Show()
+	end
+	for i = drawn + 1, #rows do
+		rows[i]._item = nil
+		rows[i]:Hide()
+	end
+end
+
 local function Layout()
 	if not frame or not ui.body then
 		return
@@ -392,7 +575,9 @@ local function Layout()
 
 	ui.tableBox:ClearAllPoints()
 	ui.tableBox:SetPoint("TOPLEFT", ui.body, "TOPLEFT", PAD_X, -4)
-	ui.tableBox:SetSize(leftW, math.max(120, h - 38))
+	-- The second line of the note, when it is there, takes its room from the box.
+	local noteH = ui.leftOutNote:IsShown() and 38 + 18 or 38
+	ui.tableBox:SetSize(leftW, math.max(120, h - noteH))
 
 	ui.header:ClearAllPoints()
 	ui.header:SetPoint("TOPLEFT", ui.tableBox, "TOPLEFT", 1, -1)
@@ -415,17 +600,18 @@ local function Layout()
 	ui.hdrDiff:SetPoint("LEFT", ui.header, "LEFT", cols.diffX, 0)
 	ui.hdrDiff:SetWidth(cols.diffW)
 
-	for i = 1, #rows do
-		local row = rows[i]
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", ui.header, "BOTTOMLEFT", 0, -(i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", ui.header, "BOTTOMRIGHT", 0, -(i - 1) * ROW_H)
-		ApplyRowLayout(row, cols)
-	end
-
 	ui.filterNote:ClearAllPoints()
 	ui.filterNote:SetPoint("TOPLEFT", ui.tableBox, "BOTTOMLEFT", 2, -10)
 	ui.filterNote:SetWidth(leftW)
+	ui.leftOutNote:SetWidth(leftW)
+	RenderRows()
+end
+
+---@param on boolean
+local function SetHiddenView(on)
+	hiddenView = on
+	scrollOffset = 0
+	RenderRows()
 end
 
 local function BuildAside(aside)
@@ -476,13 +662,14 @@ local function BuildAside(aside)
 		label = T("de_btn_next"),
 		width = btnW,
 		height = 32,
-		onVerify = VerifyLiveTarget,
+		onVerify = VerifyClick,
 		onRefused = function(reason)
-			if Agio.Kit and Agio.Kit.Notify then
-				Agio.Kit.Notify(BlockedReasonText(reason, currentPlan and currentPlan.target or nil), "warn")
-			end
-			DisenchantWindow.Refresh({ uncertain = reason ~= "in_combat" })
+			Agio.Kit.Notify(BlockedReasonText(reason, currentPlan and currentPlan.focus or nil), "warn")
+			-- Never at once: the secure action of this click has not run yet, and a fresh read could arm the button for it.
+			readAgain = readAgain or reason == "target_uncertain"
+			ScheduleRefresh()
 		end,
+		onClicked = ScheduleRefresh,
 		onTooltip = function(self)
 			if not (Theme.Tooltip and type(Theme.Tooltip.Show) == "function") then
 				return
@@ -492,7 +679,7 @@ local function BuildAside(aside)
 			if plan and plan.canDisenchant and t then
 				Theme.Tooltip.Show(self, T("de_btn_tip_item", t.name, t.bag, t.slot))
 			else
-				Theme.Tooltip.Show(self, BlockedReasonText(plan and plan.blockedReason or "empty", t))
+				Theme.Tooltip.Show(self, BlockedReasonText(plan and plan.blockedReason or "empty", plan and plan.focus or nil))
 			end
 		end,
 		onTooltipHide = function()
@@ -599,6 +786,36 @@ local function Build()
 	Theme.Text.SetComposed(ui.hdrDiff, function() return Theme.Text.Caps(T("de_col_diff")) end)
 	ui.hdrDiff:SetJustifyH("RIGHT")
 
+	-- The hidden items, as in Top sellers: the eye-off icon over the hide icons opens them and the open eye goes back.
+	ui.hiddenBtn = Agio.Kit.CreateIgnoreButton(ui.header, ACTION_ICON, T("de_hidden_open_tip"), function()
+		SetHiddenView(true)
+	end, { iconSize = 12, restAlpha = 0.55 })
+	ui.hiddenBtn:SetPoint("RIGHT", ui.header, "RIGHT", ACTION_RIGHT, 0)
+	ui.hiddenBtn:Hide()
+	ui.backBtn = Agio.Kit.CreateIgnoreButton(ui.header, ACTION_ICON, T("de_hidden_back_tip"), function()
+		SetHiddenView(false)
+	end, { iconName = "eye", iconSize = 12, restAlpha = 0.8 })
+	ui.backBtn:SetPoint("RIGHT", ui.header, "RIGHT", ACTION_RIGHT, 0)
+	ui.backBtn:Hide()
+
+	ui.scroll = Agio.Kit.CreateSlimScrollBar(ui.tableBox, {
+		width = 5,
+		onScroll = function(value)
+			scrollOffset = math.floor(value + 0.5)
+			RenderRows()
+		end,
+	})
+	if ui.scroll then
+		ui.scroll:SetPoint("TOPRIGHT", ui.tableBox, "TOPRIGHT", -1, -(HEADER_H + 1))
+		ui.scroll:SetPoint("BOTTOMRIGHT", ui.tableBox, "BOTTOMRIGHT", -1, 1)
+		ui.scroll:SetFrameLevel(ui.tableBox:GetFrameLevel() + 5)
+	end
+	ui.tableBox:EnableMouseWheel(true)
+	ui.tableBox:SetScript("OnMouseWheel", function(_, delta)
+		scrollOffset = scrollOffset - (delta or 0) * WHEEL_ROWS
+		RenderRows()
+	end)
+
 	ui.emptyText = Theme.CreateText(ui.tableBox, "body", "muted")
 	ui.emptyText:SetPoint("CENTER", ui.tableBox, "CENTER", 0, -10)
 	ui.emptyText:SetJustifyH("CENTER")
@@ -609,6 +826,27 @@ local function Build()
 	ui.filterNote = Theme.CreateText(ui.body, "dim", "muted")
 	ui.filterNote:SetText(T("de_filter_note"))
 	ui.filterNote:SetJustifyH("LEFT")
+	ui.leftOutNote = Theme.CreateText(ui.body, "dim", "muted")
+	ui.leftOutNote:SetPoint("TOPLEFT", ui.filterNote, "BOTTOMLEFT", 0, -4)
+	ui.leftOutNote:SetJustifyH("LEFT")
+	ui.leftOutNote:Hide()
+
+	frame:HookScript("OnSizeChanged", function()
+		Theme.Window.Resized(frame, "disenchant.layout", Layout)
+	end)
+	-- Escape and the client hide the frame without the close button.
+	frame:HookScript("OnHide", function(self)
+		if isOpen and not self:IsShown() then
+			DisenchantWindow.Close("hidden")
+		end
+	end)
+	-- The interface was hidden and is back: the next item has to be seen again.
+	frame:HookScript("OnShow", function()
+		if isOpen and gate and currentPlan then
+			Agio.DisenchantGate.Unsee(gate)
+			Invalidate("shown")
+		end
+	end)
 
 	if Theme.Windows and type(Theme.Windows.Register) == "function" then
 		Theme.Windows.Register(LAYOUT_KEY, {
@@ -628,7 +866,7 @@ local function Render(plan)
 	local count = plan.totals.count
 	local subtitle
 	if count == 0 then
-		subtitle = BlockedReasonText(plan.blockedReason or "empty", plan.target)
+		subtitle = BlockedReasonText(plan.blockedReason or "empty", plan.focus)
 	elseif count == 1 then
 		subtitle = T("de_subtitle_one")
 	else
@@ -639,39 +877,17 @@ local function Render(plan)
 		frame:SetHeader(T("de_title"), subtitle)
 	end
 
-	local visible = math.min(#plan.items, MAX_ROWS)
-	for i = 1, visible do
-		local item = plan.items[i]
-		local row = EnsureRow(i)
-		row._item = item
-		local isNext = (i == 1)
-		Theme.PaintItemIcon(row._iconBox, item.quality)
-		row._icon:SetTexture(item.icon or 134400)
-		row._name:SetText(item.name)
-		ColorName(row._name, item.quality)
-		row._mats:SetText(item.matSummary)
-		row._ah:SetText(Money(item.ahValue))
-		row._value:SetText(Money(item.deValue))
-		row._diff:SetText(SignedMoney(item.diff))
-		ColorGain(row._diff, item.diff)
-		if Theme.Selection then
-			Theme.Selection(row._sel, isNext and 1 or 0)
-		end
-		row:Show()
-	end
-	for i = visible + 1, #rows do
-		rows[i]._item = nil
-		rows[i]:Hide()
-	end
-
-	if visible == 0 then
-		ui.emptyText:SetText(BlockedReasonText(plan.blockedReason or "empty", plan.target))
+	if count == 0 and not hiddenView then
+		ui.emptyText:SetText(BlockedReasonText(plan.blockedReason or "empty", plan.focus))
 		ui.emptyText:Show()
 	else
 		ui.emptyText:Hide()
 	end
+	local out = plan.excluded
+	ui.leftOutNote:SetText(T("de_left_out", out.soulbound, out.bagLocked, out.noPrice))
+	ui.leftOutNote:SetShown(out.soulbound + out.bagLocked + out.noPrice > 0)
 
-	local target = plan.target
+	local target = plan.focus
 	if target then
 		Theme.PaintItemIcon(ui.nextIconBox, target.quality)
 		ui.nextIcon:SetTexture(target.icon or 134400)
@@ -734,46 +950,105 @@ local function Render(plan)
 		frame:SetStatus(T("de_footer_counts", plan.totals.count, plan.hiddenCount))
 	end
 
-	local spellName = dataOverride and dataOverride.spellName or Agio.DisenchantPlanner.Reader.DisenchantSpellName()
-	Agio.UI.DisenchantButton.ApplyTarget(secureBtn, target, spellName, plan.canDisenchant)
 	Layout()
+	-- Last: the item is on screen before the button acts on it.
+	Agio.UI.DisenchantButton.ApplyTarget(secureBtn, plan.canDisenchant and plan.target or nil, dataOverride ~= nil)
+	Agio.UI.DisenchantButton.RefreshTooltip(secureBtn)
 end
 
---- Re-scans bags (or sample override), rebuilds the plan and updates the UI + secure button.
----@param opts? { uncertain?: boolean }
-function DisenchantWindow.Refresh(opts)
+---@param bagItems DisenchantBagItem[]
+---@param row DisenchantRow
+---@return boolean
+local function InBags(bagItems, row)
+	local id = Agio.DisenchantGate.Identity(row)
+	for i = 1, #bagItems do
+		if Agio.DisenchantGate.Identity(bagItems[i]) == id then
+			return true
+		end
+	end
+	return false
+end
+
+--- Re-scans bags (or sample override), rebuilds the plan and updates the UI + secure button. Never called inside a click on
+--- the secure button (ScheduleRefresh is).
+function DisenchantWindow.Refresh()
 	if not isOpen or not frame then
 		return
 	end
-	local Planner = Agio.DisenchantPlanner
-	local bagItems, state, equipSet, hidden
+	local Planner, Gate = Agio.DisenchantPlanner, Agio.DisenchantGate
 	if dataOverride then
-		bagItems = dataOverride.bagItems or {}
-		state = dataOverride.state
-		equipSet = dataOverride.equipmentSet or {}
-		hidden = dataOverride.hidden or {}
-	else
-		bagItems = Planner.Reader.ScanBags()
-		state = Planner.Reader.PlayerState({ lootOpen = lootOpenFlag, isCasting = castingFlag })
-		equipSet = Planner.Reader.EquipmentSetSlots()
-		hidden = HiddenStore()
+		local sample = Planner.BuildPlan(dataOverride.bagItems or {}, {
+			state = dataOverride.state,
+			equipmentSet = dataOverride.equipmentSet or {},
+			setsUnreadable = dataOverride.setsUnreadable == true,
+			hidden = dataOverride.hidden or {},
+		})
+		if dataOverride.reason then
+			sample.blockedReason, sample.canDisenchant = dataOverride.reason, false
+		end
+		Render(sample)
+		return
 	end
+	if not gate then
+		return
+	end
+	local now = Now()
+	local bagItems = Planner.Reader.ScanBags()
+	NotifyRefused(Gate.Settle(gate, gate.click ~= nil and InBags(bagItems, gate.click.row), lootOpenFlag, now))
+	local equipSet, setsReadable = Planner.Reader.EquipmentSetSlots()
 	local plan = Planner.BuildPlan(bagItems, {
-		state = state,
+		state = Planner.Reader.PlayerState({ lootOpen = lootOpenFlag, isCasting = Gate.IsCasting(gate) }),
 		equipmentSet = equipSet,
-		hidden = hidden,
+		setsUnreadable = not setsReadable,
+		hidden = HiddenStore(),
+		refused = gate.refused,
 		previousTarget = currentPlan and currentPlan.target or nil,
-		uncertain = opts and opts.uncertain == true or false,
+		uncertain = readAgain,
 	})
+	readAgain = false
+	local unseen = Gate.Show(gate, plan.target, plan.second, now)
+	if unseen > 0 and not plan.blockedReason then
+		plan.blockedReason, plan.canDisenchant = "new_target", false
+	end
 	Render(plan)
+
+	-- Every wait ends by itself: the item not seen yet, the uncertain target and the limits of the cast.
+	local wait = Gate.NextLimit(gate, now)
+	if unseen > 0 and (not wait or unseen < wait) then
+		wait = unseen
+	end
+	if plan.blockedReason == "target_uncertain" and (not wait or RECHECK_SEC < wait) then
+		wait = RECHECK_SEC
+	end
+	if wait then
+		WakeIn(wait, now)
+	end
 end
 
---- Opens the Disenchant window, starts watching events and builds the first plan.
+--- Opens the Disenchant window, starts watching events and builds the first plan. An open window only comes to the front: its
+--- session goes on. In combat nothing is built, since the client would refuse the size and the place of the secure button.
 function DisenchantWindow.Open()
+	if InCombat() then
+		Log("info", "window.combat_blocked", "Disenchant window not opened in combat")
+		Agio.Kit.Notify(Agio.Strings.T("theme", "combat_blocked"), "warn")
+		return
+	end
+	if pendingClose then
+		DisenchantWindow.FinishClose()
+	end
+	if isOpen and frame then
+		frame:Show()
+		return
+	end
 	Build()
 	isOpen = true
 	lootOpenFlag = false
-	castingFlag = false
+	refreshPending = false
+	readAgain = false
+	wakeAt = nil
+	scrollOffset = 0
+	hiddenView = dataOverride ~= nil and dataOverride.hiddenView == true
+	gate = Agio.DisenchantGate.New()
 	session = (dataOverride and dataOverride.session) or Agio.DisenchantPlanner.NewSession()
 	if not dataOverride then
 		RegisterEvents()
@@ -785,24 +1060,37 @@ function DisenchantWindow.Open()
 	DisenchantWindow.Refresh()
 end
 
---- Closes the Disenchant window, disarms the secure button and unregisters every client event.
-function DisenchantWindow.Close()
-	if not isOpen and not (frame and frame:IsShown()) then
+--- Clears the button, stops the events and hides the frame: the part of a close that the combat lockdown refuses.
+function DisenchantWindow.FinishClose()
+	pendingClose = false
+	UnregisterEvents()
+	Agio.UI.DisenchantButton.Clear(secureBtn, "window_closed", true)
+	if frame and frame:IsShown() then
+		frame:Hide()
+	end
+end
+
+--- Closes the Disenchant window, turns the secure button off and unregisters every client event. In the lockdown it ends when
+--- the combat does.
+---@param reason string|nil
+function DisenchantWindow.Close(reason)
+	if not isOpen then
 		return
 	end
 	isOpen = false
 	lootOpenFlag = false
-	castingFlag = false
-	UnregisterEvents()
-	if Agio.UI.DisenchantButton then
-		Agio.UI.DisenchantButton.Clear(secureBtn, "window_closed")
-	end
-	if frame and frame:IsShown() then
-		frame:Hide()
-	end
+	gate = nil
 	currentPlan = nil
 	lastSubtitle = nil
-	Log("info", "window.close", "Disenchant window closed")
+	Log("info", "window.close", "Disenchant window closed", { reason = type(reason) == "string" and reason or "player" })
+	if InCombat() then
+		pendingClose = true
+		UnregisterEvents()
+		EnsureEventFrame():RegisterEvent("PLAYER_REGEN_ENABLED")
+		Log("warn", "window.close_deferred", "The window is hidden when the combat ends")
+		return
+	end
+	DisenchantWindow.FinishClose()
 end
 
 ---@return boolean
@@ -825,10 +1113,8 @@ end
 --- Replaces the live bag reader with an external data table (nil restores live client reads). Never writes real saved data.
 ---@param data table|nil
 function DisenchantWindow.SetDataSource(data)
+	DisenchantWindow.Close("data_source")
 	dataOverride = data
-	if data and data.session then
-		session = data.session
-	end
 end
 
 --- Layout metrics for automated layout assertions (tests).
@@ -855,7 +1141,12 @@ function DisenchantWindow.ResetForTests()
 	UnregisterEvents()
 	isOpen = false
 	lootOpenFlag = false
-	castingFlag = false
+	pendingClose = false
+	refreshPending = false
+	wakeAt = nil
+	gate = nil
+	scrollOffset = 0
+	hiddenView = false
 	currentPlan = nil
 	session = nil
 	dataOverride = nil
@@ -870,7 +1161,12 @@ if Agio.Events and Agio.Events.On then
 	Agio.Events.On(recordedEvent, function(_, quantities)
 		if isOpen and session and type(quantities) == "table" then
 			Agio.DisenchantPlanner.RecordSession(session, quantities)
-			DisenchantWindow.Refresh()
+			ScheduleRefresh()
+		end
+	end)
+	Agio.Events.On(Agio.Contracts.EVENTS.BAG_LOCK_CHANGED, function()
+		if isOpen and not dataOverride then
+			Invalidate("bag_lock")
 		end
 	end)
 end

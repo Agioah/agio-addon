@@ -327,12 +327,14 @@ Checked by: `texts:check`; `tests/user_strings.lua` for literals in the files it
 
 - **Clicks and protected actions.** Do not select recipes or open professions from addon code: no timers, no events, no hooks.
   The owner allows only these, each from a hardware click on the button the player pressed (`docs/spec/08-PROFESSIONS-HUB.md`,
-  guarded by `tests/prof_craft_all.lua`):
+  guarded by `tests/prof_craft_all.lua` and `tests/disenchant_click.lua`):
   - the profession picker of the profit advisor opens the picked profession, with a secure button that casts its spell
     (`addons/Agio_Professions/UI/ProfessionMenu.lua`; `C_TradeSkillUI.OpenTradeSkill` is protected);
   - **Craft Next** sends one craft of the first queued recipe, `C_TradeSkillUI.CraftRecipe(recipeID, 1)`;
   - **Craft all** sends one `C_TradeSkillUI.CraftRecipe(recipeID, n)` per click, where n is the most the bags allow, up to
-    the queued count. The queue changes only after the client's `TRADE_SKILL_ITEM_CRAFTED_RESULT`.
+    the queued count. The queue changes only after the client's `TRADE_SKILL_ITEM_CRAFTED_RESULT`;
+  - **Disenchant next** casts Disenchant on one bag slot, with a secure button (`addons/Agio_Professions/UI/DisenchantButton.lua`):
+    one click, one item, and only the item shown as the next one. In any doubt, and in combat, the button has no action.
 - **Auction House rows.** The primary click only selects (on Sell it also copies the price). The middle click sets the FLIP
   target and the profit batch on Buy, and the Flip Radar marker on Sell: calculation only, never a purchase or a quantity. No
   modifier-key combinations.

@@ -31,6 +31,7 @@ Core\AdvisorModel.lua
 Core\ProfessionCooldowns.lua
 Core\ProfessionCache.lua
 Core\CraftQueue.lua
+Core\DisenchantGate.lua
 Core\DisenchantPlanner.lua
 Modules\CraftProfit.lua
 UI\ProfessionsOverlay.lua

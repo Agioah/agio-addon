@@ -25,6 +25,7 @@
 
 ---@class AgioNS
 ---@field DisenchantPlanner table
+---@field DisenchantGate table
 
 ---@class AgioDb
 ---@field disenchantHidden table<number, boolean>|nil

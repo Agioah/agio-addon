@@ -624,6 +624,10 @@ Agio.Strings.Register("prof", {
 		es = "No aparecen los épicos, tus conjuntos de equipo ni lo que vale más en la subasta.",
 		en = "Epics, saved equipment set items, and items worth more at auction are left out.",
 	},
+	de_left_out = {
+		es = "También fuera: ligados %d · bloqueados %d · sin precio %d.",
+		en = "Also left out: soulbound %d · locked %d · no price %d.",
+	},
 	de_next_header = { es = "SIGUIENTE", en = "NEXT" },
 	de_aside_ah = { es = "En la subasta", en = "At auction" },
 	de_aside_materials = { es = "En materiales", en = "In materials" },
@@ -640,6 +644,15 @@ Agio.Strings.Register("prof", {
 	de_session_total = { es = "Total obtenido: %s", en = "Total obtained: %s" },
 	de_footer_counts = { es = "%d objetos · %d ocultos", en = "%d items · %d hidden" },
 	de_hide_item_tip = { es = "Ocultar este objeto de Desencantar", en = "Hide this item from Disenchant" },
+	de_restore_item_tip = { es = "Restaurar en Desencantar", en = "Restore in Disenchant" },
+	de_hidden_open_tip = { es = "Ver los objetos ocultos", en = "See the hidden items" },
+	de_hidden_back_tip = { es = "Volver a la lista", en = "Back to the list" },
+	de_hidden_view = { es = "OCULTOS", en = "HIDDEN" },
+	de_needs_skill = { es = "Requiere %d", en = "Needs %d" },
+	de_refused_toast = {
+		es = "El juego no desencantó %s. Pasa al final de la lista.",
+		en = "The game did not disenchant %s. It goes to the end of the list.",
+	},
 	de_hidden_toast = { es = "%s oculto de Desencantar.", en = "%s hidden from Disenchant." },
 	de_blocked_no_enchanting = { es = "No tienes Encantamiento.", en = "You do not know Enchanting." },
 	de_blocked_low_skill = { es = "Necesitas Encantamiento %d para este objeto.", en = "Requires Enchanting %d for this item." },
@@ -648,5 +661,11 @@ Agio.Strings.Register("prof", {
 	de_blocked_loot_open = { es = "Cierra la ventana de botín primero.", en = "Close the loot window first." },
 	de_blocked_casting = { es = "Espera a que termine el lanzamiento actual.", en = "Wait for the current cast to finish." },
 	de_blocked_target_uncertain = { es = "Las bolsas cambiaron; verificando el objeto.", en = "Bags changed; verifying the target item." },
+	de_blocked_new_target = { es = "Mira el objeto siguiente antes del clic.", en = "Look at the next item before you click." },
+	de_blocked_sets_unreadable = {
+		es = "No se pudieron leer tus conjuntos de equipo, así que no se desencanta nada.",
+		en = "Your equipment sets could not be read, so nothing is disenchanted.",
+	},
+	de_blocked_spell_waiting = { es = "Otro hechizo espera un objetivo: cancélalo primero.", en = "Another spell waits for a target: cancel it first." },
 	de_blocked_empty = { es = "No hay objetos para desencantar.", en = "No items to disenchant." },
 })
