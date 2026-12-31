@@ -6,7 +6,7 @@ Agio.MODULES = Agio.MODULES or {}
 -- Fires an in-game toast only (never the bell) when a live price read in the open Auction House
 -- (search, refresh, or Full Scan) is at or below the player's target unit price (`alertCopper`).
 -- Once per drop: arms again only after the item has been read above its target.
--- Never buys, never sends a search, and ignores saved, imported or synced prices, the player's
+-- Never buys and never sends a search (its one request: the player's own auctions, once per visit), and ignores saved, imported or synced prices, the player's
 -- own auctions, other item variants, and stack totals.
 -- With no alert set, scans pay no extra work; with alerts set, each row does one table lookup and only the rows of an
 -- alerted item read their seller and link.
@@ -44,6 +44,8 @@ local postedMin = {}
 local postedIds = {}
 ---@type table<number, number>|nil
 local scanMin = nil
+-- Whether this visit to the house already asked for the player's own auctions.
+local askedOwned = false
 -- Rows of alerted items the running scan did not judge, by reason (logged once when it ends).
 ---@type table<string, number>
 local scanSkipped = {}
@@ -154,6 +156,20 @@ function BuyAlerts.RecordPost(post)
 	local unit = tonumber(post.unitPrice) or 0
 	if unit > 0 and (not postedMin[key] or unit < postedMin[key]) then
 		postedMin[key] = unit
+	end
+end
+
+--- The player's list was read again: it now holds what was posted, so the posted prices are no longer needed.
+local function ForgetPostedPrices()
+	postedMin = {}
+end
+
+--- A cancelled auction (Contracts.EVENTS.AH_AUCTION_CANCELLED): the posted price of that variant no longer holds.
+---@param cancel table|nil { itemKey }
+local function ForgetCancelled(cancel)
+	local key = type(cancel) == "table" and Agio.ItemKey.Normalize(cancel.itemKey) or nil
+	if key then
+		postedMin[key] = nil
 	end
 end
 
@@ -419,6 +435,7 @@ function BuyAlerts.ClearTargets()
 	postedIds = {}
 	hasAlerts = false
 	scanMin = nil
+	askedOwned = false
 end
 
 --- Sets targets directly without reading Agio.db (for pure unit tests).
@@ -448,6 +465,24 @@ function BuyAlerts.SetTargetsForTests(map)
 	ApplyTargets(nextTargets)
 end
 
+--- Arms again every target of an item that the price is above, without firing anything.
+local function Rearm(itemId, unitCopper)
+	local fired = FiredHere()
+	local target, state = targets[itemId], fired[itemId]
+	if type(state) == "table" then
+		for t in pairs(state) do
+			if unitCopper > t then
+				state[t] = nil
+			end
+		end
+		if next(state) == nil then
+			fired[itemId] = nil
+		end
+	elseif state and type(target) == "number" and unitCopper > target then
+		fired[itemId] = nil
+	end
+end
+
 local function EvaluateOne(itemId, unitCopper, isOwner, outHits)
 	if not hasAlerts then
 		return false
@@ -456,10 +491,12 @@ local function EvaluateOne(itemId, unitCopper, isOwner, outHits)
 	if not target then
 		return false
 	end
-	if isOwner == true then
+	if type(unitCopper) ~= "number" or unitCopper <= 0 then
 		return false
 	end
-	if type(unitCopper) ~= "number" or unitCopper <= 0 then
+	if isOwner == true then
+		-- The player's own auction never fires, but a price above the target still ends the drop.
+		Rearm(itemId, unitCopper)
 		return false
 	end
 	local fired = FiredHere()
@@ -681,13 +718,37 @@ function BuyAlerts.EndScan(partial)
 	return nil
 end
 
+--- The house opened: asks for the data of the alerted items and, once per visit, for the player's own auctions, which
+--- tell their rows apart. Registered after the gate's own listener, so the house already counts as open.
+local function OnHouseOpened()
+	if not BuyAlerts.Refresh() or not IsHouseOpen() then
+		return
+	end
+	BuyAlerts.PrepareItems()
+	local query = Agio.AH.Query
+	if not askedOwned and query then
+		askedOwned = true
+		query.QueryOwned("price_alert", { background = true })
+	end
+end
+
+local function OnHouseClosed()
+	askedOwned = false
+end
+
+if Agio.Events and Agio.Events.RegisterWoWEvent then
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", OnHouseOpened)
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnHouseClosed)
+	Agio.Events.RegisterWoWEvent("OWNED_AUCTIONS_UPDATED", ForgetPostedPrices)
+end
+
 if Agio.Events and Agio.Events.On then
 	Agio.Events.On("AH_LISTS_CHANGED", function()
 		BuyAlerts.Refresh()
 		BuyAlerts.PrepareItems()
 	end)
-	Agio.Events.On("AH_HOUSE_CHANGED", BuyAlerts.PrepareItems)
 	Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_POSTED, BuyAlerts.RecordPost)
+	Agio.Events.On(Agio.Contracts.EVENTS.AH_AUCTION_CANCELLED, ForgetCancelled)
 end
 
 BuyAlerts.Refresh()

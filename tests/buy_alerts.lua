@@ -550,4 +550,57 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 	end)
+
+	Test("BuyAlerts #222: the player's own auction read above the target arms the alert again (review P-1)", function()
+		WithMocks(function(toasts)
+			local key = { itemID = 14047, itemLevel = 0, itemSuffix = 0 }
+			BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+			WithOwned({ { itemId = 14047, itemKey = key, unitPrice = 200000, saleStatus = 0 } }, function()
+				local function Refresh(price)
+					BuyAlerts.CheckBrowse({ { id = 14047, itemKey = key, minPrice = price, isOwner = true } })
+				end
+				Refresh(50000)
+				AssertEq(#toasts, 1, "the other player's cheaper auction fires")
+				Refresh(150000)
+				Refresh(50000)
+				AssertEq(#toasts, 2, "the next drop fires again")
+			end)
+		end)
+	end)
+
+	Test("BuyAlerts #222: the player's own auction read above each target arms those targets again (review P-1)", function()
+		WithMocks(function(toasts)
+			BuyAlerts.SetTargetsForTests({ [14047] = { 40000, 100000 } })
+			BuyAlerts.CheckSearch(14047, 90000, false)
+			BuyAlerts.CheckSearch(14047, 150000, true)
+			BuyAlerts.CheckSearch(14047, 90000, false)
+			AssertEq(#toasts, 2, "the higher target armed again")
+		end)
+	end)
+
+	Test("BuyAlerts #222: a cancelled or re-read posted price no longer hides another player's price (review P-3)", function()
+		WithMocks(function(toasts)
+			local key = { itemID = 14047, itemLevel = 0, itemSuffix = 0 }
+			local listed = { { itemId = 14047, itemKey = key, unitPrice = 200000, saleStatus = 0 } }
+			local function Refresh()
+				BuyAlerts.CheckBrowse({ { id = 14047, itemKey = key, minPrice = 50000, isOwner = true } })
+			end
+			for _, how in ipairs({ "cancelled", "read" }) do
+				BuyAlerts.ClearTargets()
+				BuyAlerts.SetTargetsForTests({ [14047] = 100000 })
+				local before = #toasts
+				WithOwned(listed, function()
+					BuyAlerts.RecordPost({ itemKey = key, unitPrice = 30000 })
+					if how == "cancelled" then
+						Agio.Events.Emit(Agio.Contracts.EVENTS.AH_AUCTION_CANCELLED, { auctionID = 1, itemKey = key })
+					else
+						Agio.Events.FireWoWEventForTests("OWNED_AUCTIONS_UPDATED")
+					end
+					BuyAlerts.RecordPost({ itemKey = key, unitPrice = 200000 })
+					Refresh()
+				end)
+				AssertEq(#toasts - before, 1, how)
+			end
+		end)
+	end)
 end

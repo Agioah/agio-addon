@@ -320,7 +320,7 @@ Query.OWNED_RETRY_SECONDS = 0.5
 --- Seconds a pending owned list request may wait before it is given up.
 Query.OWNED_RETRY_TIMEOUT_SECONDS = 15
 
-local ownedPending = nil -- { reason, since, attempts }
+local ownedPending = nil -- { reason, since, attempts, background }
 local ownedTimerArmed = false
 local SendOwned
 
@@ -347,7 +347,8 @@ local function ArmOwnedRetry()
 			return
 		end
 		-- The gate is asked (and logs its refusal) only once the client looks ready and no purchase holds the throttle.
-		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() then
+		-- A background request also lets every waiting request go first.
+		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() or (p.background and Gate.HasWaitingUser()) then
 			ArmOwnedRetry()
 			return
 		end
@@ -387,13 +388,25 @@ SendOwned = function(reason, pending)
 end
 
 ---@param reason string|nil why the list is asked for (logged)
+---@param opts table|nil { background = true }: a request nobody asked for; it never goes out at once and waits behind the player
 ---@return boolean ok  true when the request went out now; false when it is unavailable, refused or waits
-function Query.QueryOwned(reason)
+function Query.QueryOwned(reason, opts)
 	if not Api.Has("QueryOwnedAuctions") then
 		Agio.Log("warn", LOG, "owned.query.unavailable", "Owned auctions cannot be requested: the client has no QueryOwnedAuctions", {
 			reason = reason,
 		})
 		return false
+	end
+	if opts and opts.background then
+		-- A request already waiting brings the same list.
+		if not ownedPending then
+			ownedPending = { reason = reason, since = Clock(), attempts = 0, background = true }
+			ArmOwnedRetry()
+		end
+		return false
+	end
+	if ownedPending then
+		ownedPending.background = nil
 	end
 	return SendOwned(reason, ownedPending)
 end
@@ -402,6 +415,12 @@ end
 ---@return boolean
 function Query.IsOwnedPending()
 	return ownedPending ~= nil
+end
+
+--- Offline tests: forgets a waiting owned list request and its timer.
+function Query.ResetOwnedForTests()
+	ownedPending = nil
+	ownedTimerArmed = false
 end
 
 if Agio.Events and Agio.Events.On then
