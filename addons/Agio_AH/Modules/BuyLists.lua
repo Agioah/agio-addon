@@ -238,6 +238,19 @@ end
 
 local syncingPresets = false
 
+--- Runs `fn` with the sync of the ready-made lists held: a rewrite of a list must not have its items added back halfway.
+---@param fn function
+function BuyLists.WithoutPresetSync(fn)
+	local was = syncingPresets
+	syncingPresets = true
+	local ok, err = pcall(fn)
+	syncingPresets = was
+	if not ok then
+		Agio.Log("error", "ah.lists", "lists.rewrite_failed", "A rewrite of a shopping list failed", { error = tostring(err) })
+		error(err, 0)
+	end
+end
+
 --- Normalizes the store and returns its array of lists with the fixed Favorites list first, with an id and with its
 --- items and groups tables. Current shape only: no conversion of old keys.
 ---@return table[]
@@ -325,6 +338,35 @@ local function OwningListOf(place)
 		end
 	end
 	return nil
+end
+
+--- The list that holds a place, read from the stored lists as they are: no sync, so it is safe halfway through a change.
+---@param place table
+---@return table|nil list
+local function StoredOwnerOf(place)
+	local store = Store()
+	local lists = store and store.shoppingLists or {}
+	for i = 1, #lists do
+		if lists[i] == place then
+			return lists[i]
+		end
+		local groups = type(lists[i]) == "table" and lists[i].groups or {}
+		for j = 1, #groups do
+			if groups[j] == place then
+				return lists[i]
+			end
+		end
+	end
+	return nil
+end
+
+--- Keeps the record of removed items of a ready-made list after one item entered or left it (PrebuiltLists.NoteItems).
+---@param list table|nil the owning list
+---@param id number
+local function NoteItem(list, id)
+	if Agio.PrebuiltLists and type(Agio.PrebuiltLists.NoteItems) == "function" then
+		Agio.PrebuiltLists.NoteItems(Store(), list, { id })
+	end
 end
 
 --- Adds a subgroup to a list so that the unresolved group stays the last one: the new group goes before it.
@@ -927,6 +969,7 @@ function BuyLists.AddItem(container, id)
 	end
 	local rec = { id = itemId }
 	container.items[#container.items + 1] = rec
+	NoteItem(StoredOwnerOf(container), itemId)
 	Agio.Log("info", LOG, "item.added", "Item added to a shopping list", { id = itemId })
 	return true, nil
 end
@@ -946,13 +989,7 @@ function BuyLists.RemoveItem(container, id)
 		return false, "not_found"
 	end
 	table.remove(container.items, index)
-	if Agio.PrebuiltLists and type(Agio.PrebuiltLists.KeyFromListId) == "function" then
-		local owner = OwningListOf(container)
-		local presetKey = owner and Agio.PrebuiltLists.KeyFromListId(owner.id) or nil
-		if presetKey then
-			Agio.PrebuiltLists.RecordDeletedItem(Store(), presetKey, itemId)
-		end
-	end
+	NoteItem(StoredOwnerOf(container), itemId)
 	Agio.Log("info", LOG, "item.removed", "Item removed from a shopping list", { id = itemId })
 	return true, nil
 end
@@ -984,13 +1021,8 @@ function BuyLists.RemoveItemEverywhere(list, id)
 			Remove(list.groups[i])
 		end
 	end
-	if removed > 0 and Agio.PrebuiltLists and type(Agio.PrebuiltLists.KeyFromListId) == "function" then
-		local presetKey = Agio.PrebuiltLists.KeyFromListId(list.id)
-		if presetKey then
-			Agio.PrebuiltLists.RecordDeletedItem(Store(), presetKey, itemId)
-		end
-	end
 	if removed > 0 then
+		NoteItem(list, itemId)
 		Agio.Log("info", LOG, "item.removed", "Item removed from a shopping list", { id = itemId, removed = removed })
 	end
 	return removed
@@ -1005,6 +1037,9 @@ function BuyLists.RemoveRecord(container, record)
 	for i = 1, #container.items do
 		if container.items[i] == record then
 			table.remove(container.items, i)
+			if record.id then
+				NoteItem(StoredOwnerOf(container), record.id)
+			end
 			Agio.Log("info", LOG, "item.removed", "Unresolved text removed from a shopping list", {})
 			return true
 		end
@@ -1092,6 +1127,8 @@ function BuyLists.MoveItem(from, to, id)
 	end
 	table.remove(from.items, index)
 	to.items[#to.items + 1] = rec
+	NoteItem(StoredOwnerOf(from), itemId)
+	NoteItem(StoredOwnerOf(to), itemId)
 	return Done("item.moved", { id = itemId })
 end
 

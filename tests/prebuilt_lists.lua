@@ -421,4 +421,144 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(tank.names.en, "Dungeon: tank 2", "the English name")
 		AssertEq(store.shoppingLists[2].name, "Dungeon: tank", "the player's list keeps its name")
 	end)
+
+	-- A ready-made healer list and one of the player's, in Agio.db (the store the lists module reads). Restored afterwards.
+	local function WithHealer(fn)
+		local Transfer = Agio.MODULES.BuyListsTransfer
+		local saved = Agio.db
+		Agio.db = { shoppingLists = {}, shoppingListPresets = {}, uiLanguage = "es" }
+		local ok, err = pcall(function()
+			Transfer.ClearUndo()
+			Prebuilt.ApplySelection(Agio.db, { dungeon_healer = true })
+			local list = Prebuilt.FindList(Agio.db, "dungeon_healer")
+			local mine = BuyLists.CreateList("Mia")
+			fn(list, mine, Transfer)
+		end)
+		Transfer.ClearUndo()
+		Agio.db = saved
+		if not ok then error(err, 0) end
+	end
+
+	-- A read of the lists syncs the ready-made ones, as the game does.
+	local function Has(id)
+		BuyLists.GetLists()
+		return BuyLists.ListHasItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), id)
+	end
+
+	local function Recorded(id)
+		local items = Agio.db.shoppingListPresets.deletedItems.dungeon_healer
+		return items ~= nil and items[id] == true
+	end
+
+	-- Edits the list as text: the export, changed by `change`, applied over it.
+	local function EditText(Transfer, list, change)
+		local doc = Agio.Json.Decode(Transfer.Export(nil, list))
+		change(doc.lists[1])
+		local plan = Transfer.Plan(Agio.Json.Encode(doc), nil)
+		AssertTrue(plan ~= nil, "the edited text is read")
+		AssertTrue(Transfer.ApplyEdit(Transfer.ConfirmEdit(plan), list, { label = "edit" }) ~= nil, "the edit is applied")
+	end
+
+	local function Without(doc, id)
+		for i = #doc.items, 1, -1 do
+			if doc.items[i].id == id then table.remove(doc.items, i) end
+		end
+	end
+
+	Test("PrebuiltLists: an item moved out of a ready-made list stays out, and moving it back clears the record (#268)", function()
+		WithHealer(function(list, mine)
+			local id = list.items[2].id
+			AssertTrue(BuyLists.MoveItem(list, mine, id), "moved")
+			AssertTrue(not Has(id), "it stays out after a read")
+			AssertTrue(BuyLists.MoveItem(mine, Prebuilt.FindList(Agio.db, "dungeon_healer"), id), "moved back")
+			AssertTrue(Has(id) and not Recorded(id), "the record is cleared")
+		end)
+	end)
+
+	Test("PrebuiltLists: an item moved out of a group of a ready-made list stays out (#268)", function()
+		WithHealer(function(list, mine)
+			local group = BuyLists.CreateGroup(list, "Extra")
+			local id = list.items[2].id
+			AssertTrue(BuyLists.MoveItem(list, group, id), "moved into a group of the same list")
+			AssertTrue(not Recorded(id), "still in the list: no record")
+			AssertTrue(BuyLists.MoveItem(group, mine, id), "moved out of the group")
+			AssertTrue(not Has(id), "it stays out after a read")
+		end)
+	end)
+
+	Test("PrebuiltLists: an item added by hand after it was removed clears the record (#268)", function()
+		WithHealer(function(list)
+			local id = list.items[2].id
+			BuyLists.RemoveItemEverywhere(list, id)
+			AssertTrue(Recorded(id), "removed is recorded")
+			AssertTrue(BuyLists.AddItem(list, id), "added")
+			AssertTrue(not Recorded(id), "the record is cleared")
+		end)
+	end)
+
+	Test("PrebuiltLists: an item removed from a group or by itself is recorded before any sync (#268)", function()
+		WithHealer(function(list)
+			local id = list.items[2].id
+			AssertTrue(BuyLists.RemoveItem(list, id), "removed")
+			AssertTrue(not Has(id), "it stays out")
+		end)
+	end)
+
+	Test("PrebuiltLists: an item record removed from the unresolved group of a ready-made list is recorded (#268)", function()
+		WithHealer(function(list)
+			local id = list.items[2].id
+			local record = { id = id }
+			-- Placed by hand: an item record that sits in the unresolved group (one that could not be added by an import).
+			local group = BuyLists.UnresolvedGroup(list, true)
+			table.remove(list.items, 2)
+			group.items[#group.items + 1] = record
+			AssertTrue(BuyLists.RemoveRecord(group, record), "removed")
+			AssertTrue(not Has(id), "it stays out")
+		end)
+	end)
+
+	Test("PrebuiltLists: an item deleted from the edited text stays out, and writing it again clears the record (#268)", function()
+		WithHealer(function(list, _, Transfer)
+			local id = list.items[2].id
+			EditText(Transfer, list, function(doc) Without(doc, id) end)
+			AssertTrue(not Has(id), "it stays out after a read")
+			EditText(Transfer, Prebuilt.FindList(Agio.db, "dungeon_healer"), function(doc) doc.items[#doc.items + 1] = { id = id } end)
+			AssertTrue(Has(id) and not Recorded(id), "the record is cleared")
+		end)
+	end)
+
+	Test("PrebuiltLists: a text edit with groups does not bring items back while it is applied (#268)", function()
+		WithHealer(function(list, _, Transfer)
+			local gone, grouped = list.items[2].id, list.items[3].id
+			EditText(Transfer, list, function(doc)
+				Without(doc, gone)
+				Without(doc, grouped)
+				doc.groups = { { name = "Extra", items = { { id = grouped } } } }
+			end)
+			BuyLists.GetLists()
+			local now = Prebuilt.FindList(Agio.db, "dungeon_healer")
+			AssertTrue(not BuyLists.ListHasItem(now, gone), "the deleted item stays out")
+			AssertTrue(not BuyLists.HasItem(now, grouped), "the grouped item is not also in the root")
+			AssertTrue(BuyLists.HasItem(now.groups[1], grouped), "it is in its group")
+		end)
+	end)
+
+	Test("PrebuiltLists: undo of a move or of a text edit brings the item and its record back (#268)", function()
+		WithHealer(function(list, mine, Transfer)
+			local id = list.items[2].id
+			Transfer.Record("move", nil)
+			BuyLists.MoveItem(list, mine, id)
+			AssertTrue(Transfer.Undo(), "undo the move")
+			AssertTrue(Has(id) and not Recorded(id), "the item is back without a record")
+			EditText(Transfer, Prebuilt.FindList(Agio.db, "dungeon_healer"), function(doc) Without(doc, id) end)
+			AssertTrue(Transfer.Undo(), "undo the edit")
+			AssertTrue(Has(id) and not Recorded(id), "the item is back without a record")
+			-- And undoing an addition records the removal again.
+			BuyLists.RemoveItemEverywhere(Prebuilt.FindList(Agio.db, "dungeon_healer"), id)
+			Transfer.Record("add", nil)
+			BuyLists.AddItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), id)
+			AssertTrue(Transfer.Undo(), "undo the add")
+			AssertTrue(not Has(id), "it stays out")
+		end)
+	end)
 end

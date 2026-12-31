@@ -37,23 +37,34 @@ ListCards.STACKED_PANEL_H = 200
 ListCards.MIN_LEFT_W = 260
 ListCards.MIN_RIGHT_W = 240
 
--- Weak registry of live items panels so one GET_ITEM_INFO_RECEIVED listener refreshes every visible panel with no leaked
--- references and no shared row/focus state.
+-- Weak registry of live items panels so one listener pair (GET_ITEM_INFO_RECEIVED and ITEM_INFO_LOADED) refreshes every
+-- visible panel in view with no leaked references and no shared row/focus state.
 local livePanels = setmetatable({}, { __mode = "k" })
 local itemEventsWired = false
 
+local function RefreshVisiblePanels()
+	for p in pairs(livePanels) do
+		if p.panel and p:IsShownOnScreen() then
+			p:RefreshItems()
+		end
+	end
+end
+
 local function WireItemEvents()
-	if itemEventsWired or not (Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function") then
+	if itemEventsWired then
 		return
 	end
-	itemEventsWired = true
-	Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", function()
-		for p in pairs(livePanels) do
-			if p.panel and p.panel.IsVisible and p.panel:IsVisible() then
-				p:RefreshItems()
-			end
-		end
-	end)
+	local wiredAny = false
+	if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
+		Agio.Events.RegisterWoWEvent("GET_ITEM_INFO_RECEIVED", RefreshVisiblePanels)
+		wiredAny = true
+	end
+	if Agio.Events and type(Agio.Events.On) == "function" then
+		local ev = (Agio.Contracts and Agio.Contracts.EVENTS and Agio.Contracts.EVENTS.ITEM_INFO_LOADED) or "ITEM_INFO_LOADED"
+		Agio.Events.On(ev, RefreshVisiblePanels)
+		wiredAny = true
+	end
+	itemEventsWired = wiredAny
 end
 
 --- Two-column split matching the Welcome step (.wsplit: 1fr and .9fr separated by the look's gap).
@@ -237,12 +248,13 @@ end
 ---@field focusKey string|nil
 ---@field visibleCount number
 ---@field itemCols number
+---@field isInView (fun(): boolean)|nil
 local PanelMethods = {}
 PanelMethods.__index = PanelMethods
 
 --- Creates an items panel as a child of `parent`. Each instance owns its rows, focus key and scroll frame.
 ---@param parent Frame
----@param opts { initialKey: string|nil, chainWheel: boolean|nil }|nil
+---@param opts { initialKey: string|nil, chainWheel: boolean|nil, isInView: (fun(): boolean)|nil }|nil
 ---@return AgioListItemsPanel
 function ListCards.CreateItemsPanel(parent, opts)
 	local catalog = Agio.PrebuiltLists and Agio.PrebuiltLists.Catalog() or {}
@@ -272,7 +284,17 @@ function ListCards.CreateItemsPanel(parent, opts)
 		name:SetJustifyH("LEFT")
 		name:SetWordWrap(false)
 		name:SetPoint("LEFT", row, "LEFT", ITEM_TEXT_X, 0)
-		local entry = { id = nil, frame = row, icon = icon, name = name, textW = 0, named = false, iconKnown = false }
+		local entry = {
+			id = nil,
+			frame = row,
+			icon = icon,
+			name = name,
+			textW = 0,
+			named = false,
+			iconKnown = false,
+			quality = nil,
+			qualityKnown = false,
+		}
 		row:SetScript("OnEnter", function()
 			if entry.id then
 				Agio.Kit.ShowItemTooltip(row, { itemID = entry.id })
@@ -293,6 +315,7 @@ function ListCards.CreateItemsPanel(parent, opts)
 		focusKey = initialKey,
 		visibleCount = 0,
 		itemCols = 1,
+		isInView = opts and opts.isInView or nil,
 	}, PanelMethods)
 	livePanels[self] = true
 	WireItemEvents()
@@ -311,13 +334,26 @@ function PanelMethods:GetFocus()
 	return self.focusKey
 end
 
---- Fills the names and icons the rows still lack (only when visible, or called explicitly during layout/refresh).
-function PanelMethods:RefreshItems()
+--- True when the panel is visible and (if constrained by a viewport predicate) currently inside its scroll view.
+---@return boolean
+function PanelMethods:IsShownOnScreen()
 	if self.panel.IsVisible and not self.panel:IsVisible() then
+		return false
+	end
+	if self.isInView and not self.isInView() then
+		return false
+	end
+	return true
+end
+
+--- Fills the names, icons and quality colours the rows still lack (only when visible and in view).
+function PanelMethods:RefreshItems()
+	if not self:IsShownOnScreen() then
 		return
 	end
 	for _, row in ipairs(self.rows) do
 		if row.id then
+			local nameWritten = false
 			if not row.iconKnown then
 				local icon = Agio.ItemInfo.InstantIcon(row.id)
 				if icon then
@@ -328,15 +364,26 @@ function PanelMethods:RefreshItems()
 			if not row.named then
 				local name, shipped = Agio.ItemInfo.Shown(row.id)
 				if name then
+					nameWritten = true
 					row.named = not shipped
 					row.fullName = (not shipped) and name or nil
-					row.name:SetTextColor(Theme.QualityColor(Agio.ItemInfo.Quality(row.id)))
 					if row.textW > 0 then
 						Text.Fit(row.name, name, row.textW)
 					else
 						row.name:SetText(name)
 					end
 				end
+			end
+			if not row.qualityKnown then
+				local q = Agio.ItemInfo.Quality(row.id)
+				if type(q) == "number" then
+					row.quality = q
+					row.qualityKnown = true
+				end
+			end
+			-- A name written for a new item takes its colour now (common until the quality arrives), never the old item's.
+			if nameWritten or row.named or row.qualityKnown then
+				row.name:SetTextColor(Theme.QualityColor(row.quality))
 			end
 		end
 	end
@@ -356,6 +403,8 @@ function PanelMethods:ShowItems(isTicked)
 				entry.named = false
 				entry.fullName = nil
 				entry.iconKnown = false
+				entry.quality = nil
+				entry.qualityKnown = false
 				entry.icon:SetTexture(Agio.ItemInfo.DEFAULT_ICON)
 				entry.name:SetText("")
 			end

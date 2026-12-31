@@ -331,6 +331,71 @@ local function NewNamesOf(raw, preset)
 	return BuyLists.FreeNames(siblings, name, names)
 end
 
+--- The one rule for the record of removed items of a ready-made list: an item the list holds (root or group) has no record,
+--- one it does not hold is recorded as removed, so Sync does not add it again. Call it after items leave or enter a list, by
+--- any way. Without `ids` it covers the list's original items (a rewrite or an undo). Does nothing for any other list, and
+--- never syncs.
+---@param store table|nil
+---@param list table|nil a stored list
+---@param ids number[]|nil
+function PrebuiltLists.NoteItems(store, list, ids)
+	local key = type(list) == "table" and PrebuiltLists.KeyFromListId(list.id) or nil
+	if type(store) ~= "table" or not key then
+		return
+	end
+	local state = PrebuiltLists.EnsureState(store)
+	local held = CollectExistingItems(list)
+	ids = ids or BY_KEY[key].items
+	for i = 1, #ids do
+		local id = tonumber(ids[i])
+		local records = state.deletedItems[key]
+		if id and held[id] then
+			if records then
+				records[id] = nil
+			end
+		elseif id and not (records and records[id]) then
+			PrebuiltLists.RecordDeletedItem(store, key, id)
+		end
+	end
+end
+
+--- What the store records about one prebuilt list: whether it is ticked, deleted, and which items the player removed.
+--- Reads the store only. RestoreState puts it back, for the undo of a deletion.
+---@param store table|nil
+---@param key string
+---@return { enabled: boolean|nil, deleted: boolean|nil, items: table<number, boolean>|nil }
+function PrebuiltLists.CaptureState(store, key)
+	local state = PrebuiltLists.EnsureState(store)
+	local items = nil
+	if type(state.deletedItems[key]) == "table" then
+		items = {}
+		for id, value in pairs(state.deletedItems[key]) do
+			items[id] = value
+		end
+	end
+	return { enabled = state.enabled[key], deleted = state.deletedPresets[key], items = items }
+end
+
+---@param store table|nil
+---@param key string
+---@param saved { enabled: boolean|nil, deleted: boolean|nil, items: table<number, boolean>|nil }
+function PrebuiltLists.RestoreState(store, key, saved)
+	local state = PrebuiltLists.EnsureState(store)
+	state.enabled[key] = saved.enabled
+	state.deletedPresets[key] = saved.deleted
+	local items = nil
+	if saved.items then
+		items = {}
+		for id, value in pairs(saved.items) do
+			items[id] = value
+		end
+	end
+	state.deletedItems[key] = items
+	if Agio.Log then
+		Agio.Log("info", LOG, "preset.state_restored", "Restored the recorded state of a ready-made list", { preset = key })
+	end
+end
+
 --- Silently creates missing enabled preset lists and merges new preset items not blocked by tombstones.
 ---@param store table|nil
 ---@return table { created = integer, merged = integer }
@@ -380,8 +445,28 @@ function PrebuiltLists.Sync(store)
 	return result
 end
 
---- Applies a Welcome selection: enables selected presets, clears their tombstones, and runs Sync.
---- Unchecked presets are left untouched so existing player lists are never deleted.
+--- The one rule for lists a load imports (Welcome and Settings): the session undo of the shopping lists keeps them. Only the
+--- store the undo stack belongs to, and only while Agio_AH runs.
+local function KeepInUndo(store, keys)
+	local transfer = Agio.MODULES and Agio.MODULES.BuyListsTransfer
+	if store ~= Agio.db or not (transfer and type(transfer.PreserveInUndo) == "function") then
+		return
+	end
+	local ids = {}
+	for i = 1, #keys do
+		if PrebuiltLists.FindList(store, keys[i]) then
+			ids[#ids + 1] = PrebuiltLists.PRESET_PREFIX .. keys[i]
+		end
+	end
+	if #ids > 0 then
+		transfer.PreserveInUndo(ids)
+	end
+end
+
+--- Applies a selection (the Welcome, or Import): enables selected presets, clears their deleted mark, and runs Sync. The record
+--- of removed items is cleared only for a list that was missing (a confirmed Reset clears its own).
+--- Unchecked presets are left untouched so existing player lists are never deleted. The lists it imports (the player did not
+--- have them) stay through the undo of older edits.
 ---@param store table|nil
 ---@param selection table<string, boolean>|nil
 ---@return table { created = integer, merged = integer }
@@ -390,15 +475,22 @@ function PrebuiltLists.ApplySelection(store, selection)
 		return { created = 0, merged = 0 }
 	end
 	local state = PrebuiltLists.EnsureState(store)
+	local imported = {}
 	for i = 1, #CATALOG do
 		local key = CATALOG[i].key
 		if selection[key] == true then
+			if not PrebuiltLists.IsPresent(store, key) then
+				imported[#imported + 1] = key
+				-- Only a list that is missing comes back complete: the items removed from one that is there stay out.
+				state.deletedItems[key] = nil
+			end
 			state.enabled[key] = true
 			state.deletedPresets[key] = nil
-			state.deletedItems[key] = nil
 		end
 	end
-	return PrebuiltLists.Sync(store)
+	local result = PrebuiltLists.Sync(store)
+	KeepInUndo(store, imported)
+	return result
 end
 
 --- The lists the player has now, by key: a list is `true` when it is ticked on this account (enabled) and the player has not
