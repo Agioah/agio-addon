@@ -1192,10 +1192,13 @@ auction house.
   The rule lives in the pure module `Agio_AH/Modules/BuyAlerts.lua`. When a search, a refresh or a Full Scan reads the item
   live in the open house at or below `alertCopper` per unit, Agio shows an in-game toast only (never the bell) with the item
   name, the price found and the player's target; many items found in one scan produce one toast with the count instead of a row
-  of toasts. Each alert fires once per drop and arms again only after the item has been read above its target. The fired state
+  of toasts. Each alert fires once per drop and arms again only after the item has been read above its target (a reading of the
+  player's own auction above the target counts too). The fired state
   belongs to the house where the item was read and survives closing the house, until the client is reloaded. Saved, imported or
-  synced prices never trigger an alert, nor does the total price of a stack. Alerts never buy and never send a search or a
-  request of their own. When no alert is set, a scan pays no extra work; with alerts set, each row does one lookup by item id,
+  synced prices never trigger an alert, nor does the total price of a stack. Alerts never buy and never send a search. Their one
+  request: when the house opens and the player has at least one alert, Agio asks once for the player's own auctions through the
+  shared query service, behind anything the player does; it never asks again for this in that visit, and asks nothing when there
+  is no alert. Refused or unanswered, there is no toast and no retry loop: the own auctions stay as the client knows them. When no alert is set, a scan pays no extra work; with alerts set, each row does one lookup by item id,
   and only the rows of an item with an alert read more (their link, and their owner).
 - **Price alerts: another variant.** A reading never fires for another variant of the item: a random suffix, or an item level
   other than the base level of the item. While the base level is not known, Agio asks the client for it and does not judge that
@@ -1204,7 +1207,8 @@ auction house.
 - **Price alerts: the player's own auctions** never fire.
   - A search skips them. A refresh or a browse that says the player has an auction of the item fires only when the price it
     shows is lower than the player's own lowest unit price for that variant, as the list of own auctions of the client holds it
-    (and the auctions posted through Agio in this session). While that list holds no auction of the item, nothing fires from
+    (and the auctions posted through Agio in this session, until the client's list is read
+    again or the auction is cancelled). While that list holds no auction of the item, nothing fires from
     that row. Limit: an auction posted outside Agio after the list was last read is not known, and may fire.
   - A Full Scan skips the rows whose owner is one of the player's characters. A row with no owner name does not fire when the
     player is known to have an auction of that item (the own auctions captured for the inventory, the client's list, or an
