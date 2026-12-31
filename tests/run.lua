@@ -170,7 +170,8 @@ local Sandbox = assert(loadfile("../scripts/wow_sandbox.lua"))()
 local ioOpen, ioPopen, osExit, loadFile = io.open, io.popen, os.exit, loadfile -- kept for the harness itself; game code never sees them
 Sandbox.InstallClock()
 -- AGIO_TEST_JUMP=1 stands in for a busy PC (issue #265): each read of the profiler clock jumps 50 ms, so every slice limited by
--- time is cut at its first check, and GetTime starts far ahead and jumps too. The suite must pass with it as without it.
+-- time is cut at its first check, and GetTime starts far ahead and jumps too. The suite must pass with it as without it
+-- (mise run test:jump, a job of CI).
 if os.getenv("AGIO_TEST_JUMP") == "1" then
 	local profilerMs, seconds = 0, 5000
 	_G.debugprofilestop = function()
@@ -825,7 +826,7 @@ assert(loadfile("../tests/fullscan_giveway.lua"))()({ Test = Test, AssertEq = As
 -- The Auction House browse mode (Ver subasta): the flag, the gate, the offline index and the window. Loaded last: it builds
 -- the window with a fake client, so no test loaded after it may find that window built.
 assert(loadfile("../tests/ah_buy_all_items.lua"))()(Test, AssertEq, AssertTrue)
-assert(loadfile("../tests/ah_browse.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/ah_browse.lua"))()(Test, AssertEq, AssertTrue, OnCleanup)
 -- The language change on the shell windows (Auction House, Accounting): their texts follow es, en and back to es (issue #135).
 -- After the browse mode: it builds a second Auction House window, and the browse tests go on with the first one.
 assert(loadfile("../tests/window_language.lua"))()(Test, AssertEq, AssertTrue)

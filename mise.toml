@@ -52,6 +52,11 @@ run = "gitleaks git . --no-banner --redact --config .gitleaks.toml"
 description = "Offline unit tests of the addon, in parallel parts (AGIO_TEST_PARTS=<n>, at most 6)"
 run = "node scripts/test_parallel.mjs"
 
+[tasks."test:jump"]
+description = "The offline tests with a clock that jumps, as on a busy PC: a test that needs the real clock fails"
+env = { AGIO_TEST_JUMP = "1" }
+run = "node scripts/test_parallel.mjs"
+
 [tasks."test:serial"]
 description = "The same suite in one process; it also measures the slow tests again (tests/slow_tests.txt)"
 dir = "addons"

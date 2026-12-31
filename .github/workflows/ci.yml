@@ -39,3 +39,19 @@ jobs:
 
       - name: Scan the git history for secrets
         run: mise run check:history
+
+  test-jump:
+    name: Tests with a jumping clock
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+
+      - name: Test
+        run: mise run test:jump
