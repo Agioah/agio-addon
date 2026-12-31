@@ -1,6 +1,6 @@
 -- Offline tests for the pure helpers of the Auction House side panel's house row (Agio_AH/UI/SideChartPanel.lua):
--- the age line from ageSec (and its whole-day fallback), the live "now", the neutral mode decision and the neutral figures
--- (the net is taken from PriceEngine.GetHouseReference, never from the stats fields). The widget checks run in scripts/ui_smoke.lua.
+-- the age line from ageSec (and its whole-day fallback), the live "now", the neutral mode decision, the figures and the
+-- rows of the block (#266). The widget checks run in scripts/ui_smoke.lua.
 -- Loaded by tests/run.lua after SideChartPanel:
 --   assert(loadfile("../tests/ah_house_row.lua"))()(Test, AssertEq, AssertTrue)
 -- Every global and Agio table the tests replace is restored, also when a test fails.
@@ -50,7 +50,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(SideChart.FormatAge(nil, true), Say("age_now"), "live reads now without a price row")
 	end)
 
-	Test("neutral mode: only the open neutral house switches the panel to the stats block", function()
+	Test("neutral mode: only the open neutral house takes the chart away", function()
 		local AH = Agio.AH
 		WithFields(AH, { GetOpenHouse = function() return "neutral" end }, function()
 			AssertEq(SideChart.IsNeutralMode(), true, "neutral open")
@@ -63,17 +63,11 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("neutral figures: the net is taken from the reference price, the break-even from the own house's reference", function()
+	Test("neutral figures: the break-even reads the own house's reference at the neutral cut", function()
 		local PE = Agio.PriceEngine
 		local Money = Agio.Money
-		local pct = Money.CutPctFor("neutral")
 		WithFields(PE, {
-			-- The stats carry other fields: the net must not read them.
 			GetHouseStats = function() return { lowest = 1, typical = 1, longTerm = 2, asOfDay = 20000 } end,
-			GetHouseReference = function(key, house)
-				AssertEq(house, "neutral", "the reference is asked for the neutral house")
-				return 10000
-			end,
 			GetReference = function(key)
 				AssertEq(key, KEY, "the own reference is asked for the item")
 				return 4000
@@ -83,25 +77,21 @@ return function(Test, AssertEq, AssertTrue)
 				return { own = "horde", open = "neutral", horde = { copper = 9000, ageSec = 600, source = "scan" } }
 			end,
 		}, function()
-			local f = SideChart.NeutralFigures(KEY)
-			AssertEq(f.pct, pct, "the neutral cut")
-			AssertEq(f.net, Money.NetAfterCut(10000, pct), "net of the reference price after the neutral cut")
-			AssertEq(f.breakEven, Money.BreakEven(4000, pct), "break-even of the own house's reference (GetReference)")
-			AssertEq(f.stats.longTerm, 2, "the stats are passed on for the market figures")
+			local f = SideChart.FiguresOf(KEY, "neutral")
+			AssertEq(f.breakEven, Money.BreakEven(4000, Money.CutPctFor("neutral")),
+				"break-even of the own house's reference (GetReference)")
+			AssertEq(f.stats.longTerm, 2, "the stats are passed on")
 		end)
 	end)
 
-	Test("neutral figures: no reference and no own price read as nothing, never as an invented value", function()
+	Test("neutral figures: no stats and no own price read as nothing, never as an invented value", function()
 		local PE = Agio.PriceEngine
 		WithFields(PE, {
 			GetHouseStats = function() return nil end,
-			GetHouseReference = function() return nil end,
 			GetReference = function() return nil end,
-			GetHousePrices = function() return { own = "horde", open = nil, horde = nil } end,
 		}, function()
-			local f = SideChart.NeutralFigures(KEY)
+			local f = SideChart.FiguresOf(KEY, "neutral")
 			AssertEq(f.stats, nil, "no stats")
-			AssertEq(f.net, nil, "no net without a reference")
 			AssertEq(f.breakEven, nil, "no break-even without the own reference")
 		end)
 	end)
@@ -137,6 +127,8 @@ return function(Test, AssertEq, AssertTrue)
 	function Methods:SetHeight(height) self.__h = height or 0 end
 	function Methods:GetWidth() return self.__w end
 	function Methods:GetHeight() return self.__h end
+	function Methods:GetStringWidth() return 0 end
+	function Methods:GetStringHeight() return 0 end
 
 	-- Every other WoW widget method (SetPoint, SetJustifyH, GetStringWidth, ...) is a no-op.
 	Widget.__index = function(self, key)
@@ -202,7 +194,13 @@ return function(Test, AssertEq, AssertTrue)
 			{ tbl = Agio.UI, key = "ChartWidget", value = ChartStub },
 			{ tbl = Agio.PriceEngine, key = "GetHousePrices", value = function() return answer.prices end },
 			{ tbl = Agio.PriceEngine, key = "GetHouseStats", value = function() return answer.stats end },
-			{ tbl = Agio.PriceEngine, key = "GetHouseReference", value = function() return nil end },
+			{ tbl = Agio.PriceEngine, key = "GetBestTime", value = function() return answer.best end },
+			{ tbl = Agio.PriceEngine, key = "GetOwnSalesPerDay", value = function() return answer.own, answer.own and 5 or 0 end },
+			{ tbl = Agio.PriceEngine, key = "GetDemand", value = function() return answer.demand, "provider" end },
+			{ tbl = Agio.PriceEngine, key = "HasPricebookHistory", value = function() return answer.history == true end },
+			{ tbl = Agio.PriceEngine, key = "IsHistoryAllItems", value = function() return false end },
+			{ tbl = Agio.Sync, key = "IsPresent", value = function() return true end },
+			{ tbl = Agio.Theme.Tooltip, key = "ShowLines", value = function(_, lines) answer.tip = lines end },
 			{ tbl = Agio.PriceEngine, key = "GetReference", value = function() return nil end },
 			{ tbl = Agio.PriceEngine, key = "GetSeries", value = function() return {} end },
 			{ tbl = Agio.PriceEngine, key = "EnsureHistory", value = function() end },
@@ -226,7 +224,9 @@ return function(Test, AssertEq, AssertTrue)
 		for key in pairs(globals) do
 			_G[key] = savedGlobals[key]
 		end
-		answer.house, answer.prices, answer.stats = nil, nil, nil
+		for key in pairs(answer) do
+			answer[key] = nil
+		end
 		if not ok then
 			error(err, 0)
 		end
@@ -294,43 +294,177 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("house row: the listed offers give the minimum per unit and the count of the stats", function()
+	-- #266: the panel is item, period, chart, marks, a block of rows and the house prices.
+	local Money = Agio.Money
+	local OWN = { own = "horde", open = "horde", horde = { copper = 4000, ageSec = 600, source = "scan" } }
+	local BEST = {
+		hasDays = true, buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
+		hasHours = true, buyBucket = 1, buyBucketPct = -5,
+	}
+
+	-- The ids of the rows that show, in draw order.
+	local function Shown(panel)
+		local rows, ids = panel:GetRows(), {}
+		for _, id in ipairs({ "lowest", "usual", "sales", "breakeven", "cheapest" }) do
+			if rows[id].shown then
+				ids[#ids + 1] = id
+			end
+		end
+		return table.concat(ids, ",")
+	end
+
+	local function RowText(panel, id)
+		local row = panel:GetRows()[id]
+		return row.value:GetText() .. row.extra:GetText()
+	end
+
+	local function WithOwnReference(fn)
+		WithFields(Agio.PriceEngine, { GetReference = function() return 4000 end }, fn)
+	end
+
+	Test("side panel rows: with every figure, four rows in order and no current minimum", function()
 		WithPanel(function(panel)
-			local statRows = panel:GetStatsBlock()
-			answer.house = "neutral"
-			answer.prices = { own = "horde", open = "neutral", neutral = { copper = 5555, ageSec = 60, source = "scan" } }
-			answer.stats = { lowest = 5555, listings = 3 }
+			answer.prices, answer.best, answer.own = OWN, BEST, 4.2
+			answer.stats = { lowest = 3000, typical = 11500, salesPerDay = 198, longTerm = 12000, recent = 11000, listings = 9 }
+			-- The break-even reads the reference, which the harness answers with nil: this case sets it.
+			Agio.PriceEngine.GetReference = function() return 4000 end
+			panel:SetItem(ITEM)
+			AssertEq(Shown(panel), "usual,sales,breakeven,cheapest", "the four rows")
+			AssertEq(RowText(panel, "usual"), Money.FormatCompact(11500), "the 14-day median")
+			AssertEq(RowText(panel, "sales"), "198" .. Say("own_sales_after", "4" .. Say("decimal_mark") .. "2"),
+				"the market's sales and the player's own")
+			AssertEq(RowText(panel, "breakeven"), Money.FormatCompact(Money.BreakEven(4000, Money.CutPctFor("horde"))),
+				"break-even at the house's cut")
+			AssertEq(RowText(panel, "cheapest"), Say("wday_3") .. ", " .. Say("best_time_hours", 6, 12),
+				"the cheapest weekday and hours")
+		end)
+	end)
+
+	Test("side panel rows: a row without data is not shown, and with none there is no block", function()
+		WithPanel(function(panel)
+			answer.prices = OWN
+			panel:SetItem(ITEM)
+			AssertEq(Shown(panel), "", "no row without data")
+			AssertEq(panel:GetModeState().stats, false, "and no block")
+			answer.own = 0.5
+			panel:Refresh()
+			AssertEq(Shown(panel), "sales", "only the player's own sales")
+			AssertEq(RowText(panel, "sales"), Say("own_sales", "0" .. Say("decimal_mark") .. "5"), "without a separator")
+			answer.own, answer.demand = nil, 37
+			panel:Refresh()
+			AssertEq(RowText(panel, "sales"), "37", "the own house falls back to the provider's sales")
+		end)
+	end)
+
+	Test("side panel rows: cheapest shows the weekday or the hours alone, and its tooltip the percentages", function()
+		WithPanel(function(panel)
+			answer.prices = OWN
+			answer.best = { hasDays = true, buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6 }
+			panel:SetItem(ITEM)
+			AssertEq(RowText(panel, "cheapest"), Say("wday_3"), "the weekday alone")
+			answer.best = { hasHours = true, buyBucket = 2, buyBucketPct = -4 }
+			panel:Refresh()
+			AssertEq(RowText(panel, "cheapest"), Say("best_time_hours", 12, 18), "the hours alone")
+			answer.best = BEST
+			panel:Refresh()
+			local row = panel:GetRows().cheapest.frame
+			row.__scripts.OnEnter(row)
+			AssertEq(table.concat(answer.tip, "|"), table.concat({
+				Say("stat_cheapest"),
+				Say("cheapest_tip_day", Say("wday_3"), -8),
+				Say("cheapest_tip_hours", Say("best_time_hours", 6, 12), -5),
+				Say("cheapest_tip_sell", Say("wday_1"), 6),
+			}, "|"), "the percentages and the best day to sell")
+		end)
+	end)
+
+	Test("side panel rows: Ver subasta adds the current minimum first", function()
+		WithPanel(function(panel)
+			answer.prices, answer.stats = OWN, { lowest = 3000, typical = 11500 }
+			panel:SetItem(ITEM)
+			AssertEq(Shown(panel), "usual", "no minimum beside the offers table")
+			panel:SetBrowseLayout(true)
+			AssertEq(Shown(panel), "lowest,usual", "the minimum is the first row")
+			AssertEq(RowText(panel, "lowest"), Money.FormatCompact(3000), "the house's lowest")
+			-- `price` is the whole lot: the cheapest unit is in the second, dearer lot.
 			local listed = {}
 			for k, v in pairs(ITEM) do
 				listed[k] = v
 			end
-			-- `price` is the whole lot: the cheapest unit is in the second, dearer lot.
-			listed.offers = { { unitPrice = 5000, price = 5000 }, { unitPrice = 4000, price = 40000 } }
+			listed.offers = { { unitPrice = 5000, price = 5000 }, { unitPrice = 2000, price = 40000 } }
 			panel:SetItem(listed)
-			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(4000), "the cheapest unit")
-			AssertEq(statRows[7].value:GetText(), "2", "the offers listed")
-			listed.offers = {}
-			panel:Refresh()
-			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(5555), "no offers: the stored minimum")
-			AssertEq(statRows[7].value:GetText(), "3", "no offers: the stored count")
+			AssertEq(RowText(panel, "lowest"), Money.FormatCompact(2000), "the cheapest unit of the listed offers")
 		end)
 	end)
 
-	Test("house row: in the neutral mode a neutral update re-reads the stats, a faction house update does not", function()
+	Test("side panel rows: the neutral house has its own figures and no chart, cheapest or history request", function()
 		WithPanel(function(panel)
-			local statRows = panel:GetStatsBlock()
-			answer.house = "neutral"
-			answer.prices = { own = "horde", open = "neutral", neutral = { copper = 5555, ageSec = 60, source = "scan" } }
-			answer.stats = { lowest = 5555, listings = 3 }
+			answer.house, answer.best, answer.demand = "neutral", BEST, 37
+			answer.prices = { own = "horde", open = "neutral" }
+			answer.stats = { typical = 9000 }
+			WithOwnReference(function() end)
 			panel:SetItem(ITEM)
-			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(5555), "the first stats value")
-
-			answer.stats = { lowest = 6666, listings = 3 }
-			Agio.Events.Emit(EVENT, { house = "horde", keys = nil, source = "fullscan", at = 0 })
-			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(5555), "a faction house update leaves the stats")
-
+			AssertEq(Shown(panel), "usual", "the own house's demand and best time are not the neutral house's")
+			AssertEq(panel:GetModeState().chart, false, "no chart: there is no neutral history")
+			local requestRow = panel:GetRequestControls()
+			AssertEq(requestRow:IsShown(), false, "no request without a chart")
+			answer.stats = { typical = 9100 }
 			Agio.Events.Emit(EVENT, { house = "neutral", keys = { KEY }, source = "search", at = 0 })
-			AssertEq(statRows[1].value:GetText(), Agio.Money.FormatCompact(6666), "a neutral update re-reads the stats")
+			AssertEq(RowText(panel, "usual"), Money.FormatCompact(9100), "a neutral update re-reads the rows")
+		end)
+	end)
+
+	Test("side panel: the history request shows only for an item without a history of its own", function()
+		WithPanel(function(panel)
+			answer.prices, answer.history = OWN, true
+			panel:SetItem(ITEM)
+			local requestRow = panel:GetRequestControls()
+			AssertEq(requestRow:IsShown(), false, "the item has its history")
+			answer.history = false
+			panel:Refresh()
+			AssertEq(requestRow:IsShown(), true, "no history of its own")
+		end)
+	end)
+
+	Test("side panel marks: the tooltip names the series, says what it is and that a click toggles it", function()
+		WithPanel(function(panel)
+			answer.prices = OWN
+			panel:SetItem(ITEM)
+			local wanted = {
+				{ "chart_min", "mark_min_tip" }, { "chart_market", "mark_market_tip" }, { "chart_long_term", "mark_history_tip" },
+			}
+			local marks = panel:GetMarks()
+			AssertEq(#marks, 3, "three marks")
+			for i = 1, #marks do
+				local btn = marks[i].btn
+				btn.__scripts.OnEnter(btn)
+				AssertEq(answer.tip[1], Agio.Strings.T("core", wanted[i][1]), "the name of the series")
+				AssertEq(answer.tip[2], Say(wanted[i][2]), "what it is")
+				AssertEq(answer.tip[3].text, Say("mark_click_tip"), "what a click does")
+				AssertEq(answer.tip[3].muted, true, "muted")
+				AssertEq(btn:GetHeight(), 22, "the whole entry height is clickable")
+				btn.__scripts.OnClick(btn)
+				AssertEq(btn:GetAlpha(), 0.35, "a hidden series stays dimmed")
+			end
+		end)
+	end)
+
+	Test("side panel rows: a label and value wider than the row take two lines", function()
+		WithPanel(function(panel)
+			answer.prices, answer.own = OWN, 4.2
+			panel:SetItem(ITEM)
+			local row = panel:GetRows().sales
+			panel:SetWidth(280)
+			panel:Refresh()
+			AssertEq(row.stacked, false, "one line when it fits")
+			local oneLine = row.height
+			row.label.GetStringWidth = function() return 200 end
+			row.extra.GetStringWidth = function() return 100 end
+			row.value.GetStringWidth = function() return 0 end
+			panel:Refresh()
+			row.label.GetStringWidth, row.extra.GetStringWidth, row.value.GetStringWidth = nil, nil, nil
+			AssertEq(row.stacked, true, "two lines when it does not")
+			AssertTrue(row.height > oneLine, "and the row is taller")
 		end)
 	end)
 end

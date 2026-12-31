@@ -367,7 +367,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("ChartWidget + SideChartPanel: clickable transparent legend toggles series, dims label, and rescales Y bounds", function()
+	Test("ChartWidget + SideChartPanel: clickable transparent marks toggle series, dim, and rescale Y bounds", function()
 		Fresh()
 		-- The legend works on the 30-day range: the Recommended download keeps it (the default, Light, keeps 7 days only).
 		local downloadBefore = Agio.Config.Get("priceDownload")
@@ -427,7 +427,7 @@ return function(Test, AssertEq, AssertTrue)
 			-- Buttons must be transparent with no backdrop/button textures (only 1 swatch texture + 1 fontstring)
 			for _, b in ipairs(legendBtns) do
 				AssertEq(b.__alpha, 1, "legend button starts at alpha 1")
-				AssertEq(#b.__children, 2, "legend button holds only swatch texture and label (no border/bg)")
+				AssertEq(#b.__children, 1, "a mark holds only its colour texture: no text, no border, no background")
 			end
 
 			-- Measure lowest Y coordinate while longTermRef (5000) is visible (scale [~1000..5000])

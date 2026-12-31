@@ -11,10 +11,13 @@ What changed for players in each version. The section of a version is also its t
   days of the price chart (#100).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
-- Item chart: shows the best weekday and 6-hour window to buy and sell from real stored prices (needs 14 days for weekdays and
-  3 days for hours) (#217).
-- Item chart: shows **Your sales/day** from the last 14 days when you have at least 3 sales, and explains when there is no sales
-  data instead of showing a dash (#224).
+- The side panel of the Auction House shows only what helps to decide: the item, the period, the chart, three coloured marks,
+  up to four figures (normal price, sales a day, break-even and the cheapest time to buy) and the price in the three houses.
+  A figure without data is not shown (#266).
+- **Cheapest** is the best weekday and 6-hour window to buy from real stored prices (14 days for weekdays, 3 days for hours);
+  its tooltip gives the percentages and the best day to sell (#217).
+- **Sales/day** adds your own from the last 14 days when you have at least 3 sales (#224).
+- The marks under the chart say what each line is when you hover them; a click hides or shows it (#266).
 
 ### Deals
 

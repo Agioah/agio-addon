@@ -369,7 +369,7 @@ The houses are `horde` and `alliance` (the player's own faction house, the one o
   the houses file (`asOfHour` is nil in a file without that column). A field that is missing, or not above the file's `no_value` (0 by default), is nil. The result is nil
   when the file has no such item in that house, or when every field is nil.
 - **`GetHouseReference(itemKey, houseKey)`** is the `typical` of the houses file, else its `lowest` (copper). It never
-  reads a scan. The neutral figures of the Auction House side panel use it, never the stats fields.
+  reads a scan.
 
 ### House quote and houses availability (`Agio.PriceEngine`)
 

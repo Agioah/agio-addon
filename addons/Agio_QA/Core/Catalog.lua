@@ -600,7 +600,7 @@ Add("ah_sniper_tab", "t_ah_sniper", function(ctx)
 	-- The prototype's Sniper opens idle with no lot selected: the tab shows its empty state.
 end)
 
-Add("ah_browse", "t_ah_browse", function(ctx)
+local function BrowseScreen(ctx)
 	local AH, AHFrame = Agio.AH, Agio.UI and Agio.UI.AHFrame
 	if not Need(ctx, "Agio_AH", Agio.db and AH and AH.SetBrowse and AHFrame and AHFrame.OpenBrowse) then
 		return
@@ -650,7 +650,9 @@ Add("ah_browse", "t_ah_browse", function(ctx)
 	local sample = Fixtures.SELECTED
 	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
 	view:SelectItemForTests(item)
-end)
+end
+
+Add("ah_browse", "t_ah_browse", BrowseScreen)
 
 Add("ah_ask_modal", "t_ah_ask", function(ctx)
 	local Modals = Agio.UI and Agio.UI.AHModals
@@ -1946,81 +1948,130 @@ end)
 -- Market marks (#216, #215, #217, #224): throwaway swaps, never touches real stores.
 -- ---------------------------------------------------------------------------
 
-local function WithSideChartSample(ctx, btResult, ownSalesRate, ownSalesCount, noProviderSales)
+-- The side panel of the Auction House (#266): item, period, chart, marks, a block of rows and the three house prices. Its
+-- figures are invented and swapped in the core for the test.
+local SAMPLE_BEST_TIME = {
+	hasDays = true, buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
+	hasHours = true, buyBucket = 1, buyBucketPct = -5,
+}
+local SAMPLE_PANEL = {
+	stats = { lowest = 9900, typical = 11500, salesPerDay = 198 },
+	own = 4.2,
+	best = SAMPLE_BEST_TIME,
+	history = true,
+}
+
+local function SidePanelSample(ctx, sample, screen)
 	local PE = Agio.PriceEngine
 	if not Need(ctx, "Agio_AH", PE ~= nil) then
 		return
 	end
-	if btResult ~= nil then
-		ctx.swap(PE, "GetBestTime", function()
-			return btResult
+	ctx.swap(PE, "GetHouseStats", function()
+		return sample.stats
+	end)
+	ctx.swap(PE, "GetDemand", function()
+		return nil, nil
+	end)
+	ctx.swap(PE, "GetOwnSalesPerDay", function()
+		return sample.own, sample.own and 12 or 0
+	end)
+	ctx.swap(PE, "GetBestTime", function()
+		return sample.best or {}
+	end)
+	ctx.swap(PE, "HasPricebookHistory", function()
+		return sample.history == true
+	end)
+	ctx.swap(PE, "IsHistoryAllItems", function()
+		return false
+	end)
+	if sample.history ~= true then
+		ctx.swap(PE, "GetSeries", function()
+			return {}
 		end)
 	end
-	if ownSalesRate ~= nil or ownSalesCount ~= nil then
-		ctx.swap(PE, "GetOwnSalesPerDay", function()
-			return ownSalesRate, ownSalesCount or 0
+	if Agio.Sync then
+		ctx.swap(Agio.Sync, "IsPresent", function()
+			return true
 		end)
 	end
-	if noProviderSales then
-		ctx.swap(PE, "GetDemand", function()
-			return nil, nil
-		end)
-		local realStats = PE.GetHouseStats
-		ctx.swap(PE, "GetHouseStats", function(...)
-			local s = realStats and realStats(...) or nil
-			if type(s) == "table" then
-				local copy = {}
-				for k, v in pairs(s) do
-					copy[k] = v
-				end
-				copy.salesPerDay = nil
-				return copy
-			end
-			return s
-		end)
-	end
+	-- The chart is drawn at once, so the capture holds it and the rows read with it.
 	local timer = _G.C_Timer
 	_G.C_Timer = nil
 	ctx.swap(Agio.PriceDownload, "RangeDownloaded", function() return true end)
-	BuyOffersScreen(ctx, false)
+	if screen then
+		screen(ctx)
+	else
+		BuyOffersScreen(ctx, false)
+	end
 	SideChartOnRange(ctx, "30D")
 	_G.C_Timer = timer
 end
 
-Add("ah_best_time_data", "t_ah_best_time_data", function(ctx)
-	WithSideChartSample(ctx, {
-		hasDays = true, daysFlat = false, dayCount = 21, minDays = 14,
-		buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
-		hasHours = true, hoursFlat = false, hourDayCount = 5, minHourDays = 3,
-		buyBucket = 1, buyBucketPct = -5, sellBucket = 3, sellBucketPct = 4,
-	})
-end)
-
-Add("ah_best_time_short", "t_ah_best_time_short", function(ctx)
-	WithSideChartSample(ctx, {
-		hasDays = false, daysFlat = false, dayCount = 5, minDays = 14,
-		hasHours = false, hoursFlat = false, hourDayCount = 2, minHourDays = 3,
-	})
-end)
-
-Add("ah_best_time_flat", "t_ah_best_time_flat", function(ctx)
-	WithSideChartSample(ctx, {
-		hasDays = false, daysFlat = true, dayCount = 18, minDays = 14,
-		hasHours = false, hoursFlat = true, hourDayCount = 6, minHourDays = 3,
-	})
-end)
-
-Add("ah_own_sales", "t_ah_own_sales", function(ctx)
-	WithSideChartSample(ctx, nil, 4.2, 12, true)
+local function SidePanel()
 	local hooks = ahWindow and ahWindow._browseHooks
-	local side = hooks and hooks.sideChart
-	local wheels = side and FindFrames(side, function(f)
-		return f.GetScript and f:GetScript("OnMouseWheel") ~= nil
-	end) or {}
-	if wheels[1] then
-		local onWheel = wheels[1]:GetScript("OnMouseWheel")
-		onWheel(wheels[1], -18)
+	return hooks and hooks.sideChart or nil
+end
+
+-- Hovers a frame of the side panel as the mouse would, and leaves it when the test closes.
+local function Hover(ctx, frame)
+	local enter = frame and frame:GetScript("OnEnter")
+	if not enter then
+		ctx.notice("n_no_view")
+		return
 	end
+	enter(frame)
+	ctx.onClose(function()
+		local leave = frame:GetScript("OnLeave")
+		if leave then
+			leave(frame)
+		end
+	end)
+end
+
+Add("ah_panel_full", "t_ah_panel_full", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+end)
+
+Add("ah_panel_no_history", "t_ah_panel_no_history", function(ctx)
+	SidePanelSample(ctx, {})
+end)
+
+Add("ah_panel_some_rows", "t_ah_panel_some_rows", function(ctx)
+	SidePanelSample(ctx, {
+		stats = { lowest = 9900 },
+		own = 4.2,
+		best = { hasHours = true, buyBucket = 1, buyBucketPct = -5 },
+		history = true,
+	})
+end)
+
+Add("ah_panel_browse", "t_ah_panel_browse", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL, BrowseScreen)
+end)
+
+Add("ah_panel_neutral", "t_ah_panel_neutral", function(ctx)
+	local SideChart = Agio.UI and Agio.UI.SideChartPanel
+	if not Need(ctx, "Agio_AH", SideChart ~= nil) then
+		return
+	end
+	ctx.swap(SideChart, "IsNeutralMode", function()
+		return true
+	end)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+end)
+
+Add("ah_panel_mark_tip", "t_ah_panel_mark_tip", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	local side = SidePanel()
+	local marks = side and side:GetMarks()
+	Hover(ctx, marks and marks[2] and marks[2].btn)
+end)
+
+Add("ah_panel_cheapest_tip", "t_ah_panel_cheapest_tip", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	local side = SidePanel()
+	local rows = side and side:GetRows()
+	Hover(ctx, rows and rows.cheapest.frame)
 end)
 
 Add("ah_sniper_slow", "t_ah_sniper_slow", function(ctx)

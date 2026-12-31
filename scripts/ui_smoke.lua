@@ -3420,6 +3420,8 @@ Check("SideChartPanel: la fila de Pedir historial cabe a la escala maxima de tex
 	local savedPresent = Agio.Sync.IsPresent
 	local item = { id = 2589, name = "Tela de lino", quality = 1, icon = 133 }
 	Agio.Sync.IsPresent = function() return true end
+	local savedHas = Agio.PriceEngine.HasPricebookHistory
+	Agio.PriceEngine.HasPricebookHistory = function() return false end
 	local ok, err = pcall(function()
 		Agio.HistoryWanted.MarkRequested("i:2589")
 		Agio.Config.Set("uiFontOffset", 4)
@@ -3431,6 +3433,7 @@ Check("SideChartPanel: la fila de Pedir historial cabe a la escala maxima de tex
 		assert(status:GetStringHeight() + 6 <= row:GetHeight(), "the status text is taller than its row at the largest scale")
 	end)
 	Agio.Sync.IsPresent = savedPresent
+	Agio.PriceEngine.HasPricebookHistory = savedHas
 	Agio.Config.Set("uiFontOffset", savedOffset)
 	Agio.Theme.RefreshFonts()
 	Agio.db.historyRequested = keepRequested
@@ -3440,13 +3443,13 @@ Check("SideChartPanel: la fila de Pedir historial cabe a la escala maxima de tex
 end)
 
 -- ---------------------------------------------------------------------------
--- SideChartPanel house row and neutral stats: the faction house shows the chart, its legend and the three-house row; a
--- neutral house open swaps the chart for the stats block (the row stays); a missing price reads "--"; at the largest text
--- scale the cells and the stat rows do not overlap (each skin runs this check under its own look).
+-- SideChartPanel: the faction house shows the chart, its marks, the block of rows and the three-house row; the neutral
+-- house has no chart; a missing price reads "--"; at the largest text scale the cells and the rows do not overlap (each skin
+-- runs this check under its own look).
 -- ---------------------------------------------------------------------------
 do
 	local HOUSE_KEYS = { "horde", "alliance", "neutral" }
-	local STAT_ROWS = 9
+	local ROW_IDS = { "lowest", "usual", "sales", "breakeven", "cheapest" }
 	local FACTION_ITEM = { id = 2589, name = "Tela de lino", quality = 1, icon = 133 }
 	local NO_DATA_ITEM = { id = 990123, name = "Sin datos", quality = 1, icon = 134400 }
 
@@ -3503,11 +3506,36 @@ do
 			assert(cell and cell.frame, house .. " cell exists")
 			assert((cell.frame:GetHeight() or 0) <= math.max(rowH, cell.frame:GetHeight() or 0), house .. ": the cell height is valid")
 		end
-		local rows = panel:GetStatsBlock()
-		for i = 1, STAT_ROWS - 1 do
-			if rows[i].card == rows[i + 1].card then
-				assert(rows[i].top + rows[i].height <= rows[i + 1].top, "stat row " .. i .. " overlaps row " .. (i + 1))
+		local rows = panel:GetRows()
+		local previous = nil
+		for i = 1, #ROW_IDS do
+			local row = rows[ROW_IDS[i]]
+			if row.shown then
+				assert(not previous or previous.top + previous.height <= row.top, "row " .. ROW_IDS[i] .. " overlaps the one above")
+				local wide = row.label:GetStringWidth() + row.value:GetStringWidth() + row.extra:GetStringWidth() > row.frame:GetWidth()
+				assert(not wide or row.stacked, "row " .. ROW_IDS[i] .. ": the label and the value overlap on one line")
+				previous = row
 			end
+		end
+	end
+
+	-- Invented figures for fn, so the block has rows.
+	local function WithFigures(fn)
+		local PE = Agio.PriceEngine
+		local saved = { stats = PE.GetHouseStats, own = PE.GetOwnSalesPerDay, ref = PE.GetReference, best = PE.GetBestTime }
+		PE.GetHouseStats = function() return { lowest = 9900, typical = 123456789, salesPerDay = 19800 } end
+		PE.GetOwnSalesPerDay = function() return 420.5, 12 end
+		PE.GetReference = function() return 123456789 end
+		PE.GetBestTime = function() return { hasDays = true, buyDay = 4, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
+			hasHours = true, buyBucket = 1, buyBucketPct = -5 } end
+		-- The chart draw is deferred: without the timer the best time is read at once.
+		local timer = _G.C_Timer
+		_G.C_Timer = nil
+		local ok, err = pcall(fn)
+		_G.C_Timer = timer
+		PE.GetHouseStats, PE.GetOwnSalesPerDay, PE.GetReference, PE.GetBestTime = saved.stats, saved.own, saved.ref, saved.best
+		if not ok then
+			error(err, 0)
 		end
 	end
 
@@ -3527,22 +3555,17 @@ do
 		end) end)
 	end)
 
-	Check("SideChartPanel house row: Blackwater open shows the stats block and the row, and no chart", function()
+	Check("SideChartPanel house row: Blackwater open shows the rows and the house row, and no chart", function()
 		local panel = Agio.UI.SideChartPanel.Create(UIParent)
 		WithAuctionHouse("neutral", function() WithSyncPresent(function()
 			panel:SetItem(FACTION_ITEM)
 			local m = panel:GetModeState()
-			assert(m.neutral, "the neutral house does not show the stats block")
-			assert(not m.chart and not m.legend and not m.range, "the chart, legend or range tabs are still shown")
-			assert(m.houseRow, "the three-house row is hidden under the stats")
+			assert(m.neutral, "the neutral house is not the neutral mode")
+			assert(not m.chart and not m.legend and not m.range, "the chart, marks or range tabs are still shown")
+			assert(m.houseRow, "the three-house row is hidden")
 			local cells = panel:GetHouseRow()
 			assert(cells.neutral.current, "the neutral cell is not the current one")
 			assert(not cells.horde.current and not cells.alliance.current, "a faction cell is marked current")
-			local rows = panel:GetStatsBlock()
-			assert(rows[1].label:GetText() == Agio.Strings.T("ah", "stat_lowest"), "the first stat label is not the lowest price")
-			assert(rows[9].label:GetText() == Agio.Strings.T("ah", "stat_net", Agio.Money.CutPctFor("neutral")),
-				"the net row does not name the neutral cut")
-			assert(rows[10].label:GetText() == Agio.Strings.T("ah", "stat_breakeven"), "the last row is not the break-even")
 		end) end)
 	end)
 
@@ -3557,7 +3580,7 @@ do
 		end)
 	end)
 
-	Check("SideChartPanel house row: a missing price and missing stats read \"--\"", function()
+	Check("SideChartPanel house row: a missing price reads \"--\" and rows without data are not shown", function()
 		local panel = Agio.UI.SideChartPanel.Create(UIParent)
 		WithAuctionHouse("neutral", function()
 			panel:SetItem(NO_DATA_ITEM)
@@ -3567,27 +3590,29 @@ do
 				assert(cells[HOUSE_KEYS[i]].age:GetText() == Agio.Strings.T("ah", "house_no_date"),
 					HOUSE_KEYS[i] .. " without a price does not read no date")
 			end
-			local rows = panel:GetStatsBlock()
-			for i = 1, STAT_ROWS do
-				local want = (i == 5) and Agio.Strings.T("ah", "stat_no_sales_data") or "--"
-				assert(rows[i].value:GetText() == want, "stat row " .. i .. " without data does not read " .. want)
+			local rows = panel:GetRows()
+			for i = 1, #ROW_IDS do
+				assert(not rows[ROW_IDS[i]].shown, "row " .. ROW_IDS[i] .. " shows without data")
 			end
 		end)
 	end)
 
-	Check("SideChartPanel house row: at the largest text scale the row and the stats block do not overlap", function()
+	Check("SideChartPanel house row: at the largest text scale the rows fit and do not overlap", function()
 		local panel = Agio.UI.SideChartPanel.Create(UIParent)
 		local savedOffset = Agio.Config.Get("uiFontOffset")
 		local ok, err = pcall(function()
 			Agio.Config.Set("uiFontOffset", 4)
 			Agio.Theme.RefreshFonts()
-			WithAuctionHouse("neutral", function()
-				panel:SetItem(FACTION_ITEM)
-				AssertNoOverlap(panel)
-			end)
-			WithAuctionHouse("faction", function()
-				panel:SetItem(FACTION_ITEM)
-				AssertNoOverlap(panel)
+			WithFigures(function()
+				WithAuctionHouse("neutral", function()
+					panel:SetItem(FACTION_ITEM)
+					AssertNoOverlap(panel)
+				end)
+				WithAuctionHouse("faction", function()
+					panel:SetItem(FACTION_ITEM)
+					AssertNoOverlap(panel)
+					assert(panel:GetRows().cheapest.shown, "the four rows are not all drawn")
+				end)
 			end)
 		end)
 		Agio.Config.Set("uiFontOffset", savedOffset)
@@ -3635,25 +3660,6 @@ do
 		end
 	end)
 
-	Check("SideChartPanel house row: the data date reads in the short local format of the client language", function()
-		local panel = Agio.UI.SideChartPanel.Create(UIParent)
-		local PE = Agio.PriceEngine
-		local savedStats = PE.GetHouseStats
-		local day = 20000
-		local ok, err = pcall(function()
-			PE.GetHouseStats = function() return { lowest = 6000, typical = 7000, asOfDay = day } end
-			WithAuctionHouse("neutral", function()
-				panel:SetItem(FACTION_ITEM)
-				local want = date(Agio.Strings.T("ah", "date_short"), day * 86400 + 43200)
-				assert(panel:GetStatsBlock()[8].value:GetText() == want, "the data date is not in the short format of the language")
-			end)
-		end)
-		PE.GetHouseStats = savedStats
-		if not ok then
-			error(err, 0)
-		end
-	end)
-
 	local function Say(key, ...) return Agio.Strings.T("ah", key, ...) end
 
 	Check("SideChartPanel price panel: the chart period is the minimal picker, no row of period buttons", function()
@@ -3696,39 +3702,6 @@ do
 		if not ok then error(err, 0) end
 	end)
 
-	Check("SideChartPanel price panel: the three metrics are one row of small boxes and the stat rows are tight", function()
-		local panel = Agio.UI.SideChartPanel.Create(UIParent)
-		WithAuctionHouse("neutral", function()
-			panel:SetItem(FACTION_ITEM)
-			local cards = {}
-			for _, w in ipairs(widgets) do
-				if w._lbl and w._val and ShownUnder(w, panel) then
-					cards[#cards + 1] = w
-				end
-			end
-			assert(#cards == 3, "three metric boxes, got " .. #cards)
-			local byX = {}
-			for _, c in ipairs(cards) do
-				assert(c:GetHeight() == 40, "metric box height is " .. tostring(c:GetHeight()) .. ", not 40")
-				local top = nil
-				for _, p in ipairs(c.__points or {}) do
-					if p.point == "TOPLEFT" then top = p end
-				end
-				assert(top and top.y == 0, "the metric box is not on the top row")
-				byX[#byX + 1] = { x = top.x, card = c }
-			end
-			table.sort(byX, function(a, b) return a.x < b.x end)
-			assert(byX[1].x == 0 and byX[2].x > byX[1].x and byX[3].x > byX[2].x, "the three boxes are not one row")
-			assert(byX[1].card._lbl:GetText() == Say("metric_hist_market"), "first metric is Historico")
-			assert(byX[2].card._lbl:GetText() == Say("metric_demand_day"), "second metric is Ventas/dia")
-			assert(byX[3].card._lbl:GetText() == Say("metric_demand_hour"), "third metric is Ventas/h")
-			local rows = panel:GetStatsBlock()
-			for i = 1, 6 do
-				local gap = rows[i + 1].top - (rows[i].top + rows[i].height)
-				assert(gap <= 2, "stat rows are not tight: gap " .. tostring(gap))
-			end
-		end)
-	end)
 end
 
 -- QA tester: the window builds, and every test of the catalog opens under the starting skin without a Lua error. Closing
@@ -3850,37 +3823,50 @@ do
 		end
 		return false
 	end
-	Check("QA market marks scenes: all 8 scenes render populated content on screen under " .. START_SKIN, function()
+	Check("QA market marks scenes: the scenes render populated content on screen under " .. START_SKIN, function()
 		local ahFrame = WidgetNamed("AgioAHFrame")
-		-- 1. ah_best_time_data
-		assert(QA.RunTest(IndexOfTest("ah_best_time_data")), "ah_best_time_data ran")
-		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_data has a selected item")
-		ahFrame = assert(WidgetNamed("AgioAHFrame"), "AH frame built")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_title")), "best_time_title shown")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_buy_label")), "best_time_buy_label shown")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_sell_label")), "best_time_sell_label shown")
-		assert(HasVisibleText(ahFrame, "-8 %"), "best time buy pct shown")
+		-- 1. The side panel scenes (#266).
+		local function Panel(id)
+			assert(QA.RunTest(IndexOfTest(id)), id .. " ran")
+			assert(TabView("buy"):GetSelectedItem() ~= nil, id .. " has a selected item")
+			ahFrame = assert(WidgetNamed("AgioAHFrame"), "AH frame built")
+			return ahFrame._browseHooks.sideChart
+		end
+		local function ShownRows(side)
+			local rows, ids = side:GetRows(), {}
+			for _, rowId in ipairs({ "lowest", "usual", "sales", "breakeven", "cheapest" }) do
+				if rows[rowId].shown then
+					ids[#ids + 1] = rowId
+				end
+			end
+			return table.concat(ids, ",")
+		end
+		local function Request(side)
+			local row = side:GetRequestControls()
+			return row:IsShown()
+		end
+		local side = Panel("ah_panel_full")
+		assert(ShownRows(side) == "usual,sales,breakeven,cheapest", "full panel rows: " .. ShownRows(side))
+		assert(not Request(side), "full panel: the item has its history, no request")
 		QA.Close()
-
-		-- 2. ah_best_time_short
-		assert(QA.RunTest(IndexOfTest("ah_best_time_short")), "ah_best_time_short ran")
-		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_short has a selected item")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_need_days", 5, 14)), "need days message shown")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_need_hours", 2, 3)), "need hours message shown")
+		side = Panel("ah_panel_no_history")
+		-- Without history only the break-even can show, when the sample has a price to take it from.
+		assert(ShownRows(side) == "" or ShownRows(side) == "breakeven", "panel without history rows: " .. ShownRows(side))
+		assert(Request(side), "panel without history: the request shows")
 		QA.Close()
-
-		-- 3. ah_best_time_flat
-		assert(QA.RunTest(IndexOfTest("ah_best_time_flat")), "ah_best_time_flat ran")
-		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_best_time_flat has a selected item")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_flat_days")), "flat days message shown")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "best_time_flat_hours")), "flat hours message shown")
+		side = Panel("ah_panel_some_rows")
+		assert(ShownRows(side) == "sales,breakeven,cheapest", "partial panel rows: " .. ShownRows(side))
 		QA.Close()
-
-		-- 4. ah_own_sales
-		assert(QA.RunTest(IndexOfTest("ah_own_sales")), "ah_own_sales ran")
-		assert(TabView("buy"):GetSelectedItem() ~= nil, "ah_own_sales has a selected item")
-		assert(HasVisibleText(ahFrame, "4.2"), "own sales rate 4.2 shown")
-		assert(HasVisibleText(ahFrame, Agio.Strings.T("ah", "stat_no_sales_data")), "no sales data shown")
+		side = Panel("ah_panel_browse")
+		assert(ShownRows(side) == "lowest,usual,sales,breakeven,cheapest", "browse panel rows: " .. ShownRows(side))
+		QA.Close()
+		side = Panel("ah_panel_neutral")
+		assert(not side:GetModeState().chart, "neutral panel: no chart")
+		QA.Close()
+		side = Panel("ah_panel_mark_tip")
+		assert(side:GetModeState().chart, "mark tooltip: the chart shows")
+		QA.Close()
+		Panel("ah_panel_cheapest_tip")
 		QA.Close()
 
 		-- 5. ah_sniper_slow

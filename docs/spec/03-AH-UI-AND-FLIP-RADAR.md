@@ -783,9 +783,10 @@ bolsas` / `Select an item from your bags` (`sell_pick_item`). Selecting an item 
 - **Price chart (side panel).** With no item selected, the chart panel shows the centred text `Selecciona un objeto para ver
 su historial de precios` / `Select an item to see its price history` (`chart_pick_item`) in place of the chart. The chart
   never keeps the item the previous tab left behind. The panel stays visible; its tab decides that. The `Pedir historial` /
-  `Request history` row shows only while Agio Sync is active (`Agio.Sync.IsPresent()`); without it the row, its button and
-  its status hide and leave no empty place, and come back when Agio Sync returns. The saved requests (`Agio.HistoryWanted`)
-  are not changed.
+  `Request history` row sits under the chart's marks and shows only for an item with no downloaded history of its own
+  (`PriceEngine.HasPricebookHistory` is false), while Agio Sync is active (`Agio.Sync.IsPresent()`) and its history does not
+  already cover every item. Otherwise the row, its button and its status hide and leave no empty place. The saved requests
+  (`Agio.HistoryWanted`) are not changed.
 - **Chart ranges.** `1D` plots 24 hourly slots ending with the current hour and `7D` plots 28 six-hour buckets aligned to
   local 00, 06, 12 and 18 (`Agio.PriceEngine.BuildHourlySeries`, see `docs/spec/02-HISTORY365-MARKET-PROVIDER.md`). A slot with no
   real reading is a gap: the curve breaks there and is not interpolated. An isolated reading between gaps is drawn as a short mark.
@@ -1029,9 +1030,8 @@ auction house.
   offers column is not shown.
 - **Layout.** The list keeps a narrow left column of 262 px by default (`AHFrame.lua`, `BROWSE_LIST_W = 262`, the prototype's
   `.ah-left` width). The player resizes it with the divider; the ratio is saved as `browseCol1Ratio` and kept between 0.15 and
-  0.45 of the window (`AHFrame.lua` lines 235-237). The price panel takes the rest of the window. The panel's chart takes the height above a three-column block at its bottom: the house
-  prices, the metrics and the NPC line in the first column (1.3 parts), the market stats and the net stats in the other two (1 part
-  each). The stat cards show in browse mode with the chart, not in place of it (`SideChartPanel:SetBrowseLayout`).
+  0.45 of the window (`AHFrame.lua` lines 235-237). The price panel takes the rest of the window. Under its chart, the block of rows and the three house prices stand side by
+  side when both fit (the block on the left), and one under the other in a narrow panel (`SideChartPanel:SetBrowseLayout`).
 - **Source line.** The title band shows where the prices come from and how old they are: with Agio Sync present, "Precios de Agio
   Sync · <age>" (the age of the newest Agio Sync price, in minutes, hours or days, or "sin fecha"), then "Tu último escaneo: <age>" (or "nunca"), the
   age of the player's last Full Scan. Without Agio Sync only the scan part shows. The line is hidden when it does not fit between
@@ -1068,7 +1068,7 @@ auction house.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
-- **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel: price by house") shows the price chart of the
+- **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel") shows the price chart of the
   selected item and its last known price.
 - **Buy lists window.** It opens with the browse window, docked beside it as in the Auction House, open or minimised as the
   player left it. It has no close button here either: it is minimised, never closed on its own. Its lists stay
@@ -1226,32 +1226,55 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
   - neither: copper only: `56c`, and `0c` for zero;
   - a negative value gets a leading `-` (`-56c`, `-1g 25s`); `nil` or a non-number is `0c`.
 
-## Side panel: price by house (`SideChartPanel`)
+## Side panel (`SideChartPanel`)
 
-- The docked side panel of Buy and Sell shows the price of the item in the three compact house boxes, in one row, in this
-  order: Horde, Alliance and Blackwater, the neutral house (`house_horde`, `house_alliance`, `house_neutral`). The row is
-  always shown, in both modes below. Each small box has a round dot and its label, the value (`Agio.Money.FormatCompact`,
-  or `--` when there is no real price) and an age line. The dot and the top line take the skin's house colour
-  (`houseHorde`, `houseAlliance`, `houseNeutral`, painted with `Theme.Tint`).
+The docked side panel of Buy, Sell and the Sniper shows, in this order and nothing else: the item (icon and name), the
+period picker, the price chart, the chart's marks, the block of rows and the three house prices. The panel is the same
+whichever house is open. It scrolls when it is taller than the window.
+
+### Chart marks
+
+- One line under the chart with one mark per series, no text: minimum, market and historical, each in the colour of its
+  line. The whole height of an entry is clickable and it takes a hover tint.
+- A click hides or shows the series; the mark of a hidden series stays dimmed.
+- The tooltip of a mark (`Theme.Tooltip.ShowLines`) has the name of the series, one short line that says what it is and,
+  muted, that a click hides or shows the line.
+
+### Block of rows
+
+A row without data is not shown; with no row the block is not drawn. When a label and its value do not fit side by side
+(a narrow panel, a large text), the value goes on a second line.
+
+| Row | Value |
+|---|---|
+| `Mínimo actual` / `Current minimum` | only in `Ver subasta`, which has no offers table: the house's lowest price |
+| `Precio normal` / `Normal price` | the 14-day median (`typical` of `PriceEngine.GetHouseStats`) |
+| `Ventas/día` / `Sales/day` | the market's units a day and, muted, the player's own: `198 · tú 4,2`. With only one of the two, that one |
+| `Equilibrio` / `Break-even` | `Money.BreakEven` of the own house's reference price at the shown house's cut |
+| `Más barato` / `Cheapest` | the cheapest weekday and 6-hour window to buy: `martes, 06–12 h`. With only one of the two, that one |
+
+- The shown house is the neutral one while it is open, else the open house, or the own house while the Auction House is
+  closed. The market's units a day are the house's `salesPerDay`; for the own house without that figure,
+  `PriceEngine.GetDemand`. The player's own are `PriceEngine.GetOwnSalesPerDay` (from 3 sales in 14 days).
+- The tooltip of `Más barato` gives each percentage against the average and the most expensive weekday as the best day to
+  sell (`PriceEngine.GetBestTime`).
+
+### Price by house
+
+- Three compact house boxes in one row, in this order: Horde, Alliance and Blackwater, the neutral house (`house_horde`,
+  `house_alliance`, `house_neutral`), with no section title. Each small box has a round dot and its label, the value
+  (`Agio.Money.FormatCompact`, or `--` when there is no real price) and an age line.
 - **Values.** The player's own house shows its reference price (`PriceEngine.GetHousePrices`); the other houses show the
   most recent of their last known price and of the houses file (see `docs/spec/02`, "Auction House prices by house"). Nothing is estimated.
-- **Current house.** The open house is washed with the accent colour. While the Auction House is closed, the own house is
-  the current one. Its age reads `now` only while the price is live: the own house's reference price, or a scan read less
-  than one hour ago (`LIVE_AGE_SEC = 3600`). Any other cell shows its age: minutes under an hour, hours under a day, else
-  days, from the exact `ageSec`. The other faction and the neutral house take that exact age from the houses file's
-  `asOfHour` (the hourly Blizzard export); only a row without the hour column falls back to whole days.
-- **Compact boxes.** The three metrics (`Histórico` / `Historical`, `Ventas/día` / `Sales/day`, `Ventas/h` / `Sales/h`)
-  are one row of three small boxes (36 px high). The neutral stats block is drawn in two cards with tight rows (1 px
-  between rows). The three house boxes are compact too (3 px padding, 1 px top line).
-- **Neutral mode.** While the open house is the neutral one (`SideChart.IsNeutralMode()`), the price chart, its period
-  picker and its legend are replaced by a stats block of nine rows in two cards:
-  - market figures: `Mínimo actual` (`lowest`), `Mediana 14 d` (`typical`), `Mediana 60 d` (`longTerm`), `Últimas 3 h`
-    (`recent`), `Ventas/día` (`salesPerDay`), `Subastas` (`listings`) and `Fecha del dato` (`asOfDay`, shown in the short
-    date format of the language). They come from the houses file (`PriceEngine.GetHouseStats`);
-  - the cut: `Neto tras 15%` (the neutral reference price, `GetHouseReference`, after the neutral cut) and `Equilibrio`
-    (`Money.BreakEven` of the own house's price at the neutral cut: the sale price that covers it).
-    A figure without a real value shows `--`. The English texts are the same rows in English.
-- Opening or closing the Auction House re-reads the mode and the row at once (`AUCTION_HOUSE_SHOW` and `AUCTION_HOUSE_CLOSED`).
+- **Current house.** While the Auction House is closed, the own house is the current one. Its age reads `now` only while the
+  price is live: the own house's reference price, or a scan read less than one hour ago (`LIVE_AGE_SEC = 3600`). Any other
+  cell shows its age: minutes under an hour, hours under a day, else days, from the exact `ageSec`. The other faction and
+  the neutral house take that exact age from the houses file's `asOfHour` (the hourly Blizzard export); only a row without
+  the hour column falls back to whole days.
+- **Neutral house.** There is no price history of the neutral house, so while it is open (`SideChart.IsNeutralMode()`) the
+  panel has no period picker, chart, marks, `Más barato` row or `Pedir historial`: the item, the rows of the neutral house
+  and the three house prices.
+- Opening or closing the Auction House re-reads the mode and the panel at once (`AUCTION_HOUSE_SHOW` and `AUCTION_HOUSE_CLOSED`).
 
 ## Sniper rules
 
@@ -1751,17 +1774,9 @@ The owned counts of this window are read through `Agio.Inventory` only (`docs/sp
 
 - **Sniper slow label (#216):** a group row shows the core warning badge (`badge.warn`) `Lento` / `Slow` right after its lot
   count when `PriceEngine.IsSlowSeller(salesPerDay)` is true (`0 < salesPerDay < 1`). With no sales data nothing is shown.
-- **Side chart best time (#217):** below the legend and above the request button (while the chart is shown), an inset box
-  titled `MEJOR MOMENTO` / `BEST TIME` (same caps role as the house section title) shows, with rule lines between rows, the
-  cheapest weekday, the cheapest 6-hour window and the most expensive weekday, with their percentage difference from the average
-  (negative when buying, positive when selling), from `PriceEngine.GetBestTime`. When there are fewer than 14 days for weekdays
-  or fewer than 3 local days for hours, the box says so; when best and worst differ by less than 3 % of the average, it says
-  there is no clear difference.
-- **Side chart own sales and empty sales (#224):** in the first stats box, right below `Ventas/día` / `Sales/day`, a row
-  `Tus ventas/día` / `Your sales/day` shows the player's own units sold per day over the last 14 local days from 3 sales up
-  (`PriceEngine.GetOwnSalesPerDay`), or `—` otherwise. When `Ventas/día` has no sales data, it shows `Sin datos de ventas` /
-  `No sales data` instead of a dash. The side chart logs at `debug` level (`ah.sidechart`, `demand.resolved`) which source
-  answered (without player or item names).
+- **Side chart (#217, #224):** the best time to buy and the player's own sales are rows of the side panel's block (see
+  "Side panel"). The side chart logs at `debug` level (`ah.sidechart`, `demand.resolved`) which source answered (without
+  player or item names).
 
 ## Open points (not confirmed in game)
 
