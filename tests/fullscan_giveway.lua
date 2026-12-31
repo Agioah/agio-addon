@@ -597,6 +597,25 @@ return function(ctx)
 			AssertEq(finished[1].outcome, "done", "A7: 0.1 s gap list closed after 0.3 s quiet stays done")
 			local closeLog6 = LastLog("fullscan.ah_closed_arriving")
 			AssertTrue(closeLog6 ~= nil and closeLog6.data.case == "finished" and closeLog6.data.partial == false, "A7: logs finished case for 0.3 s quiet")
+
+			-- Case 7 (R5): 2 parts in neighbouring frames (16 ms), closed 30 ms after the second one -> partial, under the 0.1 s minimum.
+			recorded, historyRecorded, markedFull, markedDay, setFullDay, finished = {}, {}, 0, 0, 0, {}
+			ResetStore()
+			Scanner.ResetForTests()
+			Gate.ResetForTests()
+			Gate.SetStateForTests(true, false)
+			Agio.ClearLog()
+			AssertTrue(Scanner.StartFullScan(), "neighbouring-frames scan started")
+			Scanner.HandleReplicateListForTests()
+			clock.Advance(0.016)
+			Scanner.HandleReplicateListForTests()
+			clock.Advance(0.03)
+			onClose()
+			clock.Advance(1.0)
+			AssertEq(finished[1].outcome, "cancelled", "R5: a list cut 30 ms after a part is not complete")
+			AssertEq(markedFull, 0, "R5: HouseLatest.MarkFullScan is not called for a cut list")
+			AssertEq(markedDay, 0, "R5: UsualPrice.MarkScanDay is not called for a cut list")
+			AssertTrue((recorded["i:2589"] or historyRecorded["i:2589"]) ~= nil, "R5: the prices read are kept")
 		end)
 
 		if unsub then unsub() end

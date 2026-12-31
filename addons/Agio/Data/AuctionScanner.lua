@@ -21,6 +21,8 @@ local FULL_PAUSE_SEC = 0.5
 -- Full Scan in game), and GetNumReplicateItems grows with each one (types/WowForeverAPI.lua documents no per-chunk
 -- behaviour). A list is read only once no update has come for this long: it is then complete at its final size.
 local REPLICATE_SETTLE_SEC = 0.5
+-- The quiet time a closed list needs at least to count as finished: two parts of it can come in neighbouring frames.
+local CLOSE_QUIET_MIN_MS = 100
 -- A list requested by another addon that keeps arriving is read anyway after this long from its first event.
 local EXTERNAL_MAX_WAIT_SEC = FULL_SCAN_TIMEOUT_SEC
 -- A replicate list read to its end less than this long ago is not read again: it is the same data.
@@ -1011,7 +1013,7 @@ local function OnAuctionHouseClosed()
 	end
 	if ownListSettling then
 		local quietMs = lastEventMs and math.max(0, NowMs() - lastEventMs) or 0
-		local thresholdMs = (maxEventGapMs > 0) and (maxEventGapMs * 1.5) or (REPLICATE_SETTLE_SEC * 1000)
+		local thresholdMs = (maxEventGapMs > 0) and math.max(CLOSE_QUIET_MIN_MS, maxEventGapMs * 1.5) or (REPLICATE_SETTLE_SEC * 1000)
 		local finished = (replicateEvents >= 2) and (quietMs >= thresholdMs)
 		fullPartial = not finished
 		local caseName = finished and "finished" or (replicateEvents < 2 and "single_event" or "short_quiet")
