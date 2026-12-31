@@ -417,8 +417,27 @@ function PrebuiltLists.Sync(store)
 	return result
 end
 
---- Applies a Welcome selection: enables selected presets, clears their tombstones, and runs Sync.
---- Unchecked presets are left untouched so existing player lists are never deleted.
+--- The one rule for lists a load imports (Welcome and Settings): the session undo of the shopping lists keeps them. Only the
+--- store the undo stack belongs to, and only while Agio_AH runs.
+local function KeepInUndo(store, keys)
+	local transfer = Agio.MODULES and Agio.MODULES.BuyListsTransfer
+	if store ~= Agio.db or not (transfer and type(transfer.PreserveInUndo) == "function") then
+		return
+	end
+	local ids = {}
+	for i = 1, #keys do
+		if PrebuiltLists.FindList(store, keys[i]) then
+			ids[#ids + 1] = PrebuiltLists.PRESET_PREFIX .. keys[i]
+		end
+	end
+	if #ids > 0 then
+		transfer.PreserveInUndo(ids)
+	end
+end
+
+--- Applies a selection (the Welcome, or Import): enables selected presets, clears their tombstones, and runs Sync.
+--- Unchecked presets are left untouched so existing player lists are never deleted. The lists it imports (the player did not
+--- have them) stay through the undo of older edits.
 ---@param store table|nil
 ---@param selection table<string, boolean>|nil
 ---@return table { created = integer, merged = integer }
@@ -427,15 +446,21 @@ function PrebuiltLists.ApplySelection(store, selection)
 		return { created = 0, merged = 0 }
 	end
 	local state = PrebuiltLists.EnsureState(store)
+	local imported = {}
 	for i = 1, #CATALOG do
 		local key = CATALOG[i].key
 		if selection[key] == true then
+			if not PrebuiltLists.IsPresent(store, key) then
+				imported[#imported + 1] = key
+			end
 			state.enabled[key] = true
 			state.deletedPresets[key] = nil
 			state.deletedItems[key] = nil
 		end
 	end
-	return PrebuiltLists.Sync(store)
+	local result = PrebuiltLists.Sync(store)
+	KeepInUndo(store, imported)
+	return result
 end
 
 --- The lists the player has now, by key: a list is `true` when it is ticked on this account (enabled) and the player has not

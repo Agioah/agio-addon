@@ -248,15 +248,12 @@ function Page.Create(ctx)
 	-- lose changes and is not in `named` (it changed or came back while the question was open) is left as it is: the player was
 	-- not told of its loss. An untouched list counts as loaded.
 	-- A confirmed reset clears the session undo stack (so no earlier undo restores the old list); an import-only load keeps
-	-- the stack and preserves each imported list across older undo snapshots.
+	-- the stack, and PrebuiltLists keeps each imported list across older undo snapshots.
 	local function LoadLists(keys, named)
-		local missing, missingBefore, didReset, loaded = {}, {}, false, 0
+		local missing, didReset, loaded = {}, false, 0
 		for _, key in ipairs(keys) do
 			if not Prebuilt.FindList(Agio.db, key) then
 				missing[#missing + 1] = key
-				if not Prebuilt.IsPresent(Agio.db, key) then
-					missingBefore[key] = true
-				end
 			elseif named[key] and Prebuilt.Reset(Agio.db, key) then
 				didReset = true
 				loaded = loaded + 1
@@ -266,22 +263,10 @@ function Page.Create(ctx)
 		end
 		loaded = loaded + Prebuilt.Import(Agio.db, missing)
 		local transfer = Agio.MODULES and Agio.MODULES.BuyListsTransfer
-		if transfer then
-			if didReset and type(transfer.ClearUndo) == "function" then
-				transfer.ClearUndo()
-				if Agio.Log then
-					Agio.Log("info", "config", "lists.undo_cleared", "Cleared shopping list undo stack after confirmed ready-made list reset", {})
-				end
-			elseif not didReset and type(transfer.PreserveInUndo) == "function" then
-				local importedIds = {}
-				for _, key in ipairs(missing) do
-					if missingBefore[key] and Prebuilt.FindList(Agio.db, key) then
-						importedIds[#importedIds + 1] = Prebuilt.PRESET_PREFIX .. key
-					end
-				end
-				if #importedIds > 0 then
-					transfer.PreserveInUndo(importedIds)
-				end
+		if didReset and transfer and type(transfer.ClearUndo) == "function" then
+			transfer.ClearUndo()
+			if Agio.Log then
+				Agio.Log("info", "config", "lists.undo_cleared", "Cleared shopping list undo stack after confirmed ready-made list reset", {})
 			end
 		end
 		ClearTicks()

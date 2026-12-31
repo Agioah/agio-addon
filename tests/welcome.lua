@@ -649,6 +649,64 @@ Test("Welcome lists: a dungeon list the player deleted is not ticked on reopenin
 	end)
 end)
 
+Test("Welcome lists: an older undo keeps the lists the finish imported, and undo of a delete brings back that version (#260)", function()
+	WindowStubs({}, function()
+		local Prebuilt, Model = Agio.PrebuiltLists, Agio.MODULES.BuyLists
+		local Transfer = Agio.MODULES.BuyListsTransfer
+		local saved = { Agio.db.shoppingLists, Agio.db.shoppingListPresets }
+		local function Items(key)
+			local ids = {}
+			for i, rec in ipairs(Prebuilt.FindList(Agio.db, key).items) do ids[i] = rec.id end
+			return table.concat(ids, ",")
+		end
+		local ok, err = pcall(function()
+			Agio.db.shoppingLists, Agio.db.shoppingListPresets = {}, nil
+			Transfer.ClearUndo()
+			Agio.Config.Set("welcomeStatus", { state = "done", at = 1 })
+			Prebuilt.ApplySelection(Agio.db, { dungeon_healer = true, dungeon_tank = true })
+			local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+			-- An older edit of the list that is deleted next.
+			Transfer.Record("remove", nil)
+			Model.RemoveItemEverywhere(healer, healer.items[2].id)
+			local deletedItems = Items("dungeon_healer")
+			local tankItems = Items("dungeon_tank")
+			-- An older edit of a list the player already has: the finish imports nothing of it.
+			Transfer.Record("older", nil)
+			Model.AddItem(Prebuilt.FindList(Agio.db, "dungeon_tank"), 2589)
+			local snapshot = Transfer.Capture("delete", nil, healer.id)
+			AssertTrue(Model.DeleteNode(healer), "the healer list is deleted")
+			Transfer.Commit(snapshot)
+
+			Welcome.ForTests.reset()
+			Welcome.Open("command")
+			local d = Welcome.ForTests.freshDraft()
+			d.lists.dungeon_healer, d.lists.raid_consumes = true, true
+			Welcome.ForTests.setDraft(d)
+			Welcome.ForTests.finish()
+			local raidItems = Items("raid_consumes")
+
+			AssertTrue(Transfer.Undo(), "the delete is undone")
+			AssertTrue(Prebuilt.FindList(Agio.db, "raid_consumes") ~= nil, "undo of the delete keeps the imported list")
+			Model.GetLists()
+			AssertEq(Items("dungeon_healer"), deletedItems, "the healer list as it was deleted")
+			AssertEq(Items("raid_consumes"), raidItems, "the imported raid list stays")
+			AssertTrue(Transfer.Undo(), "the older step is undone")
+			-- Read before any sync: an enabled list that the undo removed would be created again by the next read.
+			AssertTrue(Prebuilt.FindList(Agio.db, "raid_consumes") ~= nil, "the older step does not remove an imported list")
+			AssertEq(Items("raid_consumes"), raidItems, "nor change it")
+			AssertEq(Items("dungeon_healer"), deletedItems, "nor the restored list")
+			AssertTrue(Transfer.Undo(), "the oldest step is undone")
+			AssertTrue(Prebuilt.FindList(Agio.db, "raid_consumes") ~= nil, "the oldest step does not remove it either")
+			AssertEq(Items("dungeon_healer"), deletedItems, "the removal before the delete does not change the restored list")
+			AssertEq(Items("dungeon_tank"), tankItems, "a list that was already there is undone as always")
+		end)
+		Transfer.ClearUndo()
+		Welcome.ForTests.reset()
+		Agio.db.shoppingLists, Agio.db.shoppingListPresets = saved[1], saved[2]
+		if not ok then error(err, 0) end
+	end)
+end)
+
 Test("Welcome lists: reopening shows the lists that exist now, and the first run's defaults are not used", function()
 	WindowStubs({}, function()
 		Agio.Config.Set("welcomeStatus", { state = "skipped", at = 1 })
