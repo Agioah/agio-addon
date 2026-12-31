@@ -1018,6 +1018,35 @@ return function(RunTest, AssertEq, AssertTrue)
 		AssertEq(HealerNow(), first, "gives the first list")
 	end)
 
+	-- The player's own list holds the name of a ready-made one; `free` gives the name up, the list is loaded and the step undone.
+	local function UndoAfterLoadingTheName(cfg, free)
+		local name = Agio.Strings.Entry("welcome", Prebuilt.ByKey("raid_consumes").nameKey).es
+		local own = Agio.db.shoppingLists[2]
+		AssertTrue(Model.RenameNode(own, name), "the player's list takes the name")
+		Transfer.Record("Liberar el nombre", nil)
+		free(own)
+		Tick(cfg, "raid_consumes")
+		Load(cfg)
+		AssertEq(Model.LabelOf(Prebuilt.FindList(Agio.db, "raid_consumes")), name, "the loaded list takes the free name")
+		AssertTrue(Transfer.Undo(), "undone")
+		local mine
+		for _, list in ipairs(Model.GetLists()) do
+			if list.id == own.id then mine = list end
+		end
+		local raid = Prebuilt.FindList(Agio.db, "raid_consumes")
+		AssertTrue(mine ~= nil and raid ~= nil, "both lists are there")
+		AssertEq(Model.LabelOf(mine), name, "the player's list keeps its name")
+		AssertEq(Model.LabelOf(raid), name .. " 2", "the ready-made one takes a free name")
+	end
+
+	Test("Ready-made lists: undo of a delete leaves no two lists with the same name (#260)", function(cfg)
+		UndoAfterLoadingTheName(cfg, function(own) AssertTrue(Model.DeleteNode(own), "deleted") end)
+	end)
+
+	Test("Ready-made lists: undo of a rename leaves no two lists with the same name (#260)", function(cfg)
+		UndoAfterLoadingTheName(cfg, function(own) AssertTrue(Model.RenameNode(own, "Otra"), "renamed") end)
+	end)
+
 	Test("Title bar logo: both the real message modal and the real settings confirmation box draw the (A) logo and settings re-places it on look change (#261)", function(cfg)
 		-- 1) Real settings confirmation box.
 		Tick(cfg, "dungeon_healer")

@@ -41,7 +41,7 @@ What changed for players in each version. The section of a version is also its t
 - Settings > Auction House has a new section, **Ready-made lists**: the same cards, role chips, item preview panel and agioah.com
   link as step 7 of the welcome. Tick the lists you want and load them. One you deleted comes back, and one you have goes back to
   its original items. Favorites and your own lists are never touched. **Undo** of a deleted list still brings back your version
-  after you load that list again. Finishing the welcome again no longer brings back
+  after you load that list again, and no two lists end up with the same name. Finishing the welcome again no longer brings back
   items you removed (#260).
 - Question and message boxes now show the **(A)** mark of the windows instead of the old grey icon, and follow changes of look and
   accent colour. The addon list icon also uses the **(A)** mark in copper (#261).

@@ -37,7 +37,8 @@ local MAX_ID, TERM_MAX = 2147483647, 100
 local LOG = "ah.lists"
 
 --- The session undo stack: { label, lists = copy of Agio.db.shoppingLists, active = active list id }, and for the deletion of
---- a list { deletes = its id, preset = { key, state } of a ready-made list }. Never saved.
+--- a list { deletes = its id, preset = { key, state } of a ready-made list }, and { imported = ids a load added later }.
+--- Never saved.
 local history = {}
 
 local function Trim(s)
@@ -198,6 +199,8 @@ function Transfer.PreserveInUndo(listIds)
 					deletions = deletions + 1
 				else
 					snapLists[at or (#snapLists + 1)] = copyTree(kept)
+					snapshot.imported = snapshot.imported or {}
+					snapshot.imported[id] = true
 				end
 			end
 		end
@@ -223,6 +226,25 @@ function Transfer.UndoLabel()
 	return last and last.label or nil
 end
 
+--- The lists a load added to a snapshot can meet, once restored, a list with the same label (the player had it before the
+--- load took the free name). The player's list keeps its name and the imported one takes a free one.
+local function FreeImportedNames(lists, imported)
+	local model = Model()
+	for i = 1, #lists do
+		local list = lists[i]
+		if imported[list.id] and model.NameClashes(lists, list.name or model.LabelOf(list), list.names, list) then
+			local siblings = {}
+			for j = 1, #lists do
+				if j ~= i then
+					siblings[#siblings + 1] = lists[j]
+				end
+			end
+			list.name, list.names = model.FreeNames(siblings, list.name or model.LabelOf(list), list.names)
+			Agio.Log("info", LOG, "undo.renamed", "An imported list took a free name after an undo", { list = list.id })
+		end
+	end
+end
+
 --- Undoes the last edit: the store and the active list go back to the snapshot taken before it. The snapshot is popped
 --- even when the restore could not run.
 ---@return boolean ok
@@ -238,6 +260,9 @@ function Transfer.Undo()
 		return false, "no_store"
 	end
 	db.shoppingLists = Lists().CopyTree(last.lists)
+	if last.imported then
+		FreeImportedNames(db.shoppingLists, last.imported)
+	end
 	if last.preset then
 		Agio.PrebuiltLists.RestoreState(db, last.preset.key, last.preset.state)
 	end
