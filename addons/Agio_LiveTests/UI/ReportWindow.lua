@@ -102,6 +102,10 @@ local function BuildWindow()
 	if type(eb.SetAutoFocus) == "function" then
 		eb:SetAutoFocus(true)
 	end
+	-- An edit box with no font shows no text.
+	if theme and theme.Text and type(theme.Text.Apply) == "function" then
+		theme.Text.Apply(eb, "text", 12)
+	end
 	eb:SetScript("OnEscapePressed", function()
 		f:Hide()
 	end)
