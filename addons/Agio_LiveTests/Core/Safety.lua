@@ -142,17 +142,47 @@ function Safety.InCombat()
 	return ok and res == true
 end
 
+local function Traceback(err)
+	local dbg = _G.debug
+	if dbg and type(dbg.traceback) == "function" then
+		return dbg.traceback(tostring(err), 2)
+	end
+	return tostring(err)
+end
+Safety.Traceback = Traceback
+
+-- Before the real data returns: no question of the settings window may stay open over it, and the window is closed.
+local function LeaveWindow(agio)
+	local probe = LT.ConfigProbe
+	if not probe then
+		return false, false
+	end
+	local ok, asked, left = xpcall(probe.Leave, Traceback)
+	if not ok then
+		if agio.Log then
+			agio.Log("error", "live_tests", "safety.leave.failed", "The settings window could not be left", { error = tostring(asked) })
+		end
+		return true, true
+	end
+	if asked and agio.Log then
+		agio.Log(left and "error" or "warn", "live_tests", "safety.question", "A question was open before the real data returned", { stillOpen = left })
+	end
+	return asked, left
+end
+
 --- Runs `fn(dbCopy)` with `Agio.db` temporarily swapped to a deep copy of the real `Agio.db`.
---- Global `AgioDB` is never replaced or written. Always restores `Agio.db` on every exit.
+--- Global `AgioDB` is never replaced or written. Always restores `Agio.db` on every exit, then announces the lists so that
+--- everything derived from them reads the real ones again. `fn` must not wait.
 ---@param fn fun(copy: table): table
----@return boolean ok, table|string result, boolean fingerprintOk, string beforeFp, string afterFp
-function Safety.WithCopiedDB(fn)
+---@param beforeFp string|nil the fingerprint the caller already has
+---@return boolean ok, table|string result, boolean fingerprintOk, string beforeFp, string afterFp, boolean asked, boolean left
+function Safety.WithCopiedDB(fn, beforeFp)
 	local agio = _G.Agio
 	local realAgioDB = _G.AgioDB
-	local beforeFp = Safety.Fingerprint(realAgioDB)
+	beforeFp = beforeFp or Safety.Fingerprint(realAgioDB)
 	if not agio or type(agio.db) ~= "table" then
 		local afterFp = Safety.Fingerprint(_G.AgioDB)
-		return false, "Agio.db missing", beforeFp == afterFp, beforeFp, afterFp
+		return false, "Agio.db missing", beforeFp == afterFp, beforeFp, afterFp, false, false
 	end
 	local original = agio.db
 	local copy = Safety.DeepCopy(original)
@@ -160,19 +190,18 @@ function Safety.WithCopiedDB(fn)
 
 	local ok, res = xpcall(function()
 		return fn(copy)
-	end, function(err)
-		local dbg = _G.debug
-		if dbg and type(dbg.traceback) == "function" then
-			return dbg.traceback(tostring(err), 2)
-		end
-		return tostring(err)
-	end)
+	end, Traceback)
+
+	local asked, left = LeaveWindow(agio)
 
 	-- Always restore the original table reference.
 	agio.db = original
+	if agio.Events and type(agio.Events.Emit) == "function" then
+		agio.Events.Emit("AH_LISTS_CHANGED")
+	end
 	local afterFp = Safety.Fingerprint(_G.AgioDB)
 	local fpOk = (realAgioDB == _G.AgioDB) and (beforeFp == afterFp)
-	return ok, res, fpOk, beforeFp, afterFp
+	return ok, res, fpOk, beforeFp, afterFp, asked, left
 end
 
 --- Helper to compute the 6-hex-character code for a check or group.

@@ -72,13 +72,169 @@ local TABLE = {
 		es = "Esta prueba usa el turno de 15 minutos del Full Scan. Repite /ag qa %s en los proximos 30 s para empezar.",
 		en = "This check uses up the 15-minute Full Scan turn. Repeat /ag qa %s within 30 s to start.",
 	},
-	open_ah_wait = {
-		es = "Abre la Casa de Subastas para continuar con %s.",
-		en = "Open the Auction House to continue %s.",
+	open_ah_again = {
+		es = "Abre la Casa de Subastas y escribe otra vez /ag qa %s.",
+		en = "Open the Auction House and type /ag qa %s again.",
 	},
-	open_ah_resume = {
-		es = "Cuando termine el tiempo de espera, abre la Casa de Subastas para continuar con %s.",
-		en = "When the cooldown ends, open the Auction House to continue %s.",
+	r_cooldown = {
+		es = "El Full Scan sigue en espera (%d s). Luego abre la Casa de Subastas y escribe otra vez /ag qa %s.",
+		en = "The Full Scan is still cooling down (%d s). Then open the Auction House and type /ag qa %s again.",
+	},
+	question_left = {
+		es = "Quedó una pregunta abierta en Configuración; se canceló.",
+		en = "A question was left open in the settings; it was cancelled.",
+	},
+	question_stuck = {
+		es = "Hay una pregunta que no se pudo cerrar: no pulses su botón y escribe /reload.",
+		en = "A question could not be closed: do not press its button, and type /reload.",
+	},
+	r_not_ticked = {
+		es = "La lista no quedó marcada.",
+		en = "The list did not get ticked.",
+	},
+	r_load_disabled = {
+		es = "El botón para cargar está desactivado.",
+		en = "The load button is disabled.",
+	},
+	r_nothing_loaded = {
+		es = "No se cargó nada al pulsar el botón.",
+		en = "Pressing the button loaded nothing.",
+	},
+	r_unexpected_question = {
+		es = "Apareció una pregunta para una lista sin cambios.",
+		en = "A question appeared for an untouched list.",
+	},
+	r_untouched_changed = {
+		es = "La lista sin cambios cambió al cargarla.",
+		en = "The untouched list changed when loaded.",
+	},
+	r_untouched_ok = {
+		es = "Se cargó sin pregunta y la lista quedó igual.",
+		en = "Loaded with no question and the list stayed equal.",
+	},
+	r_prepare = {
+		es = "No se pudo preparar la copia de las listas.",
+		en = "The copy of the lists could not be prepared.",
+	},
+	r_no_question = {
+		es = "No apareció la pregunta para una lista cambiada.",
+		en = "No question appeared for a changed list.",
+	},
+	r_cancel_open = {
+		es = "Cancelar no cerró la pregunta.",
+		en = "Cancel did not close the question.",
+	},
+	r_not_named = {
+		es = "La pregunta no nombra la lista cambiada.",
+		en = "The question does not name the changed list.",
+	},
+	r_named_others = {
+		es = "La pregunta nombra una lista intacta o faltante.",
+		en = "The question names an untouched or missing list.",
+	},
+	r_cancel_changed = {
+		es = "Cancelar modificó las listas.",
+		en = "Cancel changed the lists.",
+	},
+	r_changed_ok = {
+		es = "La pregunta nombró solo la lista cambiada y cancelar dejó todo igual.",
+		en = "The question named only the changed list and cancel kept all.",
+	},
+	wait_memory = {
+		es = "Midiendo la memoria de Configuración; no toques la ventana.",
+		en = "Measuring the memory of the settings; leave the window alone.",
+	},
+	r_page_closed = {
+		es = "La página de Casa de Subastas no se abrió.",
+		en = "The Auction House page did not open.",
+	},
+	r_no_memory = {
+		es = "No se pudo leer la memoria.",
+		en = "The memory could not be read.",
+	},
+	r_timeout = {
+		es = "No terminó en %d s.",
+		en = "It did not finish within %d s.",
+	},
+	close_now = {
+		es = "Cierra ya la Casa de Subastas (antes de que llegue la lista).",
+		en = "Close the Auction House now (before the list arrives).",
+	},
+	close_on_rows = {
+		es = "Cierra la Casa de Subastas cuando lleguen las primeras filas.",
+		en = "Close the Auction House when the first rows arrive.",
+	},
+	wait_browse = {
+		es = "Comparando búsquedas; deja abierta la Casa de Subastas.",
+		en = "Comparing searches; keep the Auction House open.",
+	},
+	r_no_start = {
+		es = "El Full Scan no pudo empezar: %s.",
+		en = "The Full Scan could not start: %s.",
+	},
+	r_scan_went_on = {
+		es = "La Casa de Subastas se cerró y el escaneo siguió.",
+		en = "The Auction House closed and the scan went on.",
+	},
+	r_list_first = {
+		es = "La lista llegó antes de cerrar: no hay nada que comprobar.",
+		en = "The list arrived before the close: nothing to check.",
+	},
+	r_closed_too_fast = {
+		es = "Cerraste demasiado rápido para distinguir desde cuándo cuenta la espera.",
+		en = "Closed too soon to tell when the wait started counting.",
+	},
+	r_cooldown_wrong = {
+		es = "La espera no cuenta desde el inicio: quedan %d s, se esperaban %d s.",
+		en = "The wait does not count from the start: %d s left, %d s expected.",
+	},
+	r_cooldown_ok = {
+		es = "La espera cuenta desde el inicio (quedan %d s).",
+		en = "The wait counts from the start (%d s left).",
+	},
+	r_no_end = {
+		es = "La Casa de Subastas se cerró y el escaneo no terminó en %d s.",
+		en = "The Auction House closed and the scan did not end within %d s.",
+	},
+	r_not_closed = {
+		es = "No se cerró la Casa de Subastas en %d s.",
+		en = "The Auction House was not closed within %d s.",
+	},
+	r_not_closed_in_time = {
+		es = "El escaneo terminó antes de que cerraras la Casa de Subastas.",
+		en = "The scan ended before the Auction House was closed.",
+	},
+	r_no_rows = {
+		es = "Cerraste antes de que llegara ninguna fila.",
+		en = "Closed before any row had arrived.",
+	},
+	r_scan_ended = {
+		es = "El escaneo terminó sin lista (%s).",
+		en = "The scan ended without a list (%s).",
+	},
+	r_list_complete = {
+		es = "La lista ya había llegado entera al cerrar.",
+		en = "The whole list had arrived at the close.",
+	},
+	r_marked_complete = {
+		es = "Un escaneo parcial quedó marcado como completo.",
+		en = "A partial scan was marked as complete.",
+	},
+	r_date_changed = {
+		es = "Cambió la fecha del escaneo completo anterior.",
+		en = "The date of the previous complete scan changed.",
+	},
+	r_partial_ok = {
+		es = "El escaneo parcial no se marcó como completo y se conservó la fecha.",
+		en = "The partial scan was not marked complete and the date was kept.",
+	},
+	r_browse_empty = {
+		es = "Una de las dos formas de buscar no devolvió ningún objeto.",
+		en = "One of the two ways of searching returned no item.",
+	},
+	r_browse_lost = {
+		es = "Se perdieron %d respuestas: la comparación quedó incompleta.",
+		en = "%d answers were lost: the comparison is incomplete.",
 	},
 	fingerprint_fail = {
 		es = "SEGURIDAD: la huella de AgioDB cambio durante la ejecucion.",

@@ -1,8 +1,8 @@
 -- Configuration memory check for Agio_LiveTests.
 -- Group "memory": config-memory.
--- Opens and closes Configuration on the Auction House section 10 times, collects garbage, reads
--- memory of Agio addons each round, ignores rounds 1 and 2, and checks for steady growth between
--- rounds 3 and 10.
+-- Opens and closes Configuration on the Auction House page 10 times, one step per frame, collects
+-- garbage, reads memory of Agio addons each round, ignores rounds 1 and 2, and checks for steady
+-- growth between rounds 3 and 10.
 --
 -- Noise threshold justification:
 --   Between GC cycles in Lua 5.1 / LuaJIT, string interning and lazy frame pool buffers fluctuate
@@ -14,10 +14,12 @@ local _, LT = ...
 LT = LT or {}
 
 local Strings = LT.Strings
+local Probe = LT.ConfigProbe
 
 local TOTAL_ROUNDS = 10
 local IGNORE_ROUNDS = 2
 local GROWTH_LIMIT_KB = 64
+local LIMIT_SEC = 60
 
 local function NowMs()
 	if type(_G.debugprofilestop) == "function" then
@@ -97,35 +99,6 @@ local function ReadAgioMemoryKB()
 	return 0
 end
 
-local function OpenConfigAH()
-	local agio = _G.Agio
-	local cw = agio.UI.ConfigWindow
-	local t0 = NowMs()
-	if agio.UI and type(agio.UI.OpenConfig) == "function" then
-		agio.UI.OpenConfig("live_tests")
-	end
-	local reveal = rawget(cw, "RevealZone")
-	if type(reveal) == "function" then
-		local okRev, errRev = pcall(reveal, "ah", "cfg_sec_ah_lists")
-		if not okRev and agio.Log then
-			agio.Log("warn", "live_tests", "config.reveal.failed", tostring(errRev))
-		end
-	elseif type(cw.SelectPage) == "function" then
-		cw.SelectPage("ah", "live_tests")
-	end
-	local frame = cw.GetFrame()
-	if frame and type(frame.Show) == "function" then
-		frame:Show()
-	end
-	return math.max(0, NowMs() - t0), frame
-end
-
-local function CloseConfigAH(frame)
-	if frame and type(frame.Hide) == "function" then
-		frame:Hide()
-	end
-end
-
 --- Evaluates memory samples (rounds 1..10), ignoring the first two rounds.
 ---@param samples number[]
 ---@param maxOpenMs number
@@ -182,9 +155,9 @@ local function EvaluateSamples(samples, maxOpenMs)
 end
 
 local function RunConfigMemory(ctx)
-	local agio = _G.Agio
-	local cw = agio and agio.UI and agio.UI.ConfigWindow
-	if not cw or (type(cw.SelectPage) ~= "function" and type(cw.RevealZone) ~= "function") or type(cw.GetFrame) ~= "function" then
+	local modules = _G.Agio and _G.Agio.Modules
+	local noAH = modules and modules.Has and not modules.Has("ah")
+	if not Probe.Available() or not (_G.Agio and _G.Agio.PrebuiltLists) or noAH then
 		return { status = "na", reason = Strings.T("na_version"), numbers = {} }
 	end
 
@@ -193,17 +166,46 @@ local function RunConfigMemory(ctx)
 	end
 	local samples = {}
 	local maxOpenMs = 0
+	local isOpen = false
 
-	for round = 1, TOTAL_ROUNDS do
-		local openMs, frame = OpenConfigAH()
-		if openMs > maxOpenMs then
-			maxOpenMs = openMs
+	-- One step per frame: open on one, close and read on the next, so the client draws and frees in between.
+	local function Step()
+		if not isOpen then
+			local t0 = NowMs()
+			if not Probe.Open() then
+				Probe.Close()
+				return { status = "fail", reason = Strings.T("r_page_closed"), numbers = { rounds = #samples } }
+			end
+			maxOpenMs = math.max(maxOpenMs, NowMs() - t0)
+			isOpen = true
+			return nil
 		end
-		CloseConfigAH(frame)
-		samples[round] = readMem(round)
+		Probe.Close()
+		isOpen = false
+		local kb = readMem(#samples + 1)
+		if type(kb) ~= "number" or kb <= 0 then
+			return { status = "na", reason = Strings.T("r_no_memory"), numbers = { rounds = #samples } }
+		end
+		samples[#samples + 1] = kb
+		if #samples < TOTAL_ROUNDS then
+			return nil
+		end
+		return EvaluateSamples(samples, maxOpenMs)
 	end
 
-	return EvaluateSamples(samples, maxOpenMs)
+	return {
+		status = "open",
+		reason = Strings.T("wait_memory"),
+		wait = {
+			limitSec = LIMIT_SEC,
+			onTick = Step,
+			onTimeout = function()
+				Probe.Close()
+				return { status = "fail", reason = Strings.T("r_timeout", LIMIT_SEC), numbers = { rounds = #samples } }
+			end,
+			cancel = Probe.Close,
+		},
+	}
 end
 
 LT.Registry.RegisterGroup({

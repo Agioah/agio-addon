@@ -292,245 +292,536 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	-- ---------------------------------------------------------------------------
-	-- 7. Checks against fake current Agio, broken copies, and old Agio (no WouldLoseChanges)
+	-- 7. The list and memory checks over the REAL settings window (C-1, C-2, C-3, C-6 to C-9)
 	-- ---------------------------------------------------------------------------
 
-	local function MakeFakeUI(options)
-		local modal = {
-			shown = false,
-			titleFs = { GetText = function() return "Reset list?" end },
-			msgFs = { GetText = function() return options.modalMsg or "" end },
-			cancelBtn = nil,
-		}
-		modal.cancelBtn = {
-			_label = { GetText = function() return "Cancel" end },
-			GetScript = function(_, s)
-				if s == "OnClick" then
-					return function()
-						modal.shown = false
-						if options.onCancel then options.onCancel() end
-					end
-				end
-				return nil
-			end,
-			GetChildren = function() return end,
-		}
-		modal.IsShown = function() return modal.shown end
-		modal.GetRegions = function() return modal.titleFs, modal.msgFs end
-		modal.GetChildren = function() return modal.cancelBtn end
+	local Stub = assert(loadfile("../tests/fixtures/config_window_stub.lua"))()
+	local STATE = { "shoppingLists", "shoppingListPresets", "windowLayout", "uiLanguage" }
 
-		local ticked = {}
-		local function MakeCard(key)
-			return {
-				_readyLists = key,
-				GetScript = function(_, s)
-					if s == "OnClick" then
-						return function() ticked[key] = not ticked[key] or nil end
-					end
-					return nil
-				end,
-				GetChildren = function() return end,
-			}
+	-- The frames the addon creates after the window is built, to deliver frames and events to a waiting check.
+	local function RecordFrames()
+		local frames = {}
+		local make = _G.CreateFrame
+		_G.CreateFrame = function(...)
+			local f = make(...)
+			frames[#frames + 1] = f
+			return f
 		end
-		local loadBtn = {
-			_readyLists = "load",
-			GetScript = function(_, s)
-				if s == "OnClick" then
-					return function()
-						options.onLoad(ticked, modal)
-					end
-				end
-				return nil
-			end,
-			GetChildren = function() return end,
-		}
-		local c1, c2, c3 = MakeCard("raid_consumes"), MakeCard("dungeon_healer"), MakeCard("dungeon_tank")
-		local frame = {
-			Show = function()
-				for k in pairs(ticked) do ticked[k] = nil end
-			end,
-			Hide = function() end,
-			IsShown = function() return true end,
-			GetRegions = function() return end,
-			GetChildren = function() return c1, c2, c3, loadBtn, modal end,
-		}
-		return frame, modal
+		return frames
 	end
 
-	local function MakeFakeAgio(options)
-		local lists = {
-			{ key = "raid_consumes", name = "Raid Consumes", items = { 1001, 1002 } },
-			{ key = "dungeon_healer", name = "Dungeon Healer", items = { 2001 } },
-			{ key = "dungeon_tank", name = "Dungeon Tank", items = { 3001 } },
-		}
-		local byKey = {}
-		for i = 1, #lists do byKey[lists[i].key] = lists[i] end
-		local db = { shoppingLists = {}, shoppingListPresets = {} }
-		local frame = MakeFakeUI(options)
-		local prebuilt = {
-			Catalog = function() return lists end,
-			ByKey = function(k) return byKey[k] end,
-			FindList = function(store, k)
-				local listId = "preset:" .. k
-				for i = 1, #(store.shoppingLists or {}) do
-					if store.shoppingLists[i].id == listId then return store.shoppingLists[i] end
-				end
-				return nil
-			end,
-			Import = function(store, keys)
-				store.shoppingLists = store.shoppingLists or {}
-				for i = 1, #keys do
-					local p = byKey[keys[i]]
-					if p then
-						local items = {}
-						for j = 1, #p.items do items[j] = { id = p.items[j] } end
-						store.shoppingLists[#store.shoppingLists + 1] = { id = "preset:" .. p.key, name = p.name, items = items }
-					end
-				end
-				return #keys
-			end,
-		}
-		if not options.oldAgio then
-			prebuilt.WouldLoseChanges = function(store, k)
-				local p = byKey[k]
-				local l = prebuilt.FindList(store, k)
-				if not p or not l then return false end
-				return #l.items ~= #p.items
+	local function Pump(frames, seconds)
+		for i = 1, #frames do
+			local onUpdate = frames[i]:GetScript("OnUpdate")
+			if onUpdate then
+				onUpdate(frames[i], seconds or 0.05)
 			end
 		end
-		local agio = {
-			db = db,
-			PrebuiltLists = prebuilt,
-			RegisterSlashCommand = function() return true end,
-			UI = {
-				ConfigText = function(key)
-					if key == "cfg_lists_reset_title" then return "Reset list?" end
-					if key == "cfg_cancel" then return "Cancel" end
-					return key
-				end,
-				OpenConfig = function() end,
-				ConfigWindow = {
-					RevealZone = function() end,
-					SelectPage = function() end,
-					GetFrame = function() return frame end,
-				},
-			},
-			MODULES = {
-				BuyLists = { LabelOf = function(l) return l.name or l.id end },
-			},
-		}
-		return agio, db
 	end
 
-	Test("live_tests: lists checks pass on good Agio, return N/A on old Agio, and fail on broken copy", function()
-		-- Good Agio
-		local agio, db = MakeFakeAgio({
-			onLoad = function(ticked, modal)
-				local names = {}
-				for _, p in ipairs({ "raid_consumes", "dungeon_healer", "dungeon_tank" }) do
-					if ticked[p] then
-						local l = _G.Agio.PrebuiltLists.FindList(_G.Agio.db, p)
-						if l and _G.Agio.PrebuiltLists.WouldLoseChanges(_G.Agio.db, p) then
-							names[#names + 1] = l.name
-						end
-					end
-				end
-				if #names > 0 then
-					local msg = "Reset: " .. table.concat(names, ", ")
-					modal.msgFs = { GetText = function() return msg end }
-					modal.shown = true
-				end
-			end,
-		})
-		local ns, restore = LoadLiveTests(agio, db)
-		local _, saved = ns.Runner.RunChecks(ns.Registry.Resolve("lists"))
-		AssertEq(saved.totals.pass, 2, "both lists checks pass on good Agio")
-		AssertTrue(saved.fingerprintOk, "fingerprint intact")
-		restore()
+	local function Fire(frames, event, ...)
+		for i = 1, #frames do
+			local f = frames[i]
+			local onEvent = f:GetScript("OnEvent")
+			if onEvent and f.__events and f.__events[event] then
+				onEvent(f, event, ...)
+			end
+		end
+	end
 
-		-- Old Agio without WouldLoseChanges -> N/A
-		local oldAgio, oldDb = MakeFakeAgio({ oldAgio = true, onLoad = function() end })
-		local nsOld, restoreOld = LoadLiveTests(oldAgio, oldDb)
-		local _, savedOld = nsOld.Runner.RunChecks(nsOld.Registry.Resolve("lists"))
-		AssertEq(savedOld.totals.na, 2, "both lists checks report N/A without WouldLoseChanges")
-		restoreOld()
+	-- fn(env) with the real Agio, the real window and the live tests loaded over the player's own lists: Favorites, a list
+	-- of theirs and a changed ready-made list with a price alert. Ends by checking that those lists are the same, that no
+	-- question is left and that Agio.db is the player's table.
+	local function WithWindow(fn)
+		local Agio = _G.Agio
+		if not Agio.db then Agio.Config.Init() end
+		local Model = Agio.MODULES.BuyLists
+		local Prebuilt = Agio.PrebuiltLists
+		local saved = {}
+		for _, key in ipairs(STATE) do saved[key] = Agio.db[key] end
+		local realNotify, realWouldLose, realFind, realReset = Agio.Kit.Notify, Prebuilt.WouldLoseChanges, Prebuilt.FindList, Prebuilt.Reset
+		local realEmit = Agio.Events.Emit
+		local restore
+		local ok, err = pcall(function()
+			Agio.db.shoppingLists = {}
+			Agio.db.shoppingListPresets = nil
+			Agio.db.uiLanguage = "es"
+			Agio.db.windowLayout = {}
+			local own = Model.CreateList("Mis pociones")
+			Model.AddItem(own, 929)
+			Prebuilt.ApplySelection(Agio.db, { dungeon_healer = true })
+			local healer = Prebuilt.FindList(Agio.db, "dungeon_healer")
+			Model.AddItem(healer, 2592)
+			assert(Model.SetItemAlert(healer, 2592, 5000), "the alert is set")
+			Agio.Events.Emit("AH_LISTS_CHANGED")
 
-		-- Broken copy: confirmation names every list
-		local badAgio, badDb = MakeFakeAgio({
-			onLoad = function(_, modal)
-				modal.msgFs = { GetText = function() return "Reset: Raid Consumes, Dungeon Healer, Dungeon Tank" end }
-				modal.shown = true
-			end,
-		})
-		local nsBad, restoreBad = LoadLiveTests(badAgio, badDb)
-		local _, savedBad = nsBad.Runner.RunChecks(nsBad.Registry.Resolve("lists"))
-		AssertEq(savedBad.totals.fail, 2, "broken copy fails both lists checks")
-		restoreBad()
+			for _, file in ipairs({ "ConfigStrings", "ConfigTooltips", "ConfigColumns", "ConfigAH", "ConfigMail", "ConfigUI", "ConfigData", "ConfigGame", "ConfigAbout" }) do
+				assert(loadfile("Agio/UI/Config/" .. file .. ".lua"))()
+			end
+			assert(loadfile("Agio_Accounting/UI/ConfigAccounting.lua"))()
+			assert(loadfile("Agio_Professions/UI/ConfigProfessionsPage.lua"))()
+			assert(loadfile("Agio_Deals/UI/ConfigDealsPage.lua"))()
+			assert(loadfile("Agio_Farm/UI/ConfigFarmPage.lua"))()
+			assert(loadfile("Agio/UI/ConfigWindow.lua"))()
+			Stub.InstallClient()
+			Stub.Reset()
+			Stub.ClientRegions(true)
+			Agio.Kit.Notify = function() end
+			local frames = RecordFrames()
+			local ns
+			ns, restore = LoadLiveTests(Agio, Agio.db)
+			local db = Agio.db
+			local before = ns.Safety.DeepCopy({ db.shoppingLists, db.shoppingListPresets })
+			fn({ Agio = Agio, ns = ns, frames = frames, db = db })
+			AssertTrue(Agio.db == db, "Agio.db is the player's table again")
+			AssertTrue(ns.Safety.DeepEqual(before, { db.shoppingLists, db.shoppingListPresets }), "the player's lists are the same")
+			AssertTrue(ns.ConfigProbe.Question() == nil, "no question is left open")
+			AssertTrue(not ns.Runner.IsRunning(), "no run is left waiting")
+		end)
+		Agio.Kit.Notify, Prebuilt.WouldLoseChanges, Prebuilt.FindList, Prebuilt.Reset = realNotify, realWouldLose, realFind, realReset
+		Agio.Events.Emit = realEmit
+		local frame = Agio.UI.ConfigWindow and Agio.UI.ConfigWindow.GetFrame()
+		if frame then frame:Hide() end
+		if restore then restore() end
+		Agio.moduleSlashCommands.qa = nil
+		Stub.RestoreGlobals()
+		Stub.Reset()
+		for _, key in ipairs(STATE) do Agio.db[key] = saved[key] end
+		Agio.Events.Emit("AH_LISTS_CHANGED")
+		if not ok then error(err, 0) end
+	end
+
+	local function Run(env, target)
+		local _, saved = env.ns.Runner.RunChecks(env.ns.Registry.Resolve(target))
+		AssertTrue(saved ~= nil, "the run ends at once")
+		return saved.results[1], saved
+	end
+
+	-- Puts another script on a control of the built window (the window keeps its controls between opens).
+	local function Break(env, find, script)
+		AssertTrue(env.ns.ConfigProbe.Open(), "the page opens")
+		local control = find()
+		AssertTrue(control ~= nil, "control found")
+		control:SetScript("OnClick", script)
+		env.ns.ConfigProbe.Close()
+		return control
+	end
+
+	Test("live_tests: the list checks pass over the real settings window and leave the player's lists (C-1, C-2)", function()
+		WithWindow(function(env)
+			local _, saved = Run(env, "lists")
+			AssertEq(saved.results[1].status, "pass", "lists-untouched: " .. saved.results[1].reason)
+			AssertEq(saved.results[2].status, "pass", "lists-changed: " .. saved.results[2].reason)
+			AssertTrue(saved.results[2].numbers.namesChanged and saved.results[2].numbers.cancelled, "named and cancelled")
+			AssertTrue(saved.fingerprintOk, "fingerprint intact")
+		end)
 	end)
 
-	Test("live_tests: config-memory passes on stable memory and fails on steady growth", function()
-		local agio, db = MakeFakeAgio({ onLoad = function() end })
-		local ns, restore = LoadLiveTests(agio, db)
-		local chk = ns.Registry.Resolve("config-memory")[1]
-
-		local stable = { 1000, 1050, 1020, 1018, 1024, 1022, 1026, 1020, 1025, 1028 }
-		local resOk = ns.Runner.RunOne(chk, { readMemoryKB = function(r) return stable[r] end })
-		AssertEq(resOk.status, "pass", "stable memory passes")
-
-		local growing = { 1000, 1020, 1040, 1070, 1100, 1130, 1160, 1190, 1220, 1250 }
-		local resFail = ns.Runner.RunOne(chk, { readMemoryKB = function(r) return growing[r] end })
-		AssertEq(resFail.status, "fail", "steady memory growth fails")
-		restore()
+	Test("live_tests: the list checks pass when the settings were left open with the list ticked (C-3)", function()
+		WithWindow(function(env)
+			AssertTrue(env.ns.ConfigProbe.Open(), "open")
+			env.ns.ConfigProbe.Click(env.ns.ConfigProbe.Find("raid_consumes"))
+			local res = Run(env, "lists-untouched")
+			AssertEq(res.status, "pass", res.reason)
+		end)
 	end)
 
-	Test("live_tests: scan checks require 30s double confirmation and catch broken scan-complete behavior", function()
-		local remCooldown = 0
-		local prevCompleteAt = 1700000000
-		local curCompleteAt = prevCompleteAt
-		local scanAgio = {
+	Test("live_tests: lists-untouched fails when nothing loads, asks, changes the list or the button is off (C-3)", function()
+		WithWindow(function(env)
+			local Probe, Prebuilt = env.ns.ConfigProbe, env.Agio.PrebuiltLists
+			local real
+			local button = Break(env, function()
+				local w = Probe.Find("load")
+				real = w:GetScript("OnClick")
+				return w
+			end, function() end)
+			local res = Run(env, "lists-untouched")
+			AssertEq(res.status, "fail", "a button that does nothing")
+			AssertEq(res.numbers.loaded, false, "nothing loaded")
+			-- The real script again: only the disabled state stands between the check and a load.
+			button:SetScript("OnClick", real)
+			button.IsEnabled = function() return false end
+			AssertEq(Run(env, "lists-untouched").status, "fail", "a disabled button")
+			AssertEq(Run(env, "lists-changed").status, "fail", "a disabled button for the changed lists too")
+			button.IsEnabled = nil
+		end)
+		WithWindow(function(env)
+			env.Agio.PrebuiltLists.WouldLoseChanges = function() return true end
+			local res = Run(env, "lists-untouched")
+			AssertEq(res.status, "fail", "a question for an untouched list")
+			AssertEq(res.numbers.confirmShown, true, "it saw the question")
+		end)
+		WithWindow(function(env)
+			local Prebuilt = env.Agio.PrebuiltLists
+			local realReset = Prebuilt.Reset
+			Prebuilt.Reset = function(store, key)
+				local done = realReset(store, key)
+				local list = Prebuilt.FindList(store, key)
+				list.items[#list.items + 1] = { id = 4306 }
+				return done
+			end
+			local res = Run(env, "lists-untouched")
+			AssertEq(res.status, "fail", "a load that changes the list")
+			AssertEq(res.numbers.listEqual, false, "it saw the difference")
+		end)
+	end)
+
+	Test("live_tests: lists-changed fails on no question, on naming others and on naming a missing list (C-9)", function()
+		WithWindow(function(env)
+			env.Agio.PrebuiltLists.WouldLoseChanges = function() return false end
+			local res = Run(env, "lists-changed")
+			AssertEq(res.status, "fail", "no question for a changed list")
+			AssertEq(res.numbers.confirmShown, false, "none seen")
+		end)
+		WithWindow(function(env)
+			env.Agio.PrebuiltLists.WouldLoseChanges = function() return true end
+			local res = Run(env, "lists-changed")
+			AssertEq(res.status, "fail", "an untouched list is named")
+			AssertEq(res.numbers.namesUntouched, true, "seen")
+		end)
+		WithWindow(function(env)
+			local Prebuilt = env.Agio.PrebuiltLists
+			local realFind, realWouldLose = Prebuilt.FindList, Prebuilt.WouldLoseChanges
+			-- The third list of the catalogue is missing; a broken window names it with its translated name.
+			local missing = Prebuilt.Catalog()[3]
+			local name = env.Agio.Strings.T("welcome", missing.nameKey)
+			Prebuilt.FindList = function(store, key)
+				return realFind(store, key) or (key == missing.key and { name = name, items = {} }) or nil
+			end
+			Prebuilt.WouldLoseChanges = function(store, key)
+				return key == missing.key or realWouldLose(store, key)
+			end
+			local res = Run(env, "lists-changed")
+			AssertEq(res.status, "fail", "a missing list is named")
+			AssertEq(res.numbers.namesMissing, true, "seen by its translated name")
+		end)
+	end)
+
+	Test("live_tests: lists-changed never leaves the question open, whatever Cancel does (C-1)", function()
+		WithWindow(function(env)
+			local Probe = env.ns.ConfigProbe
+			AssertTrue(Probe.Open(), "open")
+			Probe.Click(Probe.Find("dungeon_healer"))
+			Probe.Click(Probe.Find("load"))
+			local cancel = Probe.Question()
+			AssertTrue(cancel ~= nil, "the question of the real window is found by its mark")
+			local realCancel = cancel:GetScript("OnClick")
+			Probe.Click(cancel)
+			-- Cancel does nothing: the check says so and the question does not survive it.
+			cancel:SetScript("OnClick", function() end)
+			local res = Run(env, "lists-changed")
+			AssertEq(res.status, "fail", "a question left open")
+			AssertEq(res.reason, env.ns.Strings.T("question_left"), "said as such")
+			AssertTrue(Probe.Question() == nil, "cancelled")
+			-- Cancel accepts instead: the lists of the copy change.
+			cancel:SetScript("OnClick", function()
+				local _, ok = Probe.Question()
+				ok:GetScript("OnClick")(ok)
+			end)
+			res = Run(env, "lists-changed")
+			AssertEq(res.status, "fail", "a cancel that resets")
+			AssertEq(res.numbers.listsEqual, false, "seen")
+			cancel:SetScript("OnClick", realCancel)
+		end)
+	end)
+
+	Test("live_tests: an error with the question open still closes it before the player's data returns (C-1)", function()
+		WithWindow(function(env)
+			local Probe = env.ns.ConfigProbe
+			local ok, _, _, _, _, asked = env.ns.Safety.WithCopiedDB(function()
+				Probe.Open()
+				Probe.Click(Probe.Find("dungeon_healer"))
+				Probe.Click(Probe.Find("load"))
+				error("boom")
+			end)
+			AssertEq(ok, false, "the error is caught")
+			AssertEq(asked, true, "the question was seen")
+		end)
+	end)
+
+	Test("live_tests: after a list check the alerts and windows read the player's lists again (C-6, C-7)", function()
+		WithWindow(function(env)
+			local Alerts = env.Agio.MODULES.BuyAlerts
+			AssertTrue(Alerts.HasAlerts(), "alert set before the run")
+			local realEmit, lastDB = env.Agio.Events.Emit, nil
+			env.Agio.Events.Emit = function(name, ...)
+				if name == "AH_LISTS_CHANGED" then lastDB = env.Agio.db end
+				return realEmit(name, ...)
+			end
+			Run(env, "lists")
+			AssertTrue(lastDB == env.db, "the last announcement is over the player's data")
+			AssertTrue(Alerts.HasAlerts(), "the alerts are still live")
+		end)
+	end)
+
+	Test("live_tests: the list checks say N/A on an Agio without WouldLoseChanges", function()
+		WithWindow(function(env)
+			env.Agio.PrebuiltLists.WouldLoseChanges = nil
+			local _, saved = Run(env, "lists")
+			AssertEq(saved.totals.na, 2, "both N/A")
+		end)
+	end)
+
+	Test("live_tests: one fingerprint between two checks (C-11)", function()
+		WithWindow(function(env)
+			local real, calls = env.ns.Safety.Fingerprint, 0
+			env.ns.Safety.Fingerprint = function(v)
+				calls = calls + 1
+				return real(v)
+			end
+			Run(env, "lists")
+			env.ns.Safety.Fingerprint = real
+			AssertEq(calls, 3, "one before the first check and one after each")
+		end)
+	end)
+
+	local function RunMemory(env, readKB)
+		local reads = 0
+		env.ns.Runner.RunChecks(env.ns.Registry.Resolve("config-memory"), {
+			readMemoryKB = function(round)
+				reads = reads + 1
+				AssertEq(env.Agio.UI.ConfigWindow.GetPageKey(), "ah", "the Auction House page is measured")
+				return readKB(round)
+			end,
+		})
+		AssertEq(reads, 0, "nothing is measured before a frame passes")
+		for _ = 1, 30 do
+			if env.ns.Runner.IsRunning() then Pump(env.frames) end
+		end
+		AssertTrue(not env.ns.Runner.IsRunning(), "the check ends")
+		return env.ns.Store.GetLatestRun().results[1], reads
+	end
+
+	Test("live_tests: config-memory measures the Auction House page over frames (C-8)", function()
+		WithWindow(function(env)
+			env.Agio.UI.ConfigWindow.SelectPage("ui")
+			local stable = { 1000, 1050, 1020, 1018, 1024, 1022, 1026, 1020, 1025, 1028 }
+			local res, reads = RunMemory(env, function(r) return stable[r] end)
+			AssertEq(res.status, "pass", res.reason)
+			AssertEq(reads, 10, "ten rounds")
+		end)
+	end)
+
+	Test("live_tests: config-memory fails on growth or a page that does not open, and says N/A with no reading (C-8)", function()
+		WithWindow(function(env)
+			local growing = { 1000, 1020, 1040, 1070, 1100, 1130, 1160, 1190, 1220, 1250 }
+			AssertEq(RunMemory(env, function(r) return growing[r] end).status, "fail", "steady growth")
+			AssertEq(RunMemory(env, function() return 0 end).status, "na", "memory cannot be read")
+			local cw = env.Agio.UI.ConfigWindow
+			local reveal = cw.RevealZone
+			cw.RevealZone = function() return false end
+			local res = RunMemory(env, function() return 1000 end)
+			cw.RevealZone = reveal
+			AssertEq(res.status, "fail", "the section is not shown")
+		end)
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- 7b. Waiting checks: the scans (C-4, C-5)
+	-- ---------------------------------------------------------------------------
+
+	local function WithScan(fn)
+		local world = { now = 1000, clock = 0, open = true, state = "idle", starts = 0, completeAt = 500, stampSec = nil, toasts = {} }
+		local listeners = {}
+		local agio = {
 			db = {},
 			RegisterSlashCommand = function() return true end,
+			Kit = { Notify = function(text) world.toasts[#world.toasts + 1] = text end },
+			Events = {
+				On = function(name, f) listeners[name] = f end,
+				Emit = function(name, ...) if listeners[name] then listeners[name](...) end end,
+			},
 			AH = {
-				GetOpenHouseKey = function() return "1.0.a" end,
-				Gate = { IsAHOpen = function() return true end },
+				GetOpenHouseKey = function() return world.open and "1.0.a" or nil end,
+				PlayerHouseKey = function() return "1.0.n" end,
+				Gate = { IsAHOpen = function() return world.open end },
 			},
-			HouseLatest = { GetFullScanAt = function() return curCompleteAt end },
-			AuctionScanner = {
-				COOLDOWN_SEC = 900,
-				StartFullScan = function() return true, 0 end,
-				GetFullScanStatus = function() return { state = "idle", remainingCooldown = remCooldown } end,
-			},
+			HouseLatest = { GetFullScanAt = function(key) return key == "1.0.a" and world.completeAt or nil end },
 		}
-		local ns, restore = LoadLiveTests(scanAgio, scanAgio.db)
-		local waitingChk = ns.Registry.Resolve("scan-close-waiting")[1]
-		local arrivingChk = ns.Registry.Resolve("scan-close-arriving")[1]
-
-		-- Double confirmation required before running scan check via /ag qa <code>.
-		local ask = ns.Runner.HandleCommand(waitingChk.code)
-		AssertTrue(ask:find("30 s", 1, true) ~= nil, "first call asks for confirmation within 30 s")
-		ns.Runner.ResetPendingConfirm()
-
-		-- scan-close-waiting passes when cooldown counts from start.
-		local okWait = ns.Runner.RunOne(waitingChk, { closeAH = function() remCooldown = 899 end })
-		AssertEq(okWait.status, "pass", "scan-close-waiting passes when cooldown is ~900s")
-
-		-- scan-close-arriving fails on broken copy that marks partial scan complete.
-		local badArr = ns.Runner.RunOne(arrivingChk, {
-			ignoreCooldown = true,
-			lastOutcome = "done",
-			simulateFirstRowsAndClose = function() curCompleteAt = 1700000500 end,
-		})
-		AssertEq(badArr.status, "fail", "broken scan marked complete fails")
-
-		-- scan-close-arriving passes when not marked complete and date kept.
-		curCompleteAt = prevCompleteAt
-		local okArr = ns.Runner.RunOne(arrivingChk, {
-			ignoreCooldown = true,
-			lastOutcome = "cancelled",
-			simulateFirstRowsAndClose = function() end,
-		})
-		AssertEq(okArr.status, "pass", "scan-close-arriving passes when date kept and not done")
+		agio.AuctionScanner = {
+			COOLDOWN_SEC = 900,
+			StartFullScan = function()
+				world.starts = world.starts + 1
+				world.state, world.stampSec = "waiting", world.now
+				return true, 0
+			end,
+			GetFullScanStatus = function()
+				local left = world.stampSec and math.max(0, 900 - (world.now - world.stampSec)) or 0
+				return { state = world.state, remainingCooldown = left }
+			end,
+		}
+		local savedTime, savedGetTime, savedCreate = _G.time, _G.GetTime, _G.CreateFrame
+		_G.time = function() return world.now end
+		_G.GetTime = function() return world.clock end
+		Stub.Reset()
+		_G.CreateFrame = Stub.NewFrame
+		local frames = RecordFrames()
+		local ns, restore = LoadLiveTests(agio, agio.db)
+		local ok, err = pcall(function()
+			local env = { ns = ns, world = world, agio = agio, frames = frames }
+			env.pass = function(sec)
+				world.now, world.clock = world.now + sec, world.clock + sec
+				Pump(frames, sec)
+			end
+			env.rows = function()
+				Fire(frames, "REPLICATE_ITEM_LIST_UPDATE")
+			end
+			env.close = function()
+				world.open = false
+				Fire(frames, "AUCTION_HOUSE_CLOSED")
+			end
+			env.finish = function(outcome, items)
+				world.state = "idle"
+				agio.Events.Emit("FULL_SCAN_FINISHED", { outcome = outcome, items = items, source = "own" })
+			end
+			env.start = function(name)
+				return ns.Runner.RunChecks(ns.Registry.Resolve(name))
+			end
+			env.result = function()
+				AssertTrue(not ns.Runner.IsRunning(), "the run ended")
+				return ns.Store.GetLatestRun().results[1]
+			end
+			fn(env)
+		end)
 		restore()
+		_G.time, _G.GetTime, _G.CreateFrame = savedTime, savedGetTime, savedCreate
+		Stub.Reset()
+		if not ok then error(err, 0) end
+	end
+
+	Test("live_tests: a scan check asks twice, starts only from the command and never later by itself (C-5)", function()
+		WithScan(function(env)
+			local code = env.ns.Registry.Resolve("scan-close-waiting")[1].code
+			env.world.open = false
+			AssertTrue(env.ns.Runner.HandleCommand(code):find("30 s", 1, true) ~= nil, "asks for confirmation")
+			AssertTrue(env.ns.Runner.HandleCommand(code):find("/ag qa scan-close-waiting", 1, true) ~= nil, "says to type it again")
+			env.world.open = true
+			Fire(env.frames, "AUCTION_HOUSE_SHOW")
+			env.pass(30)
+			AssertEq(env.world.starts, 0, "no Full Scan by itself")
+			AssertEq(env.result().status, "skipped", "skipped")
+		end)
+	end)
+
+	Test("live_tests: scan-close-waiting passes only on a cancelled scan whose wait counts from the start (C-4)", function()
+		local function Case(after, closeAfter, finish)
+			local res
+			WithScan(function(env)
+				env.start("scan-close-waiting")
+				AssertTrue(env.ns.Runner.IsRunning(), "the check stays open")
+				env.pass(closeAfter)
+				after(env)
+				finish(env)
+				res = env.result()
+				AssertTrue(#env.world.toasts > 0, "a line is shown when it ends")
+			end)
+			return res
+		end
+		local none = function() end
+		AssertEq(Case(none, 8, function(env) env.close() env.finish("cancelled", 0) end).status, "pass", "cancelled, from the start")
+		-- Broken: the wait counts from the close.
+		local broken = Case(function(env) env.world.stampSec = env.world.now end, 8,
+			function(env) env.close() env.finish("cancelled", 0) end)
+		AssertEq(broken.status, "fail", broken.reason)
+		AssertEq(Case(none, 1, function(env) env.close() env.finish("cancelled", 0) end).status, "skipped", "too fast to tell")
+		AssertEq(Case(none, 8, function(env) env.finish("done", 9000) end).status, "skipped", "the list came first")
+		-- Broken: the house closes and the scan goes on.
+		AssertEq(Case(none, 8, function(env) env.close() env.pass(11) end).status, "fail", "not cancelled")
+		AssertEq(Case(none, 8, function(env) env.pass(180) end).status, "skipped", "never closed: the wait has a limit")
+	end)
+
+	Test("live_tests: scan-close-arriving fails on a partial scan kept as complete (C-4)", function()
+		local function Case(steps)
+			local res
+			WithScan(function(env)
+				env.start("scan-close-arriving")
+				env.pass(5)
+				steps(env)
+				res = env.result()
+			end)
+			return res
+		end
+		AssertEq(Case(function(env) env.rows() env.close() env.finish("cancelled", 4000) end).status, "pass", "partial")
+		AssertEq(Case(function(env)
+			env.rows()
+			env.close()
+			env.world.completeAt = 900
+			env.finish("cancelled", 4000)
+		end).status, "fail", "the previous date moved")
+		AssertEq(Case(function(env) env.rows() env.close() env.finish("done", 4000) end).status, "fail", "marked complete")
+		AssertEq(Case(function(env)
+			env.rows()
+			env.pass(1)
+			env.rows()
+			env.pass(20)
+			env.close()
+			env.finish("done", 4000)
+		end).status, "skipped", "a list that had gone quiet")
+		AssertEq(Case(function(env) env.close() env.finish("cancelled", 0) end).status, "skipped", "no row yet")
+		AssertEq(Case(function(env) env.rows() env.close() env.pass(300) end).status, "fail", "the scan never ends")
+	end)
+
+	Test("live_tests: a waiting run keeps the other checks, takes the fingerprint again and ends on stop (C-5)", function()
+		WithScan(function(env)
+			env.ns.Registry.RegisterCheck({
+				name = "after", usesDBCopy = false,
+				run = function() return { status = "pass", reason = "ran" } end,
+			})
+			local list = { env.ns.Registry.Resolve("scan-close-waiting")[1], env.ns.Registry.Resolve("after")[1] }
+			env.ns.Runner.RunChecks(list)
+			-- The game writes its data during the wait: not a change made by a check.
+			_G.AgioDB.price = 1
+			env.pass(8)
+			env.close()
+			env.finish("cancelled", 0)
+			local run = env.ns.Store.GetLatestRun()
+			AssertEq(#run.results, 2, "both checks ran")
+			AssertEq(run.results[2].name, "after", "in order")
+			AssertTrue(run.fingerprintOk, "no false alarm")
+
+			env.world.open = true
+			env.world.stampSec = nil
+			env.ns.Runner.RunChecks(list)
+			AssertTrue(env.ns.Runner.Stop("stop"), "stopped while waiting")
+			env.close()
+			env.finish("cancelled", 0)
+			env.pass(500)
+			local last = env.ns.Store.GetLatestRun()
+			AssertEq(#last.results, 1, "nothing runs after stop")
+			AssertEq(last.results[1].status, "stopped", "stopped")
+		end)
+	end)
+
+	Test("live_tests: a second check with a taken name or code is refused and logged (C-10)", function()
+		local logged = {}
+		local ns, restore = LoadLiveTests({
+			RegisterSlashCommand = function() return true end,
+			Log = function(level, _, event) logged[#logged + 1] = level .. " " .. event end,
+		}, {})
+		local first = ns.Registry.Resolve("config-memory")[1]
+		local count = #ns.Registry.Checks()
+		local second = ns.Registry.RegisterCheck({ name = "config-memory", run = function() end })
+		AssertTrue(second == nil, "refused")
+		AssertEq(#ns.Registry.Checks(), count, "not added")
+		AssertTrue(ns.Registry.Resolve(first.code)[1] == first, "the first one stays")
+		AssertEq(logged[1], "error registry.duplicate", "logged")
+		restore()
+	end)
+
+	Test("live_tests: the report's edit box gets a font (C-11)", function()
+		local fonts = {}
+		local savedCreate = _G.CreateFrame
+		Stub.Reset()
+		_G.CreateFrame = Stub.NewFrame
+		local ns, restore = LoadLiveTests({
+			RegisterSlashCommand = function() return true end,
+			Theme = { Text = { Apply = function(fs, role) fonts[#fonts + 1] = fs.__type .. " " .. role end } },
+		}, {})
+		ns.ReportWindow.Show("report")
+		AssertEq(fonts[1], "EditBox text", "font set")
+		restore()
+		_G.CreateFrame = savedCreate
+		Stub.Reset()
 	end)
 
 	-- ---------------------------------------------------------------------------
@@ -674,4 +965,39 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(r3.status, "skipped", "partial run is not a pass")
 		restore()
 	end)
+
+	Test("live_tests: browse-speed runs by itself and fails when the searches return nothing (C-4)", function()
+		local function Case(answer)
+			local agio, sim = MakeBrowseSimAgio()
+			local toasts = {}
+			agio.Kit = { Notify = function(text) toasts[#toasts + 1] = text end }
+			local savedCreate, savedGetTime = _G.CreateFrame, _G.GetTime
+			Stub.Reset()
+			_G.CreateFrame = Stub.NewFrame
+			_G.GetTime = sim.clock
+			local frames = RecordFrames()
+			local ns, restore = LoadLiveTests(agio, agio.db)
+			ns.Runner.RunChecks(ns.Registry.Resolve("browse-speed"))
+			AssertTrue(ns.Runner.IsRunning(), "the check stays open")
+			for _ = 1, 700 do
+				if ns.Runner.IsRunning() then
+					sim.advance(1)
+					if answer then
+						sim.setAnswer(answer, true)
+						Fire(frames, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+					end
+					Pump(frames, 1)
+				end
+			end
+			local res = ns.Store.GetLatestRun().results[1]
+			restore()
+			_G.CreateFrame, _G.GetTime = savedCreate, savedGetTime
+			Stub.Reset()
+			return res
+		end
+		AssertEq(Case({ { itemKey = { itemID = 1 } } }).status, "pass", "answers with items")
+		AssertEq(Case({}).status, "fail", "answers with no item")
+		AssertEq(Case(nil).status, "fail", "no answer at all")
+	end)
+
 end

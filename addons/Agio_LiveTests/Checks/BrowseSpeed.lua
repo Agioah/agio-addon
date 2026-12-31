@@ -14,6 +14,8 @@ local Safety = LT.Safety
 
 local MAX_SEC_PER_WAY = 300
 local REQUEST_TIMEOUT_SEC = 15
+local TICK_SEC = 0.5
+local LIMIT_SEC = 2 * MAX_SEC_PER_WAY + 30
 
 local function HasFn(tbl, key)
 	return type(tbl) == "table" and type(tbl[key]) == "function"
@@ -437,7 +439,15 @@ local function CreateSession(opts)
 
 		local status = "fail"
 		local reason = ""
-		if bothDone then
+		-- Nothing came back and nobody stopped the run: the searches do not work.
+		local silent = (stopReason == nil or stopReason == "limit") and allS.uniqueKeys + catS.uniqueKeys == 0
+		if silent or (bothDone and (allS.uniqueKeys == 0 or catS.uniqueKeys == 0)) then
+			status = "fail"
+			reason = Strings.T("r_browse_empty")
+		elseif bothDone and allS.lost + catS.lost > 0 then
+			status = "skipped"
+			reason = Strings.T("r_browse_lost", allS.lost + catS.lost)
+		elseif bothDone then
 			status = "pass"
 			reason = string.format("all %.1fs/%dreq/%dkeys vs cat %.1fs/%dreq/%dkeys (first: %s)",
 				allS.seconds, allS.requests, allS.uniqueKeys,
@@ -505,25 +515,60 @@ local function RunBrowseSpeed(ctx)
 	end
 	local gate = _G.Agio.AH.Gate
 	if not gate.IsAHOpen() then
-		return {
-			status = "waiting_ah",
-			reason = Strings.T("open_ah_wait", "browse-speed"),
-			numbers = {},
-		}
+		return { status = "skipped", reason = Strings.T("open_ah_again", "browse-speed"), numbers = {} }
 	end
+	local session = CreateSession(ctx)
+	session.Start()
+	-- The offline tests of the state machine drive the session themselves.
 	if ctx and type(ctx.driveSession) == "function" then
-		local session = CreateSession(ctx)
-		session.Start()
 		ctx.driveSession(session)
 		if not session.IsFinished() then
 			session.Abort("stop")
 		end
+	end
+	if session.IsFinished() then
 		return session.BuildResult()
 	end
+
+	local function Done()
+		if session.IsFinished() then
+			return session.BuildResult()
+		end
+		return nil
+	end
+	local lastTick = 0
 	return {
-		status = "skipped",
-		reason = "Interactive run started; drive with AH open via BrowseSpeed.CreateSession",
+		status = "open",
+		reason = Strings.T("wait_browse"),
 		numbers = {},
+		wait = {
+			limitSec = LIMIT_SEC,
+			events = { "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_CLOSED" },
+			onEvent = function(event)
+				if event == "AUCTION_HOUSE_CLOSED" then
+					session.Abort("ah_closed")
+				elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+					session.OnResults(nil, true)
+				elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+					session.OnResults(nil, false)
+				end
+				return Done()
+			end,
+			onTick = function(elapsed)
+				if elapsed - lastTick >= TICK_SEC then
+					lastTick = elapsed
+					session.OnTick()
+				end
+				return Done()
+			end,
+			onTimeout = function()
+				session.Abort("limit")
+				return session.BuildResult()
+			end,
+			cancel = function()
+				session.Abort("stop")
+			end,
+		},
 	}
 end
 
