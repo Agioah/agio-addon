@@ -150,6 +150,22 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(hasText, true, "text rule is offered with empty bags")
 	end)
 
+	Test("Search integration: MailAlts.AddChoices offers the text rule when the bags hold only a similar word (R4)", function()
+		local function HasText(query, name)
+			local choices = Alts.AddChoices("Miner", query, { rules = {}, bag = { { itemID = 2840, name = name } } })
+			for i = 1, #choices do
+				if choices[i].kind == "text" and choices[i].v == query then
+					return true
+				end
+			end
+			return false
+		end
+		AssertEq(HasText("cobre", "Cofre de roble"), true, "a chest found through a typing correction does not hide the rule")
+		AssertEq(HasText("cuero", "Cuerno roto"), true, "nor does a horn")
+		AssertEq(HasText("cobre", "Lingote de cobre"), true, "an item with the text keeps the rule")
+		AssertEq(HasText("cobre lingote", "Lingote de cobre"), false, "the same words in another order hide it")
+	end)
+
 	Test("Search integration: MailAlts.TargetOf keeps saved text rules strict", function()
 		local rules = {
 			{ kind = "text", v = "lingote de cobre", alt = "Miner" },

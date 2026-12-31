@@ -1263,27 +1263,20 @@ function Alts.AddChoices(alt, query, opts)
 		out[#out + 1] = items[i]
 	end
 	if not Has("text", q) and Alts.ValidSearch(q) then
-		local strictMatch = false
-		if #matchedBags > 0 then
-			local strictParts = ItemMatch.Parse(q)
-			if #strictParts > 0 then
-				for i = 1, #bags do
-					local it = bags[i]
-					if type(it) == "table" then
-						local id = it.itemID or it.id
-						if id ~= nil then
-							local name = it.name or Alts.ItemName(id)
-							if ItemMatch.Matches(name, strictParts) then
-								strictMatch = true
-								break
-							end
-						end
-					end
-				end
+		-- A saved rule matches its text as written. It is offered unless the bags show that this text needs another word order:
+		-- the wide search finds items without any typing correction, and the search of the rules finds none.
+		local strictParts, wideParts = ItemMatch.Parse(q), ItemMatch.ParseWide(q)
+		local strictMatch, wideMatch = false, false
+		for i = 1, #matchedBags > 0 and #bags or 0 do
+			local it = bags[i]
+			local id = type(it) == "table" and (it.itemID or it.id) or nil
+			if id ~= nil then
+				local name = it.name or Alts.ItemName(id)
+				strictMatch = strictMatch or ItemMatch.Matches(name, strictParts)
+				wideMatch = wideMatch or ItemMatch.MatchesWide(name, wideParts, false)
 			end
 		end
-		-- Always offer the text rule, except when wide search finds bag items and strict finds none.
-		if #matchedBags == 0 or strictMatch then
+		if strictMatch or not wideMatch then
 			out[#out + 1] = { kind = "text", v = q, name = q }
 		end
 	end
