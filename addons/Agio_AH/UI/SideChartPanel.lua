@@ -66,8 +66,8 @@ if Agio.Strings and Agio.Strings.Register then
 		stat_own_sales = { es = "Tus ventas/día", en = "Your sales/day" },
 		stat_no_sales_data = { es = "Sin datos de ventas", en = "No sales data" },
 		best_time_title = { es = "MEJOR MOMENTO", en = "BEST TIME" },
-		best_time_buy = { es = "Mejor compra: %s", en = "Best buy: %s" },
-		best_time_sell = { es = "Mejor venta: %s", en = "Best sell: %s" },
+		best_time_buy_label = { es = "Comprar:", en = "Buy:" },
+		best_time_sell_label = { es = "Vender:", en = "Sell:" },
 		best_time_hours = { es = "%02d–%02d h", en = "%02d–%02d h" },
 		best_time_need_days = {
 			es = "Días: faltan datos (%d/%d d)",
@@ -837,6 +837,9 @@ function SideChart.Create(parent)
 		local lbl = Theme.CreateText(bestTimeBox, "small", "muted")
 		lbl:SetJustifyH("LEFT")
 		lbl:SetWordWrap(false)
+		local detail = Theme.CreateText(bestTimeBox, "small", "text")
+		detail:SetJustifyH("LEFT")
+		detail:SetWordWrap(false)
 		local val = Theme.CreateText(bestTimeBox, "small", "good")
 		val:SetJustifyH("RIGHT")
 		val:SetWordWrap(false)
@@ -845,7 +848,7 @@ function SideChart.Create(parent)
 		local ruleTok = Theme.Token("rule")
 		Theme.Color(rule, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
 		rule:Hide()
-		bestTimeRows[i] = { label = lbl, value = val, rule = rule }
+		bestTimeRows[i] = { label = lbl, detail = detail, value = val, rule = rule }
 	end
 	local shownBestTimeRows = 0
 	local function LayoutBestTime(w)
@@ -855,9 +858,17 @@ function SideChart.Create(parent)
 			if i <= shownBestTimeRows then
 				r.label:ClearAllPoints()
 				r.label:SetPoint("TOPLEFT", bestTimeBox, "TOPLEFT", 10, -y)
-				r.label:SetPoint("RIGHT", r.value, "LEFT", -8, 0)
 				r.value:ClearAllPoints()
 				r.value:SetPoint("TOPRIGHT", bestTimeBox, "TOPRIGHT", -10, -y)
+				r.detail:ClearAllPoints()
+				if r.hasDetail then
+					r.detail:SetPoint("LEFT", r.label, "RIGHT", 4, 0)
+					r.detail:SetPoint("RIGHT", r.value, "LEFT", -8, 0)
+					r.detail:Show()
+				else
+					r.label:SetPoint("RIGHT", r.value, "LEFT", -8, 0)
+					r.detail:Hide()
+				end
 				r.label:Show()
 				r.value:Show()
 				y = y + 18
@@ -871,6 +882,7 @@ function SideChart.Create(parent)
 				end
 			else
 				r.label:Hide()
+				r.detail:Hide()
 				r.value:Hide()
 				r.rule:Hide()
 			end
@@ -888,19 +900,22 @@ function SideChart.Create(parent)
 		local lines = {}
 		if bt.hasDays then
 			lines[#lines + 1] = {
-				label = Text("best_time_buy", Text("wday_" .. tostring(bt.buyDay))),
+				label = Text("best_time_buy_label"),
+				detail = Text("wday_" .. tostring(bt.buyDay)),
 				value = string.format("%+d %%", bt.buyDayPct or 0),
 				tone = "good",
 			}
 		elseif bt.daysFlat then
 			lines[#lines + 1] = {
 				label = Text("best_time_flat_days"),
+				detail = nil,
 				value = "",
 				tone = "muted",
 			}
 		else
 			lines[#lines + 1] = {
 				label = Text("best_time_need_days", bt.dayCount or 0, bt.minDays or 14),
+				detail = nil,
 				value = "",
 				tone = "muted",
 			}
@@ -908,35 +923,42 @@ function SideChart.Create(parent)
 		if bt.hasHours then
 			local startH = (bt.buyBucket or 0) * 6
 			lines[#lines + 1] = {
-				label = Text("best_time_buy", Text("best_time_hours", startH, startH + 6)),
+				label = Text("best_time_buy_label"),
+				detail = Text("best_time_hours", startH, startH + 6),
 				value = string.format("%+d %%", bt.buyBucketPct or 0),
 				tone = "good",
 			}
 		elseif bt.hoursFlat then
 			lines[#lines + 1] = {
 				label = Text("best_time_flat_hours"),
+				detail = nil,
 				value = "",
 				tone = "muted",
 			}
 		else
 			lines[#lines + 1] = {
 				label = Text("best_time_need_hours", bt.hourDayCount or 0, bt.minHourDays or 3),
+				detail = nil,
 				value = "",
 				tone = "muted",
 			}
 		end
 		if bt.hasDays then
 			lines[#lines + 1] = {
-				label = Text("best_time_sell", Text("wday_" .. tostring(bt.sellDay))),
+				label = Text("best_time_sell_label"),
+				detail = Text("wday_" .. tostring(bt.sellDay)),
 				value = string.format("%+d %%", bt.sellDayPct or 0),
 				tone = "good",
 			}
 		end
 		shownBestTimeRows = math.min(3, #lines)
 		for i = 1, shownBestTimeRows do
-			bestTimeRows[i].label:SetText(lines[i].label)
-			bestTimeRows[i].value:SetText(lines[i].value)
-			Theme.Text.Apply(bestTimeRows[i].value, lines[i].tone, 11)
+			local row = bestTimeRows[i]
+			row.label:SetText(lines[i].label)
+			row.hasDetail = lines[i].detail ~= nil
+			row.detail:SetText(lines[i].detail or "")
+			row.value:SetText(lines[i].value)
+			Theme.Text.Apply(row.value, lines[i].tone, 11)
 		end
 		bestTimeBox:Show()
 	end
