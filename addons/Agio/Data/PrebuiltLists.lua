@@ -331,6 +331,34 @@ local function NewNamesOf(raw, preset)
 	return BuyLists.FreeNames(siblings, name, names)
 end
 
+--- The one rule for the record of removed items of a ready-made list: an item the list holds (root or group) has no record,
+--- one it does not hold is recorded as removed, so Sync does not add it again. Call it after items leave or enter a list, by
+--- any way. Without `ids` it covers the list's original items (a rewrite or an undo). Does nothing for any other list, and
+--- never syncs.
+---@param store table|nil
+---@param list table|nil a stored list
+---@param ids number[]|nil
+function PrebuiltLists.NoteItems(store, list, ids)
+	local key = type(list) == "table" and PrebuiltLists.KeyFromListId(list.id) or nil
+	if type(store) ~= "table" or not key then
+		return
+	end
+	local state = PrebuiltLists.EnsureState(store)
+	local held = CollectExistingItems(list)
+	ids = ids or BY_KEY[key].items
+	for i = 1, #ids do
+		local id = tonumber(ids[i])
+		local records = state.deletedItems[key]
+		if id and held[id] then
+			if records then
+				records[id] = nil
+			end
+		elseif id and not (records and records[id]) then
+			PrebuiltLists.RecordDeletedItem(store, key, id)
+		end
+	end
+end
+
 --- What the store records about one prebuilt list: whether it is ticked, deleted, and which items the player removed.
 --- Reads the store only. RestoreState puts it back, for the undo of a deletion.
 ---@param store table|nil

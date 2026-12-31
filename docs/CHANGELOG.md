@@ -43,6 +43,7 @@ What changed for players in each version. The section of a version is also its t
   its original items. Favorites and your own lists are never touched. **Undo** of a deleted list still brings back your version
   after you load that list again, and no two lists end up with the same name. Finishing the welcome again no longer brings back
   items you removed (#260).
+- An item you move out of a ready-made list, or delete from its text, stays out (#268).
 - Question and message boxes now show the **(A)** mark of the windows instead of the old grey icon, and follow changes of look and
   accent colour. The addon list icon also uses the **(A)** mark in copper (#261).
 - The Auction House and the buy lists open centred together, so the lists no longer start off the screen (#153).

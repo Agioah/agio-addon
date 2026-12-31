@@ -1144,7 +1144,10 @@ auction house.
   from one (`Agio.db.shoppingListPresets`), so neither a reload nor an update brings them back. Only the player does: with the
   Welcome (a list the player does not have comes back complete; finishing it again never brings back an item removed from a
   list that is there), or with **Load selected** in Configuration > Auction House > Ready-made lists, which also puts a prebuilt list that is
-  there back to its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). A prebuilt list created while another list
+  there back to its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). An item leaves a prebuilt list as removed by any way:
+  removing it, moving it to another list (dragging it there too), or saving a text that no longer has it. Moving it back, adding it
+  by hand or writing it again in the text clears that record; a move inside the same list, or deleting one of its groups, removes
+  nothing. **Undo** brings back the item and the record as they were. A prebuilt list created while another list
   holds its name takes a suffix, as the next rule says.
 - **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either
   language. A name a sibling holds, in its plain name or in either `names` entry, is taken, for a create, a rename, an import

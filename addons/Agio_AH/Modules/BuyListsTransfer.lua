@@ -245,6 +245,18 @@ local function FreeImportedNames(lists, imported)
 	end
 end
 
+--- The restored ready-made lists and their record of removed items agree: what the undo brings back has no record, and
+--- what it takes out stays out.
+local function NoteRestoredLists(db)
+	local Prebuilt = Agio.PrebuiltLists
+	if not Prebuilt then
+		return
+	end
+	for i = 1, #db.shoppingLists do
+		Prebuilt.NoteItems(db, db.shoppingLists[i])
+	end
+end
+
 --- Undoes the last edit: the store and the active list go back to the snapshot taken before it. The snapshot is popped
 --- even when the restore could not run.
 ---@return boolean ok
@@ -266,6 +278,7 @@ function Transfer.Undo()
 	if last.preset then
 		Agio.PrebuiltLists.RestoreState(db, last.preset.key, last.preset.state)
 	end
+	NoteRestoredLists(db)
 	Agio.Log("info", LOG, "edit.undone", "Last list edit undone", { label = last.label })
 	return true, nil, last.active
 end
@@ -855,9 +868,15 @@ function Transfer.ApplyEdit(plan, target, opts)
 		target.name = src.name
 		target.names = src.names
 	end
-	target.items = {}
-	target.groups = {}
-	MergeNode(target, src, result)
+	-- No sync while the list is empty or half built, then the removed items are recorded from what the text left.
+	model.WithoutPresetSync(function()
+		target.items = {}
+		target.groups = {}
+		MergeNode(target, src, result)
+		if Agio.PrebuiltLists then
+			Agio.PrebuiltLists.NoteItems(Store(), target)
+		end
+	end)
 	Agio.Log("info", LOG, "edit.applied", "Shopping list replaced from its edit", {
 		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed,
 		durationSec = (_G.GetTime and _G.GetTime() or 0) - started,
