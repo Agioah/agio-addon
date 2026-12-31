@@ -483,13 +483,14 @@ end
 
 _G.CreateFrame = NewFrame
 
--- A label's width as the client measures it: a font string of the stub is about 7 px per character. Other objects have no
--- measure (nil), as before.
+-- A label's width as the client measures it: a font string of the stub is about 7 px per character. The colour codes are not
+-- drawn, so they take no room. Other objects have no measure (nil), as before.
 function FrameProto:GetStringWidth()
 	if self.__type ~= "FontString" then
 		return nil
 	end
-	return #tostring(self.__text or "") * 7
+	local drawn = tostring(self.__text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	return #drawn * 7
 end
 
 -- A label's height as the client measures it: one line of its font size (size * 1.25 px). The stub does not wrap text.
@@ -760,6 +761,8 @@ local PROF = {
 	"Agio_Professions/Core/ProfessionCooldowns.lua",
 	"Agio_Professions/Core/ProfessionCache.lua",
 	"Agio_Professions/Core/CraftQueue.lua",
+	"Agio_Professions/Core/DisenchantGate.lua",
+	"Agio_Professions/Core/DisenchantPlanner.lua",
 	"Agio_Professions/Modules/CraftProfit.lua",
 	"Agio_Professions/UI/ProfessionsOverlay.lua",
 	"Agio_Professions/UI/MaterialList.lua",
@@ -768,6 +771,8 @@ local PROF = {
 	"Agio_Professions/UI/AltsTab.lua",
 	"Agio_Professions/UI/RecipesTable.lua",
 	"Agio_Professions/UI/ProfessionMenu.lua",
+	"Agio_Professions/UI/DisenchantButton.lua",
+	"Agio_Professions/UI/DisenchantWindow.lua",
 	"Agio_Professions/UI/Advisor.lua",
 }
 
@@ -3751,13 +3756,19 @@ do
 			if not QA.RunTest(i) then
 				local last = "?"
 				for _, e in ipairs(Agio.GetLogs()) do
-					if e.level == "error" and e.module == "qa" and e.event == "test.run" then
+					if e.level == "error" and e.module == "qa" and (e.event == "test.run" or e.event == "test.open") then
 						last = tostring(e.message)
 					end
 				end
 				error("the test raised an error: " .. last, 0)
 			end
-			assert(QA.active.status ~= "error", "the test ended in error")
+			local openErr = nil
+			for _, e in ipairs(Agio.GetLogs()) do
+				if e.level == "error" and e.module == "qa" and e.event == "test.open" then
+					openErr = tostring(e.message)
+				end
+			end
+			assert(QA.active.status ~= "error", "the test ended in error" .. (openErr and (": " .. openErr) or ""))
 			QA.Close()
 			assert(db.accounting == accounting, "the accounting store was not restored")
 			assert(db.shoppingLists == lists, "the shopping lists were not restored")
@@ -3765,6 +3776,34 @@ do
 		end)
 	end
 	-- The auction samples: each test leaves its tab with a sample selection that the window shows (a selected item, its list
+	Check("Disenchant window: table left edge equals title left edge and item column fits normal names", function()
+		local win = Agio.UI and Agio.UI.DisenchantWindow
+		assert(win and win.LayoutMetricsForTests, "DisenchantWindow layout metrics missing")
+		for i = 1, #QA.Catalog do
+			if QA.Catalog[i].id == "disenchant_ready" then
+				assert(QA.RunTest(i), "disenchant_ready failed to open")
+				local m = win.LayoutMetricsForTests()
+				assert(m ~= nil, "layout metrics nil when open")
+				assert(m.tableLeft == m.titleLeft, "tableLeft (" .. tostring(m.tableLeft) .. ") ~= titleLeft (" .. tostring(m.titleLeft) .. ")")
+				assert(m.nameTextWidth >= 180, "item name column too narrow at default size: " .. tostring(m.nameTextWidth))
+				local prevOffset = Agio.Config.Get("uiFontOffset")
+				Agio.Config.Set("uiFontOffset", 4)
+				local f = win.GetFrame()
+				if f and f.SetSize then
+					f:SetSize(760, 540)
+				end
+				if f and f.RelayoutShell then
+					f:RelayoutShell()
+				end
+				local narrow = win.LayoutMetricsForTests()
+				assert(narrow and narrow.nameTextWidth >= 80, "narrow layout collapsed item column")
+				Agio.Config.Set("uiFontOffset", prevOffset)
+				QA.Close()
+				return
+			end
+		end
+		error("disenchant_ready scene not found", 0)
+	end)
 	-- rows and its chart), and Close clears that selection and puts the sources back.
 	local function IndexOfTest(id)
 		for i = 1, #QA.Catalog do

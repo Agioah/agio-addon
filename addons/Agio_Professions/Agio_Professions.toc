@@ -31,6 +31,8 @@ Core\AdvisorModel.lua
 Core\ProfessionCooldowns.lua
 Core\ProfessionCache.lua
 Core\CraftQueue.lua
+Core\DisenchantGate.lua
+Core\DisenchantPlanner.lua
 Modules\CraftProfit.lua
 UI\ProfessionsOverlay.lua
 UI\MaterialList.lua
@@ -40,6 +42,8 @@ UI\AltsTab.lua
 UI\UnknownTab.lua
 UI\RecipesTable.lua
 UI\ProfessionMenu.lua
+UI\DisenchantButton.lua
+UI\DisenchantWindow.lua
 UI\Advisor.lua
 UI\ConfigProfessionsPage.lua
 UI\Tours\Professions.lua

@@ -19,6 +19,7 @@ Window.SIZES = {
   config = { def = { 1020, 640 }, min = { 860, 540 }, max = { 1280, 860 } },
   deals = { def = { 940, 560 }, min = { 780, 460 }, max = { 1400, 900 } },
   advisor = { def = { 860, 580 }, min = { 700, 420 }, max = { 1200, 900 } },
+  disenchant = { def = { 920, 540 }, min = { 760, 540 }, max = { 1300, 860 } },
   finder = { def = { 640, 520 }, min = { 520, 380 }, max = { 960, 800 } },
   farm = { def = { 460, 300 }, min = { 380, 200 }, max = { 640, 600 } },
   farmCompact = { def = { 260, 240 }, min = { 260, 200 }, max = { 640, 600 } },
@@ -1066,6 +1067,11 @@ end
 -- their parent changes, so each one is written again: its own strata, and the same distance to the window's level.
 local function ApplyWindowLayer(f, strata, targetLevel)
   if type(f.SetFrameStrata) ~= "function" or type(f.SetFrameLevel) ~= "function" then
+    return
+  end
+  -- In combat the client refuses this on a window that holds a secure button (Disenchant), also while it is hidden: its next
+  -- show puts it in the right strata (EnsureFront).
+  if _G.InCombatLockdown and _G.InCombatLockdown() and type(f.IsProtected) == "function" and f:IsProtected() then
     return
   end
   local own = childStrata[f]

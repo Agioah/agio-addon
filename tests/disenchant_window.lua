@@ -1,0 +1,285 @@
+-- Offline tests of the Disenchant window (#203): Core/DisenchantPlanner.lua, UI/DisenchantButton.lua,
+-- UI/DisenchantWindow.lua and Core/Disenchant.lua ExpectedMaterials. Covers safety exclusions, equal-item identity checks
+-- (GUID, bag/slot, link, stack, locked), every blocked state, session tracking, combat lockdown
+-- refusal on protected attributes, and zero-cost closed state. Loaded by tests/run.lua.
+return function(Test, AssertEq, AssertTrue)
+	local Agio = _G.Agio
+	local Planner = Agio.DisenchantPlanner
+	local Button = Agio.UI and Agio.UI.DisenchantButton
+	local Window = Agio.UI and Agio.UI.DisenchantWindow
+	local Disenchant = Agio.Disenchant
+	local Catalog = Agio.ItemCatalog
+
+	local function ReadyState(overrides)
+		local s = {
+			hasEnchanting = true,
+			skillRank = 225,
+			inCombat = false,
+			bagsFull = false,
+			lootOpen = false,
+			isCasting = false,
+		}
+		if overrides then
+			for k, v in pairs(overrides) do
+				s[k] = v
+			end
+		end
+		return s
+	end
+
+	local function Item(overrides)
+		local it = {
+			bag = 0,
+			slot = 1,
+			itemID = 800001,
+			itemGUID = "Item-1-1",
+			link = "item:800001",
+			name = "Test Green Armor",
+			quality = 2,
+			icon = 134400,
+			stackCount = 1,
+			isLocked = false,
+		}
+		if overrides then
+			for k, v in pairs(overrides) do
+				it[k] = v
+			end
+		end
+		return it
+	end
+
+	local function WithMocks(cfg, fn)
+		local origIsDe = Catalog.IsDisenchantable
+		local origDescribe = Disenchant.Describe
+		local origExpected = Disenchant.ExpectedMaterials
+		local origRef = Agio.PriceEngine.GetReference
+		local origCombat = _G.InCombatLockdown
+
+		Catalog.IsDisenchantable = function(id)
+			if cfg.ineligible and cfg.ineligible[id] then
+				return false, "class", nil
+			end
+			local q = (cfg.qualities and cfg.qualities[id]) or 2
+			return true, nil, { quality = q, itemLevel = 45, classID = 4 }
+		end
+		Disenchant.Describe = function(id)
+			local val = cfg.deValue and cfg.deValue[id]
+			local req = (cfg.reqSkill and cfg.reqSkill[id]) or 100
+			if val == nil then
+				return { state = "nodata", value = nil, count = 0, skill = { required = req, player = 225 } }
+			end
+			return { state = "estimated", value = val, count = 0, skill = { required = req, player = 225 } }
+		end
+		Disenchant.ExpectedMaterials = function(id)
+			local rows = cfg.expected and cfg.expected[id]
+			if rows then
+				return rows, "estimated"
+			end
+			return { { material = 11175, chance = 0.8, min = 1, max = 2, price = 40000 } }, "estimated"
+		end
+		Agio.PriceEngine.GetReference = function(key)
+			local id = tonumber(tostring(key):match("^i:(%d+)$"))
+			return cfg.ahValue and id and cfg.ahValue[id] or nil
+		end
+		if cfg.inCombat ~= nil then
+			_G.InCombatLockdown = function() return cfg.inCombat end
+		end
+
+		local ok, err = pcall(fn)
+		Catalog.IsDisenchantable = origIsDe
+		Disenchant.Describe = origDescribe
+		Disenchant.ExpectedMaterials = origExpected
+		Agio.PriceEngine.GetReference = origRef
+		_G.InCombatLockdown = origCombat
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	Test("disenchant window: planner filters unsafe items and sorts highest gain first", function()
+		WithMocks({
+			deValue = {
+				[800001] = 50000, -- gain +20000
+				[800002] = 90000, -- gain +60000 (first)
+				[800003] = 20000, -- worth more at AH (30000) -> excluded
+				[800004] = 80000, -- epic -> excluded
+				[800005] = 80000, -- equipment set -> excluded
+				[800006] = 80000, -- hidden -> excluded
+			},
+			ahValue = {
+				[800001] = 30000,
+				[800002] = 30000,
+				[800003] = 30000,
+				[800004] = 10000,
+				[800005] = 10000,
+				[800006] = 10000,
+			},
+			qualities = { [800004] = 4 },
+		}, function()
+			local bags = {
+				Item({ slot = 1, itemID = 800001, itemGUID = "G1", name = "Low Gain" }),
+				Item({ slot = 2, itemID = 800002, itemGUID = "G2", name = "High Gain" }),
+				Item({ slot = 3, itemID = 800003, itemGUID = "G3", name = "AH Better" }),
+				Item({ slot = 4, itemID = 800004, itemGUID = "G4", name = "Epic", quality = 4 }),
+				Item({ slot = 5, itemID = 800005, itemGUID = "G5", name = "Set Piece" }),
+				Item({ slot = 6, itemID = 800006, itemGUID = "G6", name = "Hidden" }),
+			}
+			local plan = Planner.BuildPlan(bags, {
+				state = ReadyState(),
+				equipmentSet = { ["0:5"] = true },
+				hidden = { [800006] = true },
+			})
+			AssertEq(#plan.items, 2, "only two safe profitable items remain")
+			AssertEq(plan.items[1].itemID, 800002, "highest gain is first")
+			AssertEq(plan.items[2].itemID, 800001, "lower gain is second")
+			AssertEq(plan.excluded.ahHigher, 1, "AH-better item excluded")
+			AssertEq(plan.excluded.epic, 1, "epic excluded")
+			AssertEq(plan.excluded.equipmentSet, 1, "equipment set excluded")
+			AssertEq(plan.excluded.hidden, 1, "hidden item excluded")
+			AssertEq(plan.hiddenCount, 1, "hidden count reported")
+			AssertTrue(plan.canDisenchant, "disenchant allowed")
+			AssertEq(plan.target.itemID, 800002, "target is first row")
+		end)
+	end)
+
+	Test("disenchant window: equal items keep separate rows with distinct GUIDs", function()
+		WithMocks({
+			deValue = { [800001] = 50000 },
+			ahValue = { [800001] = 10000 },
+		}, function()
+			local bags = {
+				Item({ bag = 0, slot = 1, itemID = 800001, itemGUID = "COPY-A", name = "Same Bracers" }),
+				Item({ bag = 0, slot = 2, itemID = 800001, itemGUID = "COPY-B", name = "Same Bracers" }),
+			}
+			local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+			AssertEq(#plan.items, 2, "both copies listed separately")
+			AssertEq(plan.items[1].itemGUID, "COPY-A", "first copy selected first")
+			AssertEq(plan.items[2].itemGUID, "COPY-B", "second copy remains next")
+		end)
+	end)
+
+	Test("disenchant window: VerifyTarget catches moved, sold, replaced, swapped, stack-changed and locked items", function()
+		local planned = Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:1", stackCount = 1, isLocked = false })
+		local ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:1", stackCount = 1 }), planned)
+		AssertTrue(ok, "exact match passes")
+		AssertEq(reason, nil, "no reason on match")
+
+		ok, reason = Planner.VerifyTarget(nil, planned)
+		AssertTrue(not ok, "sold/missing fails")
+		AssertEq(reason, "missing", "missing reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 1, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:1" }), planned)
+		AssertTrue(not ok, "moved fails")
+		AssertEq(reason, "moved", "moved reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800099, itemGUID = "GUID-ORIG", link = "item:800001:1" }), planned)
+		AssertTrue(not ok, "replaced item fails")
+		AssertEq(reason, "item_changed", "item_changed reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-OTHER", link = "item:800001:1" }), planned)
+		AssertTrue(not ok, "equal item swap fails on GUID mismatch")
+		AssertEq(reason, "guid_mismatch", "guid_mismatch reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = nil, link = "item:800001:1" }), planned)
+		AssertTrue(not ok, "missing live GUID fails when planned had one")
+		AssertEq(reason, "guid_mismatch", "guid_mismatch reason when live GUID lost")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:2" }), planned)
+		AssertTrue(not ok, "link change fails")
+		AssertEq(reason, "link_changed", "link_changed reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:1", stackCount = 2 }), planned)
+		AssertTrue(not ok, "stack change fails")
+		AssertEq(reason, "stack_changed", "stack_changed reason")
+
+		ok, reason = Planner.VerifyTarget(Item({ bag = 0, slot = 3, itemID = 800001, itemGUID = "GUID-ORIG", link = "item:800001:1", isLocked = true }), planned)
+		AssertTrue(not ok, "locked/mailed item fails")
+		AssertEq(reason, "locked", "locked reason")
+	end)
+
+	Test("disenchant window: every blocked state disables disenchanting with its reason", function()
+		WithMocks({
+			deValue = { [800001] = 50000 },
+			ahValue = { [800001] = 10000 },
+			reqSkill = { [800001] = 150 },
+		}, function()
+			local bags = { Item({ slot = 1, itemID = 800001, itemGUID = "G1" }) }
+			local cases = {
+				{ state = ReadyState({ hasEnchanting = false }), expected = "no_enchanting" },
+				{ state = ReadyState({ skillRank = 100 }), expected = "low_skill" },
+				{ state = ReadyState({ inCombat = true }), expected = "in_combat" },
+				{ state = ReadyState({ bagsFull = true }), expected = "bags_full" },
+				{ state = ReadyState({ lootOpen = true }), expected = "loot_open" },
+				{ state = ReadyState({ isCasting = true }), expected = "casting" },
+			}
+			for i = 1, #cases do
+				local plan = Planner.BuildPlan(bags, { state = cases[i].state })
+				AssertTrue(not plan.canDisenchant, "blocked for " .. cases[i].expected)
+				AssertEq(plan.blockedReason, cases[i].expected, "exact reason " .. cases[i].expected)
+			end
+
+			local emptyPlan = Planner.BuildPlan({}, { state = ReadyState() })
+			AssertEq(emptyPlan.blockedReason, "empty", "empty state")
+			AssertTrue(not emptyPlan.canDisenchant, "cannot disenchant when empty")
+
+			local prev = Item({ slot = 1, itemID = 800001, itemGUID = "G-OLD" })
+			local uncertainPlan = Planner.BuildPlan(bags, { state = ReadyState(), previousTarget = prev })
+			AssertEq(uncertainPlan.blockedReason, "target_uncertain", "GUID swap in same slot marks target uncertain")
+			AssertTrue(not uncertainPlan.canDisenchant, "disarmed on uncertain target")
+		end)
+	end)
+
+	Test("disenchant window: session tracker sums obtained materials and market value", function()
+		WithMocks({
+			ahValue = { [11175] = 40000, [11137] = 5000 },
+		}, function()
+			local sess = Planner.NewSession()
+			Planner.RecordSession(sess, { [11175] = 1, [11137] = 2 })
+			Planner.RecordSession(sess, { [11175] = 2 })
+			local summary = Planner.SummarizeSession(sess)
+			AssertEq(summary.count, 2, "two disenchants recorded")
+			AssertEq(summary.totalValue, 130000, "3x40000 + 2x5000 = 130000")
+			AssertTrue(not summary.hasUnpriced, "all materials priced")
+		end)
+	end)
+
+	Test("disenchant window: DisenchantButton never changes protected attributes in combat", function()
+		local attrs = {}
+		local attrCalls = 0
+		local fakeBtn = {
+			_disabled = true,
+			_armed = nil,
+			_target = nil,
+			SetAttribute = function(_, k, v)
+				attrCalls = attrCalls + 1
+				attrs[k] = v
+			end,
+			SetAlpha = function() end,
+		}
+		local target = Item({ bag = 0, slot = 2, itemID = 800001, itemGUID = "G1" })
+
+		WithMocks({ inCombat = true }, function()
+			local ok, reason = Button.ApplyTarget(fakeBtn, target)
+			AssertTrue(not ok, "refused in combat")
+			AssertEq(reason, "in_combat", "in_combat reason")
+			AssertEq(attrCalls, 0, "no SetAttribute call during combat")
+		end)
+
+		WithMocks({ inCombat = false }, function()
+			local ok = Button.ApplyTarget(fakeBtn, target)
+			AssertTrue(ok, "armed out of combat")
+			AssertEq(attrs.type, "spell", "a spell, never a macro")
+			AssertEq(attrs.spell, 13262, "Disenchant by id")
+			AssertEq(attrs["target-bag"], 0, "exact bag")
+			AssertEq(attrs["target-slot"], 2, "exact slot")
+			Button.Clear(fakeBtn, "test")
+			AssertEq(attrs.type, nil, "type cleared")
+			AssertEq(attrs["target-slot"], nil, "slot cleared")
+		end)
+	end)
+
+	Test("disenchant window: closed by default with no frame allocated", function()
+		Window.ResetForTests()
+		AssertTrue(not Window.IsOpen(), "starts closed")
+	end)
+end

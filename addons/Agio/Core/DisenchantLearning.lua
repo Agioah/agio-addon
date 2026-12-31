@@ -194,7 +194,7 @@ local function Record(p, quantities, source)
 	Log("info", "disenchant.recorded", "Disenchant sample recorded",
 		{ key = p.key, source = source, materials = materials }, Now() - p.startAt)
 	if Agio.Events and Agio.Events.Emit then
-		Agio.Events.Emit(EVENT_RECORDED, p.key)
+		Agio.Events.Emit(EVENT_RECORDED, p.key, quantities, p.itemId)
 	end
 end
 

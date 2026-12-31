@@ -65,6 +65,14 @@ What changed for players in each version. The section of a version is also its t
   searching on its own). Undo and **Edit as text** keep your alerts, and a price written with a thousands separator, such as
   1.500g, is refused (#222).
 
+### Professions
+
+- New Disenchant window (`/ag disenchant`): lists the bag items worth more in disenchant materials than at auction. One click
+  on **Disenchant next** disenchants one item, always the one shown, and the window sums the materials you get (#203).
+- It leaves out epics, soulbound items, saved equipment sets, items locked by your bag addon, items with no auction price and
+  the ones you hide, which you can bring back. It closes when combat starts (#203).
+- A click on an item of the Disenchant list opens the materials it can give, each with its amount and its chance (#203).
+
 ### Search
 
 - The search boxes accept words in any order, plurals, and names without their apostrophes, hyphens or small words such as "of".
