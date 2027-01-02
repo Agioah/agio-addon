@@ -472,6 +472,7 @@ function Runner.FormatList()
 				Colour("title", g.code), g.name, Strings.T(g.descKey))
 		end
 	end
+	lines[#lines + 1] = "  " .. Colour("title", "record") .. " - " .. Strings.T("rec_line")
 	lines[#lines + 1] = Colour("dim", Strings.T("list_usage"))
 	return table.concat(lines, "\n")
 end
@@ -535,6 +536,13 @@ function Runner.HandleCommand(rawArg)
 			return Colour("warn", Strings.T("stopped"))
 		end
 		return Strings.T("nothing_running")
+	end
+	if lower == "record" or lower:sub(1, 7) == "record " then
+		local sub = lower == "record" and "" or arg:sub(8)
+		if LT.Recorder and type(LT.Recorder.HandleCommand) == "function" then
+			return LT.Recorder.HandleCommand(sub)
+		end
+		return Strings.T("na_version")
 	end
 	if lower == "report" then
 		local text = Runner.FormatReport()

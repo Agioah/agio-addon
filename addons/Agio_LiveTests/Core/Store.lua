@@ -9,10 +9,11 @@ LT.Store = Store
 
 Store.SCHEMA = 1
 Store.MAX_RUNS = 20
+Store.MAX_RECORDINGS = 3
 
 local function GetDB()
 	if type(_G.AgioLiveTestsDB) ~= "table" then
-		_G.AgioLiveTestsDB = { schema = Store.SCHEMA, runs = {} }
+		_G.AgioLiveTestsDB = { schema = Store.SCHEMA, runs = {}, recordings = {} }
 	end
 	local db = _G.AgioLiveTestsDB
 	if db.schema ~= Store.SCHEMA then
@@ -20,6 +21,9 @@ local function GetDB()
 	end
 	if type(db.runs) ~= "table" then
 		db.runs = {}
+	end
+	if type(db.recordings) ~= "table" then
+		db.recordings = {}
 	end
 	return db
 end
@@ -190,4 +194,41 @@ end
 function Store.GetPending(key)
 	local db = GetDB()
 	return type(db.pending) == "table" and db.pending[key] or nil
+end
+
+--- Saves a traffic recording and keeps only the last MAX_RECORDINGS (3).
+---@param rec table
+---@return table savedRecording
+function Store.SaveRecording(rec)
+	local db = GetDB()
+	local cleanLines = {}
+	local src = type(rec.lines) == "table" and rec.lines or {}
+	for i = 1, #src do
+		cleanLines[i] = tostring(src[i])
+	end
+	local record = {
+		date = tostring(rec.date or Store.NowDate()),
+		agioVersion = tostring(rec.agioVersion or Store.AgioVersion()),
+		clientBuild = tostring(rec.clientBuild or Store.ClientBuild()),
+		reason = tostring(rec.reason or "manual"),
+		lines = cleanLines,
+	}
+	db.recordings[#db.recordings + 1] = record
+	while #db.recordings > Store.MAX_RECORDINGS do
+		table.remove(db.recordings, 1)
+	end
+	return record
+end
+
+--- Returns saved recordings (oldest first).
+---@return table[]
+function Store.GetRecordings()
+	return GetDB().recordings
+end
+
+--- Returns the latest saved recording, or nil if none.
+---@return table|nil
+function Store.GetLatestRecording()
+	local list = GetDB().recordings
+	return list[#list]
 end

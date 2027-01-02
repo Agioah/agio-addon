@@ -10,6 +10,7 @@ Core\Strings.lua
 Core\Safety.lua
 Core\ConfigProbe.lua
 Core\Store.lua
+Core\Recorder.lua
 Core\Registry.lua
 Checks\Lists.lua
 Checks\ConfigMemory.lua
