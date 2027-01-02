@@ -12,6 +12,7 @@
     "assign-type-mismatch": "Error",
     "undefined-field": "Error",
     "missing-fields": "Warning",
-    "cast-local-type": "Warning"
+    "cast-local-type": "Warning",
+    "lowercase-global": "Warning"
   }
 }
