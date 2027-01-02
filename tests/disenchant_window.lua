@@ -289,6 +289,8 @@ return function(Test, AssertEq, AssertTrue)
 				[800010] = 50000, -- 5g in materials
 				[800011] = 50000, -- 5g in materials
 				[800012] = 50000, -- 5g in materials
+				[800013] = 50000, -- 5g in materials
+				[800014] = 50000, -- 5g in materials
 			},
 		}, function()
 			local origRef = Agio.PriceEngine.GetReference
@@ -299,19 +301,26 @@ return function(Test, AssertEq, AssertTrue)
 				-- i:800011:1205 has NO price (must NOT fall back to plain 1g)
 				["i:800012"] = 10000,      -- plain: 1g
 				["i:800012:1206"] = 20000, -- variant: 2g (gain +3g, must use 2g not 1g)
+				["i:800013"] = 10000,      -- plain: 1g
+				["i:800013:-5"] = 5000000, -- negative variant: 500g (must NOT be disenchanted)
+				["i:800014"] = 10000,      -- plain: 1g
+				-- i:800014:-6 has NO price (must NOT fall back to plain 1g)
 			}
 			Agio.PriceEngine.GetReference = function(key)
-				return prices[key]
+				local norm = Agio.ItemKey.Normalize(key)
+				return norm and prices[norm] or nil
 			end
 			local ok, err = pcall(function()
 				local bags = {
 					Item({ slot = 1, itemID = 800010, itemGUID = "GS1", link = "|Hitem:800010:0:0:0:0:0:1204:0|h[Valuable Variant]|h", name = "Valuable Variant" }),
 					Item({ slot = 2, itemID = 800011, itemGUID = "GS2", link = "|Hitem:800011:0:0:0:0:0:1205:0|h[Unpriced Variant]|h", name = "Unpriced Variant" }),
 					Item({ slot = 3, itemID = 800012, itemGUID = "GS3", link = "|Hitem:800012:0:0:0:0:0:1206:0|h[Cheap Variant]|h", name = "Cheap Variant" }),
+					Item({ slot = 4, itemID = 800013, itemGUID = "GS4", link = "|Hitem:800013:0:0:0:0:0:-5:0|h[Valuable Neg Variant]|h", name = "Valuable Neg Variant" }),
+					Item({ slot = 5, itemID = 800014, itemGUID = "GS5", link = "|Hitem:800014:0:0:0:0:0:-6:0|h[Unpriced Neg Variant]|h", name = "Unpriced Neg Variant" }),
 				}
 				local plan = Planner.BuildPlan(bags, { state = ReadyState() })
-				AssertEq(plan.excluded.ahHigher, 1, "valuable variant excluded because AH > DE")
-				AssertEq(plan.excluded.noPrice, 1, "unpriced variant excluded without plain fallback")
+				AssertEq(plan.excluded.ahHigher, 2, "valuable variants (pos + neg) excluded because AH > DE")
+				AssertEq(plan.excluded.noPrice, 2, "unpriced variants (pos + neg) excluded without plain fallback")
 				AssertEq(#plan.items, 1, "only cheap variant remains")
 				AssertEq(plan.items[1].itemID, 800012, "cheap variant is listed")
 				AssertEq(plan.items[1].ahValue, 20000, "uses variant AH price (2g), not plain (1g)")

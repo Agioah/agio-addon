@@ -287,7 +287,7 @@ function WebPrices.ReadItem(faction, itemKey)
 	local items = tbl.items
 	local idStr, suffixStr
 	if type(itemKey) == "string" then
-		idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
+		idStr, suffixStr = itemKey:match("^i:(%d+):(%-?%d+)")
 		if not idStr then
 			idStr = itemKey:match("^i:(%d+)")
 		end
@@ -299,10 +299,14 @@ function WebPrices.ReadItem(faction, itemKey)
 	end
 	local raw = nil
 	local suffix = tonumber(suffixStr)
-	if suffix and suffix > 0 then
+	if suffix and suffix ~= 0 then
 		raw = items[idStr .. ":" .. tostring(math.floor(suffix))]
+		if raw == nil then
+			return nil
+		end
+	else
+		raw = items[tonumber(idStr)] or items[idStr]
 	end
-	raw = raw or items[tonumber(idStr)] or items[idStr]
 	if raw == nil then
 		return nil
 	end

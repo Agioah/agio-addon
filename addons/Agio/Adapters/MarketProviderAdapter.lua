@@ -706,7 +706,7 @@ local function ReadPricebookItem(itemKey)
 		end
 		local idStr, suffixStr
 		if type(itemKey) == "string" then
-			idStr, suffixStr = itemKey:match("^i:(%d+):?(%d*)")
+			idStr, suffixStr = itemKey:match("^i:(%d+):?(%-?%d*)")
 		end
 		local idx = GetPricebookColumns(pb)
 		local id = tonumber(idStr)
@@ -715,7 +715,7 @@ local function ReadPricebookItem(itemKey)
 		end
 		local columns, row = #pb.items.columns, nil
 		local suffix = tonumber(suffixStr)
-		if suffix and suffix > 0 then
+		if suffix and suffix ~= 0 then
 			row = PriceRows.Get(data, id, suffix, columns)
 		end
 		row = row or PriceRows.Get(data, id, nil, columns)
@@ -725,7 +725,11 @@ local function ReadPricebookItem(itemKey)
 	if not book or not house then
 		return nil
 	end
-	local id = Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil
+	local idStr, suffixStr
+	if type(itemKey) == "string" then
+		idStr, suffixStr = itemKey:match("^i:(%d+):?(%-?%d*)")
+	end
+	local id = tonumber(idStr) or (Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil)
 	if not id then
 		return nil
 	end
@@ -733,7 +737,13 @@ local function ReadPricebookItem(itemKey)
 	if not idx then
 		return nil
 	end
-	return RowFigures(PriceRows.Get(house.data, id, nil, #house.columns), idx, tonumber(book.no_value) or 0, house.as_of_date)
+	local suffix = tonumber(suffixStr)
+	local row = nil
+	if suffix and suffix ~= 0 then
+		row = PriceRows.Get(house.data, id, suffix, #house.columns)
+	end
+	row = row or PriceRows.Get(house.data, id, nil, #house.columns)
+	return RowFigures(row, idx, tonumber(book.no_value) or 0, house.as_of_date)
 end
 
 local function CountPricebookItems(pb)
