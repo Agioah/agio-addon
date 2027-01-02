@@ -653,17 +653,15 @@ end
 -- 6. flow-sell-read
 -- ---------------------------------------------------------------------------
 
-local function FindSellableBagItem(ah)
-	if type(ah.Api.CanReadBags) ~= "function" or not ah.Api.CanReadBags() then
-		return nil
-	end
-	local lastBag = (type(ah.Api.LastBagIndex) == "function" and ah.Api.LastBagIndex()) or 4
-	for bag = 0, lastBag do
-		local slots = ah.Api.GetContainerNumSlots(bag) or 0
-		for slot = 1, slots do
-			local info = ah.Api.GetContainerItemInfo(bag, slot)
-			if type(info) == "table" and info.itemID and not info.isBound and not info.isLocked then
-				return info.itemID
+local function FindSellableBagItem(agio, ah)
+	local inv = agio and agio.Inventory
+	if inv and type(inv.GetCount) == "function" then
+		for _, id in ipairs({ TRADE_GOOD_A, TRADE_GOOD_B }) do
+			local ok, count = pcall(inv.GetCount, "i:" .. tostring(id))
+			if ok and type(count) == "number" and count > 0 then
+				return id
+			elseif not ok and agio.Log then
+				agio.Log("warn", "live_tests", "flow.bag.read_failed", "Could not read bag count", { error = tostring(count) })
 			end
 		end
 	end
@@ -676,7 +674,7 @@ local function RunSellRead(ctx)
 	local closed = CheckAHOpen(ah)
 	if closed then return closed end
 
-	local itemID = FindSellableBagItem(ah)
+	local itemID = FindSellableBagItem(agio, ah)
 	if not itemID then
 		return NA(Strings.T("flow_no_sell_item"))
 	end
@@ -822,7 +820,10 @@ local function RunSniper(ctx)
 	end
 	local function RestoreSniper()
 		if wasActive and type(sniper.Start) == "function" then
-			pcall(sniper.Start)
+			local okRestart, restartErr = pcall(sniper.Start)
+			if not okRestart and agio.Log then
+				agio.Log("error", "live_tests", "flow.sniper.restore_failed", "Could not restart Sniper", { error = tostring(restartErr) })
+			end
 		end
 	end
 
@@ -957,7 +958,7 @@ local FLOW_DEFS = {
 	{ name = "flow-refresh", digest = "flow-refresh-v1:refresh-answer-gate-free", descKey = "desc_flow_refresh", run = RunRefresh },
 	{ name = "flow-sell-read", digest = "flow-sell-read-v1:bag-item-cheapest-unit", descKey = "desc_flow_sell_read", run = RunSellRead },
 	{ name = "flow-my-auctions", digest = "flow-my-auctions-v1:owned-match-client", descKey = "desc_flow_my_auctions", run = RunMyAuctions },
-	{ name = "flow-sniper", digest = "flow-sniper-v1:sniper-30s-stop-followup", descKey = "desc_flow_sniper", run = RunSniper },
+	{ name = "flow-sniper", digest = "flow-sniper-v1:sniper-30sec-stop-followup", descKey = "desc_flow_sniper", run = RunSniper },
 	{ name = "flow-cleanup", digest = "flow-cleanup-v1:no-request-or-wait-open", descKey = "desc_flow_cleanup", run = RunCleanup },
 }
 

@@ -610,8 +610,9 @@ local function StartSession()
 	-- Start the recorder BEFORE the first flow request (F5).
 	local rec = LT.Recorder
 	if rec and type(rec.Start) == "function" then
-		local ok, started, recMsg = xpcall(function()
-			return rec.Start({ emitToast = false })
+		local ok, started = xpcall(function()
+			local s, msg = rec.Start({ emitToast = false })
+			return { ok = s, msg = msg }
 		end, Safety.Traceback)
 		if not ok then
 			local shortErr = Safety.ShortError(started)
@@ -619,10 +620,10 @@ local function StartSession()
 				_G.Agio.Log("error", "live_tests", "recorder.start.error", "Recorder failed to start", { error = shortErr })
 			end
 			recLine = Colour("warn", Strings.T("qa_record_failed", shortErr))
-		elseif started then
-			recLine = Colour("title", recMsg)
+		elseif type(started) == "table" and started.ok then
+			recLine = Colour("title", tostring(started.msg))
 		else
-			recLine = Colour("warn", Strings.T("qa_record_failed", tostring(recMsg)))
+			recLine = Colour("warn", Strings.T("qa_record_failed", tostring(type(started) == "table" and started.msg or started)))
 		end
 	else
 		recLine = Colour("warn", Strings.T("na_version"))

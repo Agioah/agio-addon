@@ -177,7 +177,7 @@ return function(Test, AssertEq, AssertTrue)
 			["flow-refresh"] = { rev = 1, digest = "flow-refresh-v1:refresh-answer-gate-free" },
 			["flow-sell-read"] = { rev = 1, digest = "flow-sell-read-v1:bag-item-cheapest-unit" },
 			["flow-my-auctions"] = { rev = 1, digest = "flow-my-auctions-v1:owned-match-client" },
-			["flow-sniper"] = { rev = 1, digest = "flow-sniper-v1:sniper-30s-stop-followup" },
+			["flow-sniper"] = { rev = 1, digest = "flow-sniper-v1:sniper-30sec-stop-followup" },
 			["flow-cleanup"] = { rev = 1, digest = "flow-cleanup-v1:no-request-or-wait-open" },
 		}
 		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
@@ -1666,6 +1666,16 @@ return function(Test, AssertEq, AssertTrue)
 			db = { uiLanguage = "en", ahQtyUnit = "units", sniperMaxPct = 80, sniperMaxCrowdLots = 5 },
 			RegisterSlashCommand = function() return true end,
 			ItemInfo = { Name = function(id) return id == 2589 and "Linen Cloth" or "Copper Ore" end },
+			Inventory = {
+				GetCount = function(key)
+					for i = 1, #bagItems do
+						if "i:" .. tostring(bagItems[i].itemID) == key then
+							return 1
+						end
+					end
+					return 0
+				end,
+			},
 			Kit = { Notify = function() end },
 			Log = function() end,
 			AH = {
