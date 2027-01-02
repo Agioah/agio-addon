@@ -422,6 +422,13 @@ the saved variables and publishes the best one (rules in `docs/spec/02`, "Saved 
 `Agio.PriceDates` (`Agio/Core/PriceDates.lua`) is the one comparison of two dates of prices: `DayOfIso(text)` and
 `IsNewer(a, b)`, with `{ hour, day }` on each side.
 
+`Agio.PriceRows` (`Agio/Core/PriceRows.lua`) is the only reader of the rows and of the history of these tables, in the raw and in the
+compact form (`docs/spec/02`, "Compact form of the prices"). Nothing else walks `items.data`, the `data` of a house or the `items` of the history.
+
+`Agio.FrameJobs` (`Agio/Core/FrameJobs.lua`) runs long work in small steps: `New({ log, budgetMs, pauseInCombat })` gives a queue with
+`Start(name, body, onDone, valid, onAbort)`, `Pace()` (called by the body between small pieces of work) and `Reset()`. The packing of the prices and
+`Agio.ItemCatalog` use it.
+
 Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads the published tables; the prices still go through
 `Agio.PriceEngine` (see `docs/spec/02`).
 

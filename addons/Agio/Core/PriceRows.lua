@@ -95,8 +95,12 @@ local function Digits(v, w)
 	elseif w == 1 then
 		return ENCODE[v]
 	end
-	local high = floor(v / 90)
-	return Digits(high, w - 1) .. ENCODE[v - high * 90]
+	local low = v % 90
+	local high = (v - low) / 90
+	if w == 2 then
+		return ENCODE[high] .. ENCODE[low]
+	end
+	return Digits(high, w - 1) .. ENCODE[low]
 end
 
 -- The digits that a number from 0 needs, nil when it is over the limit.
@@ -207,7 +211,7 @@ local function PackBlock(keys, rows, keyColumns, columns, step)
 	for c = 1, columns do
 		step()
 		local header, width, values = PackColumn(rows, c)
-		if not header then
+		if not header or not width or not values then
 			return nil
 		end
 		headers[keyColumns + c] = header
@@ -348,24 +352,35 @@ end
 -- Reading the prices
 -- ---------------------------------------------------------------------------
 
+-- The section and the block found last: a scan over a house goes in the order of the ids and stays in the same block.
+local lastSection, lastBlock = nil, 1
+
 -- The block that may hold a key, nil when the key is before the first one.
 ---@param section table
 ---@param key number
 ---@return string|nil
 local function BlockOf(section, key)
 	local first = section.first
+	if section == lastSection and key >= first[lastBlock] then
+		local after = first[lastBlock + 1]
+		if not after or key < after then
+			return section.blocks[lastBlock]
+		end
+	end
 	local lo, hi = 1, #first
 	if hi == 0 or key < first[1] then
 		return nil
 	end
 	while lo < hi do
-		local mid = floor((lo + hi + 1) / 2)
+		local sum = lo + hi + 1
+		local mid = (sum - sum % 2) / 2
 		if first[mid] <= key then
 			lo = mid
 		else
 			hi = mid - 1
 		end
 	end
+	lastSection, lastBlock = section, lo
 	return section.blocks[lo]
 end
 
@@ -390,15 +405,70 @@ local function Header(s, h)
 	return w, base, SCALE[form], h + 3 + bw
 end
 
--- Where a row is: its block, its index from 0, the rows of the block, the header and the values of the first column.
+-- The headers of the blocks read last, decoded: one array per block, in two generations of at most HEADS_LIMIT blocks (about
+-- 1 KB each). A list or a scan reads many rows of the same blocks, and decoding the headers costs more than the row itself.
+--   1 rows | 2 where the keys start | 3 width of a key | 4, 5 width and base of the id | 6 base of the suffix
+--   then four per column, from HEAD_COLUMNS: where its values start | width | base minus one (false: no value) | scale
+local HEADS_LIMIT = 256
+local HEAD_COLUMNS = 7
+local heads = { cur = {}, old = {}, count = 0 }
+
+---@param s string  a block
+---@param keyColumns integer  1 for the items, 2 for the variants
+---@param columns integer
+---@return table
+local function DecodeHead(s, keyColumns, columns)
+	local n, keys = Num(s, 1, 2), 5 + Num(s, 3, 2)
+	local w, base, scale, h = Header(s, 5)
+	local suffixWidth, suffixBase = 0, 0 ---@type integer, number|nil
+	if keyColumns == 2 then
+		local wide, from, _, after = Header(s, h)
+		suffixWidth, suffixBase, h = wide, from, after
+	end
+	---@type (number|false|nil)[]
+	local head = { n, keys, w + suffixWidth, w, base, suffixBase }
+	local at, k = keys + n * (w + suffixWidth), HEAD_COLUMNS
+	for _ = 1, columns do
+		w, base, scale, h = Header(s, h)
+		local before = false ---@type number|false
+		if base then
+			before = base - 1
+		end
+		head[k], head[k + 1], head[k + 2], head[k + 3] = at, w, before, scale
+		at = at + n * w
+		k = k + 4
+	end
+	return head
+end
+
+---@param s string
+---@param keyColumns integer
+---@param columns integer
+---@return table
+local function HeadOf(s, keyColumns, columns)
+	local head = heads.cur[s]
+	if head then
+		return head
+	end
+	head = heads.old[s] or DecodeHead(s, keyColumns, columns)
+	if heads.count >= HEADS_LIMIT then
+		heads.old, heads.cur, heads.count = heads.cur, {}, 0
+	end
+	heads.cur[s] = head
+	heads.count = heads.count + 1
+	return head
+end
+
+-- The row after the one found last: what a scan in the order of the ids asks for next.
+local nextBlock, nextIndex = nil, 0
+
+-- Where a row is: its block, the decoded headers of the block and the index of the row from 0. nil without the row.
 ---@param rows table
 ---@param id number
 ---@param suffix number|nil
 ---@return string|nil block
+---@return table|nil head
 ---@return integer index
----@return integer n
----@return integer header
----@return integer values
 local function Locate(rows, id, suffix)
 	local s
 	if suffix then
@@ -407,37 +477,42 @@ local function Locate(rows, id, suffix)
 		s = BlockOf(rows.base, id)
 	end
 	if not s then
-		return nil, 0, 0, 0, 0
+		return nil, nil, 0
 	end
-	local a, b, c, d = byte(s, 1, 4)
-	local n = DIGIT[a] * 90 + DIGIT[b]
-	local keys = 5 + DIGIT[c] * 90 + DIGIT[d]
-	local w, base, _, h = Header(s, 5)
-	local want = id - base + 1
+	local head = HeadOf(s, suffix and 2 or 1, rows.columns)
+	local width, w = head[3], head[4]
+	local want = id - head[5] + 1
 	if want >= POWER[w] and not (w == 0 and want == 1) then
-		return nil, 0, 0, 0, 0
+		return nil, nil, 0
 	end
-	local text, width = w > 0 and Digits(want, w) or "", w
+	local keys = head[2]
+	if not suffix and w > 0 and s == nextBlock and nextIndex < head[1] and Num(s, keys + nextIndex * w, w) == want then
+		nextIndex = nextIndex + 1
+		return s, head, nextIndex - 1
+	end
+	local text = w > 0 and Digits(want, w) or ""
 	if suffix then
-		w, base, _, h = Header(s, h)
-		want = suffix - base + 1
+		w = width - w
+		want = suffix - head[6] + 1
 		if want < 1 or (want >= POWER[w] and not (w == 0 and want == 1)) then
-			return nil, 0, 0, 0, 0
+			return nil, nil, 0
 		end
-		text, width = w > 0 and (text .. Digits(want, w)) or text, width + w
+		text = w > 0 and (text .. Digits(want, w)) or text
 	end
 	if width == 0 then
-		return s, 0, n, h, keys
+		return s, head, 0
 	end
-	local stop = keys + n * width
+	local stop = keys + head[1] * width
 	local at = find(s, text, keys, true)
 	while at and at < stop do
 		if (at - keys) % width == 0 then
-			return s, (at - keys) / width, n, h, stop
+			local index = (at - keys) / width
+			nextBlock, nextIndex = s, index + 1
+			return s, head, index
 		end
 		at = find(s, text, at + 1, true)
 	end
-	return nil, 0, 0, 0, 0
+	return nil, nil, 0
 end
 
 ---@param rows table
@@ -445,25 +520,21 @@ end
 ---@param suffix number|nil
 ---@return table|nil
 local function ReadCompact(rows, id, suffix)
-	local s, index, n, h, at = Locate(rows, id, suffix)
-	if not s then
+	local s, head, index = Locate(rows, id, suffix)
+	if not s or not head then
 		return nil
 	end
-	local out = {}
+	local out, k = {}, HEAD_COLUMNS
 	for c = 1, rows.columns do
-		local w, base, scale
-		w, base, scale, h = Header(s, h)
+		local base = head[k + 2]
 		if base then
-			if w == 0 then
-				out[c] = base / scale
-			else
-				local d = Num(s, at + index * w, w)
-				if d > 0 then
-					out[c] = (base + d - 1) / scale
-				end
-				at = at + n * w
+			local w = head[k + 1]
+			local d = w == 0 and 1 or Num(s, head[k] + index * w, w)
+			if d > 0 then
+				out[c] = (base + d) / head[k + 3]
 			end
 		end
+		k = k + 4
 	end
 	return out
 end
@@ -539,21 +610,17 @@ function PriceRows.Field(rows, id, pos)
 	if not IsCompact(rows) then
 		return PackedRow.Field(RawRow(rows, id, nil), pos)
 	end
-	local s, index, n, h, at = Locate(rows, id, nil)
-	if not s or pos > rows.columns then
+	local s, head, index = Locate(rows, id, nil)
+	if not s or not head or pos > rows.columns then
 		return nil
 	end
-	for _ = 1, pos - 1 do
-		local w, bw = byte(s, h, h + 1)
-		at = at + n * DIGIT[w]
-		h = h + 3 + DIGIT[bw]
-	end
-	local w, base, scale = Header(s, h)
+	local k = HEAD_COLUMNS + (pos - 1) * 4
+	local base, w = head[k + 2], head[k + 1]
 	if not base then
 		return nil
 	end
-	local d = w == 0 and 1 or Num(s, at + index * w, w)
-	return d > 0 and (base + d - 1) / scale or nil
+	local d = w == 0 and 1 or Num(s, head[k] + index * w, w)
+	return d > 0 and (base + d) / head[k + 3] or nil
 end
 
 --- The largest value of a column over every row, nil when none is a number above 0.
@@ -666,15 +733,18 @@ function PriceRows.HasAny(rows)
 	return next(rows) ~= nil
 end
 
---- Forgets the decoded rows (the published tables changed).
+--- Forgets the decoded rows and headers (the published tables changed).
 function PriceRows.Clear()
+	heads = { cur = {}, old = {}, count = 0 }
+	lastSection, lastBlock = nil, 1
+	nextBlock, nextIndex = nil, 0
 	cache = { cur = {}, old = {}, count = 0 }
 end
 
---- The decoded rows, for the memory report of the development QA tester (the report only reads it).
+--- The decoded rows and headers, for the memory report of the development QA tester (the report only reads it).
 ---@return table
 function PriceRows.DebugTable()
-	return cache
+	return { rows = cache, heads = heads }
 end
 
 -- ---------------------------------------------------------------------------
@@ -1028,9 +1098,9 @@ function PriceRows.Same(raw, packed, columns, step)
 		count = count + 1
 		if columns then
 			local id, suffix = SplitKey(key)
-			local a = id and PackedRow.Decode(value, columns)
-			local b = a and ReadCompact(packed, id, suffix)
-			if not b then
+			local a = id and PackedRow.Decode(value, columns) or nil
+			local b = id and a and ReadCompact(packed, id, suffix) or nil
+			if not a or not b then
 				return false
 			end
 			for c = 1, columns do
@@ -1040,7 +1110,7 @@ function PriceRows.Same(raw, packed, columns, step)
 			end
 		else
 			local a, b = PriceRows.DecodeHistory(value), PriceRows.Points(packed, key)
-			if (a == nil) ~= (b == nil) or (a and not (SamePoints(a.hourly, b.hourly) and SamePoints(a.daily, b.daily))) then
+			if (a == nil) ~= (b == nil) or (a and b and not (SamePoints(a.hourly, b.hourly) and SamePoints(a.daily, b.daily))) then
 				return false
 			end
 		end

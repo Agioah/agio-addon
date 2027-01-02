@@ -79,9 +79,9 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Price download: the estimate is the measured constants, in MB, and rounds for the window", function()
 		local cost = PD.COST
-		AssertEq(cost.ownPricesMB, 20, "own faction prices 20 MB")
-		AssertEq(cost.neutralPricesMB, 10, "Blackwater 10 MB")
-		AssertEq(cost.otherPricesMB, 18, "the other faction 18 MB")
+		AssertEq(cost.ownPricesMB, 1.4, "own faction prices 1.4 MB")
+		AssertEq(cost.neutralPricesMB, 0.7, "Blackwater 0.7 MB")
+		AssertEq(cost.otherPricesMB, 1.4, "the other faction 1.4 MB")
 		AssertEq(cost.allItems, 7800, "all items: 7,800")
 		AssertEq(cost.ownItems, 500, "own items: 500")
 		local function History(items, points)
@@ -89,33 +89,33 @@ return function(Test, AssertEq, AssertTrue)
 		end
 
 		-- Recommended: own prices + Blackwater + 30D (48 hourly points and 30 daily) for 500 items.
-		Near(PD.EstimateMB(PD.Preset("recommended")), 20 + 10 + History(500, 78), "Recommended estimate")
+		Near(PD.EstimateMB(PD.Preset("recommended")), 1.4 + 0.7 + History(500, 78), "Recommended estimate")
 		local rec = PD.EstimateParts(PD.Preset("recommended"))
-		Near(rec.pricesMB, 30, "Recommended current prices: own and Blackwater")
+		Near(rec.pricesMB, 2.1, "Recommended current prices: own and Blackwater")
 		Near(rec.historyMB, History(500, 78), "Recommended history part")
 		local recRounded = PD.EstimateRoundedParts(PD.Preset("recommended"))
-		AssertEq(recRounded.pricesMB, 30, "Recommended shows ~30 MB of current prices")
+		AssertEq(recRounded.pricesMB, 2, "Recommended shows ~2 MB of current prices")
 		AssertEq(recRounded.historyBelowMB, true, "its history is below 1 MB: it reads <1 MB")
 		-- Light: own prices + 7D (48 points) for 500 items.
-		AssertEq(PD.EstimateRoundedParts(PD.Preset("light")).pricesMB, 20, "Light shows ~20 MB of current prices")
+		AssertEq(PD.EstimateRoundedParts(PD.Preset("light")).pricesMB, 1, "Light shows ~1 MB of current prices")
 		-- Full: the three houses + 90D (48 + 90 points) for every item with data.
-		Near(PD.EstimateMB(PD.Preset("full")), 20 + 10 + 18 + History(7800, 138), "Full estimate")
+		Near(PD.EstimateMB(PD.Preset("full")), 1.4 + 0.7 + 1.4 + History(7800, 138), "Full estimate")
 		local full = PD.EstimateRoundedParts(PD.Preset("full"))
-		AssertEq(full.pricesMB, 48, "Full shows ~48 MB of current prices")
-		AssertEq(full.historyMB, 15, "Full shows ~15 MB of history")
+		AssertEq(full.pricesMB, 3, "Full shows ~3 MB of current prices")
+		AssertEq(full.historyMB, 5, "Full shows ~5 MB of history")
 		AssertEq(full.historyBelowMB, false, "Full history is a whole number of MB, not <1 MB")
 		-- Only the own faction, no history: the own prices alone, and no history at all (0 MB, not <1 MB).
 		local none = { historyRange = "none", historyItems = "own", houses = { neutral = false, other = false } }
-		AssertEq(PD.EstimateRoundedParts(none).pricesMB, 20, "no history costs the own prices only")
+		AssertEq(PD.EstimateRoundedParts(none).pricesMB, 1, "no history costs the own prices only")
 		AssertEq(PD.EstimateRoundedParts(none).historyMB, 0, "no history shows 0 MB")
 		AssertEq(PD.EstimateRoundedParts(none).historyBelowMB, false, "no history is not <1 MB")
 		-- 1D with all items: 24 hourly points per item.
 		Near(PD.EstimateMB({ historyRange = "1D", historyItems = "all", houses = { neutral = false, other = false } }),
-			20 + History(7800, 24), "1D with all items")
+			1.4 + History(7800, 24), "1D with all items")
 		Near(PD.EstimateParts({ historyRange = "1D", historyItems = "all", houses = { neutral = false, other = false } }).historyMB,
 			History(7800, 24), "1D with all items: the history part")
 		-- A choice that is not valid is estimated with its defaults (Light: own and no Blackwater, 7D of own items).
-		AssertEq(PD.EstimateRoundedParts(nil).pricesMB, 20, "no choice estimates the default")
+		AssertEq(PD.EstimateRoundedParts(nil).pricesMB, 1, "no choice estimates the default")
 		AssertEq(PD.EstimateRoundedParts(nil).historyBelowMB, true, "the default history is below 1 MB")
 	end)
 

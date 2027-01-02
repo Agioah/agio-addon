@@ -59,9 +59,9 @@ rows of each house of the houses file (`ns.PricebookHouses`, file `Agio_Houses/p
 - `Cached(row, ncols)` keeps decoded rows, up to 2,000 per column count in two generations, so a tooltip or a refresh that
   reads the same item decodes it once. The cache is cleared at each publish of an Agio Sync table (`PRICEBOOK_PUBLISHED`).
 
-The market provider reads every row through these functions: the pricebook row of an item (`ReadPricebookItem`), the
-house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and the newest hour of a table
-(`NewestHourOf`). The keys of the rows (the item ids) are read as before, whatever the form of the row.
+These two forms are the raw rows. The market provider does not call these functions itself: it reads every table through
+`Agio.PriceRows`, which uses them for the raw rows and knows the compact form (see "Compact form of the prices" below). The website
+download keeps this packed form and is read with `Agio.PackedRow`.
 
 ## Saved copy of the Agio Sync tables (`Agio.SavedPrices`)
 
@@ -94,8 +94,8 @@ saved variables survive. `Agio/Core/SavedPrices.lua` keeps a copy of each table 
   of another region or ruleset is never read (see "Other realms on demand").
 - **The state of the Agio Sync app** is not known from a copy: a saved `running` is read as no state, so no text says that the app is
   open. The date of the last sync is the saved one.
-- **One table in memory.** The saved global points to the published table, and the loser is released at once. No reader writes in a
-  published table.
+- **One table in memory.** The saved global points to the published table, and the loser is released at once (a raw file of the same day
+  after the comparison of "Compact form of the prices"). No reader writes in a published table.
 - **What is not saved.** Before a table goes in the saved global, its constants are counted (each key, string and number). Lua 5.1
   allows 2^18 in one chunk; the tables of one saved file may use 250,000 together. A table over it, or with a value that the
   client cannot write back (a function, an infinite number), is published and not saved, with a warning. A table is saved whole or not at all.
@@ -107,30 +107,38 @@ saved variables survive. `Agio/Core/SavedPrices.lua` keeps a copy of each table 
 ### The copy of the other realms
 
 - The copy keeps **the realm in use only**: the one of the character that made `Agio_Realms` load. The client writes a saved file from
-  memory, so keeping the realms not in use would keep them in memory until the logout (about 9 MB each, packed). The realms left out
+  memory, so keeping the realms not in use would keep them in memory until the logout (about 4.5 MB each for three houses, in the compact form). The realms left out
   are logged (`pricebook.copy.left_out`, with their region and ruleset). They are still in the files, but after an addon update
   they have no prices until the next sync.
 - The copy of one realm is replaced only by the data of another realm that the player really uses. A session on the realm of the
   current files does not load `Agio_Realms` and leaves the saved file as it is. A character on a realm with no data in the file or in the
-  copy leaves the copy of the other realm in place, packed (one string per house) to take half the memory.
-- `SavedPrices.KEEP_OTHER_REALMS` (`false`) makes the copy keep every realm, the ones not in use packed.
+  copy leaves the copy of the other realm in place, in the compact form (at most about 4.5 MB for three houses).
+- `SavedPrices.KEEP_OTHER_REALMS` (`false`) makes the copy keep every realm.
 
 ### Logs of the copy
 
 `pricebook.published` carries the kind, the rows, the origin (`file`, `copy` or `mixed`), the date and the duration.
 `pricebook.copy.refused` (kind and reason) says why a copy was not used, `pricebook.copy.not_saved` why a table was not saved, and
-`pricebook.copy.left_out` which realms were left out.
+`pricebook.copy.left_out` which realms were left out. `pricebook.rows.refused` names compact rows that are broken or of an unknown form, `pricebook.pack.refused` a
+table that stays raw and why, `pricebook.pack.rows` each table that was packed or found equal to the copy, and `pricebook.pack.done` the time of a folder: the
+total, the frames and the longest frame.
 
 ## Compact form of the prices (`Agio.PriceRows`)
 
 The rows of a house and the history exist in two forms. The **raw** form is the one Agio Sync has always written (one text or table per
 item). The **compact** form takes about a fifth of the memory. `Agio/Core/PriceRows.lua` is the only file of the addon that knows
 the compact form; every reader asks it for a row, a field, the list of items, the count or the points of an item, and gets the same answer
-from both forms.
+from both forms. Its callers are the market provider (the row of an item, the units sold, the newest hour, the item lists, the history of an
+item), the pricebook registry (the counts) and `Agio.SavedPrices` (the checks, the packing and the comparison).
 
+- **Reading.** A row is found by a search of its block, then of its key in the block. Three bounded caches keep it as fast as the raw form: the
+  decoded rows (2,000 in two generations), the decoded headers of the blocks (256 in two generations, about 1 KB each) and the place of
+  the last row, for the scans in the order of the ids. A publish empties them.
 - **Three inputs, one answer.** The addon accepts the raw files, the compact files and its saved copy. Compact rows are used as they
   are. Raw rows are packed by the addon.
-- **Packing in the background.** It runs in steps of at most 3 ms per frame and stops in combat. Until it ends, the readers use the raw rows.
+- **Raw files stay supported at least until 1.0.0** (owner decision, 2027-01-02). A player may never update Agio Sync, so everything here works with
+  raw files only, in both raw forms (table rows and packed strings): the prices, the other houses, the history, the realm files, and the saved copy made from them.
+- **Packing in the background.** It runs in `Agio.FrameJobs`, in steps of about 3 ms per frame, and stops in combat. Until it ends, the readers use the raw rows.
   The change is one assignment (`items.data`, `data` of a house, or `items` of the history), so no reader sees half of it.
 - **The saved copy** is written with the packed table when the packing of its folder has ended. A logout or a reload before that
   keeps the copy of before, whole.
@@ -254,7 +262,7 @@ download (`Agio.WebPrices`). They compete with one rule, and one source answers 
   day without an hour never wins or loses against an hour of the same day: the order decides. A source without any date keeps its place
   in the order.
 - **One place.** The file and the copy are compared when the table is published (see above). The market provider then compares the
-  result with the website download (`HouseSource`, and `OwnSource` for the own house) once per publish or resolved realm, not at each
+  result with the website download (`WebAnswers`, `OwnWebHouse` for the own house and `HistorySource` for the history) once per publish or resolved realm, not at each
   price read. Every reader asks there: the prices, the units sold per day, the item lists, the dates, the statistics and the source.
 - **No mix.** An item that the winner does not have is not looked up in the losers. Another desktop app's data stays the fallback
   for an item without a price.
@@ -767,11 +775,11 @@ file. Its names are a contract with Agio Sync:
 - Presets (the Welcome's choices): `light` (7D, own, Blackwater off, other faction off), `recommended` (30D, own, Blackwater on)
   and `full` (90D, all, Blackwater on, other faction on). `light` is the default (`PriceDownload.Defaults`, the value of a fresh
   profile and of an invalid field).
-- Memory estimate (approximate, from the in-game memory report). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
-  `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 20 MB, Blackwater about 10 MB, the
-  other faction about 18 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each
-  part to whole MB for the windows ("Current prices ~30 MB · History ~1 MB"); a history above zero and below 1 MB reads "<1 MB".
-  The history costs about 0.15 KB per item plus about 13.5 bytes per point: `1D` has 24 points, `7D` 48, and a daily range 48 plus
+- Memory estimate (approximate: the rows of the in-game memory report, with the measured sizes of the compact form). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
+  `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 1.4 MB, Blackwater about 0.7 MB, the
+  other faction about 1.4 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each
+  part to whole MB for the windows ("Current prices ~2 MB · History <1 MB"); a history above zero and below 1 MB reads "<1 MB".
+  The history costs about 0.06 KB per item plus about 4.8 bytes per point: `1D` has 24 points, `7D` 48, and a daily range 48 plus
   one per day (`all` is about 7,800 items with data, `own` 500 items).
 - The preference is edited in Configuration > Data (only while Agio Sync is present) and by the Welcome's price step; see
   `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`. The addon writes the preference only; the download itself is done by Agio Sync,
@@ -865,7 +873,9 @@ the history, the houses file (`GetHouseItemPrices`, the scope check) and the rea
 `tests/saved_prices.lua` covers the saved copy: the winner of each kind, an update, the limits, the realms, the load order and the
 memory. Its sessions run the client's load order with the files of the package and compare the player's own saved data byte for
 byte. `tests/house_source.lua` covers the choice between the file, the copy and the website download. `scripts/saved_copy_bench.lua`
-measures load time, memory and file size with synthetic data of a real size, and proves in stock Lua 5.1 that the saved files load.
+measures load time, memory, file size, packing and reading with synthetic data of a real size, and proves in stock Lua 5.1 that the saved files load.
+`tests/price_rows.lua` covers the compact form: the vectors of the contract, random tables against the raw readers, the values that do
+not fit, the broken rows and the history. `tests/memory_budget.lua` keeps three houses and the history under 10 MB.
 `tests/packed_rows.lua` covers the packed rows (`Core/PackedRow.lua`: the empty and missing fields, the decimals, `Field`, the
 bounded cache), the same reads from table rows and from packed rows, and the packed `houseLatest` round trip.
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
