@@ -2904,7 +2904,7 @@ Add("deals_deposit_unknown", "t_deals_deposit_unknown", function(ctx)
 	DealsMarkScene(ctx, "horde", 6, 47500, true)
 end)
 
--- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil. The turn is spent unless `freeTurn` is true.
+-- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil. Agio knows the turn as spent unless `freeTurn`.
 local function FullScanStateScene(ctx, mode, ended, freeTurn)
 	local scanner = Agio.AuctionScanner
 	local f = AHWindow(ctx)
@@ -2943,11 +2943,11 @@ Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
 end)
 
 Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
-	FullScanStateScene(ctx, "timeout")
+	FullScanStateScene(ctx, "timeout", { outcome = "timeout", offerPageScan = true }, true)
 end)
 
-Add("fullscan_timeout_free_turn", "t_fullscan_timeout_free_turn", function(ctx)
-	FullScanStateScene(ctx, "timeout", { outcome = "timeout" }, true)
+Add("fullscan_closed_free_turn", "t_fullscan_closed_free_turn", function(ctx)
+	FullScanStateScene(ctx, "closed", nil, true)
 end)
 
 Add("fullscan_continue_pages", "t_fullscan_continue_pages", function(ctx)
