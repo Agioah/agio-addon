@@ -557,10 +557,26 @@ local function StartSession()
 		recording = nil,
 		prevRecording = Store.GetLatestRecording(),
 	}
+	local queue = {}
+	local short = Registry.ShortChecks()
+	for i = 1, #short do
+		queue[#queue + 1] = short[i]
+	end
+	local ahGate = _G.Agio and _G.Agio.AH and _G.Agio.AH.Gate or nil
+	local ahOpen = ahGate and type(ahGate.IsAHOpen) == "function" and ahGate.IsAHOpen() == true or false
+	if ahOpen then
+		local flows = Registry.FlowChecks()
+		for i = 1, #flows do
+			queue[#queue + 1] = flows[i]
+		end
+	end
 	local lines = {}
-	local checkOut = Runner.RunChecks(Registry.ShortChecks())
+	local checkOut = Runner.RunChecks(queue)
 	if checkOut and checkOut ~= "" then
 		lines[#lines + 1] = checkOut
+	end
+	if not ahOpen then
+		lines[#lines + 1] = Colour("dim", Strings.T("qa_open_ah_flows"))
 	end
 	local rec = LT.Recorder
 	if rec and type(rec.Start) == "function" then

@@ -40,6 +40,62 @@ local TABLE = {
 		es = "Ya hay una prueba en espera. Escribe /ag qa para terminarla y ver todo.",
 		en = "A check is already waiting. Type /ag qa to finish and see everything.",
 	},
+	qa_open_ah_flows = {
+		es = "Abre la Casa de Subastas y escribe /ag qa para incluir los flujos.",
+		en = "Open the Auction House and type /ag qa to include the flows.",
+	},
+	flow_ah_closed = {
+		es = "La Casa de Subastas se cerro.",
+		en = "The Auction House closed.",
+	},
+	flow_waiting = {
+		es = "Ejecutando %s...",
+		en = "Running %s...",
+	},
+	flow_no_sell_item = {
+		es = "No hay objetos vendibles en las bolsas.",
+		en = "No sellable item in the bags.",
+	},
+	desc_group_flows = {
+		es = "Flujos reales de solo lectura en la Casa de Subastas.",
+		en = "Read-only live Auction House flows.",
+	},
+	desc_flow_search_text = {
+		es = "Busca un objeto comun por texto y compara filas con el cliente.",
+		en = "Searches a common item by text and compares rows with the client.",
+	},
+	desc_flow_multi_search = {
+		es = "Busca varios objetos por clave y verifica que ninguno falte.",
+		en = "Searches several items by key and verifies none is missing.",
+	},
+	desc_flow_category_pages = {
+		es = "Navega una categoria y pide otra pagina sin perder ni duplicar.",
+		en = "Browses a category and loads another page with no lost or doubled keys.",
+	},
+	desc_flow_offers_order = {
+		es = "Compara ofertas con el cliente y verifica inversion de orden.",
+		en = "Compares offers with the client and checks sort reversal.",
+	},
+	desc_flow_refresh = {
+		es = "Refresca y verifica respuesta nueva y boton libre.",
+		en = "Refreshes and verifies a new answer and free button.",
+	},
+	desc_flow_sell_read = {
+		es = "Lee un objeto de las bolsas y compara el precio sugerido en solo lectura.",
+		en = "Reads a bag item and compares the suggested price (read-only).",
+	},
+	desc_flow_my_auctions = {
+		es = "Compara Mis Subastas con el numero del cliente.",
+		en = "Compares My Auctions with the client count.",
+	},
+	desc_flow_sniper = {
+		es = "Corre Sniper hasta 30 s, lo detiene y prueba una busqueda despues.",
+		en = "Runs Sniper up to 30 s, stops it, and checks a follow-up search.",
+	},
+	desc_flow_cleanup = {
+		es = "Verifica que no quede ninguna peticion ni espera abierta.",
+		en = "Verifies no request or wait is left open.",
+	},
 	cost_free = {
 		es = "gratis",
 		en = "free",

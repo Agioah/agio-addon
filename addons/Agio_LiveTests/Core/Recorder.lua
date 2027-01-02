@@ -216,6 +216,7 @@ local function RecordLine(tag, text)
 end
 
 -- Request formatters (chosen scalar fields only, never free text or whole payloads).
+---@type { name: string, format: fun(a1?: any, a2?: any, a3?: any, a4?: any, a5?: any): string }[]
 local HOOK_SPECS = {
 	{
 		name = "SendBrowseQuery",

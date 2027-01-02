@@ -70,6 +70,7 @@ function Registry.RegisterCheck(def)
 		usesDBCopy = def.usesDBCopy ~= false,
 		needsAHOpen = def.needsAHOpen == true,
 		byNameOnly = def.byNameOnly == true,
+		isFlow = def.isFlow == true,
 		code = code,
 		run = def.run,
 	}
@@ -125,12 +126,24 @@ function Registry.Groups()
 	return groups
 end
 
---- The checks `all` runs: free of a Full Scan turn and short.
+--- The checks `all` runs: free of a Full Scan turn and short (excluding live AH flows).
 ---@return LTLiveCheck[]
 function Registry.ShortChecks()
 	local out = {}
 	for i = 1, #checks do
-		if not checks[i].needsScanTurn and not checks[i].byNameOnly then
+		if not checks[i].needsScanTurn and not checks[i].byNameOnly and not checks[i].isFlow then
+			out[#out + 1] = checks[i]
+		end
+	end
+	return out
+end
+
+--- The read-only live Auction House flows (run after short checks when the AH is open).
+---@return LTLiveCheck[]
+function Registry.FlowChecks()
+	local out = {}
+	for i = 1, #checks do
+		if checks[i].isFlow then
 			out[#out + 1] = checks[i]
 		end
 	end
