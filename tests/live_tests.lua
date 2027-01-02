@@ -1661,6 +1661,7 @@ return function(Test, AssertEq, AssertTrue)
 			GetOwnedAuctionInfo = function(idx) return clientOwned[idx] end,
 		}
 
+		local sentListeners = {}
 		local agio = {
 			VERSION = "0.19.0",
 			db = { uiLanguage = "en", ahQtyUnit = "units", sniperMaxPct = 80, sniperMaxCrowdLots = 5 },
@@ -1684,6 +1685,8 @@ return function(Test, AssertEq, AssertTrue)
 					IsBusy = function() return busy end,
 					HasWaitingUser = function() return opts.waitingUser == true end,
 					IsPurchaseHeld = function() return opts.purchaseHeld == true end,
+					IsReadyToSend = function() return not Throttled() end,
+					OnRequestSent = function(fn) sentListeners[#sentListeners + 1] = fn end,
 				},
 				Api = {
 					MakeItemKey = function(id, lvl, suf) return { itemID = id, itemLevel = lvl or 0, itemSuffix = suf or 0 } end,
@@ -1751,6 +1754,9 @@ return function(Test, AssertEq, AssertTrue)
 						sent[#sent + 1] = "refresh"
 						if not opts.refreshSendsNothing then
 							ledgerSent = ledgerSent + 1
+							for i = 1, #sentListeners do
+								sentListeners[i]("refresh")
+							end
 						end
 						return true
 					end,
@@ -1991,7 +1997,11 @@ return function(Test, AssertEq, AssertTrue)
 			ownedList = { { id = 1, qty = 5, unitPrice = 999, totalPrice = 4995 } },
 			clientOwned = { { auctionID = 1, quantity = 5, buyoutAmount = 100 } },
 		}, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned price fails")
-		AssertEq(RunFlow("flow-sniper", { sniperNeverAsks = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "sniper never asked fails")
+		AssertEq(RunFlow("flow-sniper", { sniperNeverAsks = true }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- foreign answer ignored before sniper asked
+			e.advance(31)
+			e.pump(31)
+		end).status, "fail", "sniper never asked fails")
 		AssertEq(RunFlow("flow-cleanup", { waitingUser = true }).status, "fail", "leftover waiting request fails")
 		AssertEq(RunFlow("flow-search-text", nil, function(e) e.fire("AUCTION_HOUSE_CLOSED") end).status, "stopped", "AH close stops cleanly")
 

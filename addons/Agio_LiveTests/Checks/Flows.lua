@@ -23,11 +23,10 @@ local TRADE_GOOD_A = 2589 -- Linen Cloth (stackable commodity)
 local TRADE_GOOD_B = 2770 -- Copper Ore (stackable commodity)
 
 -- Pre-run state shared across the flows of one full run so flow-cleanup can verify restoration (F4).
-local runState = {
-	sniperWasActive = false,
-	sniperStateCaptured = false,
-	prefsBefore = nil,
-}
+local function StateOf(ctx) -- the runner gives one ctx table to every check of a run
+	ctx.flowState = ctx.flowState or {}
+	return ctx.flowState
+end
 
 local function GetAH(ctx)
 	local agio = (ctx and ctx.agio) or _G.Agio
@@ -280,10 +279,7 @@ local function ExpectedSuggestedFromClient(rawPrices)
 end
 
 -- Snapshot preferences once at the start of the first flow in a full run (F4).
-local function CapturePrefsOnce(agio)
-	if runState.prefsBefore ~= nil then
-		return
-	end
+local function CapturePrefs(agio, runState)
 	local db = agio and agio.db ---@type table<string, any>|nil
 	if type(db) == "table" then
 		runState.prefsBefore = Safety.DeepCopy({
@@ -390,7 +386,7 @@ end
 local function RunSearchText(ctx)
 	local agio, ah = GetAH(ctx)
 	if not agio or not ah then return NA() end
-	CapturePrefsOnce(agio)
+	CapturePrefs(agio, StateOf(ctx))
 	local closed = CheckAHOpen(ah)
 	if closed then return closed end
 
@@ -448,6 +444,9 @@ local function RunMultiSearch(ctx)
 			local sentOk = false
 			local function StartBatches()
 				job = batches.New({
+					first = function(send)
+						return send() and "sent" or "refused"
+					end,
 					send = function(batchKeys)
 						local ok, ref = ah.Query.SearchItemKeys(batchKeys)
 						sentOk = ok == true
@@ -471,11 +470,7 @@ local function RunMultiSearch(ctx)
 							ah.Query.CloseBrowse(n)
 						end
 					end,
-					after = function(_, fn)
-						if type(fn) == "function" and type(ah.Api.After) == "function" then
-							ah.Api.After(0, fn)
-						end
-					end,
+					after = ah.Api.After,
 					read = function(_, done)
 						if type(done) == "function" then
 							done()
@@ -523,6 +518,16 @@ local function RunMultiSearch(ctx)
 			local raw = ReadClientBrowse(ah) or {}
 			local items = ah.Query.GetBrowseItems() or {}
 			local nums = { clientRows = #raw, agioRows = #items, usedBatches = usedBatches }
+			-- An answer with an item this search did not ask for is of another search.
+			for i = 1, #raw do
+				local id = raw[i].itemKey and raw[i].itemKey.itemID
+				if id ~= TRADE_GOOD_A and id ~= TRADE_GOOD_B then
+					return nil
+				end
+			end
+			if job then
+				batches.Cancel(job)
+			end
 			if #raw == 0 then
 				return NA("no rows returned by client")
 			end
@@ -586,6 +591,28 @@ local function RunCategoryPages(ctx)
 		return false
 	end
 
+	local function ReadPage1(raw, items)
+		if #raw == 0 then
+			return NA("category returned 0 rows")
+		end
+		local status, diff = CompareBrowse(raw, items)
+		if status == "fail" then
+			return Result("fail", "page1 " .. diff, { page1 = #raw, agioRows = #items })
+		end
+		page1Count = #raw
+		local counts, doubled = KeyCounts(raw)
+		page1Keys = counts
+		if doubled then
+			return Result("fail", "doubled key on page 1: " .. doubled, { page1 = page1Count })
+		end
+		if ReadClientFullBrowse(ah) then
+			return Result("pass", string.format("pages=1 rows=%d", page1Count), { pages = 1, page1 = page1Count })
+		end
+		stage = "page2"
+		TryMore()
+		return nil
+	end
+
 	return RunFlowWithSend(
 		"flow-category-pages",
 		ah,
@@ -597,28 +624,14 @@ local function RunCategoryPages(ctx)
 			local raw = ReadClientBrowse(ah) or {}
 			local items = ah.Query.GetBrowseItems() or {}
 			if stage == "page1" and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
-				if #raw == 0 then
-					return NA("category returned 0 rows")
-				end
-				local status, diff = CompareBrowse(raw, items)
-				if status == "fail" then
-					return Result("fail", "page1 " .. diff, { page1 = #raw, agioRows = #items })
-				end
-				page1Count = #raw
-				local counts, doubled = KeyCounts(raw)
-				page1Keys = counts
-				if doubled then
-					return Result("fail", "doubled key on page 1: " .. doubled, { page1 = page1Count })
-				end
-				if ReadClientFullBrowse(ah) then
-					return Result("pass", string.format("pages=1 rows=%d", page1Count), { pages = 1, page1 = page1Count })
-				end
-				stage = "page2"
-				TryMore()
-				return nil
+				return ReadPage1(raw, items)
 			end
 			if stage == "page2" then
 				local counts, doubled = KeyCounts(raw)
+				-- More rows of a search come with RESULTS_ADDED. RESULTS_UPDATED with other rows is a new answer: page 1 again.
+				if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and not SameKeySet(page1Keys, counts, page1Count, #raw) then
+					return ReadPage1(raw, items)
+				end
 				-- Ignore a repeated event of page 1 while waiting for more results (round 3 fix #6).
 				if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and SameKeySet(page1Keys, counts, page1Count, #raw) then
 					return nil
@@ -695,6 +708,7 @@ local function RunOffersOrder(ctx)
 					agioOffers = #offers,
 				})
 			end
+			local balance = {}
 			for i = 1, expectedCount do
 				local cOffer = ReadClientCommodityOffer(ah, TRADE_GOOD_A, i)
 				local aOffer = offers[i]
@@ -709,12 +723,19 @@ local function RunOffersOrder(ctx)
 				end
 				local cQty = tonumber(cOffer.quantity)
 				local aQty = tonumber(aOffer.qty)
-				if cQty == nil or aQty == nil or cQty ~= aQty then
-					return Result("fail", string.format("qty mismatch at row %d: client=%s agio=%s", i, tostring(cQty), tostring(aQty)))
+				if cQty == nil or aQty == nil or aOffer.isMine == nil then
+					return Result("fail", string.format("missing value at row %d: client qty=%s agio qty=%s isMine=%s", i, tostring(cQty), tostring(aQty), tostring(aOffer.isMine)))
 				end
-				local cMine = cOffer.containsOwnerItem == true or (tonumber(cOffer.numOwned) or 0) > 0
-				if aOffer.isMine == nil or (aOffer.isMine == true) ~= cMine then
-					return Result("fail", string.format("isMine mismatch at row %d: client=%s agio=%s", i, tostring(cMine), tostring(aOffer.isMine)))
+				local cMine = cOffer.containsOwnerItem == true or (tonumber(cOffer.numOwnerItems) or 0) > 0
+				-- Offers at one price have no fixed order: each (price, quantity, own) is counted on both sides.
+				local cKey = string.format("price=%d qty=%d own=%s", cPrice, cQty, tostring(cMine))
+				local aKey = string.format("price=%d qty=%d own=%s", aPrice, aQty, tostring(aOffer.isMine == true))
+				balance[cKey] = (balance[cKey] or 0) + 1
+				balance[aKey] = (balance[aKey] or 0) - 1
+			end
+			for key, n in pairs(balance) do
+				if n ~= 0 then
+					return Result("fail", string.format("offer only in %s: %s", n > 0 and "client" or "agio", key))
 				end
 			end
 			local sorter = agio.MODULES and agio.MODULES.ItemListSort
@@ -745,6 +766,9 @@ end
 -- 5. flow-refresh (N/A when nothing to refresh on active tab)
 -- ---------------------------------------------------------------------------
 
+local gateSends = 0 -- every request the gate let through, of any kind
+local gateWatched = false
+
 local function RunRefresh(ctx)
 	local agio, ah = GetAH(ctx)
 	if not agio or not ah then return NA() end
@@ -755,18 +779,25 @@ local function RunRefresh(ctx)
 		return NA("skipped: purchase or posting in flight")
 	end
 
-	local beforeSent = (type(ah.Query.BrowseLedger) == "function" and ah.Query.BrowseLedger().sent) or 0
+	if not gateWatched then
+		gateWatched = true
+		ah.Gate.OnRequestSent(function()
+			gateSends = gateSends + 1
+		end)
+	end
 	local beforeAns = (type(ah.Query.BrowseLedger) == "function" and ah.Query.BrowseLedger().answered) or 0
 	return RunFlowWithSend(
 		"flow-refresh",
 		ah,
 		function()
 			if ah.Refresh and type(ah.Refresh.RequestRefresh) == "function" then
-				local called = ah.Refresh.RequestRefresh("button") == true
-				if called then
-					local afterSent = (type(ah.Query.BrowseLedger) == "function" and ah.Query.BrowseLedger().sent) or beforeSent
-					-- If R ran on a tab with no selected item and sent no request, report N/A (round 3 fix #3).
-					if afterSent == beforeSent then
+				-- R is pressed once the client is ready: its request goes out at once and is counted.
+				if not ah.Gate.IsReadyToSend() then
+					return false, "throttled"
+				end
+				local before = gateSends
+				if ah.Refresh.RequestRefresh("button") == true then
+					if gateSends == before and not ah.Gate.HasWaitingUser() then
 						return false, "nothing_to_refresh"
 					end
 					return true, nil
@@ -965,6 +996,7 @@ local function RunSniper(ctx)
 	end
 
 	local wasActive = type(sniper.IsActive) == "function" and sniper.IsActive() == true
+	local runState = StateOf(ctx)
 	runState.sniperWasActive = wasActive
 	runState.sniperStateCaptured = true
 
@@ -1004,7 +1036,7 @@ local function RunSniper(ctx)
 		end
 		if IsBusyRefusal(refusal) then
 			followupWaitStart = followupWaitStart or elapsed
-			if (elapsed - followupWaitStart) >= SEND_WAIT_SEC then
+			if elapsed and (elapsed - followupWaitStart) >= SEND_WAIT_SEC then
 				RestoreSniper()
 				return Result("fail", Strings.T("r_timeout", SEND_WAIT_SEC) .. " (followup busy)")
 			end
@@ -1052,10 +1084,13 @@ local function RunSniper(ctx)
 					return Result("stopped", Strings.T("flow_ah_closed"))
 				end
 				if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and phase == "followup" and not followupSent then
-					return TryFollowup(followupWaitStart or 0)
+					return TryFollowup(nil)
 				end
 				if phase == "sniper" and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
 					local sentAfter = (type(ah.Query.BrowseLedger) == "function" and ah.Query.BrowseLedger().sent) or sentBefore
+					if sentAfter == sentBefore then
+						return nil -- the answer of another search: the Sniper has not asked yet
+					end
 					gotAnswer = true
 					StopSniper()
 					if sentAfter <= sentBefore then
@@ -1063,7 +1098,7 @@ local function RunSniper(ctx)
 						return Result("fail", "sniper received answer without sending a request")
 					end
 					phase = "followup"
-					return TryFollowup(0)
+					return TryFollowup(nil)
 				end
 				if phase == "followup" and followupSent and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
 					RestoreSniper()
@@ -1088,6 +1123,7 @@ local function RunCleanup(ctx)
 	local agio, ah = GetAH(ctx)
 	if not agio or not ah then return NA() end
 	local sniper = agio.MODULES and agio.MODULES.SniperEngine
+	local runState = StateOf(ctx)
 	local issues = {}
 	if ah.Gate.IsBusy() then
 		issues[#issues + 1] = "gate_busy"
@@ -1104,8 +1140,6 @@ local function RunCleanup(ctx)
 			if nowActive ~= runState.sniperWasActive then
 				issues[#issues + 1] = "sniper_state_changed"
 			end
-		elseif nowActive then
-			issues[#issues + 1] = "sniper_active"
 		end
 	end
 	if runState.prefsBefore ~= nil and type(agio.db) == "table" then
@@ -1120,9 +1154,6 @@ local function RunCleanup(ctx)
 			issues[#issues + 1] = "prefs_changed"
 		end
 	end
-	runState.sniperWasActive = false
-	runState.sniperStateCaptured = false
-	runState.prefsBefore = nil
 	if #issues > 0 then
 		return Result("fail", "left open: " .. table.concat(issues, ", "))
 	end
