@@ -74,6 +74,8 @@ $manifest = [ordered]@{
         houses    = [ordered]@{ min = 1; max = 2 }
         history   = [ordered]@{ min = 1; max = 2 }
     }
+    # The compact price files this addon reads (docs/spec/02, "Compact format 1"). Without it Agio Sync writes the raw ones.
+    packed_format    = 1
     files            = $files
 }
 

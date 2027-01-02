@@ -134,6 +134,13 @@ function Sync.OnFeatureChange(feature, fn)
 	end)
 end
 
+--- The time of a status table: its last check, or its last sync when that is later. 0 without either.
+---@param status table
+---@return number  unix seconds
+function Sync.StatusTime(status)
+	return math.max(PositiveTime(status.last_check_unix) or 0, PositiveTime(status.last_sync_unix) or 0)
+end
+
 -- The age boundary the presence is scheduled for: the moment after which the last sync is older than MAX_AGE_SECONDS.
 -- nil when no boundary check is pending.
 local boundaryAt = nil

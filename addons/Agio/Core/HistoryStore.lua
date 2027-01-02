@@ -255,6 +255,8 @@ function HistoryStore.Ensure(reason)
 	local ok, loaded, why = Agio.SafeCall("history", "load.call", load, HistoryStore.ADDON_NAME)
 	local durMs = math.max(0, NowMs() - t0)
 	if HistoryStore.IsLoaded() then
+		-- The price history of Agio Sync that this addon carries, against its saved copy.
+		Agio.SavedPrices.Settle(HistoryStore.ADDON_NAME)
 		Agio.Log("info", "history", "load.done", "Price history addon loaded", {
 			reason = reason,
 			addon = HistoryStore.ADDON_NAME,

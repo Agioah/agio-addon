@@ -78,10 +78,6 @@ local wideKeyCache = nil           -- folded name -> NormalizeWide key (built la
 local indexState = nil              -- nil, "building" or "ready"
 local indexEpoch = 0                -- every reset of the index increments it; an index job of an old epoch stops
 
-local jobs = {}                     -- frame jobs (coroutines), first in first out
-local jobScheduled = false
-local sliceStart = 0
-
 -- ---------------------------------------------------------------------------
 -- Clock and client helpers
 -- ---------------------------------------------------------------------------
@@ -93,15 +89,6 @@ local function Clock()
 		return _G.GetTime()
 	end
 	return 0
-end
-
---- The client's frame profiler in milliseconds (debugprofilestop), or the clock in milliseconds without it.
----@return number
-local function Millis()
-	if type(_G.debugprofilestop) == "function" then
-		return _G.debugprofilestop()
-	end
-	return Clock() * 1000
 end
 
 --- Seconds since startClock, rounded to the millisecond (0 without a start).
@@ -475,83 +462,12 @@ local function LocaleStale()
 end
 
 -- ---------------------------------------------------------------------------
--- Frame jobs: a job is a coroutine that yields when its frame's time slice is used up.
+-- Frame jobs (Agio.FrameJobs): the long work, in slices of JOB_BUDGET_MS.
 -- ---------------------------------------------------------------------------
 
---- Inside a job: yields the frame when this frame's time slice is used up. Jobs call it every CHUNK steps.
-local function Pace()
-	if Millis() - sliceStart >= JOB_BUDGET_MS then
-		coroutine.yield()
-	end
-end
-
-local ScheduleJobs
-
---- Runs the first job for one slice. A job whose valid() is false is dropped (its onAbort runs); a failing job is
---- logged and dropped; a finished job runs its onDone.
-local function RunSlice()
-	local job = jobs[1]
-	if not job then
-		return
-	end
-	if not job.valid() then
-		table.remove(jobs, 1)
-		Agio.Log("debug", LOG, "job.aborted", "Catalog job dropped: its index is over", { job = job.name })
-		if job.onAbort then
-			job.onAbort()
-		end
-		return
-	end
-	sliceStart = Millis()
-	local ok, err = coroutine.resume(job.co)
-	if not ok then
-		table.remove(jobs, 1)
-		Agio.Log("error", LOG, "job.failed", "Catalog job failed", { job = job.name, error = tostring(err) })
-		if job.onAbort then
-			job.onAbort()
-		end
-		return
-	end
-	if coroutine.status(job.co) == "dead" then
-		table.remove(jobs, 1)
-		Agio.SafeCall(LOG, "job.done." .. job.name, job.onDone)
-	end
-end
-
---- Runs the jobs on the next frames. Without the client's timer (offline tools) they run to the end at once.
-ScheduleJobs = function()
-	if #jobs == 0 or jobScheduled then
-		return
-	end
-	if HasTimer() then
-		jobScheduled = true
-		_G.C_Timer.After(0, function()
-			jobScheduled = false
-			RunSlice()
-			ScheduleJobs()
-		end)
-	else
-		while #jobs > 0 do
-			RunSlice()
-		end
-	end
-end
-
----@param name string
----@param body fun() the work; calls Pace() between chunks
----@param onDone fun()|nil
----@param valid fun(): boolean|nil false when the job no longer applies (default: always valid)
----@param onAbort fun()|nil
-local function StartJob(name, body, onDone, valid, onAbort)
-	jobs[#jobs + 1] = {
-		name = name,
-		co = coroutine.create(body),
-		onDone = onDone,
-		valid = valid or function() return true end,
-		onAbort = onAbort,
-	}
-	ScheduleJobs()
-end
+local jobs = Agio.FrameJobs.New({ log = LOG, budgetMs = JOB_BUDGET_MS })
+-- Inside a job: yields the frame when this frame's time slice is used up. Jobs call it every CHUNK steps.
+local Pace, StartJob = jobs.Pace, jobs.Start
 
 -- ---------------------------------------------------------------------------
 -- Requests
@@ -1232,7 +1148,7 @@ end
 
 --- Test hook: forgets the session state of this module (requests, seeds, index). It does not touch the saved table.
 function ItemCatalog.ResetForTests()
-	jobs, jobScheduled = {}, false
+	jobs.Reset()
 	ResetIndex()
 	ResetRequests()
 end

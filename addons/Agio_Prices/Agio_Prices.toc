@@ -17,6 +17,7 @@
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
 ## Group: Agio
 ## Dependencies: Agio
+## SavedVariables: AgioPricesCopy
 
 pricebook_active.lua
 pricebook_status.lua

@@ -20,6 +20,12 @@ What changed for players in each version. The section of a version is also its t
 - The marks under the chart say what each line is when you hover them; a click hides or shows it (#266).
 - The marks are hidden while the chart has no history. In a narrow panel or with large text the house prices become three
   rows, so a price is never cut, and the period picker moves under its label (#266).
+- An addon update no longer leaves you without the prices and the history of Agio Sync: Agio keeps a copy of its own and uses it,
+  with its real date, until the next sync. The update that brings this still empties them once (#249).
+- If you play on several realms, that copy holds the realm Agio Sync is on and the last other realm you used (#249).
+- The prices and the history of Agio Sync take much less memory. Agio packs them in the background after a sync, a little at a time and never
+  in combat, and the memory shown in the settings is corrected (#250).
+- With both Agio Sync and the website download, each auction house shows the newest of the two (#249).
 
 ### Deals
 

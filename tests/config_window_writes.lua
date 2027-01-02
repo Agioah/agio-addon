@@ -16,6 +16,7 @@ return function(Test, AssertEq, AssertTrue)
 		"Agio_Deals/Agio_Deals.toc",
 		"Agio_Farm/Agio_Farm.toc",
 		"Agio_History/Agio_History.toc",
+		"Agio_HistoryCopy/Agio_HistoryCopy.toc",
 		"Agio_Houses/Agio_Houses.toc",
 		"Agio_Import/Agio_Import.toc",
 		"Agio_Mail/Agio_Mail.toc",
