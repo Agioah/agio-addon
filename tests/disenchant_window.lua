@@ -333,4 +333,137 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end)
 	end)
+
+	Test("disenchant window: exact variant pricing holds across real readers while general read keeps blended fallback", function()
+		local origIsDe = Catalog.IsDisenchantable
+		local origDescribe = Disenchant.Describe
+		local origGetCurrent = Agio.Characters.GetCurrent
+		local origGetCVar = _G.GetCVar
+		local origTime = _G.time
+		local origPbGet = Agio.Pricebook.Get
+		local now = 1767000000
+		local hour = math.floor(now / 3600)
+		local dayStr = "!%Y-%m-%d"
+		local todayStr = os.date(dayStr, now)
+		local P_ID, V_POS_NONE, V_NEG_NONE, V_POS_HI, V_NEG_HI, V_LOW = 800020, 1204, -5, 1205, -6, 1206
+		local DE_VAL = 50000 -- 5g
+
+		Catalog.IsDisenchantable = function(id)
+			if id == P_ID then
+				return true, nil, { quality = 2, itemLevel = 45, classID = 4 }
+			end
+			return false, "class", nil
+		end
+		Disenchant.Describe = function(id)
+			if id == P_ID then
+				return { state = "estimated", value = DE_VAL, count = 0, skill = { required = 100, player = 225 } }
+			end
+			return { state = "nodata", value = nil, count = 0, skill = { required = 100, player = 225 } }
+		end
+		Agio.Characters.GetCurrent = function()
+			return { faction = "Horde", realm = "Normal" }
+		end
+		_G.GetCVar = function(name)
+			return name == "Portal" and "US" or nil
+		end
+		_G.time = function()
+			return now
+		end
+
+		local function CheckPlan(label)
+			local bags = {
+				Item({ slot = 1, itemID = P_ID, itemGUID = "R1", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Pos Unpriced]|h"):format(P_ID, V_POS_NONE), name = "Pos Unpriced" }),
+				Item({ slot = 2, itemID = P_ID, itemGUID = "R2", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Neg Unpriced]|h"):format(P_ID, V_NEG_NONE), name = "Neg Unpriced" }),
+				Item({ slot = 3, itemID = P_ID, itemGUID = "R3", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Pos Expensive]|h"):format(P_ID, V_POS_HI), name = "Pos Expensive" }),
+				Item({ slot = 4, itemID = P_ID, itemGUID = "R4", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Neg Expensive]|h"):format(P_ID, V_NEG_HI), name = "Neg Expensive" }),
+				Item({ slot = 5, itemID = P_ID, itemGUID = "R5", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Cheap Variant]|h"):format(P_ID, V_LOW), name = "Cheap Variant" }),
+			}
+			local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+			AssertEq(plan.excluded.noPrice, 2, label .. ": pos+neg unpriced excluded")
+			AssertEq(plan.excluded.ahHigher, 2, label .. ": pos+neg 500g excluded")
+			AssertEq(#plan.items, 1, label .. ": only cheap variant listed")
+			AssertEq(plan.items[1].ahValue, 20000, label .. ": exact variant price 2g used")
+			AssertEq(plan.items[1].diff, 30000, label .. ": exact gain 3g")
+			-- General reads still return the blended plain price (1g)
+			local genPos = Agio.PriceEngine.GetReference(("i:%d:%d"):format(P_ID, V_POS_NONE), { market = true })
+			local genNeg = Agio.PriceEngine.GetReference(("i:%d:%d"):format(P_ID, V_NEG_NONE), { market = true })
+			AssertEq(genPos, 10000, label .. ": general read keeps blended price for pos variant")
+			AssertEq(genNeg, 10000, label .. ": general read keeps blended price for neg variant")
+		end
+
+		local rawRows = {
+			[P_ID] = ("10000,10000,10000,1,1,%d"):format(hour),
+			[P_ID .. ":" .. V_POS_HI] = ("5000000,5000000,5000000,1,1,%d"):format(hour),
+			[P_ID .. ":" .. V_NEG_HI] = ("5000000,5000000,5000000,1,1,%d"):format(hour),
+			[P_ID .. ":" .. V_LOW] = ("20000,20000,20000,1,1,%d"):format(hour),
+		}
+		local cols = { "lowest", "typical", "longTerm", "salesPerDay", "listings", "asOfHour" }
+		local pb = nil
+		Agio.Pricebook.Get = function(kind)
+			if kind == "active" then
+				return pb
+			end
+			return nil
+		end
+
+		local ok, err = pcall(function()
+			-- 1) Agio Sync raw pricebook
+			Agio.WebPrices.ResetForTests()
+			Agio.MarketProvider.ResetForTests()
+			Agio.MarketProvider.RefreshScopes()
+			pb = { schema_version = 1, series = { region = "us", ruleset = "normal", faction = "horde" }, as_of_date = todayStr, no_value = 0, items = { columns = cols, packed = true, data = rawRows } }
+			Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+			CheckPlan("sync-raw")
+
+			-- 2) Agio Sync compact pricebook
+			local packed = assert(Agio.PriceRows.Pack(rawRows, #cols, function() end))
+			pb = { schema_version = 1, series = { region = "us", ruleset = "normal", faction = "horde" }, as_of_date = todayStr, no_value = 0, items = { columns = cols, data = packed } }
+			Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "active" })
+			CheckPlan("sync-compact")
+
+			-- 3) WebPrices download
+			pb = nil
+			Agio.WebPrices.ResetForTests()
+			Agio.MarketProvider.ResetForTests()
+			Agio.MarketProvider.RefreshScopes()
+			Agio.WebPrices.ApplyScope("us", "normal")
+			Agio.WebPrices.Add({
+				schema = "agio.web_prices", schema_version = 1, region = "us", ruleset = "normal", faction = "horde",
+				as_of_hour = hour, columns = cols, packed = true, items = rawRows,
+			})
+			Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "web" })
+			CheckPlan("web-prices")
+
+			-- 4) Own scan / PriceLatest (plain 1g only, no variant row -> unpriced variants excluded)
+			Agio.WebPrices.ResetForTests()
+			Agio.MarketProvider.ResetForTests()
+			Agio.MarketProvider.RefreshScopes()
+			if Agio.PriceLatest and type(Agio.PriceLatest.Record) == "function" then
+				local today = math.floor(now / 86400)
+				Agio.PriceLatest.Record("i:" .. P_ID, { lowest = 10000, typical = 10000 }, today)
+				Agio.PriceLatest.Record(("i:%d:%d"):format(P_ID, V_LOW), { lowest = 20000, typical = 20000 }, today)
+				local bags = {
+					Item({ slot = 1, itemID = P_ID, itemGUID = "L1", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Pos Unpriced]|h"):format(P_ID, V_POS_NONE), name = "Pos Unpriced" }),
+					Item({ slot = 2, itemID = P_ID, itemGUID = "L2", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Neg Unpriced]|h"):format(P_ID, V_NEG_NONE), name = "Neg Unpriced" }),
+					Item({ slot = 3, itemID = P_ID, itemGUID = "L3", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Cheap Variant]|h"):format(P_ID, V_LOW), name = "Cheap Variant" }),
+				}
+				local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+				AssertEq(plan.excluded.noPrice, 2, "price-latest: pos+neg unpriced excluded")
+				AssertEq(#plan.items, 1, "price-latest: only cheap variant listed")
+				AssertEq(plan.items[1].ahValue, 20000, "price-latest: exact variant price 2g used")
+			end
+		end)
+
+		Catalog.IsDisenchantable = origIsDe
+		Disenchant.Describe = origDescribe
+		Agio.Characters.GetCurrent = origGetCurrent
+		_G.GetCVar = origGetCVar
+		_G.time = origTime
+		Agio.Pricebook.Get = origPbGet
+		Agio.WebPrices.ResetForTests()
+		Agio.MarketProvider.ResetForTests()
+		if not ok then
+			error(err, 0)
+		end
+	end)
 end

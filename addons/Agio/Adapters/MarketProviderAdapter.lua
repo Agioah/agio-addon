@@ -696,8 +696,9 @@ end
 -- without a value. A random-enchant suffix reads its own "<id>:<suffix>" row first and falls back to the item's blended
 -- "<id>" row, so an older pricebook without suffix rows keeps working.
 ---@param itemKey string
+---@param exact boolean|nil  when true, a variant without its own row returns nil instead of the blended item
 ---@return table|nil
-local function ReadPricebookItem(itemKey)
+local function ReadPricebookItem(itemKey, exact)
 	local pb = GetPricebookData()
 	if pb then
 		local data = pb.items and pb.items.data
@@ -717,8 +718,12 @@ local function ReadPricebookItem(itemKey)
 		local suffix = tonumber(suffixStr)
 		if suffix and suffix ~= 0 then
 			row = PriceRows.Get(data, id, suffix, columns)
+			if not exact then
+				row = row or PriceRows.Get(data, id, nil, columns)
+			end
+		else
+			row = PriceRows.Get(data, id, nil, columns)
 		end
-		row = row or PriceRows.Get(data, id, nil, columns)
 		return RowFigures(row, idx, tonumber(pb.no_value) or 0, pb.as_of_date)
 	end
 	local book, house = RealmOwnHouseBlock("prices")
@@ -741,8 +746,12 @@ local function ReadPricebookItem(itemKey)
 	local row = nil
 	if suffix and suffix ~= 0 then
 		row = PriceRows.Get(house.data, id, suffix, #house.columns)
+		if not exact then
+			row = row or PriceRows.Get(house.data, id, nil, #house.columns)
+		end
+	else
+		row = PriceRows.Get(house.data, id, nil, #house.columns)
 	end
-	row = row or PriceRows.Get(house.data, id, nil, #house.columns)
 	return RowFigures(row, idx, tonumber(book.no_value) or 0, house.as_of_date)
 end
 
@@ -1663,17 +1672,19 @@ end
 -- the pricebook's as_of_date. Falls back to optional external desktop-app data when the source has no price for the item (see
 -- MergeItemPrices); such a row carries fromApp = true. The values of a website row are never mixed with the ones of another source.
 ---@param itemKey string|number|table
+---@param exact boolean|nil  when true, a variant returns only its own row (no blended fallback, no desktop-app fallback)
 ---@return table|nil
-function Bridge.GetItemPrices(itemKey)
+function Bridge.GetItemPrices(itemKey, exact)
 	local key = NormalizeKey(itemKey)
 	if not key then
 		return nil
 	end
+	local exactVariant = exact == true and key:match("^i:%d+:%-?%d+$") ~= nil
 	local webHouse = OwnWebHouse()
 	if webHouse then
-		local web = Agio.WebPrices.ReadItem(webHouse, key)
-		if HasPrice(web) then
-			return web
+		local web = Agio.WebPrices.ReadItem(webHouse, key, exact)
+		if HasPrice(web) or exactVariant then
+			return HasPrice(web) and web or (web and web.salesPerDay and web or nil)
 		end
 		local app = ReadExternalItem(key, web and web.salesPerDay)
 		if HasPrice(app) then
@@ -1681,10 +1692,17 @@ function Bridge.GetItemPrices(itemKey)
 		end
 		return web and web.salesPerDay and web or app
 	end
-	local row = ReadPricebookItem(key)
+	local row = ReadPricebookItem(key, exact)
 	if HasPrice(row) then
 		row.source = "provider"
 		return row
+	end
+	if exactVariant then
+		if row and row.salesPerDay then
+			row.source = "provider"
+			return row
+		end
+		return nil
 	end
 	local app = ReadExternalItem(key, row and row.salesPerDay)
 	if HasPrice(app) then
@@ -1708,15 +1726,17 @@ end
 --- The same rule as GetItemPrices (MergeItemPrices). A pricebook row with no price is kept when the desktop-app data has none
 --- either, so a row with only listings or salesPerDay still answers.
 ---@param itemKey string|number|table
+---@param exact boolean|nil
 ---@return table|nil
-local function ActiveHousePrices(itemKey)
+local function ActiveHousePrices(itemKey, exact)
 	local key = NormalizeKey(itemKey)
 	if not key then
 		return nil
 	end
-	local sync = not OwnWebHouse() and ReadPricebookItem(key) or nil
+	local exactVariant = exact == true and key:match("^i:%d+:%-?%d+$") ~= nil
+	local sync = not OwnWebHouse() and ReadPricebookItem(key, exact) or nil
 	local row = sync
-	if not HasPrice(sync) then
+	if not HasPrice(sync) and not exactVariant then
 		local app = ReadExternalAppItem(key)
 		row = MergeItemPrices(sync, app) or (sync and (sync.salesPerDay or sync.listings) and sync) or app
 	end
@@ -1882,18 +1902,28 @@ end
 -- The row of an item in the Agio Sync houses file (see Bridge.GetHouseItemPrices).
 ---@param houseKey string
 ---@param itemKey string|number|table
+---@param exact boolean|nil
 ---@return table|nil
-local function HousesFileRow(houseKey, itemKey)
+local function HousesFileRow(houseKey, itemKey, exact)
 	local book = HousesBookFor(houseKey, "prices")
 	local house = book and book.houses[houseKey] or nil
 	if type(house) ~= "table" or type(house.data) ~= "table" then
 		return nil
 	end
-	local id = Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil
+	local id, suffix = nil, nil
+	if exact == true and type(itemKey) == "string" then
+		local idStr, suffixStr = itemKey:match("^i:(%d+):(%-?%d+)$")
+		if idStr then
+			id, suffix = tonumber(idStr), tonumber(suffixStr)
+		end
+	end
+	if not id then
+		id = Agio.ItemKey and Agio.ItemKey.ToID(itemKey) or nil
+	end
 	if not id then
 		return nil
 	end
-	local row = PriceRows.Get(house.data, id, nil, HouseColumnCount(house))
+	local row = PriceRows.Get(house.data, id, (suffix and suffix ~= 0) and suffix or nil, HouseColumnCount(house))
 	if type(row) ~= "table" then
 		return nil
 	end
@@ -1961,16 +1991,18 @@ end
 --- there is no such house or item, or the file is not for the active region and ruleset.
 ---@param houseKey string  "horde" | "alliance" | "neutral"
 ---@param itemKey string|number|table
+---@param exact boolean|nil
 ---@return table|nil
-function Bridge.GetHouseItemPrices(houseKey, itemKey)
+function Bridge.GetHouseItemPrices(houseKey, itemKey, exact)
+	local key = NormalizeKey(itemKey)
+	local exactVariant = exact == true and key ~= nil and key:match("^i:%d+:%-?%d+$") ~= nil
 	local row
 	if WebAnswers(houseKey, "prices") then
-		row = Agio.WebPrices.ReadItem(houseKey, itemKey)
+		row = Agio.WebPrices.ReadItem(houseKey, itemKey, exact)
 		if IsOwnHouse(houseKey) then
-			if HasPrice(row) then
-				return row
+			if HasPrice(row) or exactVariant then
+				return HasPrice(row) and row or (row and row.salesPerDay and row or nil)
 			end
-			local key = NormalizeKey(itemKey)
 			local app = key and ReadExternalItem(key, row and row.salesPerDay) or nil
 			if HasPrice(app) then
 				return MergeItemPrices(nil, app)
@@ -1978,11 +2010,13 @@ function Bridge.GetHouseItemPrices(houseKey, itemKey)
 			return row and row.salesPerDay and row or app
 		end
 	elseif IsOwnHouse(houseKey) then
-		return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
+		return ActiveHousePrices(itemKey, exact) or HousesFileRow(houseKey, itemKey, exact)
 	else
-		row = HousesFileRow(houseKey, itemKey)
+		row = HousesFileRow(houseKey, itemKey, exact)
 	end
-	local key = NormalizeKey(itemKey)
+	if exactVariant then
+		return row
+	end
 	return row or (key and ReadExternalOtherHouse(houseKey, key)) or nil
 end
 

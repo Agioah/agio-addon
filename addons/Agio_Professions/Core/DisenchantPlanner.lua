@@ -147,7 +147,7 @@ local function MarketPrice(itemID, link)
 			key = key .. ":" .. tostring(suffix)
 		end
 	end
-	local price = engine.GetReference(key, { market = true })
+	local price = engine.GetReference(key, { market = true, exact = true })
 	if type(price) == "number" and price > 0 then
 		return price
 	end
