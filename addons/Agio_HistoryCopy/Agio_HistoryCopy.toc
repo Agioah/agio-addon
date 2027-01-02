@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Holds the saved copy of the Agio Sync price history, apart from the history of the player. Loaded on demand with the price history.
-## Version: 0.19.0
+## Version: 0.19.0-beta1
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
 ## Group: Agio
 ## Dependencies: Agio

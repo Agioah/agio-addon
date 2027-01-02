@@ -2,7 +2,9 @@
 
 What changed for players in each version. The section of a version is also its text in CurseForge and in GitHub.
 
-## 0.19.0
+## 0.19.0-beta1
+
+This is a beta: tell us what fails at agioah.com/report.
 
 ### Prices
 
