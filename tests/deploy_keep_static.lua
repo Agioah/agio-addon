@@ -35,10 +35,10 @@ return function(Test, AssertEq, AssertTrue)
 			"the placeholder stub is not kept (the repo copy is used)")
 	end)
 
-	Test("Deploy protects the pricebook folders: Agio_Prices, Agio_Houses and Agio_Realms are deployable modules, as Agio_History is", function()
+	Test("Deploy protects the pricebook folders: Agio_Prices, Agio_Houses, Agio_Realms and Agio_HistoryCopy are deployable modules, as Agio_History is", function()
 		local list = deploy:match("%$DeployableModules%s*=%s*@%(([^)]*)%)")
 		AssertTrue(list ~= nil, "deploy.ps1 declares $DeployableModules")
-		for _, mod in ipairs({ "Agio_Prices", "Agio_History", "Agio_Houses", "Agio_Realms" }) do
+		for _, mod in ipairs({ "Agio_Prices", "Agio_History", "Agio_HistoryCopy", "Agio_Houses", "Agio_Realms" }) do
 			AssertTrue(list:find("'" .. mod .. "'", 1, true) ~= nil, mod .. " is copied by the dev deploy")
 		end
 		local release = io.open("../scripts/release-modules.txt", "r")
@@ -47,7 +47,7 @@ return function(Test, AssertEq, AssertTrue)
 		if release then
 			release:close()
 		end
-		for _, mod in ipairs({ "Agio_Prices", "Agio_History", "Agio_Houses", "Agio_Realms" }) do
+		for _, mod in ipairs({ "Agio_Prices", "Agio_History", "Agio_HistoryCopy", "Agio_Houses", "Agio_Realms" }) do
 			AssertTrue(text:find("\n" .. mod .. "\n", 1, true) ~= nil, mod .. " is in the release list")
 		end
 	end)

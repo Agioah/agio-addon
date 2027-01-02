@@ -44,6 +44,7 @@ $DeployableModules = @(
     'Agio_Farm',
     'Agio_Deals',
     'Agio_History',
+    'Agio_HistoryCopy',
     'Agio_Prices',
     'Agio_Houses',
     'Agio_Realms',

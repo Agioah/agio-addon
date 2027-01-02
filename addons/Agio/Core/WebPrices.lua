@@ -140,6 +140,11 @@ local function Validate(tbl)
 	return true, nil
 end
 
+-- The houses in use changed: the market provider chooses the source of each house again.
+local function EmitChange()
+	Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "web" })
+end
+
 local function MatchesScope(tbl, region, ruleset)
 	return LowerString(tbl.region) == region and LowerString(tbl.ruleset) == ruleset
 end
@@ -191,6 +196,7 @@ function WebPrices.Add(tbl)
 	if scopeRegion and scopeRuleset then
 		if MatchesScope(tbl, scopeRegion, scopeRuleset) and faction then
 			activeHouses[faction] = tbl
+			EmitChange()
 		end
 	else
 		pending[#pending + 1] = tbl
@@ -227,7 +233,14 @@ function WebPrices.ApplyScope(region, ruleset)
 		end
 	end
 	pending = {}
+	local changed = false
+	for faction in pairs(VALID_FACTIONS) do
+		changed = changed or activeHouses[faction] ~= nextActive[faction]
+	end
 	activeHouses = nextActive
+	if changed then
+		EmitChange()
+	end
 
 	FlushNotices()
 	if hadValidFile and next(activeHouses) == nil and not notifiedOtherRealm then

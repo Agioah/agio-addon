@@ -86,6 +86,9 @@
 ---@field PackedRow AgioPackedRow
 ---@field PriceRows AgioPriceRows
 ---@field Pricebook AgioPricebook
+---@field SavedPrices AgioSavedPrices
+---@field PriceDates AgioPriceDates
+---@field FrameJobs AgioFrameJobs
 ---@field WebPrices AgioWebPrices
 ---@field moduleRegistry AgioModuleRegistry
 ---@field ErrorReport AgioErrorReport
@@ -1086,8 +1089,29 @@ Agio = nil
 
 ---@class AgioPricebook
 ---@field Get fun(kind: string): table|nil
+---@field Origin fun(kind: string): string|nil
 ---@field ResetForTests fun()
----@field Set fun(kind: string, tbl: any): boolean
+---@field Set fun(kind: string, tbl: any, info: { origin: string|nil, date: string|number|nil, ms: number|nil }|nil): boolean
+
+---@class AgioSavedPrices
+---@field KEEP_HISTORY boolean
+---@field KEEP_OTHER_REALMS boolean
+---@field MAX_CONSTANTS integer
+---@field Offer fun(folder: string, ns: table, fields: table<string, string>)
+---@field Settle fun(folder: string): boolean
+---@field ResetForTests fun()
+
+---@class AgioPriceDates
+---@field DayOfIso fun(text: any): number|nil
+---@field IsNewer fun(a: AgioPriceDate, b: AgioPriceDate): boolean
+
+---@class AgioFrameJobQueue
+---@field Pace fun()
+---@field Start fun(name: string, body: fun(), onDone: (fun(stats: AgioFrameJobStats))|nil, valid: (fun(): boolean)|nil, onAbort: fun()|nil)
+---@field Reset fun()
+
+---@class AgioFrameJobs
+---@field New fun(opts: { log: string, budgetMs: number, pauseInCombat: boolean|nil }): AgioFrameJobQueue
 
 ---@class AgioWebPrices
 ---@field SCHEMA string
@@ -1339,6 +1363,7 @@ Agio = nil
 ---@field T fun(namespace: string, key: string, ...: unknown): string
 
 ---@class AgioSync
+---@field StatusTime fun(status: table): number
 ---@field IsPresent function
 ---@field OnFeatureChange function
 ---@field State function

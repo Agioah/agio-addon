@@ -209,6 +209,7 @@ assert(loadfile("Agio/Core/Enums.lua"))()
 assert(loadfile("Agio/Core/Log.lua"))()
 assert(loadfile("Agio/Core/Json.lua"))()
 assert(loadfile("Agio/Core/Events.lua"))()
+assert(loadfile("Agio/Core/FrameJobs.lua"))()
 assert(loadfile("Agio/Core/Modules.lua"))()
 assert(loadfile("Agio/Core/ErrorReport.lua"))()
 assert(loadfile("Agio/Core/OpenTiming.lua"))()
@@ -300,7 +301,9 @@ _G.TestPricebookHistory = assert(loadfile("../tests/fixtures/pricebook_history.l
 -- and tests/pricebook_registry.lua publishes to the registry itself.
 assert(loadfile("Agio/Core/PackedRow.lua"))()
 assert(loadfile("Agio/Core/PriceRows.lua"))()
+assert(loadfile("Agio/Core/PriceDates.lua"))()
 assert(loadfile("Agio/Core/Pricebook.lua"))()
+assert(loadfile("Agio/Core/SavedPrices.lua"))()
 assert(loadfile("Agio/Core/WebPrices.lua"))()
 assert(loadfile("Agio_Prices/pricebook_active.lua"))("Agio_Prices", _G.TestAddonNs)
 assert(loadfile("Agio_Prices/pricebook_status.lua"))("Agio_Prices", _G.TestAddonNs)
@@ -819,6 +822,10 @@ assert(loadfile("../tests/column_header_tips.lua"))()(Test, AssertEq, AssertTrue
 assert(loadfile("../tests/client_order.lua"))()(Test, AssertEq, AssertTrue)
 -- The compact form of the prices.
 assert(loadfile("../tests/price_rows.lua"))()(Test, AssertEq, AssertTrue)
+-- The source of each house: the Agio Sync file, its saved copy and the website download.
+assert(loadfile("../tests/house_source.lua"))()(Test, AssertEq, AssertTrue)
+-- The saved copy of the Agio Sync tables.
+assert(loadfile("../tests/saved_prices.lua"))()(Test, AssertEq, AssertTrue)
 
 -- Guard: the deployable modules never load or reference Phase 1 mock data.
 Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", function()
@@ -832,6 +839,7 @@ Test("Runtime: no MockData, MOCK_MODE or test fixtures in deployable modules", f
 		"Agio_Farm/Agio_Farm.toc",
 		"Agio_Deals/Agio_Deals.toc",
 		"Agio_History/Agio_History.toc",
+		"Agio_HistoryCopy/Agio_HistoryCopy.toc",
 		"Agio_Prices/Agio_Prices.toc",
 		"Agio_Houses/Agio_Houses.toc",
 		"Agio_Realms/Agio_Realms.toc",

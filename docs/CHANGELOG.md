@@ -11,6 +11,10 @@ What changed for players in each version. The section of a version is also its t
   days of the price chart (#100).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
+- An addon update no longer leaves you without the prices and the history of Agio Sync: Agio keeps a copy of its own and uses it,
+  with its real date, until the next sync. The update that brings this still empties them once (#249).
+- If you play on several realms, that copy holds the realm Agio Sync is on and the last other realm you used (#249).
+- With both Agio Sync and the website download, each auction house shows the newest of the two (#249).
 
 ### Full Scan
 

@@ -10,6 +10,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio_Deals = "|cffDCA77FAgio|r Deals",
 		Agio_Farm = "|cffDCA77FAgio|r Farm",
 		Agio_History = "|cffDCA77FAgio|r History",
+		Agio_HistoryCopy = "|cffDCA77FAgio|r History Copy",
 		Agio_Houses = "|cffDCA77FAgio|r Houses",
 		Agio_Realms = "|cffDCA77FAgio|r Realms",
 		Agio_Import = "|cffDCA77FAgio|r Import",

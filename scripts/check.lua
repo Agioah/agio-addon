@@ -12,6 +12,7 @@ local MODULES = {
 	{ dir = "Agio_Farm",        toc = "Agio_Farm/Agio_Farm.toc" },
 	{ dir = "Agio_Deals", toc = "Agio_Deals/Agio_Deals.toc" },
 	{ dir = "Agio_History",     toc = "Agio_History/Agio_History.toc" },
+	{ dir = "Agio_HistoryCopy", toc = "Agio_HistoryCopy/Agio_HistoryCopy.toc" },
 	{ dir = "Agio_Prices",      toc = "Agio_Prices/Agio_Prices.toc" },
 	{ dir = "Agio_Houses",      toc = "Agio_Houses/Agio_Houses.toc" },
 	{ dir = "Agio_Realms",      toc = "Agio_Realms/Agio_Realms.toc" },

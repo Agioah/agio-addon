@@ -1,0 +1,3 @@
+-- Agio_HistoryCopy only owns a saved file: the client writes AgioHistoryCopy (see the TOC) in it. Agio.SavedPrices of the core reads and
+-- fills that table. It is an addon of its own because the saved file of Agio_History holds the player's own history: the
+-- client drops all of a saved file that does not load, so the copy is never in the same one (docs/spec/02).

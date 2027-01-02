@@ -14,8 +14,22 @@ Agio.Pricebook = Pricebook
 -- The kinds the registry holds. Anything else is refused.
 local KINDS = { active = true, status = true, extras = true, history = true, houses = true, realms = true }
 
--- The published table of each kind.
+-- The published table of each kind, and where it came from.
 local tables = {}
+local origins = {}
+
+-- The rows of every house of a houses book.
+---@param book any
+---@return integer
+local function CountHouses(book)
+	local n = 0
+	if type(book) == "table" and type(book.houses) == "table" then
+		for _, house in pairs(book.houses) do
+			n = n + (type(house) == "table" and Agio.PriceRows.Count(house.data) or 0)
+		end
+	end
+	return n
+end
 
 -- The number of rows of a published table, for the log: the item rows of the pricebook and of the history, the rows of all
 -- houses of the houses file. nil for a table with no rows to count (the status and the extras).
@@ -23,47 +37,16 @@ local tables = {}
 ---@param tbl table
 ---@return integer|nil
 local function CountRows(kind, tbl)
-	local n = 0
 	if kind == "active" then
-		local data = tbl.items and tbl.items.data
-		if type(data) ~= "table" then
-			return 0
-		end
-		for _ in pairs(data) do
-			n = n + 1
-		end
-		return n
-	end
-	if kind == "history" then
-		if type(tbl.items) ~= "table" then
-			return 0
-		end
-		for _ in pairs(tbl.items) do
-			n = n + 1
-		end
-		return n
-	end
-	if kind == "houses" and type(tbl.houses) == "table" then
-		for _, house in pairs(tbl.houses) do
-			if type(house) == "table" and type(house.data) == "table" then
-				for _ in pairs(house.data) do
-					n = n + 1
-				end
-			end
-		end
-		return n
-	end
-	if kind == "realms" then
+		return Agio.PriceRows.Count(tbl.items and tbl.items.data)
+	elseif kind == "history" then
+		return Agio.PriceRows.Count(tbl.items)
+	elseif kind == "houses" then
+		return CountHouses(tbl)
+	elseif kind == "realms" then
+		local n = 0
 		for _, book in pairs(tbl) do
-			if type(book) == "table" and type(book.houses) == "table" then
-				for _, house in pairs(book.houses) do
-					if type(house) == "table" and type(house.data) == "table" then
-						for _ in pairs(house.data) do
-							n = n + 1
-						end
-					end
-				end
-			end
+			n = n + CountHouses(book)
 		end
 		return n
 	end
@@ -75,8 +58,9 @@ end
 --- Nothing is published for a value that is not a table.
 ---@param kind string  "active" | "status" | "extras" | "history" | "houses" | "realms"
 ---@param tbl any
+---@param info { origin: string|nil, date: string|number|nil, ms: number|nil }|nil  where it came from ("file", "copy" or "mixed")
 ---@return boolean published
-function Pricebook.Set(kind, tbl)
+function Pricebook.Set(kind, tbl, info)
 	if not KINDS[kind] then
 		Agio.Log("warn", "pricebook", "kind.unknown", "Unknown pricebook kind: nothing published", { kind = tostring(kind) })
 		return false
@@ -84,8 +68,12 @@ function Pricebook.Set(kind, tbl)
 	if type(tbl) ~= "table" then
 		return false
 	end
+	info = info or {}
 	tables[kind] = tbl
-	Agio.Log("info", "pricebook", "published", "Agio Sync table published", { kind = kind, rows = CountRows(kind, tbl) })
+	origins[kind] = info.origin
+	Agio.Log("info", "pricebook", "published", "Agio Sync table published", {
+		kind = kind, rows = CountRows(kind, tbl), origin = info.origin, date = info.date,
+	}, info.ms)
 	Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = kind })
 	return true
 end
@@ -100,9 +88,16 @@ function Pricebook.Get(kind)
 	return tables[kind]
 end
 
+--- Where the published table of a kind came from: "file", "copy" or "mixed" (houses of both). nil when it is not known.
+---@param kind string
+---@return string|nil
+function Pricebook.Origin(kind)
+	return origins[kind]
+end
+
 --- Offline tests only: forgets every published table.
 function Pricebook.ResetForTests()
-	tables = {}
+	tables, origins = {}, {}
 end
 
 return Pricebook

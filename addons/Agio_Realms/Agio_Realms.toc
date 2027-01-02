@@ -18,6 +18,7 @@
 ## Group: Agio
 ## Dependencies: Agio
 ## LoadOnDemand: 1
+## SavedVariables: AgioRealmsCopy
 
 pricebook_realm_1.lua
 pricebook_realm_2.lua
