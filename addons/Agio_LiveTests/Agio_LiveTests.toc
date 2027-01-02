@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Live Tests
+## Notes: Development only. Runs manual checks in the game with /ag qa.
+## Version: 0.19.0
+## SavedVariables: AgioLiveTestsDB
+## Dependencies: Agio
+## Group: Agio
+
+Core\Strings.lua
+Core\Safety.lua
+Core\ConfigProbe.lua
+Core\Store.lua
+Core\Registry.lua
+Checks\Lists.lua
+Checks\ConfigMemory.lua
+Checks\Scan.lua
+Checks\BrowseSpeed.lua
+Core\Runner.lua
+UI\ReportWindow.lua
+Core\Init.lua

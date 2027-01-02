@@ -18,6 +18,8 @@ local MODULES = {
 	{ dir = "Agio_Import",      toc = "Agio_Import/Agio_Import.toc" },
 	-- Development only (never in the release, copied by deploy.ps1 -Dev): the QA tester, checked like the others.
 	{ dir = "Agio_QA", toc = "Agio_QA/Agio_QA.toc" },
+	-- Development only (never in the release, kept across deploy:release): the live test runner.
+	{ dir = "Agio_LiveTests", toc = "Agio_LiveTests/Agio_LiveTests.toc" },
 }
 
 local function ReadAll(path)

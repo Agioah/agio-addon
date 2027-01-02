@@ -809,6 +809,8 @@ assert(loadfile("../tests/dev_build_flags.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/deploy_keep_static.lua"))()(Test, AssertEq, AssertTrue)
 -- The QA tester (Agio_QA, development only): its guards and its catalog, run on the real stores of this harness.
 assert(loadfile("../tests/qa_tester.lua"))()(Test, AssertEq, AssertTrue)
+-- The live test runner (Agio_LiveTests, development only, #263).
+assert(loadfile("../tests/live_tests.lua"))()(Test, AssertEq, AssertTrue)
 -- Motion of Agio (issue #237): the gate and the suppression, the windows, the sections, the chart reveal, the Configuration section
 -- and the QA tester without any animation. Loaded after the QA tester, which loads the QA module.
 assert(loadfile("../tests/motion_windows.lua"))()(Test, AssertEq, AssertTrue)

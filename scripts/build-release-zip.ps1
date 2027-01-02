@@ -18,10 +18,12 @@ if ([string]::IsNullOrWhiteSpace($OutputZip)) {
 
 $Modules = @(Get-AgioReleaseModules -AddonRoot $AddonRoot)
 
-# Development-only addons: never in the release. The QA tester carries sample data for the windows (Agio_QA); the
-# staging folder is checked for it below, so a future change to $Modules cannot ship it by accident.
+# Development-only addons: never in the release. The QA tester carries sample data for the windows (Agio_QA) and
+# Agio_LiveTests runs in-game development checks; the staging folder is checked for them below, so a future change to
+# $Modules cannot ship them by accident.
 $ExcludedModules = @(
-    "Agio_QA"
+    "Agio_QA",
+    "Agio_LiveTests"
 )
 
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()

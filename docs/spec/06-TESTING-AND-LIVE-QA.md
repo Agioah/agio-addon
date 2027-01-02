@@ -42,9 +42,9 @@
 ## Branches and release modules
 
 - Branches: `dev` is the work branch and `prod` is what players get (see `docs/release.md`).
-- The release modules are the folders listed in `scripts/release-modules.txt`: every module except `Agio_QA`. The release ZIP
+- The release modules are the folders listed in `scripts/release-modules.txt`: every module except `Agio_QA` and `Agio_LiveTests`. The release ZIP
   (`mise run package`) and the plain deploy (`mise run deploy:release`) contain exactly these.
-- A dev deploy (`mise run deploy`) installs every module, including `Agio_QA`.
+- A dev deploy (`mise run deploy`) installs every module, including `Agio_QA` and `Agio_LiveTests`. Unlike `Agio_QA`, no deploy removes `Agio_LiveTests`: `deploy:release` leaves an installed copy in place.
 
 ## Local Deploy & In-Game Visual QA (real client data)
 
@@ -107,3 +107,59 @@
   repeats it and Close stops it.
 - **Guards.** `tests/qa_tester.lua` covers the tester. The static guard of the unit suite checks that no deployable module
   except `Agio_QA` names fixtures, sample data, `MockData` or `MOCK_MODE`.
+
+## Dev-only live test runner (`Agio_LiveTests`)
+
+- **Separate and never released.** `Agio_LiveTests` lives beside `Agio_QA` with its own TOC (`Dependencies: Agio`) and its own saved variables (`AgioLiveTestsDB`). It is excluded from `scripts/release-modules.txt`, rejected by `scripts/release-modules.ps1`, excluded by `scripts/build-release-zip.ps1` and `scripts/zip-smoke.mjs`, and ignored by `scripts/texts/collect.lua`. It is installed by `mise run deploy` (`scripts/deploy.ps1 -Dev`), and **no deploy removes it** (`deploy:release` leaves an existing copy intact).
+- **Decoupled from production.** No production file and no `Agio_QA` file names `Agio_LiveTests` or `AgioLiveTestsDB`. It registers `/ag qa` (and `/agio qa`) itself through `Agio.RegisterSlashCommand("qa", ...)`. Without `Agio_LiveTests`, `/ag qa` behaves as any unknown command. It looks up every Agio function before calling it; when something is missing in the installed version, the check reports `not available in this version` without error and without passing.
+- **Commands.**
+  - `/ag qa` lists every check and group: 6-hex code, name, one-line description, cost (`free` or `Full Scan turn`), and the last saved result.
+  - `/ag qa all` runs the short free checks (`lists-untouched`, `lists-changed`, `config-memory`).
+  - `/ag qa <target> [...]` runs one or more checks or groups separated by spaces, in order. A target may be a 6-hex code, a name, or `name:code`. If `name` and `code` do not belong together, nothing runs and the runner explains the mismatch. An unknown or retired code reports the mismatch and hints the closest current code (`that check has a new code: ...`).
+  - `/ag qa stop` stops the active run and restores `Agio.db`.
+  - `/ag qa report` opens a copyable report window with the latest saved run.
+  - Checks that use the 15-minute Full Scan turn require a second `/ag qa <code>` within 30 seconds before they start.
+- **Codes and revisions.** Every check and group has a stable 6-hex-character code derived from a deterministic hash of its name and revision number. Changing a check's meaning bumps its revision, giving it a new code so an old result cannot be misread as the new check.
+- **Safety invariants.**
+  - Checks that write replace `Agio.db` with a deep copy for the duration of the check and restore the original table on every exit (`xpcall`, stop, combat start, `PLAYER_LOGOUT`). Global `AgioDB` is never replaced or written. A check that uses the copy never waits.
+  - No question is left open over the real data: before the copy is returned, a question shown by the settings window is cancelled and the check fails, and the window is closed. After the return, `AH_LISTS_CHANGED` is emitted, so that alerts and open windows read the real lists again.
+  - A fingerprint of `AgioDB` is taken before the first check and after each one (one between two checks); a change during a check marks it and the run as `FAIL`. A check that waits takes it again when the wait ends, because the game changes its data meanwhile.
+- **A check that waits.** A check may stay open until the event it needs (the Auction House closing, the end of a scan, the next frame, search answers), with a limit of time. When it ends, its result line is shown, then the remaining checks run in order. `/ag qa stop`, combat and logout end the wait. A Full Scan only starts from the command: with the Auction House closed, the line says to open it and to type the command again. The late lines are toasts (the chat is only for the output of the typed command); they are also in `/ag qa report`.
+- **A check says PASS only when it saw the thing happen.** Otherwise it says why (`FAIL`, `SKIPPED` or `N/A`).
+- **One code, one check.** A second check or group with an existing name or code is refused and logged.
+  - Never calls buy, bid, post, cancel, mail, sell, disenchant, delete or equip client functions.
+  - Nothing runs in combat; starting combat stops the active run immediately.
+  - Small at login: registers only `/ag qa`; no events are registered until a run starts.
+- **Output and saved shape (`AgioLiveTestsDB`).** Chat output is short (one line per check with its reason plus a total), in `es` (neutral Spanish) and `en`, coloured using `Agio.Theme` palette if available. `AgioLiveTestsDB` keeps the last 20 runs with a plain, stable shape (no character, realm or account name):
+  ```lua
+  AgioLiveTestsDB = {
+    schema = 1,
+    runs = {
+      {
+        date = "YYYY-MM-DD HH:MM:SS", -- UTC or client local ISO-like timestamp
+        agioVersion = "0.19.0",
+        clientBuild = "71037",
+        fingerprintOk = true,
+        totals = { pass = 0, fail = 0, na = 0, skipped = 0 },
+        results = {
+          {
+            name = "lists-untouched",
+            code = "a1b2c3",
+            revision = 1,
+            status = "pass", -- "pass" | "fail" | "na" | "skipped" | "stopped"
+            reason = "...",
+            numbers = {},    -- flat key -> number/string/boolean metrics
+          },
+        },
+      },
+    },
+  }
+  ```
+- **Checks.**
+  - `lists-untouched` (group `lists`, free): in the copied store, loads an untouched ready-made list through Configuration > Auction House and presses Load selected. Pass: the list is ticked, the button is enabled, the load happens, no confirmation question appears and the list stays equal.
+  - `lists-changed` (group `lists`, free): in the copied store, loads one ready-made list with an added item, one untouched, and one missing. Pass: the confirmation question names only the changed list (by the name the window shows), and cancelling closes it and leaves everything unchanged.
+  - `config-memory` (group `memory`, free): opens and closes Configuration on the Auction House page 10 times, one step per frame, collects garbage and reads the memory of Agio addons each round. Fails when the page does not open. Ignores rounds 1 and 2; fails on steady growth between round 3 and round 10 above the justified noise threshold, and records the longest open time. `not available` when the memory cannot be read.
+  - `scan-close-waiting` (group `scan`, Full Scan turn): with the Auction House open, starts a Full Scan and waits for the player to close the house before the list arrives. Pass: the scan is cancelled and the 15-minute cooldown counts from the start. Skipped when the list arrives first, or the house closes too soon to tell the start from the close.
+  - `scan-close-arriving` (group `scan`, Full Scan turn): needs another turn. Starts a Full Scan and waits for the player to close the house when the first rows arrive. Pass: the partial scan is not marked complete and the previous complete scan keeps its date. Skipped when the list had finished arriving or no row had arrived.
+  - `browse-speed` (free, long: up to 10 minutes; in no group and not in `all`, run only by its own name or code): compares one empty paginated browse against one paginated browse per top-level item category using the addon's query service and throttle (`Agio.AH.Query`, `Agio.AH.Api`, `Agio.AH.Gate`). Alternates starting order between runs, needs both ways to return items to pass, caps each way at 5 minutes, ends cleanly on combat/AH close/player action/stop, and records seconds, requests, page row counts (first/highest/last), unique keys, `hasFullResults`, lost/refused/late requests, and keys unique to each way.
+- **Guards.** `tests/live_tests.lua` verifies the release/deploy barriers, decoupling from production and `Agio_QA`, absence of forbidden client write APIs, unique 6-hex codes and revision digests, `AgioLiveTestsDB` shape and retention, safety restoration, and check behavior against current code, broken copies, and older Agio without `PrebuiltLists.WouldLoseChanges`.

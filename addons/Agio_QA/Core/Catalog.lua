@@ -876,7 +876,7 @@ local function AlertDialogScene(ctx, typed)
 		return
 	end
 	local win = QB.WindowForTests()
-	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local row = win and win.rows and (win.rows[2] or win.rows[1]) --[[@as AgioQuickItemRow|nil]]
 	local list = win and win.activeList
 	local id = row and row._entry and row._entry.id
 	if not (list and id) then
@@ -884,7 +884,7 @@ local function AlertDialogScene(ctx, typed)
 		return
 	end
 	BL.SetItemAlert(list, id, 87500)
-	local more = row._more
+	local more = row and row._more
 	if more then
 		more:Show()
 		local click = more.GetScript and more:GetScript("OnClick")

@@ -871,15 +871,16 @@ function Transfer.ApplyEdit(plan, target, opts)
 		target.names = src.names
 	end
 	-- No sync while the list is empty or half built, then the removed items are recorded from what the text left.
+	local alertsKept = 0
 	model.WithoutPresetSync(function()
 		target.items = {}
 		target.groups = {}
 		MergeNode(target, src, result)
+		alertsKept = model.RestoreAlerts(target, alerts)
 		if Agio.PrebuiltLists then
 			Agio.PrebuiltLists.NoteItems(Store(), target)
 		end
 	end)
-	local alertsKept = model.RestoreAlerts(target, alerts)
 	Agio.Log("info", LOG, "edit.applied", "Shopping list replaced from its edit", {
 		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed, alertsKept = alertsKept,
 		durationSec = (_G.GetTime and _G.GetTime() or 0) - started,

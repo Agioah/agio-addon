@@ -9,7 +9,7 @@ This file is the only Markdown file at the root. Documents go in `docs/`; the co
 `.github/`.
 
 - `addons/`: one folder per module, pinned by `tests/addon_surface_guard.lua`. The core `Agio` holds the Dashboard, the
-  configuration and the minimap button. `scripts/release-modules.txt` lists the modules players get: all but `Agio_QA`.
+  configuration and the minimap button. `scripts/release-modules.txt` lists the modules players get: all but `Agio_QA` and `Agio_LiveTests`.
 - `tests/`: offline tests and invented fixtures. `types/`: generated types of the client API.
 - `scripts/`: checks, smoke run, package, copy into the game and release. The Lua ones run from `addons/`.
 - `docs/spec/`: how each part works today. `docs/CHANGELOG.md`: what changed for players. `docs/release.md`: releases.
