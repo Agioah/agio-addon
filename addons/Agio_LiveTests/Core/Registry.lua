@@ -25,6 +25,7 @@ local oldCodes = {} -- oldCode -> { name, newCode }
 ---@field needsScanTurn boolean|nil
 ---@field usesDBCopy boolean|nil
 ---@field needsAHOpen boolean|nil
+---@field byNameOnly boolean|nil a long check: left out of `all`, run only by its own name or code
 ---@field code string
 ---@field run fun(ctx: table): table
 
@@ -68,6 +69,7 @@ function Registry.RegisterCheck(def)
 		needsScanTurn = def.needsScanTurn == true,
 		usesDBCopy = def.usesDBCopy ~= false,
 		needsAHOpen = def.needsAHOpen == true,
+		byNameOnly = def.byNameOnly == true,
 		code = code,
 		run = def.run,
 	}
@@ -123,11 +125,12 @@ function Registry.Groups()
 	return groups
 end
 
+--- The checks `all` runs: free of a Full Scan turn and short.
 ---@return LTLiveCheck[]
-function Registry.FreeChecks()
+function Registry.ShortChecks()
 	local out = {}
 	for i = 1, #checks do
-		if not checks[i].needsScanTurn then
+		if not checks[i].needsScanTurn and not checks[i].byNameOnly then
 			out[#out + 1] = checks[i]
 		end
 	end

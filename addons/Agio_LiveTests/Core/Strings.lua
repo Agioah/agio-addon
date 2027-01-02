@@ -21,8 +21,8 @@ local TABLE = {
 		en = "Groups:",
 	},
 	list_usage = {
-		es = "Uso: /ag qa | all | <codigo|nombre|nombre:codigo> [...] | stop | report",
-		en = "Usage: /ag qa | all | <code|name|name:code> [...] | stop | report",
+		es = "Uso: /ag qa | all (pruebas cortas) | <codigo|nombre|nombre:codigo> [...] | stop | report",
+		en = "Usage: /ag qa | all (short checks) | <code|name|name:code> [...] | stop | report",
 	},
 	cost_free = {
 		es = "gratis",
@@ -290,8 +290,8 @@ local TABLE = {
 		en = "Closes AH when first rows arrive; verifies not marked complete and previous complete date kept.",
 	},
 	desc_browse_speed = {
-		es = "Compara una busqueda general paginada frente a busquedas por categoria; gratis, sin Full Scan ni compras.",
-		en = "Compares one empty paginated browse against top-level categories; free, no Full Scan or purchases.",
+		es = "Compara una busqueda general paginada frente a busquedas por categoria; gratis, sin Full Scan ni compras. Dura hasta 10 min y solo corre con su nombre o código.",
+		en = "Compares one empty paginated browse against top-level categories; free, no Full Scan or purchases. Takes up to 10 min and runs only by its own name or code.",
 	},
 	desc_group_lists = {
 		es = "Todas las pruebas de listas predefinidas.",

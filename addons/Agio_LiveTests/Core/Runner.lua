@@ -544,7 +544,7 @@ function Runner.HandleCommand(rawArg)
 		return text
 	end
 	if lower == "all" then
-		local out = Runner.RunChecks(Registry.FreeChecks())
+		local out = Runner.RunChecks(Registry.ShortChecks())
 		return out
 	end
 

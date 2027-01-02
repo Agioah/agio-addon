@@ -792,6 +792,26 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("live_tests: `all` and the groups leave the long browse-speed out; its name and code run it", function()
+		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
+		local ran = {}
+		ns.Runner.RunChecks = function(checks)
+			local names = {}
+			for i = 1, #checks do names[i] = checks[i].name end
+			ran[#ran + 1] = table.concat(names, ",")
+			return ""
+		end
+		ns.Runner.HandleCommand("all")
+		AssertEq(ran[1], "lists-untouched,lists-changed,config-memory", "the short checks")
+		AssertEq(#ns.Registry.Resolve("scan"), 2, "the scan group holds the two scans")
+		local browse = ns.Registry.Resolve("browse-speed")[1]
+		ns.Runner.HandleCommand(browse.code)
+		ns.Runner.HandleCommand("browse-speed")
+		AssertEq(ran[2], "browse-speed", "by code")
+		AssertEq(ran[3], "browse-speed", "by name")
+		restore()
+	end)
+
 	Test("live_tests: a second check with a taken name or code is refused and logged (C-10)", function()
 		local logged = {}
 		local ns, restore = LoadLiveTests({

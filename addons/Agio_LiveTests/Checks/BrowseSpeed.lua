@@ -1,5 +1,6 @@
 -- Browse speed comparison check for Agio_LiveTests (#231, #263).
--- Group "scan", name "browse-speed", free of cost (normal browse searches only, no Full Scan turn).
+-- Name "browse-speed", free of cost (normal browse searches only, no Full Scan turn) but long: it runs only by its own
+-- name or code, never with `all` or a group.
 -- Compares:
 --   1. One empty browse query with all next pages.
 --   2. One browse query per top-level item category with all next pages.
@@ -576,7 +577,8 @@ LT.Registry.RegisterCheck({
 	name = "browse-speed",
 	revision = 1,
 	digest = "browse-speed-v1:empty-vs-categories-alternate-5min-cap",
-	group = "scan",
+	group = "browse",
+	byNameOnly = true,
 	descKey = "desc_browse_speed",
 	needsScanTurn = false,
 	usesDBCopy = false,
