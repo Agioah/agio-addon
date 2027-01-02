@@ -438,20 +438,40 @@ return function(Test, AssertEq, AssertTrue)
 			Agio.WebPrices.ResetForTests()
 			Agio.MarketProvider.ResetForTests()
 			Agio.MarketProvider.RefreshScopes()
-			if Agio.PriceLatest and type(Agio.PriceLatest.Record) == "function" then
-				local today = math.floor(now / 86400)
-				Agio.PriceLatest.Record("i:" .. P_ID, { lowest = 10000, typical = 10000 }, today)
-				Agio.PriceLatest.Record(("i:%d:%d"):format(P_ID, V_LOW), { lowest = 20000, typical = 20000 }, today)
-				local bags = {
-					Item({ slot = 1, itemID = P_ID, itemGUID = "L1", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Pos Unpriced]|h"):format(P_ID, V_POS_NONE), name = "Pos Unpriced" }),
-					Item({ slot = 2, itemID = P_ID, itemGUID = "L2", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Neg Unpriced]|h"):format(P_ID, V_NEG_NONE), name = "Neg Unpriced" }),
-					Item({ slot = 3, itemID = P_ID, itemGUID = "L3", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Cheap Variant]|h"):format(P_ID, V_LOW), name = "Cheap Variant" }),
-				}
-				local plan = Planner.BuildPlan(bags, { state = ReadyState() })
-				AssertEq(plan.excluded.noPrice, 2, "price-latest: pos+neg unpriced excluded")
-				AssertEq(#plan.items, 1, "price-latest: only cheap variant listed")
-				AssertEq(plan.items[1].ahValue, 20000, "price-latest: exact variant price 2g used")
+			local origLatestDb = Agio.PriceLatest and Agio.PriceLatest.SeriesOf
+			local today = math.floor(now / 86400)
+			local series = "us.normal.horde"
+			Agio.PriceLatest.Reset(series)
+			Agio.PriceLatest.Publish(series, "i:" .. P_ID, today, { lowest = 10000, typical = 10000 })
+			Agio.PriceLatest.Publish(series, ("i:%d:%d"):format(P_ID, V_LOW), today, { lowest = 20000, typical = 20000 })
+			local bags = {
+				Item({ slot = 1, itemID = P_ID, itemGUID = "L1", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Pos Unpriced]|h"):format(P_ID, V_POS_NONE), name = "Pos Unpriced" }),
+				Item({ slot = 2, itemID = P_ID, itemGUID = "L2", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Neg Unpriced]|h"):format(P_ID, V_NEG_NONE), name = "Neg Unpriced" }),
+				Item({ slot = 3, itemID = P_ID, itemGUID = "L3", link = ("|Hitem:%d:0:0:0:0:0:%d:0|h[Cheap Variant]|h"):format(P_ID, V_LOW), name = "Cheap Variant" }),
+			}
+			local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+			AssertEq(plan.excluded.noPrice, 2, "price-latest: pos+neg unpriced excluded")
+			AssertEq(#plan.items, 1, "price-latest: only cheap variant listed")
+			AssertEq(plan.items[1].ahValue, 20000, "price-latest: exact variant price 2g used")
+			Agio.PriceLatest.Reset(series)
+			if origLatestDb then
+				Agio.PriceLatest.SeriesOf = origLatestDb
 			end
+
+			-- 5) N3: exact = true on another house returns nil when only the plain item exists
+			Agio.WebPrices.ResetForTests()
+			Agio.MarketProvider.ResetForTests()
+			Agio.MarketProvider.RefreshScopes()
+			Agio.WebPrices.ApplyScope("us", "normal")
+			Agio.WebPrices.Add({
+				schema = "agio.web_prices", schema_version = 1, region = "us", ruleset = "normal", faction = "neutral",
+				as_of_hour = hour, columns = cols, packed = true,
+				items = { [P_ID] = ("10000,10000,10000,1,1,%d"):format(hour) },
+			})
+			local otherExact = Agio.PriceEngine.GetReference(("i:%d:%d"):format(P_ID, V_POS_NONE), { house = "neutral", market = true, exact = true })
+			AssertEq(otherExact, nil, "N3: exact = true on neutral house returns nil when only plain item exists")
+			local otherGen = Agio.PriceEngine.GetReference(("i:%d:%d"):format(P_ID, V_POS_NONE), { house = "neutral", market = true })
+			AssertEq(otherGen, 10000, "N3: general read on neutral house still returns plain price")
 		end)
 
 		Catalog.IsDisenchantable = origIsDe
@@ -465,5 +485,55 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then
 			error(err, 0)
 		end
+	end)
+
+	Test("disenchant window: N1 excludes non-base and unknown-base item levels while keeping normal green bags", function()
+		WithMocks({
+			deValue = { [800030] = 50000, [800031] = 50000, [800032] = 50000 },
+			ahValue = { [800030] = 10000, [800031] = 10000, [800032] = 10000 },
+		}, function()
+			local origGet = Catalog.Get
+			Catalog.Get = function(id)
+				if id == 800030 then return { itemLevel = 45 } end -- base 45
+				if id == 800031 then return nil end                 -- base unknown
+				return { itemLevel = 45 }
+			end
+			local ok, err = pcall(function()
+				local bags = {
+					Item({ slot = 1, itemID = 800030, itemGUID = "L45", link = "item:800030", itemLevel = 45, name = "Base Level Green" }),
+					Item({ slot = 2, itemID = 800030, itemGUID = "L60", link = "item:800030", itemLevel = 60, name = "Scaled Level Green" }),
+					Item({ slot = 3, itemID = 800031, itemGUID = "LUNK", link = "item:800031", itemLevel = 60, name = "Unknown Base Green" }),
+					Item({ slot = 4, itemID = 800032, itemGUID = "LNIL", link = "item:800032", name = "Normal Green Without Override" }),
+				}
+				local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+				AssertEq(plan.excluded.noPrice, 2, "scaled level and unknown base left out as noPrice")
+				AssertEq(#plan.items, 2, "base-level green and normal green kept")
+				AssertEq(plan.items[1].itemGUID, "L45", "base-level green listed")
+				AssertEq(plan.items[2].itemGUID, "LNIL", "normal green without override level listed")
+			end)
+			Catalog.Get = origGet
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
+
+	Test("disenchant window: N2 treats missing link as no price and VerifyTarget refuses it", function()
+		WithMocks({
+			deValue = { [800040] = 50000 },
+			ahValue = { [800040] = 10000 },
+		}, function()
+			local noLink = Item({ slot = 1, itemID = 800040, itemGUID = "NL1", name = "No Link Item" })
+			noLink.link = nil
+			local emptyLink = Item({ slot = 2, itemID = 800040, itemGUID = "NL2", link = "", name = "Empty Link Item" })
+			local plan = Planner.BuildPlan({ noLink, emptyLink }, { state = ReadyState() })
+			AssertEq(plan.excluded.noPrice, 2, "missing and empty links counted as noPrice")
+			AssertEq(#plan.items, 0, "neither item is listed")
+
+			local live = Item({ slot = 1, itemID = 800040, itemGUID = "NL1", link = "|Hitem:800040:0:0:0:0:0:1204:0|h[Valuable]|h" })
+			local ok, reason = Planner.VerifyTarget(live, noLink)
+			AssertEq(ok, false, "VerifyTarget refuses target without link")
+			AssertEq(reason, "link_changed", "VerifyTarget returns link_changed")
+		end)
 	end)
 end

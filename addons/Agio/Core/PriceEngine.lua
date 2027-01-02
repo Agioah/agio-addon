@@ -761,7 +761,12 @@ end
 ---@param exact boolean|nil
 ---@return table|nil
 local function HousePriceEntry(itemKey, houseKey, exact)
-	local quote = exact and GetHouseQuoteInternal(itemKey, houseKey, nil, true) or PriceEngine.GetHouseQuote(itemKey, houseKey)
+	local quote
+	if exact then
+		quote = GetHouseQuoteInternal(itemKey, houseKey, nil, true)
+	else
+		quote = PriceEngine.GetHouseQuote(itemKey, houseKey)
+	end
 	local stats = PriceEngine.GetHouseStats(itemKey, houseKey, exact)
 	local typical = stats and stats.typical or nil
 	local typicalSource = typical ~= nil and "provider" or nil

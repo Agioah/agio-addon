@@ -1540,7 +1540,7 @@ if Agio.Events and Agio.Events.On then
 	end
 	local events = Agio.Contracts and Agio.Contracts.EVENTS
 	if events then
-		for _, name in ipairs({ events.FULL_SCAN_FINISHED, events.HOUSE_PRICES_UPDATED, events.PRICEBOOK_PUBLISHED }) do
+		for _, name in ipairs({ events.FULL_SCAN_FINISHED, events.HOUSE_PRICES_UPDATED, events.PRICEBOOK_PUBLISHED, events.ITEM_INFO_LOADED }) do
 			if name then
 				Agio.Events.On(name, function()
 					OnPriceEvent(name)

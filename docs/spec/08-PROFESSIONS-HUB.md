@@ -599,7 +599,9 @@ slash command. The command with the window already open only raises it: the sess
   `quantities, itemId` on `DISENCHANT_RECORDED`), `Agio.PriceEngine` (market reference only), `Agio.PlayerSkills`
   (Enchanting skill line 333), `Agio.BagLock`, `Agio.Money`, `Agio.Theme` and `Agio.Kit`.
 - **Default exclusions (safety):** items worth more at auction than in expected disenchant materials (`diff <= 0` or no
-  value), items with no auction price (nothing says that the materials are worth more), epics (`quality == 4`), soulbound
+  value), items with no auction price (nothing says that the materials are worth more; variants are priced with `exact = true`,
+  never from the plain item's blended row, items without a hyperlink are treated as no price, and plain items whose real item
+  level differs from their base level or whose base level is not known yet are left out until loaded), epics (`quality == 4`), soulbound
   items (`isBound`; decided by the owner for this version, in one place: `Planner.LEAVE_OUT_SOULBOUND`), items that
   `Agio.BagLock.IsLocked` reports as locked (as in Sell and Mail; `BAG_LOCK_CHANGED` updates the open window), items
   belonging to a saved equipment set (`C_EquipmentSet`), and items hidden by the player (`Agio.db.disenchantHidden[itemID]`).
