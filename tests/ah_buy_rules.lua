@@ -4211,6 +4211,11 @@ return function(Test, AssertEq, AssertTrue)
 		hint:SetShown(true)
 		local bar = Agio.UI.BuyFlipBar.Create(center, hint)
 		local onShow = hint:GetScript("OnShow")
+		local onHide = hint:GetScript("OnHide")
+		OnUndo(function()
+			if onHide then onHide(hint) end
+			hint:SetShown(false)
+		end)
 		if onShow then onShow(hint) end
 		Advance(0.20)
 		AssertEq(bar.IsDimmed(), false, "stays bright before 0.35 s")
@@ -4221,8 +4226,6 @@ return function(Test, AssertEq, AssertTrue)
 		ready = true
 		Agio.Events.Emit("AH_THROTTLE_READY")
 		AssertEq(bar.IsDimmed(), false, "brightens when the auction house is ready again")
-		local onHide = hint:GetScript("OnHide")
-		if onHide then onHide(hint) end
 	end))
 
 	Test("Far-below (#221): Sell tooltip keeps user price text when player edited price, and Buy excludes other variants", Undoable(function()
@@ -4232,12 +4235,23 @@ return function(Test, AssertEq, AssertTrue)
 		local prevScan = Agio.AH.Post.ScanSellableBags
 		local prevFind = Agio.AH.Post.FindSellableBag
 		local prevPost = Agio.AH.Post.PostFromBag
+		local prevOpen = Agio.AH.Gate.IsAHOpen()
+		local buyRoot, sellRoot = nil, nil
 		local calls = {}
 		Agio.UI.OfferGrid.PlacePriceWarning = function(row, cell, show, tipTitle, tipBody)
 			calls[#calls + 1] = { show = show, title = tipTitle, body = tipBody }
 			return prevPlace(row, cell, show, tipTitle, tipBody)
 		end
 		OnUndo(function()
+			if buyRoot then
+				buyRoot:SelectItemForTests(nil)
+				buyRoot:Hide()
+			end
+			if sellRoot then
+				sellRoot:Hide()
+			end
+			Agio.AH.Gate.ResetForTests()
+			Agio.AH.Gate.SetAHOpen(prevOpen)
 			Agio.UI.OfferGrid.PlacePriceWarning = prevPlace
 			Agio.AH.Query.VariantOf = prevVariant
 			Agio.AH.Query.GetSearchOffers = prevOffers
@@ -4259,7 +4273,7 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		-- 1.4: verify BuyView does NOT flag offer #1 (variant 5:12) but DOES flag offer #2 (variant 20:0).
 		calls = {}
-		local buyRoot = BuildView(function(parent, side, onBuy)
+		buyRoot = BuildView(function(parent, side, onBuy)
 			return Agio.UI.BuyView.Create(parent, side, onBuy)
 		end)
 		buyRoot:SelectItemForTests(item)
@@ -4277,7 +4291,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.AH.Post.ScanSellableBags = function() return { item } end
 		Agio.AH.Post.FindSellableBag = function() return item end
 		Agio.AH.Query.GetSearchOffers = function() return item.offers, false end
-		local sellRoot = BuildView(function(parent, side, onBuy)
+		sellRoot = BuildView(function(parent, side, onBuy)
 			return Agio.UI.SellView.Create(parent, side, onBuy)
 		end)
 		calls = {}

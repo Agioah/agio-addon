@@ -274,7 +274,8 @@ return function(Test, AssertEq, AssertTrue)
 	Test("T1 Throttled browse: refused by the gate, parked silently with the waiting label and no timer", function()
 		Begin(false)
 		local root, _, edits = BuildBuy()
-		local before = client.timers
+		local afterBefore = #client.afters
+		local watchdogsBefore = #client.watchdogs
 		PressEnter(edits)
 		AssertEq(#client.sent, 0, "nothing is sent while throttled")
 		AssertEq(#captured.toasts, 0, "no toast")
@@ -285,7 +286,16 @@ return function(Test, AssertEq, AssertTrue)
 		local label = loading[#loading]
 		AssertEq(label.active, true, "the waiting label is on")
 		AssertEq(label.text, "Waiting for the auction house to be ready...", "the en waiting label")
-		AssertEq(client.timers, before, "parking arms no timer")
+		-- Parking arms no delay/retry timer (only the gate's 0.25 s poll; a 0 s frame yield from KnownBrowse may run when alone).
+		local delayTimers = 0
+		for i = afterBefore + 1, #client.afters do
+			local sec = client.afters[i].sec
+			if sec ~= 0 and sec ~= Agio.AH.Gate.PARK_POLL_SECONDS then
+				delayTimers = delayTimers + 1
+			end
+		end
+		AssertEq(delayTimers, 0, "parking arms no timer")
+		AssertEq(#client.watchdogs, watchdogsBefore, "parking arms no watchdog")
 		root:CancelParkedQuery("ah_closed")
 		End()
 	end)
