@@ -399,14 +399,19 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- The unit price in three boxes, gold, silver and copper (the prototype's `.coins`). Every keystroke the player types
 	-- counts as an edit and refreshes the net line at once; a value set by the window (the cheapest offer) does not.
+	local RenderComp
 	local priceInput = Theme.Fields.CreateMoneyInput(postBar, { height = 30 })
 	priceInput:SetPoint("BOTTOMLEFT", maxBtn, "BOTTOMRIGHT", 10, -1)
 	for _, box in ipairs({ priceInput.gold, priceInput.silver, priceInput.copper }) do
 		box:HookScript("OnTextChanged", function(_, userInput)
+			local flipped = userInput and not userEditedPrice
 			if userInput then
 				userEditedPrice = true
 			end
 			UpdateNetLine()
+			if flipped and selectedItem then
+				RenderComp()
+			end
 		end)
 	end
 	do
@@ -484,7 +489,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 	local PRICE_GOLD_DEF, PRICE_PART_DEF, PRICE_COIN_GAP = 76, 50, 4
 	local PRICE_BOX_CHROME = 28 -- 8 px left inset + 20 px right room for the coin letter
 	local LayoutCompArea ---@type fun(hasStrip: boolean)|nil
-	local RenderComp
 	local SyncCompBoxSize ---@type fun()|nil
 	local RelayoutColumn ---@type fun()|nil
 	local flipBar ---@type Frame|nil
@@ -1912,10 +1916,16 @@ function SellView.Create(parent, sideChart, executePurchase)
 			stepPrice, stepped = SP.SteppedPrice(offers, itemVariant)
 		end
 		local warnTitle = farBelowMedian and Text("price_far_below_title") or nil
-		local warnBody = farBelowMedian and (
-			(stepped and stepPrice) and string.format(Text("price_far_below_sell"), Agio.Money.FormatCompact(stepPrice))
-			or Text("price_far_below_buy")
-		) or nil
+		local warnBody = nil
+		if farBelowMedian then
+			if stepped and stepPrice then
+				warnBody = userEditedPrice
+					and Text("price_far_below_sell_kept")
+					or string.format(Text("price_far_below_sell"), Agio.Money.FormatCompact(stepPrice))
+			else
+				warnBody = Text("price_far_below_buy")
+			end
+		end
 
 		COMP_ROW_H = Theme.Num("rowh") or 30
 		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
@@ -2054,7 +2064,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 					end
 				end
 				local unitVal = tonumber(offer.unitPrice or offer.price) or 0
-				local isFarBelow = farBelowMedian ~= nil and SP.IsFarBelow(unitVal, farBelowMedian)
+				local isFarBelow = farBelowMedian ~= nil and SP.SameVariant(offer, itemVariant) and SP.IsFarBelow(unitVal, farBelowMedian)
 				Agio.UI.OfferGrid.PlacePriceWarning(row, priceCell, isFarBelow, warnTitle, warnBody)
 
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;

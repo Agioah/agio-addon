@@ -134,9 +134,15 @@ local function OfferUnit(o)
 	return p > 0 and p or 0
 end
 
-local function SameVariant(o, variant)
+--- True when `offer` belongs to `variant` (or when either carries no variant) (#160, #221).
+---@param o table
+---@param variant string|nil
+---@return boolean
+function SellPlanner.SameVariant(o, variant)
 	return variant == nil or o.variant == nil or o.variant == variant
 end
+
+local SameVariant = SellPlanner.SameVariant
 
 --- Median unit price of the first FAR_BELOW_SAMPLE offers of `variant`, sorted ascending by unit price (#221).
 --- Returns nil when fewer than FAR_BELOW_MIN positive offers of that variant exist.

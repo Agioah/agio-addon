@@ -113,4 +113,60 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(reason, Refusal.BUSY, "refresh refused as busy while player waits")
 		end)
 	end)
+
+	Test("AuctionGate (#219): click as first observer of stuck throttle still retries once at 8 s", function()
+		WithClock(400, function(_, Advance)
+			Api.IsMessageSystemReady = function() return false end
+			-- Nobody called WaitReason/IsReadyToSend before the player clicks.
+			local ok, reason = Gate.CanSend("search")
+			AssertTrue(not ok, "initial click is refused while throttled")
+			AssertEq(reason, Refusal.THROTTLED, "initial refusal is throttled")
+
+			local sentCount = 0
+			local droppedTimeout = false
+			Gate.ParkUser("search", reason, function()
+				local retryOk, retryReason = Gate.CanSend("search")
+				if retryOk then
+					sentCount = sentCount + 1
+				end
+				return retryOk, retryReason
+			end, {
+				onDrop = function(_, info)
+					if info and info.timeout then
+						droppedTimeout = true
+					end
+				end,
+			})
+
+			Advance(7.75)
+			AssertEq(sentCount, 0, "still waiting before 8 s")
+			Advance(0.5)
+			AssertEq(sentCount, 1, "tried once when the click was the first observer of the throttle")
+			AssertTrue(not droppedTimeout, "not dropped with timeout when the single retry succeeded")
+			Advance(3.0)
+			AssertEq(sentCount, 1, "never tries a second time while stuck")
+		end)
+	end)
+
+	Test("AuctionGate (#219): refused stuck retry still expires and never retries a second time", function()
+		WithClock(500, function(_, Advance)
+			Api.IsMessageSystemReady = function() return false end
+			local _, reason = Gate.CanSend("search")
+			local tries = 0
+			local droppedTimeout = false
+			Gate.ParkUser("search", reason, function()
+				tries = tries + 1
+				return false, Refusal.THROTTLED
+			end, {
+				onDrop = function(_, info)
+					droppedTimeout = info ~= nil and info.timeout == true
+				end,
+			})
+			Advance(8.5)
+			AssertEq(tries, 1, "single retry attempted at 8 s")
+			AssertTrue(droppedTimeout, "still expires after the refused retry")
+			Advance(10.0)
+			AssertEq(tries, 1, "never retries a second time")
+		end)
+	end)
 end

@@ -79,6 +79,10 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Cuesta menos de la mitad de lo normal entre las cinco primeras ofertas. Tu precio se puso en la siguiente: %s.",
 			en = "Costs less than half of what is normal among the first five offers. Your price was set to the next one: %s.",
 		},
+		price_far_below_sell_kept = {
+			es = "Cuesta menos de la mitad de lo normal entre las cinco primeras ofertas. Se mantiene tu precio.",
+			en = "Costs less than half of what is normal among the first five offers. Your price was kept.",
+		},
 		buy_pick_item = { es = "Selecciona un objeto para ver sus ofertas", en = "Select an item to see its offers" },
 		buy_pick_title = { es = "Selecciona un objeto", en = "Select an item" },
 		buy_goblin_no_margin = {
@@ -2602,7 +2606,8 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 
 		local totalOffers = #offers
 		local SP = Agio.MODULES.SellPlanner
-		local farBelowMedian = SP and SP.FarBelowMedian and SP.FarBelowMedian(offers, Agio.AH.Query.VariantOf(selectedItem.itemKey)) or nil
+		local itemVariant = Agio.AH.Query.VariantOf(selectedItem.itemKey)
+		local farBelowMedian = SP and SP.FarBelowMedian and SP.FarBelowMedian(offers, itemVariant) or nil
 		local warnTitle = farBelowMedian and Text("price_far_below_title") or nil
 		local warnBody = farBelowMedian and Text("price_far_below_buy") or nil
 		N.syncOfferNote(totalOffers)
@@ -2732,7 +2737,7 @@ local NAV_ROW_H = Agio.UI.BuyNavPanel.NAV_ROW_H -- the height of a category tree
 				end
 			end
 			local unitVal = tonumber(offer.unitPrice or offer.price) or 0
-			local isFarBelow = farBelowMedian ~= nil and SP.IsFarBelow(unitVal, farBelowMedian)
+			local isFarBelow = farBelowMedian ~= nil and SP.SameVariant(offer, itemVariant) and SP.IsFarBelow(unitVal, farBelowMedian)
 			Agio.UI.OfferGrid.PlacePriceWarning(row, priceCell, isFarBelow, warnTitle, warnBody)
 
 			row:SetScript("OnClick", function(_, btn)
