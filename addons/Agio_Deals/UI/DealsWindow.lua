@@ -1786,6 +1786,18 @@ end
 
 Agio.Events.On(EVENTS.ITEM_INFO_LOADED, OnItemInfoLoaded)
 
+if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
+    Agio.Events.RegisterWoWEvent("ITEM_KEY_ITEM_INFO_RECEIVED", function(_, itemID)
+        if not (IsShown() and S.aside and S.selectedKey) then return end
+        local id = tonumber(itemID)
+        if not id then return end
+        local selected = SelectedRow()
+        if selected and selected.id == id then
+            UpdateAside()
+        end
+    end)
+end
+
 if Agio.HistoryStore and Agio.HistoryStore.CHANGED_EVENT then
     Agio.Events.On(Agio.HistoryStore.CHANGED_EVENT, function()
         if IsShown() and S.aside and S.selectedKey then
