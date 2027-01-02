@@ -456,4 +456,38 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 		print(string.format("BENCH web_prices loadstring 5000x30d: %d bytes, %.2f ms, %.1f KB delta", #src, elapsedMs, memDeltaKB))
 		AssertTrue(elapsedMs < 2000, "loadstring + Add + single read completes quickly")
 	end)
+
+	Test("WebPrices: GetItemPrices and GetHouseItemPrices agree when web row has no price and desktop app has one", function()
+		Agio.WebPrices.ResetForTests()
+		Agio.MarketProvider.ResetForTests()
+		local now = _G.time()
+		local hour = math.floor(now / 3600)
+		local ITEM = 998877
+		local KEY = "i:" .. ITEM
+		WithScope("US", "Normal", "Horde", function()
+			Agio.WebPrices.Add(MakeHouse({
+				region = "us",
+				ruleset = "normal",
+				faction = "horde",
+				as_of_hour = hour,
+				items = {
+					-- salesPerDay only: no lowest, typical, or longTerm
+					[ITEM] = string.format(",,,3,0,%d", hour),
+				},
+			}))
+			local block = string.format(
+				'return {downloadTime=%d,fields={"itemString","minBuyout","marketValue"},data={{%d,4CK,4S8}}}',
+				now, ITEM
+			)
+			-- 4*1024 + 12*32 + 20 = 4500 (4CK), 4*1024 + 28*32 + 8 = 5000 (4S8)
+			Agio.MarketProvider.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde", block)
+			Agio.MarketProvider.RefreshScopes()
+			local fromItem = Agio.MarketProvider.GetItemPrices(KEY)
+			local fromHouse = Agio.MarketProvider.GetHouseItemPrices("horde", KEY)
+			AssertEq(fromItem and fromItem.lowest, 4500, "GetItemPrices falls back to desktop app price")
+			AssertEq(fromHouse and fromHouse.lowest, fromItem and fromItem.lowest, "GetHouseItemPrices returns the same lowest price")
+			AssertEq(fromHouse and fromHouse.typical, fromItem and fromItem.typical, "GetHouseItemPrices returns the same typical price")
+			AssertEq(fromHouse and fromHouse.salesPerDay, fromItem and fromItem.salesPerDay, "GetHouseItemPrices returns the same salesPerDay")
+		end)
+	end)
 end

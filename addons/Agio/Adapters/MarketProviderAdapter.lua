@@ -392,6 +392,8 @@ local function CurrentFilesAreOtherRealm(scope)
 	return result
 end
 
+local bisCache = nil ---@type table|nil declared before ClearRealmDerivedCaches so it clears the local, not a global
+
 --- Drops caches derived from the selected realm slot and bumps dataVersion.
 local function ClearRealmDerivedCaches()
 	allKeysCache = nil
@@ -874,8 +876,7 @@ end
 
 -- The joined BiS list (shipped + Agio Sync), built once and kept while the Sync dataset and the shipped table are the same
 -- tables. Dropped when a pricebook table is published (PRICEBOOK_PUBLISHED). Shape: { shipped, syncDs, hasSync, classes,
--- classless, itemIds }.
-local bisCache = nil
+-- classless, itemIds }. (Declared above ClearRealmDerivedCaches.)
 
 --- Joins the shipped list (Data/BisShort.lua) with one Agio Sync dataset. A class token in both lists is one class with the
 --- union of its ids, its id taken from the first list that has it; the shipped classes come first, then the Sync-only ones.
@@ -1955,8 +1956,16 @@ function Bridge.GetHouseItemPrices(houseKey, itemKey)
 	local row
 	if WebAnswers(houseKey, "prices") then
 		row = Agio.WebPrices.ReadItem(houseKey, itemKey)
-		if not row and IsOwnHouse(houseKey) then
-			return ActiveHousePrices(itemKey)
+		if IsOwnHouse(houseKey) then
+			if HasPrice(row) then
+				return row
+			end
+			local key = NormalizeKey(itemKey)
+			local app = key and ReadExternalItem(key, row and row.salesPerDay) or nil
+			if HasPrice(app) then
+				return MergeItemPrices(nil, app)
+			end
+			return row and row.salesPerDay and row or app
 		end
 	elseif IsOwnHouse(houseKey) then
 		return ActiveHousePrices(itemKey) or HousesFileRow(houseKey, itemKey)
