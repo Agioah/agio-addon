@@ -217,6 +217,7 @@ function BuyFlipBar.Create(center, hint)
 		end
 	end)
 	local offersDimmed = false
+	local dimPending = false
 	local dimToken = 0
 	local function ApplyDimmed(dim)
 		offersDimmed = dim == true
@@ -256,9 +257,9 @@ function BuyFlipBar.Create(center, hint)
 	local offersStale = false
 
 	local function SetBusy(isBusy, immediate)
-		dimToken = dimToken + 1
-		local myToken = dimToken
 		if not isBusy then
+			dimPending = false
+			dimToken = dimToken + 1
 			if offersDimmed then
 				ApplyDimmed(false)
 				LayoutHint()
@@ -266,17 +267,28 @@ function BuyFlipBar.Create(center, hint)
 			return
 		end
 		if offersDimmed then
+			dimPending = false
 			return
 		end
 		if immediate or not (_G.C_Timer and type(_G.C_Timer.After) == "function") then
+			dimPending = false
+			dimToken = dimToken + 1
 			ApplyDimmed(true)
 			LayoutHint()
 			return
 		end
+		-- Keep the active anti-flicker timer running when SyncBusy polls again (#219).
+		if dimPending then
+			return
+		end
+		dimPending = true
+		dimToken = dimToken + 1
+		local myToken = dimToken
 		_G.C_Timer.After(DIM_DELAY_SEC, function()
 			if myToken ~= dimToken then
 				return
 			end
+			dimPending = false
 			local Gate = Agio.AH and Agio.AH.Gate
 			if not Gate or not Gate.WaitReason or Gate.WaitReason() ~= nil then
 				ApplyDimmed(true)
