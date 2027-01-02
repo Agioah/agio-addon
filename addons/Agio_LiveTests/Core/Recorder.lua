@@ -47,11 +47,12 @@ local EVENTS = {
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
 }
 
-local active = nil -- { startedAt, date, agioVersion, clientBuild, lines, stopping }
+local active = nil -- { startedAt, date, agioVersion, clientBuild, lines, stopping, pendingKeyInfo }
 local hookedOn = nil -- C_AuctionHouse table reference that received hooks
 local hookedNames = {} -- fnName -> true
 local eventFrame = nil
 local missingReported = {} -- reset per recording start
+local lastAutoEnded = nil -- saved recording from max_lines/timeout waiting to be shown by /ag qa
 
 local function Now()
 	if type(_G.GetTime) == "function" then
@@ -215,6 +216,7 @@ local function RecordLine(tag, text)
 end
 
 -- Request formatters (chosen scalar fields only, never free text or whole payloads).
+---@type { name: string, format: fun(a1?: any, a2?: any, a3?: any, a4?: any, a5?: any): string }[]
 local HOOK_SPECS = {
 	{
 		name = "SendBrowseQuery",
@@ -605,13 +607,15 @@ local function DetachEvents()
 end
 
 --- Starts a new recording unless one is already running.
+---@param opts table|nil { emitToast?: boolean }
 ---@return boolean started
 ---@return string message
-function Recorder.Start()
+function Recorder.Start(opts)
 	if active then
-		return false, Strings.T("rec_already_running")
+		return false, Strings.T("qa_already_recording")
 	end
 	missingReported = {}
+	lastAutoEnded = nil
 	active = {
 		startedAt = Now(),
 		date = Store.NowDate(),
@@ -619,12 +623,15 @@ function Recorder.Start()
 		clientBuild = Store.ClientBuild(),
 		lines = {},
 		stopping = false,
+		pendingKeyInfo = nil,
 	}
 	AppendRaw("START", string.format("agioVersion=%s clientBuild=%s", active.agioVersion, active.clientBuild))
 	AttachEvents()
 	EnsureHooks()
-	local msg = Strings.T("rec_started")
-	NotifyToast(msg, "info")
+	local msg = Strings.T("qa_recording")
+	if opts and opts.emitToast then
+		NotifyToast(msg, "info")
+	end
 	return true, msg
 end
 
@@ -634,9 +641,10 @@ end
 ---@return boolean stopped
 ---@return string message
 ---@return integer lineCount
+---@return table|nil savedRecording
 function Recorder.Stop(reason, emitToast)
 	if not active or active.stopping then
-		return false, Strings.T("rec_not_running"), 0
+		return false, "", 0, nil
 	end
 	local rec = active
 	rec.stopping = true
@@ -651,6 +659,9 @@ function Recorder.Stop(reason, emitToast)
 		reason = stopReason,
 		lines = rec.lines,
 	})
+	if stopReason == "max_lines" or stopReason == "timeout" then
+		lastAutoEnded = saved
+	end
 	local count = #saved.lines
 	local msg
 	if stopReason == "max_lines" then
@@ -663,7 +674,7 @@ function Recorder.Stop(reason, emitToast)
 	if emitToast then
 		NotifyToast(msg, "info")
 	end
-	return true, msg, count
+	return true, msg, count, saved
 end
 
 --- True while a recording is running.
@@ -672,55 +683,43 @@ function Recorder.IsRecording()
 	return active ~= nil
 end
 
---- Formats the latest saved recording for `/ag qa record report`.
----@return string
-function Recorder.FormatReport()
-	local rec = Store.GetLatestRecording()
-	if not rec then
-		return Strings.T("rec_none")
-	end
-	local header = {
-		"Agio Live Tests - AH Traffic Recording",
-		"date: " .. tostring(rec.date),
-		"agioVersion: " .. tostring(rec.agioVersion),
-		"clientBuild: " .. tostring(rec.clientBuild),
-		"reason: " .. tostring(rec.reason),
-		"lines: " .. tostring(#rec.lines),
-		"",
-	}
-	return table.concat(header, "\n") .. "\n" .. table.concat(rec.lines, "\n")
+--- True when the last recording ended automatically (max_lines or timeout) and has not been shown yet.
+---@return boolean
+function Recorder.HasAutoEnded()
+	return lastAutoEnded ~= nil
 end
 
---- Handles `/ag qa record [stop|report]`.
----@param subArg string|nil
+--- Consumes and returns the last auto-ended recording, or nil.
+---@return table|nil
+function Recorder.TakeAutoEnded()
+	local rec = lastAutoEnded
+	lastAutoEnded = nil
+	return rec
+end
+
+--- Formats a recording table as plain text lines (appended into `out` when provided).
+---@param rec table|nil
+---@param out string[]|nil
 ---@return string
-function Recorder.HandleCommand(subArg)
-	local sub = tostring(subArg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-	if sub == "" then
-		local _, msg = Recorder.Start()
-		return msg
+function Recorder.FormatRecording(rec, out)
+	local buf = out or {}
+	if not rec then
+		buf[#buf + 1] = Strings.T("rec_none")
+		return out and "" or table.concat(buf, "\n")
 	end
-	if sub == "stop" then
-		local _, msg = Recorder.Stop("manual", false)
-		return msg
+	buf[#buf + 1] = "reason: " .. tostring(rec.reason)
+	buf[#buf + 1] = "date: " .. tostring(rec.date)
+	buf[#buf + 1] = "lines: " .. tostring(#rec.lines)
+	for i = 1, #rec.lines do
+		buf[#buf + 1] = rec.lines[i]
 	end
-	if sub == "report" then
-		local rec = Store.GetLatestRecording()
-		if not rec then
-			return Strings.T("rec_none")
-		end
-		local text = Recorder.FormatReport()
-		if LT.ReportWindow and type(LT.ReportWindow.Show) == "function" then
-			LT.ReportWindow.Show(text)
-		end
-		return Strings.T("rec_report_opened", #rec.lines)
-	end
-	return Strings.T("rec_usage")
+	return out and "" or table.concat(buf, "\n")
 end
 
 --- Offline tests only: resets internal hook/frame state without removing Lua hooks.
 function Recorder.ResetForTests()
 	active = nil
+	lastAutoEnded = nil
 	DetachEvents()
 	eventFrame = nil
 	hookedOn = nil

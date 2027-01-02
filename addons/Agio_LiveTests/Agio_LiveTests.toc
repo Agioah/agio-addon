@@ -16,6 +16,7 @@ Checks\Lists.lua
 Checks\ConfigMemory.lua
 Checks\Scan.lua
 Checks\BrowseSpeed.lua
+Checks\Flows.lua
 Core\Runner.lua
 UI\ReportWindow.lua
 Core\Init.lua
