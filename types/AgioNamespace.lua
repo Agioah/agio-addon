@@ -1129,7 +1129,7 @@ Agio = nil
 ---@field GetHouse fun(faction: string|nil): table|nil
 ---@field HasHouse fun(faction: string|nil): boolean
 ---@field HasAnyHouse fun(): boolean
----@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field ReadItem fun(faction: string|nil, itemKey: string|number|table, exact?: boolean|nil): table|nil
 ---@field ReadSalesPerDay fun(faction: string|nil, itemId: integer|string): number|nil
 ---@field GetItemIds fun(faction: string|nil): integer[]
 ---@field GetAsOfHour fun(faction: string|nil): number|nil

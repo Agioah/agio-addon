@@ -2798,6 +2798,11 @@ local function DealsMarkScene(ctx, openHouse, salesPerDay, depCopper, depKnown)
 				return depCopper or 100, depKnown == true
 			end)
 		end
+		if AH.Api and type(AH.Api.GetItemKeyInfo) == "function" then
+			ctx.swap(AH.Api, "GetItemKeyInfo", function()
+				return { isCommodity = depKnown == true }
+			end)
+		end
 	end
 	local Config = Agio.Config
 	if Config and type(Config.Get) == "function" then

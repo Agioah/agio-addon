@@ -33,8 +33,9 @@ What changed for players in each version. The section of a version is also its t
 
 ### Deals
 
-- Detail shows an estimated **Deposit (8 h)** line for the destination house without changing the profit or the order of
-  the list.
+- Detail shows an estimated **Deposit (8 h)** line only when the destination house is the open one and the game marks
+  the item as a commodity (gear and unknown items show **no data**); it does not change the profit or the order of the
+  list.
 - Detail shows a **Slow** note when an item sells less than one unit a day; nothing is shown without sales data.
 
 ### Full Scan

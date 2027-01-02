@@ -257,7 +257,7 @@ function Planner.VerifyTarget(live, planned)
 		-- The planned target lacked a GUID while the live slot has one: do not guess equality.
 		return false, "guid_mismatch"
 	end
-	if planned.link ~= nil and live.link ~= planned.link then
+	if type(planned.link) ~= "string" or planned.link == "" or live.link ~= planned.link then
 		return false, "link_changed"
 	end
 	if (tonumber(live.stackCount) or 1) ~= (tonumber(planned.stackCount) or 1) then
@@ -432,7 +432,17 @@ function Planner.BuildPlan(bagItems, opts)
 				else
 					local desc = de and type(de.Describe) == "function" and de.Describe(itemID) or nil
 					local deValue = desc and type(desc.value) == "number" and desc.value > 0 and desc.value or nil
-					local ahValue = MarketPrice(itemID, entry.link)
+					local ahValue = nil
+					local hasLink = type(entry.link) == "string" and entry.link ~= ""
+					local suffix = hasLink and Agio.ItemKey and type(Agio.ItemKey.LinkSuffix) == "function"
+						and Agio.ItemKey.LinkSuffix(entry.link) or nil
+					local baseOk = true
+					if suffix == 0 and entry.itemLevel and entry.itemLevel > 0 and Agio.ItemKey and type(Agio.ItemKey.IsBaseVariant) == "function" then
+						baseOk = Agio.ItemKey.IsBaseVariant({ itemID = itemID, itemLevel = entry.itemLevel, itemSuffix = 0 }) == true
+					end
+					if hasLink and suffix ~= nil and baseOk then
+						ahValue = MarketPrice(itemID, entry.link)
+					end
 					if not deValue then
 						excluded.noValue = excluded.noValue + 1
 					elseif not ahValue then
@@ -680,21 +690,31 @@ function Reader.EquipmentSetSlots()
 	return out, unread == nil
 end
 
-local function BagSlotGUID(bag, slot)
+local function BagSlotMeta(bag, slot)
 	local locCls = _G.ItemLocation
 	local ci = _G.C_Item
-	if not (locCls and type(locCls.CreateFromBagAndSlot) == "function" and ci and type(ci.GetItemGUID) == "function") then
-		return nil
+	if not (locCls and type(locCls.CreateFromBagAndSlot) == "function" and ci) then
+		return nil, nil
 	end
 	local okLoc, loc = Agio.SafeCall(LOG, "bag.loc", locCls.CreateFromBagAndSlot, locCls, bag, slot)
 	if not (okLoc and loc) then
-		return nil
+		return nil, nil
 	end
-	local okGuid, guid = Agio.SafeCall(LOG, "bag.guid", ci.GetItemGUID, loc)
-	if okGuid and type(guid) == "string" and guid ~= "" then
-		return guid
+	local guid = nil
+	if type(ci.GetItemGUID) == "function" then
+		local okGuid, g = Agio.SafeCall(LOG, "bag.guid", ci.GetItemGUID, loc)
+		if okGuid and type(g) == "string" and g ~= "" then
+			guid = g
+		end
 	end
-	return nil
+	local itemLevel = nil
+	if type(ci.GetCurrentItemLevel) == "function" then
+		local okLvl, lvl = Agio.SafeCall(LOG, "bag.level", ci.GetCurrentItemLevel, loc)
+		if okLvl and type(lvl) == "number" and lvl > 0 then
+			itemLevel = lvl
+		end
+	end
+	return guid, itemLevel
 end
 
 --- Reads one bag slot directly from the client via InventoryCapture for last-instant verification.
@@ -710,11 +730,12 @@ function Reader.ReadSlot(bag, slot)
 	if not (type(slotInfo) == "table" and type(slotInfo.itemID) == "number") then
 		return nil
 	end
+	local guid, itemLevel = BagSlotMeta(bag, slot)
 	return {
 		bag = bag,
 		slot = slot,
 		itemID = slotInfo.itemID,
-		itemGUID = BagSlotGUID(bag, slot),
+		itemGUID = guid,
 		link = type(slotInfo.hyperlink) == "string" and slotInfo.hyperlink or nil,
 		name = type(slotInfo.itemName) == "string" and slotInfo.itemName or tostring(slotInfo.itemID),
 		quality = tonumber(slotInfo.quality),
@@ -722,6 +743,7 @@ function Reader.ReadSlot(bag, slot)
 		stackCount = tonumber(slotInfo.stackCount) or 1,
 		isLocked = slotInfo.isLocked == true,
 		isBound = slotInfo.isBound == true,
+		itemLevel = tonumber(slotInfo.itemLevel) or itemLevel,
 	}
 end
 
