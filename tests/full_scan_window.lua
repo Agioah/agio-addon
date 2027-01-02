@@ -1109,6 +1109,7 @@ return function(Test, AssertEq, AssertTrue)
 		-- The results the client holds are of no page reading for the tests after this one.
 		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
 		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED") -- and the next answer repeats none of this test
 		Agio.AH.GetOpenHouseKey = openHouse
 		Scanner.ResetForTests()
 		if not ok then

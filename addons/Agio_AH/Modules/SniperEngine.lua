@@ -62,6 +62,8 @@ local statusMessage = nil
 local listeners = {}
 
 local queryToken = 0
+-- The numbers of the browse queries of the scan that have no answer yet, oldest first (Query.BrowseLedger).
+local openQuestions = {}
 local catQueue = {}
 local catCursor = 1
 local currentCat = nil
@@ -564,13 +566,36 @@ local function RebuildQueue()
 			gone[name] = true
 		end
 	end
-	if next(gone) ~= nil then
-		RetireRows(function(row)
-			return gone[row.category] == true
-		end, "category_off")
+	-- Drop any queued recheck whose category, subcategory or BiS class left the scan.
+	local function PruneRechecks(allowedFn)
+		local kept = {}
+		for i = 1, #recheckQueue do
+			local cand = recheckQueue[i]
+			local probe = {
+				category = cand.category,
+				itemID = cand.item and cand.item.id,
+				classID = cand.item and cand.item.classID,
+				subClassID = cand.item and cand.item.subClassID,
+			}
+			if allowedFn(probe) then
+				kept[#kept + 1] = cand
+			end
+		end
+		recheckQueue = kept
 	end
 
-	-- A subcategory or BiS class that leaves the scan takes its rows with it at once, even while its parent stays queued.
+	-- A category that left the selection takes its rows and queued rechecks with it at once.
+	if next(gone) ~= nil then
+		local catAllowed = function(row)
+			return not gone[row.category]
+		end
+		RetireRows(function(row)
+			return not catAllowed(row)
+		end, "category_off")
+		PruneRechecks(catAllowed)
+	end
+
+	-- A subcategory or BiS class that leaves the scan takes its rows and queued rechecks with it at once, even while its parent stays queued.
 	for i = 1, #catQueue do
 		local q = catQueue[i]
 		if q.id == "bis_leveling" then
@@ -579,9 +604,13 @@ local function RebuildQueue()
 			for j = 1, #ids do
 				allowed[ids[j]] = true
 			end
+			local keepBis = function(row)
+				return row.category ~= q.name or allowed[row.itemID] == true
+			end
 			RetireRows(function(row)
-				return row.category == q.name and not allowed[row.itemID]
+				return not keepBis(row)
 			end, "category_off")
+			PruneRechecks(keepBis)
 		elseif type(q.subCategories) == "table" and #q.subCategories > 0 and type(q.filters) == "table" then
 			local filters = q.filters
 			local function MatchesFilters(row)
@@ -601,9 +630,13 @@ local function RebuildQueue()
 				end
 				return false
 			end
+			local keepSub = function(row)
+				return row.category ~= q.name or MatchesFilters(row)
+			end
 			RetireRows(function(row)
-				return row.category == q.name and not MatchesFilters(row)
+				return not keepSub(row)
 			end, "category_off")
+			PruneRechecks(keepSub)
 		end
 	end
 end
@@ -1001,6 +1034,19 @@ local function ProcessSearchResults()
 	SetState(STATE_WAIT_READY, Agio.Strings.T("ah_sniper", "status_reviewed", candidateIdx, #candidates, #results))
 end
 
+-- A browse query of the scan went out: its number is kept until it has its answer or the scan gives it up.
+local function NoteQuestion()
+	openQuestions[#openQuestions + 1] = Agio.AH.Query.BrowseLedger().sent
+end
+
+-- The scan gave up its browse queries (no answer in time, a pause, a stop, a new scan): none of them stays open.
+local function GiveUpQuestions()
+	for i = 1, #openQuestions do
+		Agio.AH.Query.CloseBrowse(openQuestions[i])
+	end
+	openQuestions = {}
+end
+
 local function Watchdog(myToken, what)
 	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
 		_G.C_Timer.After(WATCHDOG_SEC, function()
@@ -1011,6 +1057,7 @@ local function Watchdog(myToken, what)
 				local catName = (currentCat and currentCat.name) or "Global"
 				Agio.Log("warn", "ah.sniper", "browse.watchdog", "Sniper browse timed out", { category = currentCat and currentCat.name })
 				queryToken = queryToken + 1
+				GiveUpQuestions()
 				retryAt = 0
 				keyBatchPending = false
 				-- No answer in time confirms nothing: the rows of the timed-out category go until a live browse confirms them.
@@ -1132,7 +1179,15 @@ local function AccumulateBrowseItems(fresh)
 end
 
 local function OnBrowseResults(eventName)
-	if state ~= STATE_QUERYING or Agio.AH.Query.IsPageScanAnswer() then
+	-- An answer of the page reading is never one of the scan, and closes none of its questions (#231).
+	if Agio.AH.Query.IsPageScanAnswer() then
+		return
+	end
+	-- Also when the scan went on already (it took an answer of somebody else): this can be the answer of its query.
+	if eventName ~= "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and #openQuestions > 0 then
+		Agio.AH.Query.CloseAnsweredBrowse(openQuestions)
+	end
+	if state ~= STATE_QUERYING then
 		return
 	end
 	-- Additional pages arrive as `..._ADDED`. They finish a normal browse, but a BiS item-keys batch is answered by
@@ -1292,12 +1347,13 @@ local function OnSearchResults(_, answer)
 			owner = owner,
 			answerItemID = type(answer) == "table" and answer.itemID or answer,
 		})
-		-- Any complete answer for the item the Sniper waits for ends the wait, whoever asked for it, so its watchdog never
-		-- removes rows that this answer confirmed. The other view's answer still never adds or reprices a row.
+		-- Any complete answer, or incomplete answer that holds offers, for the item the Sniper waits for ends the wait,
+		-- whoever asked for it, so its watchdog never removes rows that this answer confirmed. The other view's answer still
+		-- never adds or reprices a row.
 		local waited = currentCandidate
 		if waited then
-			local _, isComm = Agio.AH.Query.GetSearchOffers(waited.item.itemKey, waited.item.isCommodity)
-			if IsSearchAnswerComplete(waited.item, isComm) then
+			local offers, isComm = Agio.AH.Query.GetSearchOffers(waited.item.itemKey, waited.item.isCommodity)
+			if IsSearchAnswerComplete(waited.item, isComm) or (offers and #offers > 0) then
 				queryToken = queryToken + 1
 				RetireRowsOfOtherView(answer)
 				FinishCandidate()
@@ -1331,6 +1387,7 @@ local function RestartRun()
 		return
 	end
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	catCursor = 1
 	currentCat = catQueue[1]
@@ -1464,6 +1521,7 @@ local function Step()
 				WaitTurn()
 				return
 			end
+			NoteQuestion()
 			retryAt = 0
 			Watchdog(myToken, catName)
 			return
@@ -1480,6 +1538,7 @@ local function Step()
 			WaitTurn()
 			return
 		end
+		NoteQuestion()
 		moreBrowseRequests = 0
 		retryAt = 0
 		Watchdog(myToken, catName)
@@ -1523,6 +1582,7 @@ local function EnsureRuntimeHooks()
 		Agio.Events.RegisterWoWEvent("COMMODITY_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("ITEM_SEARCH_RESULTS_UPDATED", OnSearchResults)
 		Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", function()
+			GiveUpQuestions()
 			-- Every lot in the list was read from this house, so closing it empties the list, whatever the state of the scan.
 			-- The scan keeps its place (its candidates are searched again when the house opens); a row comes back only when
 			-- its lot is still for sale.
@@ -1717,6 +1777,7 @@ function SniperEngine.Pause(reason)
 		FinishCandidate()
 	end
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	SetState(STATE_PAUSED, reason or Agio.Strings.T("ah_sniper", "status_paused"))
 end
@@ -1736,6 +1797,7 @@ end
 
 function SniperEngine.Stop(reason)
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	CancelParkedPage()
 	currentCat = nil
 	currentCandidate = nil
@@ -1767,6 +1829,7 @@ end
 --- to the test's own event and frame functions.
 function SniperEngine.ResetForTests()
 	queryToken = queryToken + 1
+	GiveUpQuestions()
 	state = STATE_IDLE
 	statusMessage = nil
 	eventsBound = false

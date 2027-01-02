@@ -171,9 +171,94 @@ local browseAnswered = 0
 local lastBrowseClean = false
 local lastBrowseAt = nil
 local lastBrowseGap = nil -- the seconds between the last query sent and the one before it
+-- The numbers of the queries that may still be answered, oldest first (Query.OpenBrowses). The game does not say which question an
+-- answer belongs to, so with two open an answer closes none here: its owner closes its own once it has its answer or gives up
+-- (CloseBrowse, CloseAnsweredBrowse). One that nobody closes leaves after BROWSE_LOST_SEC.
+local openBrowses = {}
+local openBrowseAt = {} -- when each of them was sent, by number
+local otherBrowses = 0 -- the browse queries of other addons seen so far
+-- Every browse query, of Agio or of another addon, with no answer yet, and when the last one went out. Only answers and time lower
+-- it: a module that gives its question up does not, because the answer can still come (Query.IsBrowseSettled).
+local awaited = 0
+local lastAskedAt = nil
+-- The searches by item keys of the last BROWSE_LOST_SEC, open or not, oldest first: { number, at, keys }. They tell whose items an
+-- answer holds.
+local keySearches = {}
+-- The questions that were open when the last answer came: what its listeners close while they handle it does not change it.
+local openAtAnswer = {}
+-- What the last browse answer held, and whether the one before held the same: the client may send the event of an answer twice.
+-- false: unknown (more results of the same query, or an answer too long to compare).
+local lastBrowseContent = false ---@type string|false
+local lastBrowseRepeated = false
+local lastBrowseMore = false -- the last event brought more results of an answer (AUCTION_HOUSE_BROWSE_RESULTS_ADDED)
+local COMPARED_ENTRIES = 200
+
+--- The queries whose time is over get no answer any more.
+local function DropOldBrowses(now)
+	while openBrowses[1] and now - openBrowseAt[openBrowses[1]] >= BROWSE_LOST_SEC do
+		openBrowseAt[table.remove(openBrowses, 1)] = nil
+	end
+	while keySearches[1] and now - keySearches[1].at >= BROWSE_LOST_SEC do
+		table.remove(keySearches, 1)
+	end
+end
+
+--- True when a search by item keys asked for every item of the answer.
+local function AskedForAll(search, raw)
+	local asked = {}
+	for i = 1, #search.keys do
+		asked[search.keys[i].itemID or 0] = true
+	end
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		if not asked[type(key) == "table" and key.itemID or -1] then
+			return false
+		end
+	end
+	return true
+end
+
+--- True when the answer in the client can be the one of that query. A search by item keys names only the items it asked for, and
+--- an answer whose items a search by keys asked for is not the one of a search by text or category. An empty answer can be anyone's.
+local function CanAnswer(number)
+	local raw = Api.GetBrowseResults() or {}
+	if #raw == 0 then
+		return true
+	end
+	local others = false
+	for i = 1, #keySearches do
+		local search = keySearches[i]
+		if search.number == number then
+			return AskedForAll(search, raw)
+		end
+		others = others or AskedForAll(search, raw)
+	end
+	return not others
+end
+
+--- Keeps which questions could have sent the answer that comes now.
+local function NoteOpenAtAnswer()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	-- A new table: a listener may still hold the list of the answer before.
+	openAtAnswer = {}
+	for i = 1, #openBrowses do
+		openAtAnswer[i] = openBrowses[i]
+	end
+end
+
+--- Keeps a query as an open question under its number.
+local function Ask(number, now)
+	DropOldBrowses(now)
+	openBrowses[#openBrowses + 1], openBrowseAt[number] = number, now
+	if lastAskedAt and now - lastAskedAt >= BROWSE_LOST_SEC then
+		awaited = 0
+	end
+	awaited, lastAskedAt = awaited + 1, now
+end
 
 --- Counts a browse query that the client accepted.
-local function NoteBrowseSent()
+---@param itemKeys table[]|nil the item keys it asks for
+local function NoteBrowseSent(itemKeys)
 	local now = _G.GetTime and _G.GetTime() or 0
 	if browseAnswered < browseSent and lastBrowseAt and now - lastBrowseAt >= BROWSE_LOST_SEC then
 		Agio.Log("debug", "ah.query", "browse.lost", "Browse queries with no answer given up", { count = browseSent - browseAnswered })
@@ -183,28 +268,85 @@ local function NoteBrowseSent()
 	lastBrowseAt = now
 	lastBrowseClean = browseAnswered >= browseSent
 	browseSent = browseSent + 1
+	pageScanLast = false
+	Ask(browseSent, now)
+	if itemKeys then
+		keySearches[#keySearches + 1] = { number = browseSent, at = now, keys = itemKeys }
+	end
 end
 
--- The page reading of the scanner (owner "pagescan"): the number in the ledger of its last query, and whether the results the
--- client holds now are of the reading. The answers come in the order of the queries, so the number of an answer names its query.
-local pageScanSent = nil
-local pageScanResults = false
-
-local function EmitPageScanAnswer(first)
-	if pageScanResults then
-		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", first)
+--- What the client's browse results hold, as one text; false when they are too many to compare.
+---@return string|false
+local function BrowseContent()
+	local raw = Api.GetBrowseResults()
+	if not raw or #raw > COMPARED_ENTRIES then
+		return false
 	end
+	local out = {}
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		out[i] = tostring(type(key) == "table" and key.itemID) .. ":" .. tostring(raw[i].minPrice) .. ":" .. tostring(raw[i].totalQuantity)
+	end
+	return table.concat(out, ",")
+end
+
+-- The page reading of the scanner (owner "pagescan"). It asks only when no earlier question is open (Query.IsBrowseSettled), so
+-- while its question is the oldest open one, the next answer is its own.
+local pageScanSent = nil -- the number of its last query
+local pageScanLast = false -- nobody asked anything after that query
+local pageScanResults = false -- the results the client holds now are of the reading
+local pageScanDoubted = false -- a repeat of somebody else's answer came while the reading waited for its own
+
+--- Whose the answer that just came is: `mine` true when it is of the page reading, `new` true when it answers its open question.
+---@return boolean mine, boolean new
+local function PageScanOwns()
+	local first = openBrowses[1]
+	if first == nil then
+		return pageScanLast, false
+	end
+	if first ~= pageScanSent then
+		return lastBrowseRepeated and pageScanResults, false
+	end
+	if not CanAnswer(first) then
+		return false, false
+	end
+	-- The same as the answer of somebody else before it: once it can be that event again, twice it is the answer.
+	if lastBrowseRepeated and not pageScanResults and not pageScanDoubted then
+		pageScanDoubted = true
+		return false, false
+	end
+	return true, true
 end
 
 --- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
 local function OnBrowseAnswer()
 	browseAnswered = math.min(browseAnswered + 1, browseSent)
-	pageScanResults = pageScanSent ~= nil and browseAnswered == pageScanSent
-	EmitPageScanAnswer(true)
+	lastBrowseMore = false
+	local content = BrowseContent()
+	lastBrowseRepeated = content ~= false and content == lastBrowseContent
+	lastBrowseContent = content
+	if not lastBrowseRepeated then
+		awaited = math.max(0, awaited - 1)
+	end
+	NoteOpenAtAnswer()
+	local mine, new = PageScanOwns()
+	pageScanResults = mine
+	if new then
+		pageScanDoubted = false
+		Query.CloseBrowse(pageScanSent)
+		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", true)
+	elseif not mine and #openBrowses == 1 and not lastBrowseRepeated and CanAnswer(openBrowses[1]) then
+		openBrowses, openBrowseAt = {}, {}
+	end
 end
 
+--- More results of the same query arrived: it is no repeat, and nothing is read for it.
 local function OnBrowseMore()
-	EmitPageScanAnswer(false)
+	lastBrowseContent, lastBrowseRepeated, lastBrowseMore = false, false, true
+	NoteOpenAtAnswer()
+	if pageScanResults then
+		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", false)
+	end
 end
 
 --- True while the browse results the client holds are of the scanner's page reading, also after the reading ended: a browse
@@ -214,20 +356,44 @@ function Query.IsPageScanAnswer()
 	return pageScanResults
 end
 
---- True when no answer of an earlier browse query can arrive any more: all were answered, or the last one is lost.
+--- True when no answer of an earlier browse query, of Agio or of another addon, can arrive any more: all were answered or are lost.
 ---@return boolean
 function Query.IsBrowseSettled()
 	local now = _G.GetTime and _G.GetTime() or 0
-	return browseAnswered >= browseSent or (lastBrowseAt ~= nil and now - lastBrowseAt >= BROWSE_LOST_SEC)
+	DropOldBrowses(now)
+	return #openBrowses == 0 and (awaited == 0 or now - lastAskedAt >= BROWSE_LOST_SEC)
 end
 
 --- The Auction House closed: no answer of an earlier query arrives any more. The results the client holds stay whose they were.
 local function OnBrowseHouseClosed()
 	browseAnswered = browseSent
-	pageScanSent = nil
+	pageScanSent, pageScanLast, pageScanDoubted = nil, false, false
+	openBrowses, openBrowseAt, keySearches, openAtAnswer = {}, {}, {}, {}
+	awaited = 0
+	lastBrowseContent, lastBrowseRepeated = false, false
 end
 
+-- A browse query of another addon is an open question too: its answer can come before or instead of one of ours. It has a negative
+-- number, so the count of Agio's own queries (Query.BrowseLedger) does not move.
+local function OnOtherBrowseSent(request, owner)
+	if owner ~= "other_addon" or request == "RequestMoreBrowseResults" then
+		return
+	end
+	local now = _G.GetTime and _G.GetTime() or 0
+	otherBrowses = otherBrowses + 1
+	pageScanLast = false
+	Ask(-otherBrowses, now)
+	Agio.Log("debug", LOG, "browse.other_addon", "Another addon sent a browse query", { request = request, open = #openBrowses })
+end
+
+local function WatchOtherBrowses()
+	Api.OnBrowseSent(OnOtherBrowseSent)
+end
+WatchOtherBrowses()
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
+	-- Again when the window opens: a client that had no Auction House functions at load has them now.
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", WatchOtherBrowses)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowseAnswer)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnBrowseMore)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnBrowseHouseClosed)
@@ -243,6 +409,64 @@ end
 --- The answer that arrived is known to be the one of the last query sent: the earlier queries get no answer any more.
 function Query.SettleBrowse()
 	browseAnswered = browseSent
+end
+
+--- The numbers of the browse queries that may still be answered (`sent` of the ledger when each went out; negative for a query of
+--- another addon), oldest first.
+---@return number[] the ledger's own list: read only
+function Query.OpenBrowses()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	return openBrowses
+end
+
+--- The numbers of the queries that could have sent the browse answer that just came, oldest first: every listener of the event
+--- reads the same list, also after another one closed its question.
+---@return number[] read only
+function Query.OpenBrowsesAtAnswer()
+	return openAtAnswer
+end
+
+--- True when the browse answer that just came holds the same as the one before: it may be the same event, sent twice.
+---@return boolean
+function Query.IsBrowseRepeated()
+	return lastBrowseRepeated
+end
+
+--- True when the event that just came brought more results of an answer, not a new answer.
+---@return boolean
+function Query.IsBrowseMore()
+	return lastBrowseMore
+end
+
+--- That query gets no answer any more: its owner has the answer, or has given up.
+---@param number number
+---@return boolean closed false when it was not open
+function Query.CloseBrowse(number)
+	for i = 1, #openBrowses do
+		if openBrowses[i] == number then
+			table.remove(openBrowses, i)
+			openBrowseAt[number] = nil
+			return true
+		end
+	end
+	return false
+end
+
+--- An answer came for an owner that cannot tell which of its queries it answers: the oldest one it can be of is closed. An answer
+--- with the items that somebody else asked for by their keys closes none.
+---@param numbers number[] the owner's queries, oldest first; the ones that are no longer open are removed
+function Query.CloseAnsweredBrowse(numbers)
+	for i = #numbers, 1, -1 do
+		if not openBrowseAt[numbers[i]] then
+			table.remove(numbers, i)
+		end
+	end
+	for i = 1, #numbers do
+		if CanAnswer(numbers[i]) then
+			Query.CloseBrowse(table.remove(numbers, i))
+			return
+		end
+	end
 end
 
 ---@param queryText string|nil
@@ -281,7 +505,7 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 	if ok then
 		NoteBrowseSent()
 		if owner == "pagescan" then
-			pageScanSent = browseSent
+			pageScanSent, pageScanLast = browseSent, true
 		end
 	end
 	return ok
@@ -370,7 +594,7 @@ function Query.SearchItemKeys(itemKeys)
 	end
 	local ok = Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
 	if ok then
-		NoteBrowseSent()
+		NoteBrowseSent(itemKeys)
 	end
 	return ok
 end
@@ -1207,7 +1431,7 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 	end
 	if Api.CanReadItemResults() and type(key) == "table" and tonumber(offer.auctionID) then
 		local n = tonumber(Api.GetNumItemSearchResults(key)) or 0
-		for i = 1, math.min(n, 80) do
+		for i = 1, n do
 			local r = Api.GetItemSearchResultInfo(key, i)
 			if r and (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) == tonumber(offer.auctionID) then
 				return ToLiveRow(r, tonumber(r.auctionID)), true

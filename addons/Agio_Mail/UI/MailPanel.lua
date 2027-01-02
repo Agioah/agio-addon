@@ -307,7 +307,7 @@ local function BuildFrame()
 
 	-- Forward declarations: the reader, the selection and the send actions call each other.
 	local OpenReader, CloseReader, ReloadReader, RenderReader, RenderReaderActions, RenderOpenButtons
-	local ReaderAct, RenderPreview, RenderInbox, RenderStatus, RenderSelectionHeader, ScheduleOpenRender
+	local ReaderAct, RenderPreview, RenderInbox, RenderStatus, RenderSelectionHeader, ScheduleOpenRender, RenderSendLock
 	local RenderHistory, RenderHistoryRows, RenderAlts, RefreshAlts, SetSendChoice, UpdateHeader, SetBoxView
 	local RenderHistoryReader, UpdateHistoryVisibility
 	local ContactClassOf
@@ -434,12 +434,6 @@ local function BuildFrame()
 			return T("mail_ignored_hdr", #hidden)
 		end
 		local n = SelectionCount and SelectionCount() or 0
-		local search = NMailSendPanel and NMailSendPanel.searchBox and (NMailSendPanel.searchBox:GetText() or "") or ""
-		local hasSearch = Agio.ItemMatch and #Agio.ItemMatch.Parse(search) > 0
-		if hasSearch then
-			local _, sum = MailFSM.BuildSendBatches(search, nil)
-			return T("mail_preview_batches", sum.batchCount, sum.totalStacks, sum.totalCount)
-		end
 		if n > 0 then
 			return T("mail_preview_manual", n)
 		end
@@ -1846,6 +1840,9 @@ local function BuildFrame()
 		NMailSendPanel.clearSelLbl:SetText(T("mail_clear_selection"))
 		local clearW = Int((NMailSendPanel.clearSelLbl:GetStringWidth() or 0) + 4)
 		NMailSendPanel.clearSelBtn:SetWidth(math.max(clearW, 16))
+		if RenderSendLock then
+			RenderSendLock()
+		end
 		if n == 0 or sendChoice ~= "sel" or showIgnored then
 			NMailSendPanel.selCountTxt:Hide()
 			NMailSendPanel.clearSelBtn:Hide()
@@ -1961,18 +1958,10 @@ local function BuildFrame()
 
 		NMailSendPanel.previewEmptyTxt:SetText(T("mail_preview_empty"))
 		local expr = NMailSendPanel.searchBox:GetText() or ""
-		local isBlank = not Agio.ItemMatch or #Agio.ItemMatch.Parse(expr) == 0
-		-- The list shows what the shared item search matches (all sendable items when it is blank): browsing only.
-		local _, summary = MailFSM.BuildSendBatches(expr, nil, isBlank)
-		local list = {}
-		local seen = {}
-		for i = 1, #(summary.items or {}) do
-			local it = summary.items[i]
-			list[#list + 1] = it
-			if it.itemID then
-				seen[it.itemID] = true
-			end
-		end
+		local wideParts = Agio.ItemMatch and Agio.ItemMatch.ParseWide(expr) or nil
+		local isBlank = not wideParts or #wideParts == 0
+		-- The list shows what the wide item search matches (all sendable items when it is blank): browsing only.
+		local _, summary = MailFSM.BuildSendBatches(nil, nil, true)
 		local locked = (MailFSM and MailFSM.GetBagLockedItems and MailFSM.GetBagLockedItems()) or {}
 		local hiddenList = (MailFSM and MailFSM.GetHiddenItems and MailFSM.GetHiddenItems()) or {}
 		local hiddenSet = {}
@@ -1982,27 +1971,35 @@ local function BuildFrame()
 				hiddenSet[h.id] = true
 			end
 		end
-		local parts = (not isBlank and Agio.ItemMatch) and Agio.ItemMatch.Parse(expr) or nil
+		local candidates = {}
+		local seen = {}
+		for i = 1, #(summary.items or {}) do
+			local it = summary.items[i]
+			candidates[#candidates + 1] = it
+			if it.itemID then
+				seen[it.itemID] = true
+			end
+		end
 		for i = 1, #locked do
 			local l = locked[i]
 			local id = l.itemID or l.id
 			if id and not seen[id] and not hiddenSet[id] then
-				local matchOk = isBlank or not parts or not Agio.ItemMatch or Agio.ItemMatch.Matches(l.name or "", parts)
-				if matchOk then
-					seen[id] = true
-					list[#list + 1] = l
-				end
+				seen[id] = true
+				candidates[#candidates + 1] = l
 			end
+		end
+		-- Use FilterWide so typing corrections apply only when nothing else matches (#251).
+		local list = candidates
+		if not isBlank and Agio.ItemMatch then
+			list = Agio.ItemMatch.FilterWide(candidates, expr, function(it, parts, allowFuzzy)
+				return Agio.ItemMatch.MatchesWide(it.name or "", parts, allowFuzzy)
+			end)
 		end
 		NMailSendPanel.previewItems = list
 		-- A selected item is dropped when it is no longer sendable (sent, moved, bound or locked). The search does not
 		-- prune it: a manual selection overrides the search, so a tick survives a search that hides its row.
 		if SelectionCount() > 0 then
 			local everything = summary
-			if not isBlank then
-				local _, allSummary = MailFSM.BuildSendBatches(nil, nil, true)
-				everything = allSummary
-			end
 			local sendable = {}
 			for i = 1, #(everything.items or {}) do
 				sendable[everything.items[i].itemID] = true
@@ -2017,6 +2014,9 @@ local function BuildFrame()
 		RenderSelectionHeader()
 		NMailSendPanel.RenderPreviewRows(false)
 		UpdateHeader()
+		if RenderSendLock then
+			RenderSendLock()
+		end
 	end
 
 	-- =========================================================================
@@ -2307,21 +2307,31 @@ local function BuildFrame()
 	-- =========================================================================
 	-- Sending: one mode select (Enviar lo marcado / Enviar todo / Repartir a mis alts) and one Enviar
 	-- =========================================================================
+	local function HasSendSearchText()
+		local search = NMailSendPanel and NMailSendPanel.searchBox and (NMailSendPanel.searchBox:GetText() or "") or ""
+		return Agio.ItemMatch ~= nil and #Agio.ItemMatch.ParseWide(search) > 0
+	end
+
+	local function SendBlockedByText()
+		return (sendChoice == "sel") and HasSendSearchText() and SelectionCount() == 0
+	end
+
 	-- What the one Enviar sends, decided from the window state (the same answer the button's tooltip gives):
-	--   "items_money" / "items": a manual selection, a non-blank search, or all; the gold rides on batch 1;
-	--   "money": nothing to pick, a total > 0 -> one mail with the money only;
+	--   "items_money" / "items": a manual selection or all; the gold rides on batch 1;
+	--   "money": empty search, nothing ticked, a total > 0 -> one mail with the money only;
 	--   "alts": the plan from the Alts rules;
-	--   "none": nothing to send.
+	--   "none": nothing to send (including a typed text with nothing ticked).
 	---@return string mode
 	local function SendMode()
 		if sendChoice == "alts" then
 			return "alts"
 		end
 		local copper = ReadMoneyCopper()
-		local search = NMailSendPanel.searchBox:GetText() or ""
-		local hasSearch = Agio.ItemMatch and #Agio.ItemMatch.Parse(search) > 0
-		if sendChoice == "all" or SelectionCount() > 0 or hasSearch then
-			return (sendChoice ~= "alts") and ((copper > 0) and "items_money" or "items") or "items"
+		if sendChoice == "all" or SelectionCount() > 0 then
+			return (copper > 0) and "items_money" or "items"
+		end
+		if SendBlockedByText() then
+			return "none"
 		end
 		if copper > 0 then
 			return "money"
@@ -2478,25 +2488,24 @@ local function BuildFrame()
 			return
 		end
 		local all = sendChoice == "all"
-		local search = NMailSendPanel.searchBox:GetText() or ""
-		local hasSearch = Agio.ItemMatch and #Agio.ItemMatch.Parse(search) > 0
 		local selection = SelectionCopy()
 		local useSelection = (not all) and SelectionCount() > 0
-		local pattern = (not all and not useSelection and hasSearch) and search or nil
+		if SendBlockedByText() then
+			Notice("mail_send_tip_pick")
+			return
+		end
 		local money = ReadMoneyCopper()
 		local batches
 		if all then
 			batches = MailFSM.BuildSendBatches(nil, nil, true)
 		elseif useSelection then
 			batches = MailFSM.BuildSendBatches(nil, selection)
-		elseif pattern then
-			batches = MailFSM.BuildSendBatches(pattern, nil)
 		else
 			batches = {}
 		end
 		if #batches == 0 then
 			if money <= 0 then
-				Notice((all or pattern) and "mail_notice_no_items" or "mail_notice_nothing")
+				Notice(all and "mail_notice_no_items" or "mail_notice_nothing")
 				return
 			end
 		end
@@ -2514,7 +2523,6 @@ local function BuildFrame()
 		end
 		local ok, _, kind = SendThrough({
 			dest = dest,
-			pattern = pattern,
 			selection = useSelection and selection or nil,
 			all = all,
 			money = money,
@@ -2575,7 +2583,8 @@ local function BuildFrame()
 			return
 		end
 		tip:SetOwner(owner, "ANCHOR_TOP")
-		tip:SetText(T(SEND_TIP[SendMode()]))
+		local key = SendBlockedByText() and "mail_send_tip_pick" or SEND_TIP[SendMode()]
+		tip:SetText(T(key))
 		tip:Show()
 	end
 
@@ -2584,9 +2593,9 @@ local function BuildFrame()
 	-- =========================================================================
 	-- The send lock: while the FSM is busy (a send, an Open All pass or a take queue), Enviar, every item row and the Limpiar link look disabled and do nothing
 	-- (MailFSM.Send refuses while busy). Re-run on every FSM change, so the look follows the send.
-	local function RenderSendLock()
+	RenderSendLock = function()
 		local frozen = BulkSendRunning()
-		SetEnabledLook(NMailSendPanel.sendBtn, not frozen)
+		SetEnabledLook(NMailSendPanel.sendBtn, not frozen and not SendBlockedByText())
 		if NMailSendPanel.sendModePicker then
 			-- MinimalPicker is a plain Button with SetEnabled from the client.
 			if type(NMailSendPanel.sendModePicker.SetEnabled) == "function" then
@@ -2939,6 +2948,7 @@ local function BuildFrame()
 		Enviar()
 	end))
 	-- HookScript, not SetScript: the theme already hooks the hover look of its buttons.
+	NMailSendPanel.sendBtn:SetMotionScriptsWhileDisabled(true)
 	NMailSendPanel.sendBtn:HookScript("OnEnter", function(self)
 		ShowSendTip(self)
 	end)

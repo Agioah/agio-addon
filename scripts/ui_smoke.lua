@@ -929,6 +929,7 @@ local AH_LISTS = {
 	"Agio_AH/Modules/BuyListsTransfer.lua",
 	"Agio_AH/Modules/BrowseIndex.lua",
 	"Agio_AH/Modules/KnownBrowse.lua",
+	"Agio_AH/Modules/SearchBatches.lua",
 	"Agio_AH/UI/BuyNavPanel.lua",
 	"Agio_AH/UI/BuyHeader.lua",
 	"Agio_AH/UI/BuyFlipBar.lua",

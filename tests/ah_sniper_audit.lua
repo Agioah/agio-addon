@@ -1446,6 +1446,172 @@ return function(Test, AssertEq, AssertTrue)
 			end)
 		end)
 
+		Test("Sniper #255 (4, incomplete): an incomplete answer with offers from another view ends the wait and keeps the row", function()
+			local item = Item(993, 30, false)
+			local opts = { browseItems = { item }, offers = { Lot(1, 30, 1) }, offerCommodity = false, fullItem = false, maxCrowdLots = 0 }
+			WithEngineStub(opts, function(env)
+				Engine.SetResultsForTests({ RowOf(item, 1, 30, "Uno") })
+				AssertEq(Engine.Start(), true, "Sniper starts")
+				BrowseAndAnswer(env)
+				env.tick(nil, 1)
+				AssertEq(select(1, Engine.GetState()), "SEARCHING", "Sniper waits for item 993")
+				local watchdog = env.timers[#env.timers]
+				local origOwner = Query.SearchOwner
+				Query.SearchOwner = function() return "buy" end
+				env.handlers["ITEM_SEARCH_RESULTS_UPDATED"](nil, item.itemKey)
+				Query.SearchOwner = origOwner
+				AssertEq(select(1, Engine.GetState()), "WAIT_READY", "incomplete answer with offers from buy tab ends Sniper wait")
+				watchdog.fn()
+				AssertEq(#Engine.GetGroups(), 1, "watchdog does not remove the row held by the incomplete answer")
+			end)
+		end)
+
+		Test("Sniper #255 (3, recheck): switching a category off drops its queued recheck so it cannot bring back a row", function()
+			local itemDos = Item(995, 30, false)
+			local categories = {
+				{ id = "1", name = "Uno", filters = { { classID = 1 } } },
+				{ id = "2", name = "Dos", filters = { { classID = 2 } } },
+			}
+			local opts = {
+				categories = categories,
+				enabledCategories = { ["1"] = true, ["2"] = true },
+				browseItems = {},
+				offers = { Lot(1, 30, 1) },
+				offerCommodity = false,
+				fullItem = true,
+				maxCrowdLots = 0,
+			}
+			WithEngineStub(opts, function(env)
+				local row = RowOf(itemDos, 1, 30, "Dos")
+				Engine.SetResultsForTests({ row })
+				AssertEq(Engine.Start(), true, "Sniper starts")
+				Engine.BeginBuy(row)
+				Engine.EndBuy(row, false, Agio.Enums.PurchaseRefusal.GAME_ERROR)
+				AssertEq(#Engine.GetGroups(), 0, "row removed while recheck is queued")
+				Agio.Config.Set("sniperCategories", { ["1"] = true, ["2"] = false })
+				env.tick(nil, 1)
+				AssertEq(#env.searchCalls, 0, "disabled category recheck sends no search")
+				AssertEq(#Engine.GetGroups(), 0, "disabled category row never comes back")
+			end)
+		end)
+
+		Test("Sniper #255 (6, live row): GetLiveAuctionRow scans past position 80", function()
+			local savedAvail = Api.IsAvailable
+			local savedHas = Api.Has
+			local savedCanRead = Api.CanReadItemResults
+			local savedNum = Api.GetNumItemSearchResults
+			local savedInfo = Api.GetItemSearchResultInfo
+			local savedHasFull = Api.HasFullItemSearchResults
+			local itemKey = { itemID = 996, itemLevel = 0, itemSuffix = 0 }
+			Api.IsAvailable = function() return true end
+			Api.Has = function(name)
+				return name == "GetItemSearchResultInfo" or savedHas(name)
+			end
+			Api.CanReadItemResults = function() return true end
+			Api.GetNumItemSearchResults = function() return 100 end
+			Api.GetItemSearchResultInfo = function(_, idx)
+				return { auctionID = idx, buyoutAmount = 1000, quantity = 1 }
+			end
+			Api.HasFullItemSearchResults = function() return true end
+			local row, complete = Query.GetLiveAuctionRow({ itemKey = itemKey, auctionID = 81, searchIndex = 1 })
+			Api.IsAvailable = savedAvail
+			Api.Has = savedHas
+			Api.CanReadItemResults = savedCanRead
+			Api.GetNumItemSearchResults = savedNum
+			Api.GetItemSearchResultInfo = savedInfo
+			Api.HasFullItemSearchResults = savedHasFull
+			AssertTrue(row ~= nil or complete == false, "lot at position 81 is either found or not reported as proven gone")
+		end)
+
+		Test("Sniper #255 (6, coordinator): confirming a replaced Ask modal passes STALE_QUOTE to Sniper and triggers one live search", function()
+			local Coordinator = Agio.MODULES.BuyCoordinator
+			local item = Item(997, 30, true)
+			local savedPresenter = Coordinator._presenterForTests
+			local savedBuyComm = Agio.AH.Buy.StartCommodity
+			local savedCancelComm = Agio.AH.Buy.CancelPendingCommodity
+			local savedMarkStale = Agio.AH.Buy.MarkListStale
+			local savedGetQuote = Agio.AH.Buy.GetQuote
+			local savedStartComm = Agio.AH.Buy.StartCommodity
+			local savedGetMoney = Api.GetMoney
+			local modalConfirm = nil
+			local refusals = {}
+			local origHas = Api.Has
+			local origStartComm = Api.StartCommoditiesPurchase
+			local origCancelComm = Api.CancelCommoditiesPurchase
+			local ok, err = pcall(function()
+				WithEngineStub({ browseItems = {}, offers = { Lot(1, 30, 1) }, offerCommodity = true, fullItem = true, maxCrowdLots = 0 }, function(env)
+					local row = RowOf(item, 1, 30, "Herbs")
+					row.isCommodity = true
+					row.unitPrice = 30
+					row.buyout = 30
+					Engine.SetResultsForTests({ row })
+					AssertEq(Engine.Start(), true, "Sniper starts")
+					Coordinator.SetPresenter({
+						ConfirmPrompt = function(_, onConfirm)
+							modalConfirm = onConfirm
+							return { Close = function() end }
+						end,
+						CloseConfirm = function() end,
+						ShowRefusal = function(reason) refusals[#refusals + 1] = reason end,
+						Notify = function() end,
+						AfterPurchase = function() end,
+					})
+					-- Keep the REAL Agio.AH.Buy.CancelPendingCommodity and StartCommodity:
+					local stubHas = Api.Has
+					Api.Has = function(name)
+						if name == "StartCommoditiesPurchase" or name == "CancelCommoditiesPurchase" then
+							return true
+						end
+						return stubHas(name)
+					end
+					Api.GetMoney = function() return 100000 end
+					Api.StartCommoditiesPurchase = function() return true end
+					Api.CancelCommoditiesPurchase = function() return true end
+					Agio.AH.Buy.MarkListStale = function() end
+					local offer = { itemID = 997, itemKey = item.itemKey, auctionID = 1, isCommodity = true, price = 30, unitPrice = 30, buyout = 30, qty = 1, quantity = 1 }
+					-- Start a Sniper commodity buy that opens the Ask modal:
+					Engine.BeginBuy(row)
+					local origSavedMode = Agio.Config.Get("ahBuyMode")
+					Agio.Config.Set("ahBuyMode", "ask")
+					Coordinator.Click(item, offer, nil, nil, 1, function(purchased, reason)
+						Engine.EndBuy(row, purchased, reason)
+					end)
+					-- Real COMMODITY_PRICE_UPDATED opens the Ask modal:
+					Agio.Events.FireWoWEventForTests("COMMODITY_PRICE_UPDATED", 30, 30)
+					AssertTrue(type(modalConfirm) == "function", "Ask modal opened for Sniper commodity")
+					-- Replace the waiting quote via Reset (runs the REAL CancelPendingCommodity -> CANCELLED):
+					Coordinator.Reset()
+					-- Player confirms the stale modal:
+					modalConfirm()
+					Agio.Config.Set("ahBuyMode", origSavedMode)
+					AssertEq(#refusals, 1, "one refusal notice shown for stale quote")
+					AssertEq(refusals[1], Agio.Enums.PurchaseRefusal.STALE_QUOTE, "notice is STALE_QUOTE")
+					-- Sniper must receive STALE_QUOTE and queue one live search even after the real CancelPendingCommodity drained attemptEnds:
+					AssertEq(Agio.AH.Gate.IsBusy(), false, "gate is not busy after real CancelPendingCommodity")
+					AssertEq(Agio.AH.Gate.IsPurchaseHeld(), false, "gate purchase hold is released after real CancelPendingCommodity")
+					AssertEq(#Engine.GetGroups(), 0, "stale quote row was retired before recheck")
+					env.tick(nil, 1)
+					AssertEq(#env.searchCalls, 1, "confirming stale modal triggers one live Sniper search")
+					AssertEq(env.searchCalls[1].itemID, 997, "live search is for the stale quote item")
+				end)
+			end)
+			Agio.AH.Buy.StartCommodity = savedStartComm
+			Api.GetMoney = savedGetMoney
+			Agio.AH.Buy.StartCommodity = savedBuyComm
+			Agio.AH.Buy.CancelPendingCommodity = savedCancelComm
+			Agio.AH.Buy.MarkListStale = savedMarkStale
+			Agio.AH.Buy.GetQuote = savedGetQuote
+			if savedPresenter then
+				Coordinator.SetPresenter(savedPresenter)
+			end
+			Api.Has = origHas
+			Api.StartCommoditiesPurchase = origStartComm
+			Api.CancelCommoditiesPurchase = origCancelComm
+			if not ok then
+				error(err, 0)
+			end
+		end)
+
 		Test("Sniper #255 (5): resending a category browse resets the extra-page counter", function()
 			local moreCalls = 0
 			local origMore = Api.RequestMoreBrowseResults

@@ -44,6 +44,7 @@ local LOG = "ah.offer_check"
 ---   send(itemKey) -> ok, refusal      one price query of the item through the gate (Query.SearchItemKeys)
 ---   browse() -> ledger|nil            the ledger of the browse queries (Query.BrowseLedger), read right after the query is sent
 ---                                     and when an answer arrives: an empty answer is the check's only when attributed to it
+---   close(number)                     optional: that browse query has its answer or was given up (Query.CloseBrowse, the default)
 ---   active() -> boolean               the check may go on: the view is shown and the Auction House is open
 ---   onWaiting(itemKey)                optional: the search has no answer after NOTICE_SEC; its check or its answer follows
 ---   onNobody(itemKey)                 the check answered without the item: the item has no offers
@@ -74,9 +75,21 @@ function OfferCheck.New(deps)
 		return math.floor(math.max(0, deps.now() - t0) * 10 + 0.5) / 10
 	end
 
+	-- The check in flight ends: its query is closed in the ledger, whether it has its answer or gives up.
+	local function EndFlight()
+		local mark = inFlight and inFlight.mark
+		inFlight = nil
+		if mark then
+			local close = deps.close or (Agio.AH and Agio.AH.Query and Agio.AH.Query.CloseBrowse)
+			if close then
+				close(mark.sent)
+			end
+		end
+	end
+
 	local function ClearAll()
 		watch = nil
-		inFlight = nil
+		EndFlight()
 	end
 
 	-- Ends the check with its outcome. The state is cleared before the callback runs.
@@ -85,7 +98,7 @@ function OfferCheck.New(deps)
 		if not c then
 			return
 		end
-		inFlight = nil
+		EndFlight()
 		Agio.Log("info", LOG, "check.result", "Offer check answered", {
 			outcome = outcome, reason = reason, waitedSec = Since(c.startedAt),
 		})
@@ -117,7 +130,7 @@ function OfferCheck.New(deps)
 		end
 		if not deps.active() then
 			Agio.Log("info", LOG, "check.dropped", "Offer check stopped: the view is not active", { reason = "inactive" })
-			inFlight = nil
+			EndFlight()
 			return
 		end
 		local ok, refusal = deps.send(c.itemKey)
@@ -129,7 +142,7 @@ function OfferCheck.New(deps)
 		end
 		if refusal == Agio.Enums.PurchaseRefusal.AH_CLOSED then
 			Agio.Log("info", LOG, "check.dropped", "Offer check stopped: the Auction House closed", { reason = refusal })
-			inFlight = nil
+			EndFlight()
 			return
 		end
 		if refusal == Agio.Enums.PurchaseRefusal.BUSY or refusal == Agio.Enums.PurchaseRefusal.THROTTLED then
@@ -224,7 +237,7 @@ function OfferCheck.New(deps)
 			watch = nil
 		end
 		if inFlight and inFlight.key == key then
-			inFlight = nil
+			EndFlight()
 			Agio.Log("info", LOG, "check.superseded", "Offer check ended: the search answered", { key = key })
 		end
 	end
