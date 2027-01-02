@@ -1722,4 +1722,37 @@ return function(Test, AssertEq, AssertTrue)
             W.Hide()
         end)
     end)
+
+    Test("DealsWindow: ITEM_KEY_ITEM_INFO_RECEIVED fills the deposit line for the open item only", function()
+        Scenario(nil, function()
+            Patch(AH, "GetOpenHouseKey", function() return "horde" end)
+            local keyInfo = {}
+            local askCount = 0
+            Patch(AH.Api, "GetItemKeyInfo", function(key)
+                askCount = askCount + 1
+                return keyInfo[key and key.itemID]
+            end)
+            Patch(AH.Post, "CalculateDeposit", function(_, isComm)
+                if isComm then
+                    return 47500, true
+                end
+                return 0, false
+            end)
+            W.Show()
+            local row = RowOf(ITEM_B)
+            row.__scripts.OnClick(row)
+            AssertTrue(ShownTextFrame(Strings.T("aside_no_data")) ~= nil, "deposit starts as no data while unknown")
+            local askedBefore = askCount
+            -- An answer for another item does not refresh the open detail.
+            keyInfo[ITEM_A] = { isCommodity = true }
+            Agio.Events.FireWoWEventForTests("ITEM_KEY_ITEM_INFO_RECEIVED", ITEM_A)
+            AssertEq(askCount, askedBefore, "unrelated item does not trigger a deposit refresh")
+            AssertTrue(ShownTextFrame(Strings.T("aside_no_data")) ~= nil, "still no data after unrelated item")
+            -- The answer for the open item fills in the deposit line.
+            keyInfo[ITEM_B] = { isCommodity = true }
+            Agio.Events.FireWoWEventForTests("ITEM_KEY_ITEM_INFO_RECEIVED", ITEM_B)
+            AssertTrue(ShownTextFrame(Agio.Money.FormatCompact(47500)) ~= nil, "deposit line updates to 4g 75s on answer")
+            W.Hide()
+        end)
+    end)
 end
