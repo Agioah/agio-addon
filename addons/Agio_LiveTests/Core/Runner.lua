@@ -40,6 +40,7 @@ LT.Runner = Runner
 
 ---@type LTRun|nil
 local activeRun = nil
+local session = nil -- { date, agioVersion, clientBuild, results, seenCodes, recording, prevRecording }
 local eventFrame = nil
 local waitFrame = nil
 local listeningScan = false
@@ -306,6 +307,12 @@ local function Record(res, out)
 		return
 	end
 	run.results[#run.results + 1] = res
+	if session then
+		session.results[#session.results + 1] = res
+		if res.code and res.code ~= "000000" then
+			session.seenCodes[res.code] = true
+		end
+	end
 	if res.numbers.fingerprintOk == false then
 		run.fpOk = false
 	end
@@ -422,7 +429,7 @@ end
 ---@return string outputText, table|nil savedRun
 function Runner.RunChecks(checks, ctx)
 	if activeRun then
-		return Colour("warn", Strings.T("already_running")), nil
+		return Colour("warn", Strings.T("qa_wait_active")), nil
 	end
 	if Safety.InCombat() then
 		return Colour("warn", Strings.T("combat_refused")), nil
@@ -452,134 +459,187 @@ function Runner.RunChecks(checks, ctx)
 	return table.concat(lines, "\n"), saved
 end
 
---- Builds the human-readable list of checks and groups for `/ag qa`.
+local function IsSessionOpen()
+	if activeRun ~= nil then
+		return true
+	end
+	local rec = LT.Recorder
+	if rec and type(rec.IsRecording) == "function" and rec.IsRecording() then
+		return true
+	end
+	if rec and type(rec.HasAutoEnded) == "function" and rec.HasAutoEnded() then
+		return true
+	end
+	return session ~= nil
+end
+
+--- Builds the single copyable text for the report window in the required order:
+--- 1. Addon version (and build/date)
+--- 2. Results of checks in this session (with codes)
+--- 3. Other checks with code, name, cost and "/ag qa <code>"
+--- 4. Recording of this session (plus mention of previous saved recording after reload/logout)
+---@param s table
 ---@return string
-function Runner.FormatList()
-	local lines = { Colour("title", Strings.T("list_header")) }
+function Runner.FormatSessionReport(s)
+	local out = {
+		"Agio Live Tests",
+		"agioVersion: " .. tostring(s.agioVersion or Store.AgioVersion()),
+		"clientBuild: " .. tostring(s.clientBuild or Store.ClientBuild()),
+		"date: " .. tostring(s.date or Store.NowDate()),
+		"",
+		"== Session results ==",
+	}
+	local results = s.results or {}
+	if #results == 0 then
+		out[#out + 1] = "(none)"
+	else
+		for i = 1, #results do
+			local r = results[i]
+			local numParts = {}
+			if type(r.numbers) == "table" then
+				local keys = {}
+				for k in pairs(r.numbers) do
+					keys[#keys + 1] = k
+				end
+				table.sort(keys)
+				for j = 1, #keys do
+					local k = keys[j]
+					numParts[#numParts + 1] = tostring(k) .. "=" .. tostring(r.numbers[k])
+				end
+			end
+			local suffix = #numParts > 0 and (" {" .. table.concat(numParts, ", ") .. "}") or ""
+			out[#out + 1] = string.format("[%s] %s (%s): %s%s",
+				tostring(r.status):upper(),
+				tostring(r.name),
+				tostring(r.code),
+				tostring(r.reason),
+				suffix)
+		end
+	end
+
+	out[#out + 1] = ""
+	out[#out + 1] = "== Other checks =="
 	local checks = Registry.Checks()
+	local seen = s.seenCodes or {}
 	for i = 1, #checks do
 		local c = checks[i]
-		local cost = c.needsScanTurn and Strings.T("cost_scan") or Strings.T("cost_free")
-		local last = Store.GetLastResult(c.name)
-		local lastTxt = last and (tostring(last.status) .. " [" .. tostring(last.code) .. "]") or Strings.T("last_none")
-		lines[#lines + 1] = string.format("  %s %s - %s (%s; %s)",
-			Colour("title", c.code), c.name, Strings.T(c.descKey), cost, lastTxt)
-	end
-	local groups = Registry.Groups()
-	if #groups > 0 then
-		lines[#lines + 1] = Colour("dim", Strings.T("list_groups"))
-		for i = 1, #groups do
-			local g = groups[i]
-			lines[#lines + 1] = string.format("  %s %s - %s",
-				Colour("title", g.code), g.name, Strings.T(g.descKey))
+		if not seen[c.code] then
+			local cost = c.needsScanTurn and Strings.T("cost_scan") or Strings.T("cost_free")
+			out[#out + 1] = string.format("%s %s (%s) - /ag qa %s", c.code, c.name, cost, c.code)
 		end
 	end
-	lines[#lines + 1] = "  " .. Colour("title", "record") .. " - " .. Strings.T("rec_line")
-	lines[#lines + 1] = Colour("dim", Strings.T("list_usage"))
-	return table.concat(lines, "\n")
+
+	out[#out + 1] = ""
+	out[#out + 1] = "== Recording =="
+	if s.recording and LT.Recorder and type(LT.Recorder.FormatRecording) == "function" then
+		LT.Recorder.FormatRecording(s.recording, out)
+	else
+		out[#out + 1] = Strings.T("rec_none")
+	end
+	if s.prevRecording then
+		out[#out + 1] = ""
+		out[#out + 1] = string.format("previous saved recording: date=%s reason=%s lines=%d",
+			tostring(s.prevRecording.date), tostring(s.prevRecording.reason), #(s.prevRecording.lines or {}))
+	end
+	return table.concat(out, "\n")
 end
 
---- Builds a plain-text report for `/ag qa report`.
----@return string
-function Runner.FormatReport()
-	local run = Store.GetLatestRun()
-	if not run then
-		return Strings.T("no_runs")
+local function StartSession()
+	if Safety.InCombat() then
+		return Colour("warn", Strings.T("combat_refused"))
 	end
-	local lines = {
-		"Agio Live Tests Report",
-		"date: " .. tostring(run.date),
-		"agioVersion: " .. tostring(run.agioVersion),
-		"clientBuild: " .. tostring(run.clientBuild),
-		"fingerprintOk: " .. tostring(run.fingerprintOk),
-		"",
+	session = {
+		date = Store.NowDate(),
+		agioVersion = Store.AgioVersion(),
+		clientBuild = Store.ClientBuild(),
+		results = {},
+		seenCodes = {},
+		recording = nil,
+		prevRecording = Store.GetLatestRecording(),
 	}
-	for i = 1, #run.results do
-		local r = run.results[i]
-		local numParts = {}
-		if type(r.numbers) == "table" then
-			local keys = {}
-			for k in pairs(r.numbers) do
-				keys[#keys + 1] = k
-			end
-			table.sort(keys)
-			for j = 1, #keys do
-				local k = keys[j]
-				numParts[#numParts + 1] = tostring(k) .. "=" .. tostring(r.numbers[k])
-			end
-		end
-		local suffix = #numParts > 0 and (" {" .. table.concat(numParts, ", ") .. "}") or ""
-		lines[#lines + 1] = string.format("[%s] %s (%s r%d): %s%s",
-			tostring(r.status):upper(),
-			tostring(r.name),
-			tostring(r.code),
-			tonumber(r.revision) or 1,
-			tostring(r.reason),
-			suffix)
+	local lines = {}
+	local checkOut = Runner.RunChecks(Registry.ShortChecks())
+	if checkOut and checkOut ~= "" then
+		lines[#lines + 1] = checkOut
 	end
-	local t = run.totals or {}
-	lines[#lines + 1] = ""
-	lines[#lines + 1] = string.format("totals: pass=%d fail=%d na=%d skipped=%d",
-		t.pass or 0, t.fail or 0, t.na or 0, t.skipped or 0)
+	local rec = LT.Recorder
+	if rec and type(rec.Start) == "function" then
+		local ok, started, recMsg = xpcall(function()
+			return rec.Start({ emitToast = false })
+		end, Safety.Traceback)
+		if not ok then
+			local shortErr = Safety.ShortError(started)
+			if _G.Agio and _G.Agio.Log then
+				_G.Agio.Log("error", "live_tests", "recorder.start.error", "Recorder failed to start", { error = shortErr })
+			end
+			lines[#lines + 1] = Colour("warn", Strings.T("qa_record_failed", shortErr))
+		elseif started then
+			lines[#lines + 1] = Colour("title", recMsg)
+		else
+			lines[#lines + 1] = Colour("warn", Strings.T("qa_record_failed", tostring(recMsg)))
+		end
+	else
+		lines[#lines + 1] = Colour("warn", Strings.T("na_version"))
+	end
+	lines[#lines + 1] = Colour("dim", Strings.T("qa_finish_hint"))
 	return table.concat(lines, "\n")
 end
 
---- Main `/ag qa <arg>` command handler.
+local function FinishSession()
+	if activeRun then
+		Runner.Stop("stop")
+	end
+	local s = session or {
+		date = Store.NowDate(),
+		agioVersion = Store.AgioVersion(),
+		clientBuild = Store.ClientBuild(),
+		results = {},
+		seenCodes = {},
+		recording = nil,
+		prevRecording = nil,
+	}
+	session = nil
+	local rec = LT.Recorder
+	if rec then
+		if type(rec.IsRecording) == "function" and rec.IsRecording() then
+			local _, _, _, saved = rec.Stop("manual", false)
+			s.recording = saved
+		elseif type(rec.HasAutoEnded) == "function" and rec.HasAutoEnded() then
+			s.recording = rec.TakeAutoEnded()
+		end
+	end
+	local text = Runner.FormatSessionReport(s)
+	if LT.ReportWindow and type(LT.ReportWindow.Show) == "function" then
+		LT.ReportWindow.Show(text)
+	end
+	return Colour("title", Strings.T("qa_session_done"))
+end
+
+--- Main `/ag qa [<code>]` command handler (two forms only).
 ---@param rawArg string|nil
 ---@return string
 function Runner.HandleCommand(rawArg)
 	local arg = tostring(rawArg or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if arg == "" then
-		return Runner.FormatList()
-	end
-	local lower = arg:lower()
-	if lower == "stop" then
-		if Runner.Stop("stop") then
-			return Colour("warn", Strings.T("stopped"))
+		if IsSessionOpen() then
+			return FinishSession()
 		end
-		return Strings.T("nothing_running")
-	end
-	if lower == "record" or lower:sub(1, 7) == "record " then
-		local sub = lower == "record" and "" or arg:sub(8)
-		if LT.Recorder and type(LT.Recorder.HandleCommand) == "function" then
-			return LT.Recorder.HandleCommand(sub)
-		end
-		return Strings.T("na_version")
-	end
-	if lower == "report" then
-		local run = Store.GetLatestRun()
-		if not run then
-			return Strings.T("no_runs")
-		end
-		local text = Runner.FormatReport()
-		if LT.ReportWindow and type(LT.ReportWindow.Show) == "function" then
-			LT.ReportWindow.Show(text)
-			return Strings.T("report_opened")
-		end
-		return Strings.T("report_opened")
-	end
-	if lower == "all" then
-		local out = Runner.RunChecks(Registry.ShortChecks())
-		return out
+		return StartSession()
 	end
 
-	-- One or more tokens separated by spaces.
+	local lower = arg:lower()
+	-- One or more tokens separated by spaces (codes still primary; names/groups accepted without advertising them).
 	local resolved = {}
 	local needsConfirm = false
 	for token in lower:gmatch("%S+") do
 		local list, errKind, hint = Registry.Resolve(token)
 		if not list then
 			if errKind == "mismatch" and hint then
-				return Colour("fail", Strings.T("mismatch_target", token, hint.name, hint.code))
+				return Colour("fail", Strings.T("mismatch_target", token, hint.code))
 			elseif errKind == "old_code" and hint then
-				return Colour("warn", Strings.T("old_code_hint", hint.code, hint.name))
+				return Colour("warn", Strings.T("old_code_hint", hint.code))
 			end
-			local closest = Registry.FindClosest(token)
-			local msg = Strings.T("unknown_target", token)
-			if closest then
-				msg = msg .. " " .. Strings.T("old_code_hint", closest.code, closest.name)
-			end
-			return Colour("fail", msg)
+			return Colour("fail", Strings.T("qa_unknown", token))
 		end
 		for i = 1, #list do
 			resolved[#resolved + 1] = list[i]
@@ -590,7 +650,7 @@ function Runner.HandleCommand(rawArg)
 	end
 
 	if #resolved == 0 then
-		return Runner.FormatList()
+		return Colour("fail", Strings.T("qa_unknown", arg))
 	end
 
 	if needsConfirm then
@@ -603,13 +663,21 @@ function Runner.HandleCommand(rawArg)
 		pendingConfirm = nil
 	end
 
-	local out = Runner.RunChecks(resolved)
-	return out
+	return Runner.RunChecks(resolved)
 end
 
 --- Resets pending confirmation state (used by offline tests).
 function Runner.ResetPendingConfirm()
 	pendingConfirm = nil
+end
+
+--- Resets active session state (used by offline tests).
+function Runner.ResetForTests()
+	session = nil
+	pendingConfirm = nil
+	if activeRun then
+		Runner.Stop("reset")
+	end
 end
 
 --- True when an active run is currently attached to events.

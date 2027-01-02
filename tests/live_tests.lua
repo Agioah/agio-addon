@@ -215,13 +215,15 @@ return function(Test, AssertEq, AssertTrue)
 			run = function() return { status = "pass", reason = "ok" } end,
 		})
 		local oldOut = ns.Runner.HandleCommand(oldCode)
-		AssertTrue(oldOut:find("new code", 1, true) ~= nil or oldOut:find("codigo nuevo", 1, true) ~= nil,
+		AssertTrue(oldOut:find(ns.Safety.CodeFor("demo-check", 2), 1, true) ~= nil,
 			"old code shows new code hint")
 
-		-- Unknown name close to an existing check also hints.
-		local closeOut = ns.Runner.HandleCommand("lists-untouch")
-		AssertTrue(closeOut:find("new code", 1, true) ~= nil or closeOut:find("codigo nuevo", 1, true) ~= nil,
-			"close unknown token hints")
+		-- Old commands (all, report, record, stop) answer as unknown code with the two forms.
+		for _, oldCmd in ipairs({ "all", "report", "record", "stop" }) do
+			local out = ns.Runner.HandleCommand(oldCmd)
+			AssertTrue(out:find("/ag qa", 1, true) ~= nil and (out:find("<code>", 1, true) ~= nil or out:find("<codigo>", 1, true) ~= nil),
+				"removed command " .. oldCmd .. " reports unknown code with the two forms")
+		end
 		restore()
 	end)
 
@@ -295,7 +297,7 @@ return function(Test, AssertEq, AssertTrue)
 
 		-- Combat blocks run.
 		_G.InCombatLockdown = function() return true end
-		local combatOut = ns.Runner.HandleCommand("all")
+		local combatOut = ns.Runner.HandleCommand("")
 		AssertTrue(combatOut:lower():find("combat", 1, true) ~= nil, "combat refuses run")
 		restore()
 	end)
@@ -801,7 +803,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("live_tests: `all` and the groups leave the long browse-speed out; its name and code run it", function()
+	Test("live_tests: bare /ag qa runs short checks and starts recorder; /ag qa <code> runs a check alone", function()
 		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
 		local ran = {}
 		ns.Runner.RunChecks = function(checks)
@@ -810,14 +812,14 @@ return function(Test, AssertEq, AssertTrue)
 			ran[#ran + 1] = table.concat(names, ",")
 			return ""
 		end
-		ns.Runner.HandleCommand("all")
-		AssertEq(ran[1], "lists-untouched,lists-changed,config-memory", "the short checks")
-		AssertEq(#ns.Registry.Resolve("scan"), 2, "the scan group holds the two scans")
+		local startOut = ns.Runner.HandleCommand("")
+		AssertEq(ran[1], "lists-untouched,lists-changed,config-memory", "bare /ag qa runs the short checks")
+		AssertTrue(startOut:find("/ag qa", 1, true) ~= nil, "tells player to type /ag qa again")
+		ns.Runner.HandleCommand("")
 		local browse = ns.Registry.Resolve("browse-speed")[1]
 		ns.Runner.HandleCommand(browse.code)
-		ns.Runner.HandleCommand("browse-speed")
 		AssertEq(ran[2], "browse-speed", "by code")
-		AssertEq(ran[3], "browse-speed", "by name")
+		ns.Runner.ResetForTests()
 		restore()
 	end)
 
@@ -1212,29 +1214,16 @@ return function(Test, AssertEq, AssertTrue)
 		return env
 	end
 
-	Test("live_tests: /ag qa lists record, starts with toast, refuses double start, stops with count and opens report", function()
+	Test("live_tests: /ag qa starts checks+recorder, second /ag qa finishes and opens ordered report window", function()
 		local env = MakeRecorderEnv()
-		local help = env.ns.Runner.HandleCommand("")
-		AssertTrue(help:find("record", 1, true) ~= nil, "/ag qa lists record")
+		-- No hooks installed at login (before first /ag qa).
+		AssertEq(env.hooks.SendBrowseQuery, nil, "no hook installed before first /ag qa")
 
-		-- No hooks installed at login (before first record).
-		AssertEq(env.hooks.SendBrowseQuery, nil, "no hook installed before first record")
-
-		-- /ag qa record starts and sends no request of its own.
-		local startOut = env.ns.Runner.HandleCommand("record")
+		-- First /ag qa runs short checks, starts recorder, sends no AH request, and hints to type /ag qa again.
+		local startOut = env.ns.Runner.HandleCommand("")
 		AssertTrue(env.ns.Recorder.IsRecording(), "recording is active")
-		AssertEq(#env.toasts, 1, "start shows one toast")
-		AssertTrue(startOut:lower():find("record", 1, true) ~= nil or startOut:lower():find("grab", 1, true) ~= nil, "start output explains it started")
-		AssertEq(#env.sentCalls, 0, "starting recorder sends no AH request")
-
-		-- Second /ag qa record while running says so and does not restart.
-		local secondOut = env.ns.Runner.HandleCommand("record")
-		AssertTrue(secondOut:lower():find("already", 1, true) ~= nil or secondOut:lower():find("curso", 1, true) ~= nil, "second record warns already running")
-		AssertEq(#env.toasts, 1, "no second start toast")
-
-		-- /ag qa stop keeps its meaning (does not stop recording).
-		env.ns.Runner.HandleCommand("stop")
-		AssertTrue(env.ns.Recorder.IsRecording(), "/ag qa stop does not stop recorder")
+		AssertEq(#env.sentCalls, 0, "starting session sends no AH request")
+		AssertTrue(startOut:find("/ag qa", 1, true) ~= nil, "hints to type /ag qa again")
 
 		-- Request + event order and timestamps with ms precision; outside-Agio call captured directly.
 		env.advance(0.125)
@@ -1246,13 +1235,32 @@ return function(Test, AssertEq, AssertTrue)
 		env.advance(0.100)
 		env.fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 42, itemLevel = 60, itemSuffix = 5 })
 
-		-- Manual stop says how many lines it has.
-		local stopOut = env.ns.Runner.HandleCommand("record stop")
+		-- Second /ag qa finishes both and opens ONE window with ordered sections, returning a short chat line (10.3).
+		local shownText = nil
+		local realShow = env.ns.ReportWindow.Show
+		env.ns.ReportWindow.Show = function(txt)
+			shownText = txt
+		end
+		local finishOut = env.ns.Runner.HandleCommand("")
+		env.ns.ReportWindow.Show = realShow
+
 		AssertTrue(not env.ns.Recorder.IsRecording(), "recording stopped")
+		AssertTrue(#finishOut < 120, "finish chat line is short")
+		AssertTrue(finishOut:find("RequestMoreBrowseResults", 1, true) == nil, "does not dump recording to chat")
+		AssertTrue(shownText ~= nil, "report window opened")
+
+		-- Verify exact section order: version -> session results -> other checks -> recording.
+		local posVer = shownText:find("agioVersion:", 1, true)
+		local posRes = shownText:find("== Session results ==", 1, true)
+		local posOther = shownText:find("== Other checks ==", 1, true)
+		local posRec = shownText:find("== Recording ==", 1, true)
+		AssertTrue(posVer and posRes and posOther and posRec, "all 4 report sections present")
+		AssertTrue(posVer < posRes and posRes < posOther and posOther < posRec, "sections in exact required order")
+		AssertTrue(shownText:find("/ag qa ", posOther, true) ~= nil, "other checks include /ag qa <code>")
+
 		local rec = env.ns.Store.GetLatestRecording()
 		AssertTrue(rec ~= nil, "recording saved")
 		AssertEq(rec.reason, "manual", "manual stop reason")
-		AssertTrue(stopOut:find(tostring(#rec.lines), 1, true) ~= nil, "stop message reports line count")
 
 		local joined = table.concat(rec.lines, "\n")
 		AssertTrue(joined:find("0.125 REQ SendBrowseQuery textLen=18 sorts=1 filters=0 classFilters=1", 1, true) ~= nil, "browse request line with textLen and ms")
@@ -1269,11 +1277,14 @@ return function(Test, AssertEq, AssertTrue)
 		env.fire("AUCTION_HOUSE_SHOW")
 		AssertEq(#rec.lines, beforeCount, "no line recorded while stopped")
 
-		-- Second recording never produces double lines and does not re-hook.
+		-- Second recording never produces double lines and does not re-hook; also double-typing /ag qa works.
 		AssertEq(env.hooks.SendBrowseQuery, 1, "SendBrowseQuery hooked once")
-		env.ns.Runner.HandleCommand("record")
+		env.ns.Runner.HandleCommand("")
 		env.ah.RequestMoreBrowseResults()
-		env.ns.Runner.HandleCommand("record stop")
+		shownText = nil
+		env.ns.ReportWindow.Show = function(txt) shownText = txt end
+		env.ns.Runner.HandleCommand("")
+		env.ns.ReportWindow.Show = realShow
 		AssertEq(env.hooks.SendBrowseQuery, 1, "still hooked once after second recording")
 		local rec2 = env.ns.Store.GetLatestRecording()
 		local moreHits = 0
@@ -1288,25 +1299,60 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		AssertEq(moreHits, 1, "no double lines on second recording")
 		AssertEq(ignoredHits, 0, "events/requests sent while stopped never leak into next recording")
-
-		-- /ag qa record report opens the window with the full recording and returns a short chat line (10.3).
-		local shownText = nil
-		local realShow = env.ns.ReportWindow.Show
-		env.ns.ReportWindow.Show = function(txt)
-			shownText = txt
-		end
-		local reportOut = env.ns.Runner.HandleCommand("record report")
-		env.ns.ReportWindow.Show = realShow
-		AssertTrue(shownText ~= nil and shownText:find("RequestMoreBrowseResults", 1, true) ~= nil, "report window contains latest recording")
-		AssertTrue(#reportOut < 120, "record report chat line is short")
-		AssertTrue(reportOut:find("RequestMoreBrowseResults", 1, true) == nil, "record report does not dump recording to chat")
+		AssertTrue(shownText:find("previous saved recording:", 1, true) ~= nil, "new session window names last saved recording")
 		env.restore()
+	end)
+
+	Test("live_tests: /ag qa states: double typing, recorder start error, waiting check + recording, combat, auto-ended recording", function()
+		-- 1. Double typing /ag qa at once opens then closes cleanly.
+		local env1 = MakeRecorderEnv()
+		local shown = nil
+		env1.ns.ReportWindow.Show = function(txt) shown = txt end
+		env1.ns.Runner.HandleCommand("")
+		AssertTrue(env1.ns.Recorder.IsRecording(), "first /ag qa opens session")
+		env1.ns.Runner.HandleCommand("")
+		AssertTrue(not env1.ns.Recorder.IsRecording(), "second /ag qa closes session")
+		AssertTrue(shown ~= nil and shown:find("END reason=manual", 1, true) ~= nil, "window shown with recording")
+		env1.restore()
+
+		-- 2. Error at start of recorder while checks pass does not crash and keeps check results.
+		local env2 = MakeRecorderEnv()
+		env2.ns.Recorder.Start = function() error("recorder boom") end
+		local out2 = env2.ns.Runner.HandleCommand("")
+		AssertTrue(out2:find("recorder boom", 1, true) ~= nil, "reports recorder start error")
+		AssertTrue(out2:find("/ag qa", 1, true) ~= nil, "still shows finish hint")
+		env2.ns.ReportWindow.Show = function() end
+		env2.ns.Runner.HandleCommand("")
+		env2.restore()
+
+		-- 3. Auto-ended recording (max_lines) is still shown by the next /ag qa with its reason.
+		local env3 = MakeRecorderEnv()
+		env3.ns.Runner.HandleCommand("")
+		for _ = 1, 3005 do
+			if env3.ns.Recorder.IsRecording() then
+				env3.ah.RequestMoreBrowseResults()
+			end
+		end
+		AssertTrue(not env3.ns.Recorder.IsRecording(), "auto-ended at max lines")
+		local shown3 = nil
+		env3.ns.ReportWindow.Show = function(txt) shown3 = txt end
+		env3.ns.Runner.HandleCommand("")
+		AssertTrue(shown3 ~= nil and shown3:find("reason: max_lines", 1, true) ~= nil, "shows auto-ended recording with reason")
+		env3.restore()
+
+		-- 4. Combat refuses starting /ag qa.
+		local env4 = MakeRecorderEnv()
+		_G.InCombatLockdown = function() return true end
+		local combatOut = env4.ns.Runner.HandleCommand("")
+		AssertTrue(combatOut:lower():find("combat", 1, true) ~= nil, "combat refuses /ag qa")
+		AssertTrue(not env4.ns.Recorder.IsRecording(), "recorder not started in combat")
+		env4.restore()
 	end)
 
 	Test("live_tests: recorder automatic ends (max lines, 30 min timeout, logout)", function()
 		-- 1. Max lines (3000)
 		local env1 = MakeRecorderEnv()
-		env1.ns.Runner.HandleCommand("record")
+		env1.ns.Runner.HandleCommand("")
 		for _ = 1, 3005 do
 			if env1.ns.Recorder.IsRecording() then
 				env1.ah.RequestMoreBrowseResults()
@@ -1316,12 +1362,12 @@ return function(Test, AssertEq, AssertTrue)
 		local r1 = env1.ns.Store.GetLatestRecording()
 		AssertEq(#r1.lines, 3000, "capped at exactly 3000 lines")
 		AssertTrue(r1.lines[3000]:find("END reason=max_lines", 1, true) ~= nil, "last line says max_lines")
-		AssertEq(#env1.toasts, 2, "start + max_lines toast emitted")
+		AssertEq(#env1.toasts, 1, "max_lines toast emitted")
 		env1.restore()
 
 		-- 2. 30-minute timeout (1800s)
 		local env2 = MakeRecorderEnv()
-		env2.ns.Runner.HandleCommand("record")
+		env2.ns.Runner.HandleCommand("")
 		env2.advance(1799)
 		env2.tick()
 		AssertTrue(env2.ns.Recorder.IsRecording(), "still recording before 30 min")
@@ -1330,12 +1376,12 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(not env2.ns.Recorder.IsRecording(), "stopped automatically at 30 min")
 		local r2 = env2.ns.Store.GetLatestRecording()
 		AssertTrue(r2.lines[#r2.lines]:find("END reason=timeout", 1, true) ~= nil, "last line says timeout")
-		AssertEq(#env2.toasts, 2, "start + timeout toast emitted")
+		AssertEq(#env2.toasts, 1, "timeout toast emitted")
 		env2.restore()
 
 		-- 3. PLAYER_LOGOUT
 		local env3 = MakeRecorderEnv()
-		env3.ns.Runner.HandleCommand("record")
+		env3.ns.Runner.HandleCommand("")
 		env3.fire("AUCTION_HOUSE_SHOW")
 		env3.fire("PLAYER_LOGOUT")
 		AssertTrue(not env3.ns.Recorder.IsRecording(), "stopped automatically on logout")
@@ -1351,11 +1397,12 @@ return function(Test, AssertEq, AssertTrue)
 			readError = true,
 			onCall = function() end,
 		})
-		env.ns.Runner.HandleCommand("record")
+		env.ns.ReportWindow.Show = function() end
+		env.ns.Runner.HandleCommand("")
 		-- Error inside event read does not propagate and recording goes on.
 		env.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 55)
 		env.ah.RequestMoreBrowseResults()
-		env.ns.Runner.HandleCommand("record stop")
+		env.ns.Runner.HandleCommand("")
 
 		local rec = env.ns.Store.GetLatestRecording()
 		local joined = table.concat(rec.lines, "\n")
@@ -1369,15 +1416,16 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("live_tests: recorder keeps last 3 recordings under 2 MB total", function()
 		local env = MakeRecorderEnv()
+		env.ns.ReportWindow.Show = function() end
 		for i = 1, 5 do
-			env.ns.Runner.HandleCommand("record")
+			env.ns.Runner.HandleCommand("")
 			for _ = 1, 2998 do
 				if env.ns.Recorder.IsRecording() then
 					env.ah.SendSearchQuery({ itemID = i * 1000, itemLevel = 60, itemSuffix = 12 }, { {} })
 				end
 			end
-			if env.ns.Recorder.IsRecording() then
-				env.ns.Runner.HandleCommand("record stop")
+			if env.ns.Recorder.IsRecording() or env.ns.Recorder.HasAutoEnded() then
+				env.ns.Runner.HandleCommand("")
 			end
 		end
 		local recs = env.ns.Store.GetRecordings()
@@ -1395,7 +1443,8 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("live_tests: recorder captures 10.1 requests, 10.2 item/auction IDs, PlaceBid, post arg order and collapses key info", function()
 		local env = MakeRecorderEnv()
-		env.ns.Runner.HandleCommand("record")
+		env.ns.ReportWindow.Show = function() end
+		env.ns.Runner.HandleCommand("")
 
 		-- 10.1 missing requests
 		env.ah.SendSellSearchQuery({ itemID = 10, itemLevel = 60, itemSuffix = 2 }, { {} })
@@ -1434,7 +1483,7 @@ return function(Test, AssertEq, AssertTrue)
 		env.advance(0.500)
 		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 6)
 
-		env.ns.Runner.HandleCommand("record stop")
+		env.ns.Runner.HandleCommand("")
 		local rec = env.ns.Store.GetLatestRecording()
 		local joined = table.concat(rec.lines, "\n")
 
@@ -1458,7 +1507,8 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("live_tests: recorder catches errors inside hook and event formatters (10.4)", function()
 		local env = MakeRecorderEnv()
-		env.ns.Runner.HandleCommand("record")
+		env.ns.ReportWindow.Show = function() end
+		env.ns.Runner.HandleCommand("")
 
 		local badQuery = setmetatable({}, {
 			__index = function() error("hook format boom") end,
@@ -1470,7 +1520,7 @@ return function(Test, AssertEq, AssertTrue)
 		env.ah.SendBrowseQuery(badQuery)
 		env.fire("ITEM_SEARCH_RESULTS_UPDATED", badKey)
 		env.ah.RequestMoreBrowseResults()
-		env.ns.Runner.HandleCommand("record stop")
+		env.ns.Runner.HandleCommand("")
 
 		local rec = env.ns.Store.GetLatestRecording()
 		local joined = table.concat(rec.lines, "\n")
@@ -1481,19 +1531,23 @@ return function(Test, AssertEq, AssertTrue)
 		env.restore()
 	end)
 
-	Test("live_tests: /ag qa report returns a short line and opens window (10.3)", function()
-		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
-		ns.Store.SaveRun({
-			fingerprintOk = true,
-			results = { { name = "lists-untouched", code = "abcdef", revision = 1, status = "pass", reason = "ok", numbers = {} } },
-		})
+	Test("live_tests: /ag qa report window opens with full 3000-line text quickly (10.3)", function()
+		local env = MakeRecorderEnv()
 		local shown = nil
-		ns.ReportWindow.Show = function(txt) shown = txt end
-		local out = ns.Runner.HandleCommand("report")
-		AssertTrue(shown ~= nil and shown:find("lists-untouched", 1, true) ~= nil, "report window opened with full text")
+		env.ns.ReportWindow.Show = function(txt) shown = txt end
+		env.ns.Runner.HandleCommand("")
+		for _ = 1, 2998 do
+			if env.ns.Recorder.IsRecording() then
+				env.ah.SendSearchQuery({ itemID = 12345, itemLevel = 60, itemSuffix = 12 }, { {} })
+			end
+		end
+		local t0 = os.clock()
+		local out = env.ns.Runner.HandleCommand("")
+		local dt = os.clock() - t0
+		AssertTrue(shown ~= nil and #shown > 100000, "full 3000-line text built for window")
 		AssertTrue(#out < 120, "chat line is short")
-		AssertTrue(out:find("lists-untouched", 1, true) == nil, "full report not printed to chat")
-		restore()
+		AssertTrue(dt < 0.2, "report build under 200ms: " .. string.format("%.3fs", dt))
+		env.restore()
 	end)
 
 	Test("live_tests: saved check errors drop stack traceback and directory paths (7.2)", function()

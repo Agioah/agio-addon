@@ -12,33 +12,41 @@ local TABLE = {
 		es = " | /ag qa (pruebas en vivo)",
 		en = " | /ag qa (live checks)",
 	},
-	list_header = {
-		es = "Agio Live Tests (/ag qa):",
-		en = "Agio Live Tests (/ag qa):",
+	qa_unknown = {
+		es = "Codigo desconocido '%s'. Usa: /ag qa (iniciar o terminar y ver todo) o /ag qa <codigo>.",
+		en = "Unknown code '%s'. Use: /ag qa (start or finish and see everything) or /ag qa <code>.",
 	},
-	list_groups = {
-		es = "Grupos:",
-		en = "Groups:",
+	qa_recording = {
+		es = "Grabando el trafico de la Casa de Subastas.",
+		en = "Recording Auction House traffic.",
 	},
-	list_usage = {
-		es = "Uso: /ag qa | all (pruebas cortas) | <codigo|nombre|nombre:codigo> [...] | stop | report | record [stop|report]",
-		en = "Usage: /ag qa | all (short checks) | <code|name|name:code> [...] | stop | report | record [stop|report]",
+	qa_already_recording = {
+		es = "Ya hay una grabacion en curso.",
+		en = "A recording is already running.",
 	},
-	rec_line = {
-		es = "record [stop|report] - Graba el trafico de la Casa de Subastas (max 3000 lineas, 30 min).",
-		en = "record [stop|report] - Records Auction House traffic (max 3000 lines, 30 min).",
+	qa_record_failed = {
+		es = "No se pudo iniciar la grabacion: %s.",
+		en = "Could not start the recording: %s.",
 	},
-	rec_started = {
-		es = "Grabacion iniciada. Usa /ag qa record stop para terminar.",
-		en = "Recording started. Use /ag qa record stop to finish.",
+	qa_finish_hint = {
+		es = "Escribe /ag qa otra vez para terminar y ver todo.",
+		en = "Type /ag qa again to finish and see everything.",
 	},
-	rec_already_running = {
-		es = "Ya hay una grabacion en curso. Usa /ag qa record stop para terminarla.",
-		en = "A recording is already running. Use /ag qa record stop to stop it.",
+	qa_session_done = {
+		es = "Sesion terminada: reporte abierto en la ventana.",
+		en = "Session finished: report opened in the window.",
 	},
-	rec_not_running = {
-		es = "No hay ninguna grabacion activa.",
-		en = "No active recording to stop.",
+	qa_wait_active = {
+		es = "Ya hay una prueba en espera. Escribe /ag qa para terminarla y ver todo.",
+		en = "A check is already waiting. Type /ag qa to finish and see everything.",
+	},
+	cost_free = {
+		es = "gratis",
+		en = "free",
+	},
+	cost_scan = {
+		es = "turno Full Scan (15 min)",
+		en = "Full Scan turn (15 min)",
 	},
 	rec_stopped = {
 		es = "Grabacion detenida y guardada (%d lineas).",
@@ -53,44 +61,16 @@ local TABLE = {
 		en = "Recording stopped after 30 minutes (%d lines).",
 	},
 	rec_none = {
-		es = "No hay grabaciones guardadas todavia.",
-		en = "No saved recordings yet.",
-	},
-	rec_usage = {
-		es = "Uso: /ag qa record | stop | report",
-		en = "Usage: /ag qa record | stop | report",
-	},
-	rec_report_opened = {
-		es = "Grabacion abierta en la ventana (%d lineas).",
-		en = "Recording opened in the report window (%d lines).",
-	},
-	report_opened = {
-		es = "Reporte abierto en la ventana.",
-		en = "Report opened in the report window.",
-	},
-	cost_free = {
-		es = "gratis",
-		en = "free",
-	},
-	cost_scan = {
-		es = "turno Full Scan (15 min)",
-		en = "Full Scan turn (15 min)",
-	},
-	last_none = {
-		es = "sin ejecutar",
-		en = "not run yet",
-	},
-	unknown_target = {
-		es = "No se encontro '%s'.",
-		en = "Unknown check or group '%s'.",
-	},
-	old_code_hint = {
-		es = "Esa prueba tiene un codigo nuevo: %s (%s).",
-		en = "That check has a new code: %s (%s).",
+		es = "No hay grabacion en esta sesion.",
+		en = "No recording in this session.",
 	},
 	mismatch_target = {
-		es = "El nombre y el codigo no coinciden: '%s' (actual: %s:%s). No se ejecuto nada.",
-		en = "Name and code do not match: '%s' (current: %s:%s). Nothing ran.",
+		es = "El nombre y el codigo no coinciden: '%s' (actual: %s). No se ejecuto nada.",
+		en = "Name and code do not match: '%s' (current: %s). Nothing ran.",
+	},
+	old_code_hint = {
+		es = "Usa /ag qa %s.",
+		en = "Use /ag qa %s.",
 	},
 	combat_refused = {
 		es = "No se ejecutan pruebas en combate.",
@@ -99,18 +79,6 @@ local TABLE = {
 	combat_stopped = {
 		es = "Combate detectado: la ejecucion se detuvo y los datos fueron restaurados.",
 		en = "Combat started: run stopped and data restored.",
-	},
-	already_running = {
-		es = "Ya hay una ejecucion en curso. Usa /ag qa stop para detenerla.",
-		en = "A run is already active. Use /ag qa stop to stop it.",
-	},
-	nothing_running = {
-		es = "No hay ninguna ejecucion activa.",
-		en = "No active run to stop.",
-	},
-	stopped = {
-		es = "Ejecucion detenida y datos restaurados.",
-		en = "Run stopped and data restored.",
 	},
 	confirm_scan = {
 		es = "Esta prueba usa el turno de 15 minutos del Full Scan. Repite /ag qa %s en los proximos 30 s para empezar.",
