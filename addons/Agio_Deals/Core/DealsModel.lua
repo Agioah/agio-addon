@@ -136,8 +136,12 @@ function Model.EstimateDeposit(row, destHouse)
 		return nil
 	end
 	local maxStack = Agio.ItemInfo and type(Agio.ItemInfo.MaxStack) == "function" and Agio.ItemInfo.MaxStack(row.id) or nil
-	local isCommodity = type(maxStack) == "number" and maxStack > 1
-	local deposit, known = post.CalculateDeposit(nil, isCommodity, row.id, Model.DEPOSIT_HOURS, 1)
+	-- Without a bag ItemLocation to ask GetItemCommodityStatus, a stackable item may be a commodity or not:
+	-- never guess from maxStack > 1 (no data gives no figure). Only maxStack == 1 is guaranteed non-commodity.
+	if maxStack ~= 1 then
+		return nil
+	end
+	local deposit, known = post.CalculateDeposit(nil, false, row.id, Model.DEPOSIT_HOURS, 1)
 	if known == true and type(deposit) == "number" and deposit >= 0 then
 		return deposit
 	end

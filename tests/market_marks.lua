@@ -53,16 +53,16 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(DealsModel.EstimateDeposit({ id = 70001 }, "neutral"), nil, "other house open returns nil")
 			AssertEq(called, nil, "CalculateDeposit not called for another house")
 
-			-- Destination house is open (neutral) -> deposit returned
+			-- Destination house is open (neutral), stackable item without client commodity status -> nil (never guess isCommodity from maxStack)
 			openHouse = "neutral"
 			local commDep = DealsModel.EstimateDeposit({ id = 70001 }, "neutral")
-			AssertEq(commDep, 47500, "commodity deposit returned when destination is open")
-			AssertTrue(called ~= nil and called.isComm == true and called.dur == 8 and called.qty == 1, "called CalculateDeposit(nil, true, id, 8, 1)")
+			AssertEq(commDep, nil, "stackable item without client commodity status returns nil")
+			AssertEq(called, nil, "CalculateDeposit not called with a guessed isCommodity")
 
-			-- Non-commodity unknown deposit -> nil
+			-- Non-stackable item (maxStack == 1) is known not to be a commodity -> asks CalculateDeposit(nil, false, id, 8, 1)
 			local gearDep = DealsModel.EstimateDeposit({ id = 70002 }, "neutral")
 			AssertEq(gearDep, nil, "unknown deposit returns nil")
-			AssertTrue(called.isComm == false, "non-commodity passed false")
+			AssertTrue(called ~= nil and called.isComm == false and called.dur == 8 and called.qty == 1, "non-commodity passed false")
 
 			AssertEq(DealsModel.EstimateDeposit(nil, "neutral"), nil, "nil row returns nil")
 		end)
