@@ -47,6 +47,35 @@ return function(Test, AssertEq, AssertTrue)
 		return out
 	end
 
+	local function Upvalue(fn, wanted)
+		for i = 1, 20 do
+			local name, value = debug.getupvalue(fn, i)
+			if name == wanted then return value end
+		end
+		error("the event hub has no " .. wanted)
+	end
+
+	-- The event hub still has the Buy tabs that the test files before this one built, and each of them would convert every answer of
+	-- every house here. They do nothing while a test of this file runs: takes them out, and returns what puts them back.
+	local function QuietOldBuyTabs()
+		local changed = {}
+		for _, lists in ipairs({ Upvalue(Agio.Events.On, "listeners"), Upvalue(Upvalue(Agio.Events.FireWoWEventForTests, "Dispatch"), "wowListeners") }) do
+			for _, list in pairs(lists) do
+				for i = 1, #list do
+					if debug.getinfo(list[i], "S").source:find("Agio_AH/UI/BuyView.lua", 1, true) then
+						changed[#changed + 1] = { list = list, at = i, fn = list[i] }
+						list[i] = function() end
+					end
+				end
+			end
+		end
+		return function()
+			for _, c in ipairs(changed) do
+				c.list[c.at] = c.fn
+			end
+		end
+	end
+
 	-- Runs body(s) in a house with the invented server. s: the server's settings and records, and the player's actions.
 	-- opts: stock (what the house sells), delay, throttle (seconds the client is not ready after a request), names (true: the
 	-- player's index knows 60 linens and 60 coppers, and the house sells the ones with an even id).
@@ -325,6 +354,7 @@ return function(Test, AssertEq, AssertTrue)
 			return n
 		end
 
+		local wakeOldBuyTabs = QuietOldBuyTabs()
 		local listening = true
 		local ok, err = pcall(function()
 			Agio.Events.Emit("AH_CLOSED")
@@ -387,7 +417,12 @@ return function(Test, AssertEq, AssertTrue)
 				s.sender = nil
 				return sent, why
 			end
-			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_SHOW") -- the query service watches the queries of other addons
+			-- The query service watches the queries of other addons from here. At second 0: the windows keep the time of the opening
+			-- (the bags that open with it do not cover Agio), and a later one would be in the future for the tests after this file.
+			local clock = _G.GetTime
+			_G.GetTime = function() return 0 end
+			Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_SHOW")
+			_G.GetTime = clock
 			Scanner.ResetForTests()
 			s.SpendTurn() -- Continue is offered only while a Full Scan has to wait
 			Gate.SetStateForTests(true, false)
@@ -440,6 +475,7 @@ return function(Test, AssertEq, AssertTrue)
 		client.list, client.results = {}, {}
 		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- the results are of no reading any more
 		Agio.Events.FireWoWEventForTests("AUCTION_HOUSE_CLOSED")
+		wakeOldBuyTabs()
 		Scanner.ResetForTests()
 		for _, name in ipairs(globals) do
 			_G[name] = saved[name]

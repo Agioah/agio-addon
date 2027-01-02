@@ -292,7 +292,7 @@ end
 
 -- The page reading of the scanner (owner "pagescan"). It asks only when no earlier question is open (Query.IsBrowseSettled), so
 -- while its question is the oldest open one, the next answer is its own.
-local pageScanSent = nil -- the number of its last query
+local pageScanSent = nil ---@type number|nil the number of its last query
 local pageScanLast = false -- nobody asked anything after that query
 local pageScanResults = false -- the results the client holds now are of the reading
 local pageScanDoubted = false -- a repeat of somebody else's answer came while the reading waited for its own
@@ -331,7 +331,7 @@ local function OnBrowseAnswer()
 	NoteOpenAtAnswer()
 	local mine, new = PageScanOwns()
 	pageScanResults = mine
-	if new then
+	if new and pageScanSent then
 		pageScanDoubted = false
 		Query.CloseBrowse(pageScanSent)
 		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", true)

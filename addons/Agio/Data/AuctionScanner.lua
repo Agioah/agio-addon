@@ -263,11 +263,11 @@ local function SetUnfinished(house, why, askedSec)
 end
 
 -- True during the FULL_SCAN_COOLDOWN_SEC that follow a Full Scan of that house with no answer.
----@param house string
+---@param house string|nil
 ---@param nowSec number|nil
 ---@return boolean
 local function UnansweredLately(house, nowSec)
-	local asked = unansweredAtByHouse[house]
+	local asked = house and unansweredAtByHouse[house] or nil
 	return asked ~= nil and (nowSec or NowSec()) - asked < FULL_SCAN_COOLDOWN_SEC
 end
 
