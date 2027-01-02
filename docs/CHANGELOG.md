@@ -28,7 +28,7 @@ What changed for players in each version. The section of a version is also its t
   no copy yet.
 - If you play on several realms, that copy holds the realm Agio Sync is on and the last other realm you used.
 - The prices and the history of Agio Sync take much less memory. Agio packs them in the background after a sync, a
-  little at a time and never in combat, and the memory estimate in the settings now counts the packed form.
+  little at a time and never in combat, and the memory figure in the settings takes that into account.
 - With both Agio Sync and the prices downloaded from the Agio website, each auction house shows the newest of the two.
 
 ### Deals
@@ -56,8 +56,8 @@ What changed for players in each version. The section of a version is also its t
 - When the server does not answer a Full Scan in 120 s, the button also says **Continue**, until 15 minutes after you
   asked for it.
 - The reading by pages ends as soon as you search or browse something else: it keeps what it read, says how many items
-  it saved, and **Continue** starts it again from the first page while you wait for the next Full Scan. The Buy tab, the
-  quick list and the Sniper do not take its items.
+  it saved, and **Continue** starts it again from the first page while you wait for the next Full Scan. The items it
+  reads never show up in the Buy tab, the quick list or the Sniper.
 
 ### Sniper
 
@@ -124,8 +124,8 @@ What changed for players in each version. The section of a version is also its t
 
 ### Mail
 
-- The mailbox reads the game's error messages again, such as full bags. Before, a refused mail action was only noticed
-  after a wait, with the wrong reason, and mail database errors were not retried.
+- The mailbox reads the game's error messages again, such as full bags. Before, when the game refused a mail action,
+  Agio noticed late and gave the wrong reason, and it did not try again after a database error of the game.
 
 ## 0.18.3
 
