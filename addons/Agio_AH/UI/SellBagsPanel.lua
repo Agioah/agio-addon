@@ -60,7 +60,7 @@ function SellBagsPanel.Create(root, S)
 	-- The order button for the bags list (Manual, Nombre, Precio, % del mercado).
 	local ORDER_CHEV = 11
 	local ORDER_GAP = 4
-	local orderKey = ""
+	local orderKey, orderDir = "", nil
 	local orderBtn = CreateFrame("Button", nil, N.left)
 	---@cast orderBtn AgioBuyOrderButton
 	N.orderBtn = orderBtn
@@ -78,6 +78,11 @@ function SellBagsPanel.Create(root, S)
 
 	local function SetOrderText()
 		orderBtn._label:SetText(Agio.MODULES.ItemListSort.OrderText(orderKey))
+		if orderKey == "" then
+			Agio.Theme.Icons.Bind(orderBtn._chev, "chevron_down", "muted")
+		else
+			Agio.Theme.Icons.Bind(orderBtn._chev, orderDir == "desc" and "down" or "up", "muted")
+		end
 		local room = (N.left:GetWidth() or GEOMETRY.width) - 10 - 10 - ROW_EYE - ICON_GAP - ROW_EYE - 6
 		local maxLabelW = math.max(24, room - ORDER_GAP - ORDER_CHEV)
 		local labelW = math.min(Theme.MeasureText(orderBtn._label, 120), maxLabelW)
@@ -89,9 +94,11 @@ function SellBagsPanel.Create(root, S)
 		local keys = Agio.MODULES.ItemListSort.ORDERS
 		for i = 1, #keys do
 			local key = keys[i]
+			local active = orderKey == key
 			items[#items + 1] = {
 				label = Agio.MODULES.ItemListSort.OrderText(key),
-				active = orderKey == key,
+				active = active,
+				afterIcon = (active and key ~= "") and (orderDir == "desc" and "down" or "up") or nil,
 				onClick = function()
 					if S.SetSellOrder then
 						S.SetSellOrder(key)
@@ -105,8 +112,9 @@ function SellBagsPanel.Create(root, S)
 	orderBtn:SetScript("OnClick", OpenOrderMenu)
 	SetOrderText()
 
-	function N.SyncSellOrder(key)
+	function N.SyncSellOrder(key, dir)
 		orderKey = type(key) == "string" and key or ""
+		orderDir = Agio.MODULES.ItemListSort.ValidDir(orderKey, dir)
 		SetOrderText()
 	end
 

@@ -163,15 +163,11 @@ local function GetSoundPicker(ctx, onPick)
 	end
 
 	local function Render()
-		local query = (search:GetText() or ""):lower()
-		local shown = {}
-		local entries = Sounds.Entries()
-		for i = 1, #entries do
-			local e = entries[i]
-			if query == "" or e.id:lower():find(query, 1, true) or e.label:lower():find(query, 1, true) then
-				shown[#shown + 1] = e
-			end
-		end
+		local raw = search:GetText() or ""
+		local matcher = Agio.ItemMatch
+		local shown = matcher.FilterWide(Sounds.Entries(), raw, function(e, parts, allowFuzzy)
+			return matcher.MatchesWide(e.id, parts, allowFuzzy) or matcher.MatchesWide(e.label, parts, allowFuzzy)
+		end)
 		empty:SetShown(#shown == 0)
 		for i = 1, #shown do
 			local e = shown[i]

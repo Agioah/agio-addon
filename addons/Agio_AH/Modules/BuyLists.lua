@@ -238,6 +238,19 @@ end
 
 local syncingPresets = false
 
+--- Runs `fn` with the sync of the ready-made lists held: a rewrite of a list must not have its items added back halfway.
+---@param fn function
+function BuyLists.WithoutPresetSync(fn)
+	local was = syncingPresets
+	syncingPresets = true
+	local ok, err = pcall(fn)
+	syncingPresets = was
+	if not ok then
+		Agio.Log("error", "ah.lists", "lists.rewrite_failed", "A rewrite of a shopping list failed", { error = tostring(err) })
+		error(err, 0)
+	end
+end
+
 --- Normalizes the store and returns its array of lists with the fixed Favorites list first, with an id and with its
 --- items and groups tables. Current shape only: no conversion of old keys.
 ---@return table[]
@@ -325,6 +338,35 @@ local function OwningListOf(place)
 		end
 	end
 	return nil
+end
+
+--- The list that holds a place, read from the stored lists as they are: no sync, so it is safe halfway through a change.
+---@param place table
+---@return table|nil list
+local function StoredOwnerOf(place)
+	local store = Store()
+	local lists = store and store.shoppingLists or {}
+	for i = 1, #lists do
+		if lists[i] == place then
+			return lists[i]
+		end
+		local groups = type(lists[i]) == "table" and lists[i].groups or {}
+		for j = 1, #groups do
+			if groups[j] == place then
+				return lists[i]
+			end
+		end
+	end
+	return nil
+end
+
+--- Keeps the record of removed items of a ready-made list after one item entered or left it (PrebuiltLists.NoteItems).
+---@param list table|nil the owning list
+---@param id number
+local function NoteItem(list, id)
+	if Agio.PrebuiltLists and type(Agio.PrebuiltLists.NoteItems) == "function" then
+		Agio.PrebuiltLists.NoteItems(Store(), list, { id })
+	end
 end
 
 --- Adds a subgroup to a list so that the unresolved group stays the last one: the new group goes before it.
@@ -927,6 +969,7 @@ function BuyLists.AddItem(container, id)
 	end
 	local rec = { id = itemId }
 	container.items[#container.items + 1] = rec
+	NoteItem(StoredOwnerOf(container), itemId)
 	Agio.Log("info", LOG, "item.added", "Item added to a shopping list", { id = itemId })
 	return true, nil
 end
@@ -946,13 +989,7 @@ function BuyLists.RemoveItem(container, id)
 		return false, "not_found"
 	end
 	table.remove(container.items, index)
-	if Agio.PrebuiltLists and type(Agio.PrebuiltLists.KeyFromListId) == "function" then
-		local owner = OwningListOf(container)
-		local presetKey = owner and Agio.PrebuiltLists.KeyFromListId(owner.id) or nil
-		if presetKey then
-			Agio.PrebuiltLists.RecordDeletedItem(Store(), presetKey, itemId)
-		end
-	end
+	NoteItem(StoredOwnerOf(container), itemId)
 	Agio.Log("info", LOG, "item.removed", "Item removed from a shopping list", { id = itemId })
 	return true, nil
 end
@@ -984,16 +1021,140 @@ function BuyLists.RemoveItemEverywhere(list, id)
 			Remove(list.groups[i])
 		end
 	end
-	if removed > 0 and Agio.PrebuiltLists and type(Agio.PrebuiltLists.KeyFromListId) == "function" then
-		local presetKey = Agio.PrebuiltLists.KeyFromListId(list.id)
-		if presetKey then
-			Agio.PrebuiltLists.RecordDeletedItem(Store(), presetKey, itemId)
-		end
-	end
 	if removed > 0 then
+		NoteItem(list, itemId)
 		Agio.Log("info", LOG, "item.removed", "Item removed from a shopping list", { id = itemId, removed = removed })
 	end
 	return removed
+end
+
+--- Sets or clears the price alert (`alertCopper`) on an item record across a list (its root and groups).
+--- Passing nil or 0 clears the alert. Returns true when at least one record matched.
+---@param list table
+---@param id number
+---@param copper number|nil positive integer copper, or nil/0 to clear
+---@return boolean ok
+---@return string|nil reason "invalid" or "not_found"
+function BuyLists.SetItemAlert(list, id, copper)
+	local itemId = IdOf(id)
+	if type(list) ~= "table" or not itemId then
+		return Refuse("alert.refused", "invalid", { id = itemId })
+	end
+	local value = nil
+	if copper ~= nil and copper ~= 0 then
+		local n = tonumber(copper)
+		if not n or n <= 0 or n % 1 ~= 0 then
+			return Refuse("alert.refused", "invalid", { id = itemId })
+		end
+		value = n
+	end
+	local updated = 0
+	local function Apply(container)
+		if type(container) ~= "table" or type(container.items) ~= "table" then
+			return
+		end
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id == itemId then
+				rec.alertCopper = value
+				updated = updated + 1
+			end
+		end
+	end
+	Apply(list)
+	if type(list.groups) == "table" then
+		for i = 1, #list.groups do
+			Apply(list.groups[i])
+		end
+	end
+	if updated == 0 then
+		return Refuse("alert.refused", "not_found", { id = itemId })
+	end
+	if Agio.MODULES.BuyAlerts and type(Agio.MODULES.BuyAlerts.Refresh) == "function" then
+		Agio.MODULES.BuyAlerts.Refresh()
+	end
+	if value then
+		return Done("alert.set", { id = itemId, alertCopper = value, updated = updated })
+	end
+	return Done("alert.cleared", { id = itemId, updated = updated })
+end
+
+--- Reads the saved price alert (`alertCopper`) for an item anywhere in a list (its root or groups).
+---@param list table
+---@param id number
+---@return number|nil copper
+function BuyLists.GetItemAlert(list, id)
+	local itemId = IdOf(id)
+	if type(list) ~= "table" or not itemId then
+		return nil
+	end
+	local function Find(container)
+		if type(container) ~= "table" or type(container.items) ~= "table" then
+			return nil
+		end
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id == itemId and type(rec.alertCopper) == "number" and rec.alertCopper > 0 then
+				return rec.alertCopper
+			end
+		end
+		return nil
+	end
+	local found = Find(list)
+	if found then
+		return found
+	end
+	if type(list.groups) == "table" then
+		for i = 1, #list.groups do
+			found = Find(list.groups[i])
+			if found then
+				return found
+			end
+		end
+	end
+	return nil
+end
+
+--- The price alerts of a list (its root and groups) by item id, for an edit that rebuilds the records (RestoreAlerts).
+---@param list table
+---@return table<number, number> alerts
+function BuyLists.AlertsOf(list)
+	local out = {}
+	local function Read(container)
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id and rec.alertCopper then
+				out[rec.id] = rec.alertCopper
+			end
+		end
+		for i = 1, #(container.groups or {}) do
+			Read(container.groups[i])
+		end
+	end
+	Read(list)
+	return out
+end
+
+--- Puts the alerts of AlertsOf back on the records of the items the list still holds.
+---@param list table
+---@param alerts table<number, number>
+---@return integer restored
+function BuyLists.RestoreAlerts(list, alerts)
+	local restored = 0
+	local function Write(container)
+		for i = 1, #container.items do
+			local rec = container.items[i]
+			if rec.id and alerts[rec.id] then
+				rec.alertCopper = alerts[rec.id]
+				restored = restored + 1
+			end
+		end
+		for i = 1, #(container.groups or {}) do
+			Write(container.groups[i])
+		end
+	end
+	Write(list)
+	return restored
 end
 
 --- Removes one record from a place by identity: an unresolved text has no item id to look it up by. Returns true when the
@@ -1005,6 +1166,9 @@ function BuyLists.RemoveRecord(container, record)
 	for i = 1, #container.items do
 		if container.items[i] == record then
 			table.remove(container.items, i)
+			if record.id then
+				NoteItem(StoredOwnerOf(container), record.id)
+			end
 			Agio.Log("info", LOG, "item.removed", "Unresolved text removed from a shopping list", {})
 			return true
 		end
@@ -1092,6 +1256,8 @@ function BuyLists.MoveItem(from, to, id)
 	end
 	table.remove(from.items, index)
 	to.items[#to.items + 1] = rec
+	NoteItem(StoredOwnerOf(from), itemId)
+	NoteItem(StoredOwnerOf(to), itemId)
 	return Done("item.moved", { id = itemId })
 end
 

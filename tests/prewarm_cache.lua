@@ -173,6 +173,80 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
+	Test("Prewarm trigger: login prewarm omits history, browse index and top sellers", function()
+		WithAHFrame(false, function(captured)
+			captured.handlers.PLAYER_LOGIN[1]("PLAYER_LOGIN")
+			AssertEq(#captured.runs, 1, "login prewarm runs once")
+			local names = {}
+			for i = 1, #captured.runs[1] do
+				names[captured.runs[1][i].name] = true
+			end
+			AssertEq(names.history, nil, "history is not loaded at login")
+			AssertEq(names["browse.index"], nil, "browse index is not built at login")
+			AssertEq(names.topsellers, nil, "top sellers ranking is not built at login")
+		end)
+	end)
+
+	Test("Prewarm trigger: first AUCTION_HOUSE_SHOW and OpenBrowse share a once-per-session data prewarm", function()
+		local f = assert(io.open("Agio_AH/UI/AHFrame.lua", "r"))
+		local src = f:read("*a")
+		f:close()
+		AssertTrue(src:find("local dataPrewarmStarted = false", 1, true) ~= nil, "has once-per-session flag")
+		AssertTrue(src:find("if dataPrewarmStarted then return false end", 1, true) ~= nil, "guards against running twice")
+		AssertTrue(src:find('StartDataPrewarm("ah.open", openHouse)', 1, true) ~= nil, "AUCTION_HOUSE_SHOW starts data prewarm")
+		AssertTrue(src:find('StartDataPrewarm("ah.browse", nil)', 1, true) ~= nil, "OpenBrowse starts data prewarm")
+		AssertTrue(src:find("Agio.Prewarm.Run(DataPrewarmSteps(reason, openHouse))", 1, true) ~= nil, "uses Agio.Prewarm.Run for per-frame steps")
+		AssertTrue(src:find('{ name = "history",', 1, true) ~= nil, "includes history step")
+		AssertTrue(src:find('{ name = "browse.index",', 1, true) ~= nil, "includes browse.index step")
+		AssertTrue(src:find('{ name = "topsellers",', 1, true) ~= nil, "includes topsellers step")
+		AssertTrue(src:find("if ahOpen then", 1, true) ~= nil, "passive scan step checks whether AH is still open")
+		AssertTrue(src:find("if BI.Peek() and Agio.Events and Agio.Events.Emit then", 1, true) ~= nil, "browse.index step emits BROWSE_INDEX_CHANGED only when index exists")
+	end)
+
+	Test("BrowseIndex: cancelling a browse build calls onDone once immediately so Prewarm advances", function()
+		local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+		AssertTrue(BI ~= nil and type(BI.StartPrewarm) == "function", "BrowseIndex.StartPrewarm exists")
+		local realTimer = _G.C_Timer
+		local realKeys = PE.GetKnownItemKeys
+		local queue = {}
+		_G.C_Timer = { After = function(_, fn) queue[#queue + 1] = fn end }
+		PE.GetKnownItemKeys = function()
+			return { "i:950001", "i:950002", "i:950003" }
+		end
+		local ok, err = pcall(function()
+			BI.Invalidate("test")
+			local doneCalls = 0
+			BI.StartPrewarm(function()
+				doneCalls = doneCalls + 1
+			end, { browse = true })
+			AssertEq(doneCalls, 0, "not done yet while queued")
+			AssertEq(BI.CancelBrowseWork("window_closed"), 1, "cancels the browse build")
+			AssertEq(doneCalls, 1, "onDone fires immediately on cancel so Prewarm does not stall")
+			AssertEq(BI.Peek(), nil, "index is not built after cancel")
+			-- Running the stale queued Step() must not fire onDone a second time.
+			local stale = table.remove(queue, 1)
+			if stale then stale() end
+			AssertEq(doneCalls, 1, "onDone does not fire twice")
+			-- Opening again restarts and completes the build cleanly.
+			BI.StartPrewarm(function()
+				doneCalls = doneCalls + 1
+			end, { browse = true })
+			local guard = 0
+			while #queue > 0 and guard < 20 do
+				guard = guard + 1
+				table.remove(queue, 1)()
+			end
+			AssertEq(doneCalls, 2, "second build finishes once")
+			AssertTrue(BI.Peek() ~= nil, "index is ready after second build")
+		end)
+		_G.C_Timer = realTimer
+		PE.GetKnownItemKeys = realKeys
+		BI.Invalidate("test")
+		if not ok then
+			error(err, 0)
+		end
+	end)
+
 	-- ---------------------------------------------------------------- the ranking is built in memory, never saved
 	Test("Top sellers: built in memory when the Auction House opens, never written to the saved data", function()
 		local db = Agio.History365.EnsureDB() or {}

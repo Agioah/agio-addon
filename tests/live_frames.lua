@@ -76,6 +76,8 @@ local function Registries(theme)
 	return {
 		painted = Upvalue(theme._RepaintAll, "painted"),
 		texts = Upvalue(theme.Text.RefreshLanguage, "texts"),
+		-- The windows that share the front and behind layers: each shown one takes a level of its own.
+		windows = Upvalue(Upvalue(theme.Window.OnMouseDown, "AnyWindowShown"), "windowFrames"),
 		callbacks = callbacks,
 	}
 end
@@ -153,6 +155,7 @@ function LiveFrames.Leave(theme)
 	end
 	DropKeys(now.painted, IsDead)
 	DropKeys(now.texts, IsDead)
+	DropKeys(now.windows, IsDead)
 	for i = 1, #now.callbacks do
 		DropListeners(now.callbacks[i], function(fn)
 			return Holds(fn, IsDead, CLOSURE_DEPTH)

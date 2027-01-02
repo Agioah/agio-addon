@@ -385,6 +385,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 	local lastHeights = {} ---@type number[]
 	local lastLayoutW, lastLayoutVis = nil, nil
 	local sizingDirty = false
+	local measuredSig = nil -- the texts and labels the widths were measured for
 
 	local function ClearMeasureCaches()
 		nameWidthCache = {}
@@ -686,7 +687,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 		profit = function(r) return ProfitText(r) end,
 		mkt = function(r) return MarketPctText(r) end,
 	}
-	local measuredSig = nil -- the texts and labels the widths were measured for
+	-- measuredSig is declared above ClearMeasureCaches so font, skin and language changes clear it.
 
 	--- The width of each shown column: its widest text over every recipe row of the list (not only the visible ones) and
 	--- its header label. Measured again only when a text or a label changes, so a column does not move while the list scrolls.
@@ -1184,18 +1185,26 @@ function RecipesTable.Create(listPanel, frame, deps)
 		visibleRecipes = 0
 		local rows = deps.GetRows and deps.GetRows() or {}
 		local query = deps.GetSearchQuery and deps.GetSearchQuery() or ""
-		local parts = Agio.ItemMatch.Parse(query)
-		local favs, rest = {}, {}
+		local matcher = Agio.ItemMatch
+		local scoped = {}
 		for i = 1, #rows do
 			local r = rows[i]
 			local ign = IsIgnored(r.recipeID)
 			local keep = showIgnored and ign or (not showIgnored and not ign)
-			if keep and Agio.ItemMatch.Matches(r.name, parts) and PassesPresets(r) then
-				if not showIgnored and IsFavorite(r.recipeID) then
-					favs[#favs + 1] = r
-				else
-					rest[#rest + 1] = r
-				end
+			if keep and PassesPresets(r) then
+				scoped[#scoped + 1] = r
+			end
+		end
+		local matched = matcher.FilterWide(scoped, query, function(r, parts, allowFuzzy)
+			return matcher.MatchesWide(r.name, parts, allowFuzzy)
+		end)
+		local favs, rest = {}, {}
+		for i = 1, #matched do
+			local r = matched[i]
+			if not showIgnored and IsFavorite(r.recipeID) then
+				favs[#favs + 1] = r
+			else
+				rest[#rest + 1] = r
 			end
 		end
 		local function Append(r)

@@ -55,6 +55,7 @@ local function Copy(v)
 	end
 	return out
 end
+Prototype.Copy = Copy
 
 -- ---------------------------------------------------------------------------
 -- Window geometry records

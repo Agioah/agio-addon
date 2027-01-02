@@ -97,6 +97,17 @@ if Dashboard and Dashboard.RegisterTab then
 	end)
 end
 
+-- Expose the last 14 days of accounting entries to PriceEngine without coupling the core to this optional module (#224).
+if Agio.PriceEngine and type(Agio.PriceEngine.RegisterOwnSalesReader) == "function" then
+	Agio.PriceEngine.RegisterOwnSalesReader(function(fromDay, toDay)
+		local acc = Agio.db and Agio.db.accounting
+		if type(acc) ~= "table" or not Agio.AccountingLedger then
+			return nil
+		end
+		return Agio.AccountingLedger.EntriesBetween(acc, fromDay, toDay)
+	end)
+end
+
 -- The items of the ledger with a movement in the last 90 days keep their price history (Core/HistoryStore.lua). The ledger
 -- is read through Agio.AccountingLedger, only for the days of that window.
 local LEDGER_WINDOW_SEC = 90 * 86400

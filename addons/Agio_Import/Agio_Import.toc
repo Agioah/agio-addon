@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: |cffDCA77FAgio|r Import
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Notes: Read-only readers for prices saved by other auction addons (AHDB, Auctionator, TradeSkillMaster). Loaded on demand when one is installed and enabled.
+## Version: 0.19.0-beta1
+## IconTexture: Interface\AddOns\Agio\Media\agio.png
+## Group: Agio
+## Dependencies: Agio
+## LoadOnDemand: 1
+
+Readers\Ahdb.lua
+Readers\Auctionator.lua
+Readers\TradeSkillMaster.lua

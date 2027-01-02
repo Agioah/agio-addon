@@ -385,6 +385,56 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
+	-- The ids are taken from the data that each scene gives to the window, so the test needs no frame and no exception list.
+	Test("QA items: every item and material of the Disenchant scenes is a sample while its scene is open", function()
+		local window = Agio.UI.DisenchantWindow
+		local setSource = window.SetDataSource
+		local source = nil
+		local restoreClient = InstallStandIns()
+		local scenes, checked = 0, {}
+		local function Check(scene, id)
+			checked[id] = true
+			AssertTrue(Fixtures.SampleById(id) ~= nil, scene .. " shows item " .. tostring(id) .. ", which is not a sample")
+		end
+		window.SetDataSource = function(data)
+			source = data or source
+			return setSource(data)
+		end
+		local ok, err = pcall(function()
+			for i = 1, #QA.Catalog do
+				local scene = QA.Catalog[i].id
+				if scene:find("^disenchant_") then
+					source = nil
+					QA.RunTest(i)
+					AssertTrue(source ~= nil, scene .. " gives its data to the window")
+					scenes = scenes + 1
+					for _, item in ipairs(source.bagItems) do
+						Check(scene, item.itemID)
+						for _, row in ipairs(Agio.Disenchant.ExpectedMaterials(item.itemID) or {}) do
+							Check(scene, row.material)
+						end
+					end
+					for id in pairs(source.session.materials) do
+						Check(scene, id)
+					end
+					AssertEq(Client.GetItemQualityByID(20725), 4, "a material has its own quality")
+					QA.Close()
+				end
+			end
+		end)
+		QA.Close()
+		window.SetDataSource = setSource
+		restoreClient()
+		if not ok then
+			error(err, 0)
+		end
+		AssertTrue(scenes > 15, "the Disenchant scenes ran")
+		AssertTrue(checked[14344] and checked[16202] and checked[20725], "the three added materials were checked")
+		for _, id in ipairs({ 14344, 16202, 20725 }) do
+			AssertEq(Fixtures.SampleById(id), nil, "a material is a sample only while a scene is open")
+		end
+	end)
+
 	-- Every field of a client table (a function or a value it holds), for the no-write check.
 	local function FieldsOf(t)
 		local out = {}

@@ -52,6 +52,11 @@ run = "gitleaks git . --no-banner --redact --config .gitleaks.toml"
 description = "Offline unit tests of the addon, in parallel parts (AGIO_TEST_PARTS=<n>, at most 6)"
 run = "node scripts/test_parallel.mjs"
 
+[tasks."test:jump"]
+description = "The offline tests with a clock that jumps, as on a busy PC: a test that needs the real clock fails"
+env = { AGIO_TEST_JUMP = "1" }
+run = "node scripts/test_parallel.mjs"
+
 [tasks."test:serial"]
 description = "The same suite in one process; it also measures the slow tests again (tests/slow_tests.txt)"
 dir = "addons"
@@ -64,7 +69,7 @@ run = "node scripts/test-changed.mjs"
 
 [tasks."test:scripts"]
 description = "Unit tests of the Node scripts"
-run = "node --test scripts/privacy-check.test.mjs scripts/release.test.mjs scripts/texts/texts.test.mjs"
+run = "node --test scripts/format-check.test.mjs scripts/privacy-check.test.mjs scripts/release.test.mjs scripts/texts/texts.test.mjs"
 
 [tasks.smoke]
 description = "Open the windows against a stub of the game and click their buttons (one look)"
@@ -93,8 +98,16 @@ description = "Writes locales/<lang>.json from a translator's answer: mise run t
 run = "node scripts/texts/import.mjs"
 
 [tasks.check]
-description = "Every check, the same as CI"
+description = "The checks of CI, except the package and the git history"
 depends = ["check:syntax", "check:lint", "check:files", "check:release", "check:format", "check:privacy", "check:secrets", "texts:check", "test", "test:scripts", "smoke:all"]
+
+[tasks."format:issue"]
+description = "The text of an issue has the sections of its kind: mise run format:issue -- <bug|task|finding> <file>"
+run = "node scripts/format-check.mjs issue"
+
+[tasks."format:pr"]
+description = "The title and text of a pull request: mise run format:pr -- <file> '<title>'"
+run = "node scripts/format-check.mjs pr"
 
 [tasks.package]
 description = "Build dist/Agio-Release.zip from scripts/release-modules.txt"

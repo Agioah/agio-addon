@@ -13,11 +13,12 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Agio Sync prices of the other realms in the player's list. Loaded on demand when the character's realm is not in the current-realm files.
-## Version: 0.18.3
+## Version: 0.19.0-beta1
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
 ## Group: Agio
 ## Dependencies: Agio
 ## LoadOnDemand: 1
+## SavedVariables: AgioRealmsCopy
 
 pricebook_realm_1.lua
 pricebook_realm_2.lua

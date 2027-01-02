@@ -1,7 +1,7 @@
 -- The minimap button's mark (#258): the white minimap_mark.png, tinted with the skin's accent (token acc) through
 -- Icons.Bind. Covers the login (the button is built with the saved skin and accent, before any window opens), a skin
--- change and an accent change (the tint follows at once through Theme.OnChange), and that the portraits and the Agio
--- skin logo keep minimap.png.
+-- change and an accent change (the tint follows at once through Theme.OnChange), and that the retired minimap.png and
+-- portrait_* entries are gone (#261).
 -- Loaded by tests/run.lua:
 --   assert(loadfile("../tests/minimap_icon.lua"))()(Test, AssertEq, AssertTrue)
 return function(Test, AssertEq, AssertTrue)
@@ -13,7 +13,6 @@ local data = Agio.ThemeData
 
 local MEDIA = "Interface\\AddOns\\Agio\\Media\\"
 local MARK = MEDIA .. "minimap_mark.png"
-local MINIMAP_LOGO = MEDIA .. "minimap.png"
 
 local function Near(a, b)
 	return math.abs(a - b) < 1e-6
@@ -124,13 +123,52 @@ end
 -- The asset and the registry
 -- ----------------------------------------------------------------------------
 
-Test("minimap icon: the mark is its own registered file, and the portraits and the skin logo keep minimap.png", function()
+Test("minimap icon: the mark is its own registered file, and the retired minimap.png entries are gone", function()
 	AssertEq(Icons.Path("minimap_mark"), MARK, "minimap_mark is the new mark file")
 	AssertEq(Agio.Kit.Icons.minimap_mark, MARK, "Agio.Kit.Icons.minimap_mark is registered once in the core")
-	AssertEq(Icons.Path("minimap"), MINIMAP_LOGO, "minimap (the Agio skin logo) keeps minimap.png")
-	AssertEq(Icons.Path("portrait_auction"), MINIMAP_LOGO, "portrait_auction keeps minimap.png")
-	AssertEq(Icons.Path("portrait_mail"), MINIMAP_LOGO, "portrait_mail keeps minimap.png")
-	AssertEq(Icons.Path("portrait_accounting"), MINIMAP_LOGO, "portrait_accounting keeps minimap.png")
+	AssertEq(Icons.Has("minimap"), false, "minimap is removed")
+	AssertEq(Icons.Has("portrait_auction"), false, "portrait_auction is removed")
+	AssertEq(Icons.Has("portrait_mail"), false, "portrait_mail is removed")
+	AssertEq(Icons.Has("portrait_accounting"), false, "portrait_accounting is removed")
+	local f = io.open("Agio/Media/minimap.png", "rb")
+	if f then f:close() end
+	AssertEq(f, nil, "Media/minimap.png is removed")
+end)
+
+Test("title bar logo: TitleBar.Place paints the (A) logo role by default and hides it when logo is false (#261)", function()
+	WithStubs(function()
+		local painted = {}
+		local realPaint = Theme.Paint
+		Theme.Paint = function(frame, role, opts)
+			painted[#painted + 1] = { frame = frame, role = role, opts = opts }
+			return realPaint(frame, role, opts)
+		end
+		local ok, err = pcall(function()
+			local bar = NewWidget("Frame", nil)
+			local title = NewWidget("FontString", nil)
+			local closeBtn = NewWidget("Button", nil)
+			local owner = NewWidget("Frame", nil)
+			Theme.TitleBar.Place(owner, bar, title, closeBtn, { titleInset = 10, closeInset = 4 })
+			AssertTrue(bar._twLogoFrame ~= nil, "TitleBar.Place creates the logo frame by default")
+			AssertEq(bar._twLogo, nil, "TitleBar.Place does not draw a minimap texture by default")
+			local sawLogo = false
+			for _, p in ipairs(painted) do
+				if p.frame == bar._twLogoFrame and p.role == "logo" then
+					sawLogo = true
+				end
+			end
+			AssertTrue(sawLogo, "TitleBar.Place paints the logo role")
+
+			local hiddenBar = NewWidget("Frame", nil)
+			Theme.TitleBar.Place(owner, hiddenBar, NewWidget("FontString", nil), NewWidget("Button", nil), { logo = false })
+			AssertEq(hiddenBar._twLogoFrame, nil, "logo = false creates no logo frame")
+			AssertEq(hiddenBar._twLogo, nil, "logo = false creates no logo texture")
+		end)
+		Theme.Paint = realPaint
+		if not ok then
+			error(err, 0)
+		end
+	end)
 end)
 
 Test("minimap icon: the mark is a bundled 64x64 RGBA PNG with a white mark (the client tints it)", function()

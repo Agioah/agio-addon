@@ -174,7 +174,7 @@ Design rules:
   becomes protected; it closes when combat starts, and in combat, or with nothing to choose, a toast says so
   (`adv_prof_switch_unavailable`). A
   change of profession clears the expansion and any undo toast.
-- Search uses `Agio.ItemMatch` (`;` separates searches; case and accents are ignored). The **Filtros** menu combines
+- Search uses `Agio.ItemMatch` wide match (`;` and `,` separate searches; case and accents are ignored). The **Filtros** menu combines
   **Mostrar** (`Con ganancia`, `Con materiales en bolsas`, `Solo favoritas`, `Solo vendibles`), **Recetas**
   (`Conocidas` / `Todas`), **Precio** (`Mínimo` / `Mercado`), and **Ignoradas** (`Ver ignoradas (N)`, `Restaurar todas`).
 - A click on a row expands or collapses its materials, sub-recipes, summary total line and inline **Buscar materiales (N)**
@@ -502,7 +502,7 @@ Design rules:
   Weak-key tables and scripts on Blizzard buttons only.
 - Shared event `PROFESSION_REAGENTS_SEARCH`: payload `{ recipeID, name, reagents = { { itemID, itemKey, name, qty } } }`.
   `Agio_AH` owns the rest: `AHFrame` forwards it to `BuyView:SearchReagents` while our AH window is shown (refusing with its
-  toast when closed); `BuyView` builds the queue (every reagent with a positive item ID, payload order), lists every
+  toast when closed); `BuyQueries` builds the queue (every reagent with a positive item ID, payload order), lists every
   reagent, searches by `Bridge.MakeItemKey(id, 0, 0)` and advances on item or commodity result events with an `awaiting`
   flag and a 1.5 s timeout. A single reagent opens automatically; a closed-AH payload is parked and replayed on the next Buy
   refresh; the search is cancelled when the view hides.
@@ -552,7 +552,96 @@ The Professions page of the configuration window is built from `Core/HubSettings
   profession window appears in the Cooldowns section, and test the overlay profit labels, craft summary and shift-click reagent
   search with the AH open and closed.
 
-## 13. Pending pieces
+## 13. Disenchant window (`UI/DisenchantWindow.lua`, `UI/DisenchantButton.lua`, `Core/DisenchantPlanner.lua`, `Core/DisenchantGate.lua`, #203)
+
+**The rule above all others: a click never acts on an item that the player did not see as the next one, in any order of
+events.** When a rule below leaves a doubt, the button stays off.
+
+Opened with `/ag disenchant` (registered through `Agio_Professions` in `Agio.Modules.Register`). With the window closed it
+registers no bag, loot, lock, cast, equipment or combat events and allocates no frame or planner state at login beyond the
+slash command. The command with the window already open only raises it: the session stays.
+
+- **Layout (two blocks, as in Professions):** a `Theme.Window.Create` shell (`disenchant`, layout key `disenchant`, frame
+  `AgioDisenchantFrame`, size 920×540, min 760×540, max 1300×860; a smaller saved size is raised when the window opens).
+  - Left block: title (**Desencantar** / **Disenchant**), subtitle with the count of profitable items, a grid of bag slots
+    with columns **OBJECT**, **AUCTION**, **VALUE**, **DIFFERENCE**, a chevron and an icon-only hide button
+    (`Agio.Kit.CreateIgnoreButton`), and a footer note explaining the default exclusions. There are no action buttons in
+    the rows. The next item is highlighted. The columns of money are never narrower than their header or their widest
+    amount, at any text size; the name takes the rest and is cut with an ellipsis. The grid draws what fits in its box and
+    scrolls with the mouse wheel and the slim scroll bar, so nothing leaves the box at any size.
+  - **Materials of an item (decided by the owner, 2026-12-31):** a click on a row opens a block under it, which pushes the
+    rows below down; a second click closes it, and only one row is open at a time. The block has one line for each material
+    the item can give, the highest chance first: icon (with the item tooltip), name in its quality colour, amount (`1–2`) and
+    chance (`75 %`, a whole percentage, `<1 %` below one). No headings, totals or prices. The chances are those of
+    `Agio.Disenchant.ExpectedMaterials`. The shared `chevron_down` icon of the sort menus says that the row opens and is
+    `chevron_up` while it is open; an item with no known materials has no chevron and does not open.
+  - The click on a row only opens the block: it never disenchants, and the next item, the secure button and its place stay as
+    they are. The hide icon keeps its own click. The open block follows its item (`DisenchantGate.Identity`) through every
+    read and sort, and closes when the item leaves the list or the window closes.
+  - The scroll counts rows and material lines: its end shows the last one whole, and opening a row near the bottom scrolls
+    just enough to show its block whole.
+  - The note has a second line with how many items were left out because they are soulbound, locked by a bag addon, or have
+    no auction price; it shows only when one of the three is not 0.
+  - **Hidden items:** while there are hidden items, the header has the eye-off icon over the hide icons, as in Top sellers. It
+    changes the grid to the hidden items, each with the restore icon; the open eye goes back. Restoring the last one goes
+    back by itself. The next item and its button do not change meanwhile.
+  - Right aside: **NEXT** block with the item icon and name, AH value, expected materials value, net gain, expected
+    material summary (e.g. `1–2 Essence`), the single secure button **Disenchant next** / **Desencantar siguiente**, and a
+    one-line note (`One click per item in the list.` or the active blocked reason). Below it, **WHOLE LIST** totals
+    (items, expected materials value, total gain), and **SESSION** materials obtained during the current open session with
+    quantities and market value once at least one disenchant records materials. Three materials and their total fit at the
+    smallest height with the default text size. When they do not fit (more materials, larger text, a longer note), one line
+    counts the rest with its value (`2 more materials`); with room for only one or two lines, the materials are only counted
+    (`5 materials`), and with no room the session is not drawn. Nothing runs over the footer.
+  - Window footer: `<N> items · <M> hidden`, with `1 item` and `1 hidden` in the singular.
+- **Reused core pieces:** `Agio.ItemCatalog.IsDisenchantable`, `Agio.Disenchant.Describe`,
+  `Agio.Disenchant.ExpectedMaterials` (reuses the reference and measured tables), `Agio.DisenchantLearning` (emits optional
+  `quantities, itemId` on `DISENCHANT_RECORDED`), `Agio.PriceEngine` (market reference only), `Agio.PlayerSkills`
+  (Enchanting skill line 333), `Agio.BagLock`, `Agio.Money`, `Agio.Theme` and `Agio.Kit`.
+- **Default exclusions (safety):** items worth more at auction than in expected disenchant materials (`diff <= 0` or no
+  value), items with no auction price (nothing says that the materials are worth more; variants are priced with `exact = true`,
+  never from the plain item's blended row, items without a hyperlink are treated as no price, and plain items whose real item
+  level differs from their base level or whose base level is not known yet are left out until loaded), epics (`quality == 4`), soulbound
+  items (`isBound`; decided by the owner for this version, in one place: `Planner.LEAVE_OUT_SOULBOUND`), items that
+  `Agio.BagLock.IsLocked` reports as locked (as in Sell and Mail; `BAG_LOCK_CHANGED` updates the open window), items
+  belonging to a saved equipment set (`C_EquipmentSet`), and items hidden by the player (`Agio.db.disenchantHidden[itemID]`).
+- **Saved sets that cannot be read:** the place of a set item is read with `EquipmentManager_GetLocationData` or with either
+  shape of `EquipmentManager_UnpackLocation` (with or without `voidStorage`). When sets exist and a place cannot be read,
+  the button is off with its reason (`sets_unreadable`).
+- **Sorting:** highest gain (`deValue - ahValue`) first, then `deValue` descending, name ascending, bag and slot ascending.
+  Each bag slot is its own entry so equal items are disenchanted one at a time. After them go the items that the game
+  refused in this session, in the order of the refusals, and last the items above the player's Enchanting skill.
+- **Items above the player's skill** stay in the list, dimmed, with the skill they need beside the name (under it when the name
+  would keep less than 120 px), and are never the next one. They open their materials like the others. `low_skill` blocks
+  only when no item has enough skill; the aside then shows the item that needs the least.
+- **Target verification:** at the click, and on every new read, the planner verifies the exact bag slot against the planned
+  target (`bag`, `slot`, `itemID`, `itemGUID`, `link`, `stackCount`, and not locked, by the client or by a bag addon). Any
+  mismatch turns the button off, and the bags are read again after 1 s, so the wait ends by itself.
+- **A new next item is seen first:** the button is off (`new_target`) until the item has been the next one on screen for 1 s.
+  After a disenchant of this window, the item that was second in the list becomes the next one, and 0.3 s are enough.
+- **From the click to its end** the button is off (`casting`): until the item leaves the bags, or the cast fails or is
+  interrupted. Limits of time: 5 s for the cast to start, 10 s for it to end, 3 s for the item to leave the bags (this one
+  waits while the loot is open).
+- **The game refuses the item** (the cast fails before it starts, or never starts): one toast, and the item goes to the end
+  of the list until the window closes, so the list goes on. An interrupted cast keeps the item as the next one.
+- **Blocked states (each with its reason):** no Enchanting (`no_enchanting`), not enough Enchanting skill for any item
+  (`low_skill`), cast in progress (`casting`), loot window open (`loot_open`), bags full (`bags_full`), sets that cannot be
+  read (`sets_unreadable`), uncertain target (`target_uncertain`), a next item not seen yet (`new_target`), or empty list
+  (`empty`). The reason is under the button and in its tooltip; a click on the button while it is off is silent.
+- **Combat:** the window does not open in combat (the `theme.combat_blocked` toast, before anything is built). When combat
+  starts (`PLAYER_REGEN_DISABLED`, sent before the lockdown) the button is cleared and the window closes, since a frame that
+  holds a secure button cannot be hidden later. A close that the lockdown refuses ends at `PLAYER_REGEN_ENABLED`.
+- **Secure action button (`UI/DisenchantButton.lua`):** `SecureActionButtonTemplate` with
+  `RegisterForClicks("LeftButtonUp")`, `useOnKeyDown = false`, `type = "spell"`, `spell = 13262`, `target-bag` and
+  `target-slot`. The client uses the bag slot only when the spell waits for an item, so a click with no spell to aim does
+  nothing to the item. A click is refused, with a toast, while another spell waits for its target. The attributes are written
+  only out of combat, and removed on the click, on every bag, lock, loot, cast or set event, and when the window closes.
+  Assumption to confirm in the game: a second click, or a click with a merchant open, neither equips nor sells the item.
+- **Work:** a burst of events in one frame clears the button at once and reads the bags once.
+- **Sample data** (`SetDataSource`, only for `Agio_QA`) never writes the secure attributes: the button only looks ready.
+- **Preferences and state:** `disenchantHidden` is stored as a state table (`Page.STATE`) in `Agio_Professions`'s schema.
+
+## 14. Pending pieces
 
 `Agio.PROF_DB` is not shipped in any TOC yet: `CraftProfit.ExtractSchematic`, `BuildCraftTree` and
 `AdvisorModel.GetQueueMaterials` use it as the fallback when the profession window is closed, and otherwise return no data

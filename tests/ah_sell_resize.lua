@@ -384,6 +384,11 @@ return function(Test, AssertEq, AssertTrue)
 			Cleanup = Cleanup,
 			Resize = Resize,
 			SetFontOffset = SetFontOffset,
+			RunFontRefresh = function()
+				Theme.Text.ApplyAll()
+				for i = 1, #fontSubs do fontSubs[i]() end
+				client.Sync()
+			end,
 			Parent = parent,
 			Client = client,
 		}
@@ -615,6 +620,286 @@ return function(Test, AssertEq, AssertTrue)
 			-- Widen again: the names come back, exactly as at the opening width.
 			h.Resize(1232, 680, 262)
 			AssertSnapEq(Snapshot(view), before, "widening back matches the opening layout")
+		end)
+	end)
+
+	-- #264: the "Tu precio" line has a thin slot of its own, so these read the drawn geometry of the competition list.
+	local ROW_H = 30
+
+	local function ManyOffers(n)
+		local out = {}
+		for i = 1, n do
+			local price = 100000 + i * 100
+			out[i] = {
+				id = 9100 + i, unitPrice = price, price = price * 20, qty = 20,
+				owner = "Seller" .. i, ownerCount = i, isMine = false,
+			}
+		end
+		return out
+	end
+
+	-- The unit price that puts the line at list position `place` of `n` offers (n + 1: below the last one).
+	local function PriceAt(place)
+		return 100000 + place * 100
+	end
+
+	local function LineBag(n)
+		local item = LongItem(5201, "Adamantite Ore", 20)
+		item.offers = ManyOffers(n)
+		return { item }
+	end
+
+	-- The rows and the line shown in the competition box, top to bottom, with their place under the box's top.
+	local function Slots(view)
+		local box = view.tourParts.compRows
+		local out = {}
+		for i = 1, #box._children do
+			local child = box._children[i]
+			local isLine = rawget(child, "_tagBox") ~= nil
+			if child._shown and (isLine or (rawget(child, "_cells") and child._cells[1])) then
+				out[#out + 1] = { frame = child, isLine = isLine, top = child._top - box._top, height = child:GetHeight() }
+			end
+		end
+		table.sort(out, function(a, b) return a.top < b.top end)
+		return out
+	end
+
+	local function SetPrice(view, h, copper)
+		view:PriceBoxForTests():SetCopper(copper)
+		local box = view:PriceBoxForTests().copper
+		box._scripts.OnTextChanged(box, true)
+		h.Client.Sync()
+	end
+
+	local function Wheel(view, h, delta, times)
+		local box = view.tourParts.compRows
+		for _ = 1, times do
+			box._scripts.OnMouseWheel(box, delta)
+		end
+		h.Client.Sync()
+	end
+
+	local function LineIndex(slots)
+		for i = 1, #slots do
+			if slots[i].isLine then return i end
+		end
+		return nil
+	end
+
+	-- Each drawn slot starts where the one above ends (no gap, no overlap), inside the box, and the tag fills the line.
+	local function AssertStacked(view, slots, lineH, label)
+		local box = view.tourParts.compRows
+		local y = 0
+		for i = 1, #slots do
+			local s = slots[i]
+			AssertEq(s.top, y, label .. ": slot " .. i .. " starts where the one above ends")
+			AssertEq(s.height, s.isLine and lineH or ROW_H, label .. ": height of slot " .. i)
+			y = y + s.height
+			if s.isLine then
+				local tag = s.frame._tagBox
+				AssertEq(tag:GetHeight(), lineH, label .. ": the tag is as tall as its slot")
+				-- Anchored by its left side only, so it is centred: with the slot's height it fills the slot.
+				local point, tagRel = tag:GetPoint(1)
+				AssertEq(point, "LEFT", label .. ": the tag is centred in its slot")
+				AssertEq(tagRel, s.frame, label .. ": the tag sits in its slot")
+				local _, rel, _, _, ruleY = s.frame._rule:GetPoint(3)
+				AssertEq(rel, s.frame, label .. ": the rule hangs from its slot")
+				AssertEq(-ruleY, math.floor(lineH / 2), label .. ": the rule runs through the middle")
+			end
+		end
+		AssertTrue(y <= box:GetHeight() + 0.5, label .. ": no slot is cut by the box (" .. y .. " in " .. box:GetHeight() .. ")")
+	end
+
+	for _, case in ipairs({
+		{ offset = 0, lineH = 16, winW = 1232 },
+		{ offset = 4, lineH = 19, winW = 1232 },
+		{ offset = 0, lineH = 16, winW = 900 },
+		{ offset = 4, lineH = 19, winW = 900 },
+	}) do
+		local label = "offset " .. case.offset .. ", " .. case.winW .. " px"
+		Test("Sell price line #264: the rows move down only by the thin slot (" .. label .. ")", function()
+			local opts = { winW = case.winW, winH = 680, bags = LineBag(3), qty = 10, offset = case.offset }
+			WithView(opts, function(view, h)
+				for _, place in ipairs({ 1, 2, 4 }) do
+					SetPrice(view, h, PriceAt(place))
+					local slots = Slots(view)
+					AssertEq(#slots, 4, "three offers and the line")
+					AssertEq(LineIndex(slots), place, "the line sits at place " .. place)
+					AssertStacked(view, slots, case.lineH, label .. ", place " .. place)
+				end
+				SetPrice(view, h, 0)
+				local slots = Slots(view)
+				AssertEq(#slots, 3, "no price: no line")
+				AssertStacked(view, slots, case.lineH, label .. ", no line")
+			end)
+		end)
+
+		Test("Sell price line #264: the last row is whole at the end of the scroll (" .. label .. ")", function()
+			local opts = { winW = case.winW, winH = 680, bags = LineBag(14), qty = 10, offset = case.offset }
+			WithView(opts, function(view, h)
+				for _, place in ipairs({ 1, 7, 15 }) do
+					local where = label .. ", place " .. place
+					SetPrice(view, h, PriceAt(place))
+					Wheel(view, h, 1, 15)
+					Wheel(view, h, -1, 15)
+					local slots = Slots(view)
+					AssertStacked(view, slots, case.lineH, where .. ", end of the scroll")
+					local last = slots[#slots]
+					local boxH = view.tourParts.compRows:GetHeight()
+					if place == 15 then
+						AssertTrue(last.isLine, where .. ": the line below the last offer is reached")
+					else
+						AssertTrue(not last.isLine, where .. ": the last slot is the last offer")
+					end
+					-- One row fewer of scroll would leave the last row out: the list never goes past its end.
+					local bottom = last.top + last.height
+					local firstBefore = slots[1].top
+					Wheel(view, h, -1, 1)
+					local after = Slots(view)
+					AssertEq(#after, #slots, where .. ": one more notch changes nothing")
+					AssertEq(after[1].frame, slots[1].frame, where .. ": same first slot")
+					AssertEq(after[1].top, firstBefore, where .. ": same place")
+					AssertTrue(boxH - bottom < ROW_H, where .. ": no room is left for another row under the last one")
+					local bar
+					for _, child in ipairs(view.tourParts.compRows._children) do
+						if rawget(child, "SetRange") then bar = child end
+					end
+					local wheelEnd = bar:GetOffset()
+					AssertEq(bar:GetMaxOffset(), wheelEnd, where .. ": the scroll bar ends where the wheel ends")
+				end
+			end)
+		end)
+	end
+
+	Test("Sell price line #264: no row is cut at any window height", function()
+		WithView({ winW = 1232, winH = 680, bags = LineBag(14), qty = 10 }, function(view, h)
+			SetPrice(view, h, PriceAt(2))
+			for winH = 680, 560, -2 do
+				h.Resize(1232, winH)
+				AssertStacked(view, Slots(view), 16, "window height " .. winH)
+			end
+			for winH = 560, 820, 2 do
+				h.Resize(1232, winH)
+				local slots = Slots(view)
+				AssertStacked(view, slots, 16, "window height " .. winH)
+				local boxH = view.tourParts.compRows:GetHeight()
+				local bottom = slots[#slots].top + slots[#slots].height
+				AssertTrue(boxH - bottom < ROW_H, "window height " .. winH .. ": every row that fits is drawn")
+			end
+		end)
+	end)
+
+	Test("Sell price line #264: seen from the top, the scroll bar already reaches as far as the wheel", function()
+		WithView({ winW = 1232, winH = 680, bags = LineBag(14), qty = 10 }, function(view, h)
+			local bar
+			for _, child in ipairs(view.tourParts.compRows._children) do
+				if rawget(child, "SetRange") then bar = child end
+			end
+			SetPrice(view, h, PriceAt(1))
+			for winH = 560, 700, 4 do
+				h.Resize(1232, winH)
+				Wheel(view, h, 1, 15)
+				local fromTop = bar:GetMaxOffset()
+				Wheel(view, h, -1, 15)
+				AssertEq(fromTop, bar:GetOffset(), "window height " .. winH .. ": the bar's end is the wheel's end")
+			end
+		end)
+	end)
+
+	-- A text size change as the theme's refresh alone delivers it (no CONFIG_CHANGED, so no Theme.OnChange redraw).
+	local function RefreshTextSize(h, offset)
+		Agio.db.uiFontOffset = offset
+		h.RunFontRefresh()
+	end
+
+	-- A text size change as the client delivers it from the configuration: the saved preference repaints the theme, whose
+	-- refresh runs the views' text callbacks before the OnChange listeners.
+	local function SaveTextSize(h, offset)
+		local real = Theme.Text.Refresh
+		Theme.Text.Refresh = function()
+			real()
+			h.RunFontRefresh()
+		end
+		local ok, err = pcall(Agio.Config.Set, "uiFontOffset", offset)
+		Theme.Text.Refresh = real
+		AssertTrue(ok, tostring(err))
+		h.Client.Sync()
+	end
+
+	-- How many times the list of `view` placed the line (once per draw of its rows).
+	local function CountDraws(view, fn)
+		local Hint, draws = Agio.UI.SellPriceHint, 0
+		local real = Hint.PlaceHereLine
+		Hint.PlaceHereLine = function(line, box, ...)
+			if box == view.tourParts.compRows then draws = draws + 1 end
+			return real(line, box, ...)
+		end
+		local ok, err = pcall(fn)
+		Hint.PlaceHereLine = real
+		AssertTrue(ok, tostring(err))
+		return draws
+	end
+
+	for _, path in ipairs({
+		{ name = "a text refresh", change = RefreshTextSize },
+		{ name = "the saved preference", change = SaveTextSize },
+	}) do
+		Test("Sell price line #264: the tag ends where the row below starts after " .. path.name, function()
+			WithView({ winW = 1232, winH = 680, bags = LineBag(14), qty = 10 }, function(view, h)
+				for _, place in ipairs({ 1, 7, 15 }) do
+					SetPrice(view, h, PriceAt(place))
+					Wheel(view, h, 1, 15)
+					if place > 1 then
+						Wheel(view, h, -1, place == 15 and 15 or 3)
+					end
+					for _, step in ipairs({ { 4, 19 }, { 1, 16 } }) do
+						local where = "place " .. place .. ", size " .. step[1]
+						local draws = CountDraws(view, function() path.change(h, step[1]); h.Client.Sync() end)
+						local slots = Slots(view)
+						AssertTrue(LineIndex(slots) ~= nil, where .. ": the line is on screen")
+						AssertStacked(view, slots, step[2], where)
+						local i = LineIndex(slots)
+						local tagBottom = slots[i].top + slots[i].frame._tagBox:GetHeight()
+						if slots[i + 1] then
+							AssertEq(slots[i + 1].top, tagBottom, where .. ": the row below starts at the tag's bottom")
+						end
+						AssertEq(draws, 1, where .. ": the rows are drawn once per change")
+						local bar
+						for _, child in ipairs(view.tourParts.compRows._children) do
+							if rawget(child, "SetRange") then bar = child end
+						end
+						local offset = bar:GetOffset()
+						Wheel(view, h, -1, 15)
+						AssertEq(bar:GetMaxOffset(), bar:GetOffset(), where .. ": the bar ends where the wheel ends")
+						Wheel(view, h, 1, 15)
+						Wheel(view, h, -1, offset)
+					end
+				end
+			end)
+		end)
+	end
+
+	Test("Sell price line #264: a hidden Sell view takes the new slot when it is shown again", function()
+		WithView({ winW = 1232, winH = 680, bags = LineBag(3), qty = 10 }, function(view, h)
+			SetPrice(view, h, PriceAt(2))
+			view:Hide()
+			local draws = CountDraws(view, function() RefreshTextSize(h, 4) end)
+			AssertEq(draws, 0, "hidden: the text refresh draws nothing")
+			view:Show()
+			h.Client.Sync()
+			AssertStacked(view, Slots(view), 19, "shown again")
+			RefreshTextSize(h, 1)
+		end)
+	end)
+
+	Test("Sell price line #264: a text size change with the window open moves the rows with the line", function()
+		WithView({ winW = 1232, winH = 680, bags = LineBag(3), qty = 10 }, function(view, h)
+			SetPrice(view, h, PriceAt(2))
+			AssertStacked(view, Slots(view), 16, "default size")
+			h.SetFontOffset(4)
+			AssertStacked(view, Slots(view), 19, "largest size")
+			h.SetFontOffset(1)
+			AssertStacked(view, Slots(view), 16, "back to the default size")
 		end)
 	end)
 end

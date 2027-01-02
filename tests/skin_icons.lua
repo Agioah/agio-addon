@@ -70,6 +70,16 @@ Test("skin icons: the agio logo is drawn as content and is the Kit name agio", f
 	AssertEq(Icons.Apply(tex, "agio"), true, "the Agio skin draws the agio logo")
 	AssertEq(tex._path, LOGO_PATH, "the logo is Media/agio.png")
 	AssertEq(Agio.Kit.Icons.agio, LOGO_PATH, "Agio.Kit.Icons.agio is the registered logo path")
+	local f = io.open("Agio/Media/agio.png", "rb")
+	AssertTrue(f ~= nil, "Media/agio.png is bundled")
+	if f then
+		local head = f:read(26)
+		f:close()
+		AssertEq(head:sub(1, 8), "\137PNG\r\n\26\n", "agio.png PNG signature")
+		AssertEq(Be32(head, 17), 128, "agio.png width 128")
+		AssertEq(Be32(head, 21), 128, "agio.png height 128")
+		AssertEq(string.byte(head, 26), 6, "agio.png colour type 6 (RGBA)")
+	end
 end)
 
 -- ----------------------------------------------------------------------------

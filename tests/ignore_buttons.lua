@@ -64,7 +64,7 @@ end)
 
 Test("Icon buttons: Más vendidos hidden view uses the eye-off and eye icons, with no counter and no restore-all button", function()
 	local nav = ReadText("Agio_AH/UI/BuyNavPanel.lua")
-	local view = ReadText("Agio_AH/UI/BuyView.lua")
+	local view = assert(loadfile("../tests/buy_view_source.lua"))()
 	AssertTrue(nav:find('ICON_OPTS = { iconName = "eyeoff"', 1, true) ~= nil,
 		"the hide and hidden-items icons are the eye-off glyph")
 	AssertTrue(nav:find("_badge", 1, true) == nil, "the hidden-items icon has no count badge")

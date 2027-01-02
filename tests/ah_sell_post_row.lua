@@ -8,6 +8,10 @@ return function(Test, AssertEq, AssertTrue)
 	local Theme = Agio.Theme
 	local Strings = Agio.Strings
 
+	local function Text(key, ...)
+		return Strings.T("ah", key, ...)
+	end
+
 	local PAD = 18
 	local COL_GAP = 14
 	local ASIDE_INSET = 1
@@ -81,6 +85,10 @@ return function(Test, AssertEq, AssertTrue)
 			}
 			local mt = {
 				__index = function(self, k)
+					-- Only WoW widget methods (capitalised) exist: a private field (_icon, _labelHidden, ...) that was never set is nil.
+					if type(k) ~= "string" or not k:match("^%u") then
+						return nil
+					end
 					if k == "GetWidth" then
 						return function(s) return frameWidths[s] or s._w end
 					elseif k == "GetHeight" then
@@ -171,6 +179,11 @@ return function(Test, AssertEq, AssertTrue)
 							s._children[#s._children + 1] = fs
 							return fs
 						end
+					elseif k == "CreateMaskTexture" then
+						return function(s)
+							local mask = MakeWidget("MaskTexture", nil, s)
+							return mask
+						end
 					elseif k == "GetFrameLevel" then
 						return function() return 1 end
 					elseif k == "GetParent" then
@@ -195,6 +208,8 @@ return function(Test, AssertEq, AssertTrue)
 		Theme.MeasureText = MeasureFS
 		Theme.Text.Measure = MeasureFS
 		_G.CreateFrame = MakeWidget
+		-- Kit.LabelsWidth keeps one measuring font string: it is made again for this fake client, and dropped after.
+		Agio.Kit.ResetLabelMeasureForTests()
 		Agio.AH.Post.ScanSellableBags = function() return {} end
 
 		local parent = MakeWidget("Frame", "SellPostRowParent", nil)
@@ -226,6 +241,7 @@ return function(Test, AssertEq, AssertTrue)
 
 		local function Cleanup()
 			_G.CreateFrame = origCreateFrame
+			Agio.Kit.ResetLabelMeasureForTests()
 			Theme.MeasureText = origMeasure
 			Theme.Text.Measure = origTextMeasure
 			Theme.OnFontsChanged = origOnFontsChanged
@@ -258,8 +274,35 @@ return function(Test, AssertEq, AssertTrue)
 			durW = p.duration:GetWidth(),
 			postW = p.publish:GetWidth(),
 			iconHidden = p.publish._iconHidden == true,
+			labelHidden = p.publish._labelHidden == true,
 			total = total,
 		}
+	end
+
+	-- The form of Publicar on one row: icon and text, text alone, the icon alone, or wrapped under quantity.
+	local FORM_RANK = { ["icon+text"] = 1, text = 2, icon = 3, wrapped = 4 }
+	local function FormOf(st)
+		if st.wraps then
+			return "wrapped"
+		end
+		if st.labelHidden then
+			return "icon"
+		end
+		if st.iconHidden then
+			return "text"
+		end
+		return "icon+text"
+	end
+
+	-- The widest column (from 700 px down) where Publicar is the icon alone, or nil when there is none.
+	local function IconAloneWidth(view, setCenterW)
+		for w = 700, 150, -1 do
+			setCenterW(w)
+			if FormOf(PostRowState(view)) == "icon" then
+				return w
+			end
+		end
+		return nil
 	end
 
 	Test("Sell post row: default window (1232) with default bags (262) stays on one line in es/en at offset 1 and 4", function()
@@ -282,7 +325,39 @@ return function(Test, AssertEq, AssertTrue)
 		end
 	end)
 
-	Test("Sell post row: narrow columns (269, 271, 277 px) wrap only as last resort", function()
+	-- A bag item for the posting tests: no competition offers, so selecting it makes no auction house request.
+	local function Herb(key, id, qty)
+		return { key = key, id = id, name = "Herb " .. id, maxStack = 20, bagQty = qty, quality = 1, icon = 134400,
+			bag = 0, slot = id, itemKey = { itemID = id }, offers = {} }
+	end
+
+	-- Puts the bag items in the view (the bags are read again), so that they can be selected.
+	local function ShowBags(view, items)
+		Agio.AH.Post.ScanSellableBags = function() return items end
+		view:Refresh()
+	end
+
+	-- Builds the Sell view and runs body(view, setCenterW) with it. The client stubs are put back also when body fails.
+	local function WithSellView(winW, col1Ratio, fontOffset, lang, body)
+		local cleanup = nil
+		local ok, err = pcall(function()
+			local built, view, _, setCenterW, _, done = BuildFakeSellView(winW, col1Ratio, fontOffset, lang)
+			cleanup = done
+			AssertTrue(built, "SellView.Create succeeded (" .. lang .. " off=" .. fontOffset .. ")")
+			body(view, setCenterW)
+		end)
+		if cleanup then
+			cleanup()
+		end
+		if not ok then
+			error(err, 0)
+		end
+	end
+
+	Test("Sell post row: narrow columns (269, 271, 277 px) wrap only as last resort: the icon alone does not fit in them", function()
+		-- The line with the icon alone (Publicar a 30 px square, the rest at its narrowest) needs this much room in these metrics:
+		-- 420 px at offset 1, 454 px at offset 4. Every narrow column is below it, so each one wraps; the boundary is exact below.
+		local ICON_ALONE_ROOM = { [1] = 420, [4] = 454 }
 		local narrow = {
 			{ name = "1120 bags=max", w = 1120, r = RATIO_MAX, room = 271 },
 			{ name = "900 bags=def", w = 900, r = nil, room = 277 },
@@ -293,17 +368,173 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(room, c.room, c.name .. " room")
 			for _, lang in ipairs({ "es", "en" }) do
 				for _, off in ipairs({ 1, 4 }) do
-					local ok, view, _, _, _, cleanup = BuildFakeSellView(c.w, c.r, off, lang)
-					AssertTrue(ok, "SellView.Create succeeded (" .. c.name .. " " .. lang .. " off=" .. off .. ")")
-					local st = PostRowState(view)
-					AssertTrue(st.wraps, "wraps as last resort in " .. c.name .. " (" .. lang .. " off=" .. off .. ")")
-					AssertEq(st.rel, view.tourParts.quantity, "wrapped Publicar anchors under quantity")
-					AssertTrue(not st.iconHidden, "wrapped Publicar restores its send icon (" .. c.name .. " " .. lang .. " off=" .. off .. ")")
-					AssertTrue(st.postW <= room, "wrapped Publicar stays inside the column (" .. st.postW .. " <= " .. room .. ")")
-					cleanup()
+					local tag = c.name .. " " .. lang .. " off=" .. off
+					WithSellView(c.w, c.r, off, lang, function(view)
+						local st = PostRowState(view)
+						AssertTrue(room < ICON_ALONE_ROOM[off], "the icon-alone line needs " .. ICON_ALONE_ROOM[off] .. " px, the column has " .. room .. " px (" .. tag .. ")")
+						AssertEq(FormOf(st), "wrapped", "wrapped as the last resort (" .. tag .. ")")
+						AssertEq(st.rel, view.tourParts.quantity, "wrapped Publicar anchors under quantity (" .. tag .. ")")
+						AssertTrue(not st.iconHidden and not st.labelHidden, "wrapped Publicar restores its send icon and its label (" .. tag .. ")")
+						AssertTrue(st.postW <= room, "wrapped Publicar stays inside the column (" .. st.postW .. " <= " .. room .. ", " .. tag .. ")")
+					end)
 				end
 			end
 		end
+
+		-- The exact boundary at the default window: the icon alone takes the first column that holds its line, one px less wraps.
+		for _, lang in ipairs({ "es", "en" }) do
+			for _, off in ipairs({ 1, 4 }) do
+				local tag = lang .. " off=" .. off
+				WithSellView(1232, nil, off, lang, function(view, setCenterW)
+					local fitW = ICON_ALONE_ROOM[off] + 2 * POST_PAD_X
+					setCenterW(fitW)
+					AssertEq(FormOf(PostRowState(view)), "icon", "the icon alone at exactly its room of " .. ICON_ALONE_ROOM[off] .. " px (" .. tag .. ")")
+					setCenterW(fitW - 1)
+					AssertEq(FormOf(PostRowState(view)), "wrapped", "one px less than the icon alone wraps (" .. tag .. ")")
+				end)
+			end
+		end
+	end)
+
+	Test("Sell post row: lowering the column px by px, the forms come only as icon and text, text, icon, wrapped, and each one appears", function()
+		for _, lang in ipairs({ "es", "en" }) do
+			for _, off in ipairs({ 1, 4 }) do
+				local tag = lang .. " off=" .. off
+				WithSellView(1232, nil, off, lang, function(view, setCenterW)
+					local firstW = {}
+					local prevForm, prevW, prevRank = nil, nil, 0
+					for w = 700, 150, -1 do
+						setCenterW(w)
+						local st = PostRowState(view)
+						local form = FormOf(st)
+						local rank = FORM_RANK[form]
+						local room = w - 2 * POST_PAD_X
+						AssertTrue(rank >= prevRank, "the forms only step down as the column narrows (" .. tag .. "): " .. tostring(prevForm) .. " at " .. tostring(prevW) .. " px, then " .. form .. " at " .. w .. " px")
+						if form ~= "wrapped" then
+							AssertTrue(st.total <= room, "the row fits the room before it wraps (" .. form .. " at " .. w .. " px: " .. st.total .. " <= " .. room .. ", " .. tag .. ")")
+						end
+						if form == "icon" then
+							AssertEq(st.postW, 30, "the icon alone is exactly 30 px wide (" .. tag .. " at " .. w .. " px)")
+						end
+						firstW[form] = firstW[form] or w
+						prevForm, prevW, prevRank = form, w, rank
+					end
+					for _, form in ipairs({ "icon+text", "text", "icon", "wrapped" }) do
+						AssertTrue(firstW[form] ~= nil, form .. " appears in the sweep (" .. tag .. ")")
+					end
+				end)
+			end
+		end
+	end)
+
+	Test("Sell post row: armed in the icon alone, Publicar shows the check icon with the same width and anchor, and goes back", function()
+		local savedVendor, savedNotify = Agio.PriceEngine.VendorVsAuction, Agio.Kit.Notify
+		-- The NPC pays more for the posting: the first click arms Confirmar and posts nothing.
+		Agio.PriceEngine.VendorVsAuction = function()
+			return { vendorTotal = 3000, netAuction = 2500, gain = 500, vendorWins = true }
+		end
+		Agio.Kit.Notify = function() end
+		Agio.AH.Gate.SetStateForTests(nil, false)
+		local ok, err = pcall(WithSellView, 1232, nil, 1, "es", function(view, setCenterW)
+			local btn = view.tourParts.publish
+			local herbA, herbB = Herb("i:301", 301, 20), Herb("i:302", 302, 20)
+			ShowBags(view, { herbA, herbB })
+			view:SelectItemForTests(herbA)
+			view:PriceBoxForTests():SetCopper(10000)
+			local w = IconAloneWidth(view, setCenterW)
+			AssertTrue(w ~= nil, "the icon alone is reached in the sweep")
+			setCenterW(w)
+			local before = PostRowState(view)
+			AssertEq(FormOf(before), "icon", "the icon alone before arming")
+			AssertEq(btn._iconName, "send", "the send icon before arming")
+			local p1Before, relBefore, _, xBefore = btn:GetPoint(1)
+
+			btn._scripts.OnClick(btn)
+			AssertEq(btn._label:GetText(), Text("sell_post_confirm"), "armed: the label reads Confirmar")
+			AssertEq(btn._iconName, "check", "armed in the icon alone: the check icon")
+			local after = PostRowState(view)
+			AssertEq(FormOf(after), "icon", "armed stays the icon alone")
+			AssertEq(after.postW, before.postW, "armed keeps the 30 px width")
+			local p1After, relAfter, _, xAfter = btn:GetPoint(1)
+			AssertTrue(p1After == p1Before and relAfter == relBefore and xAfter == xBefore, "armed keeps the anchor")
+
+			-- Back: another selection disarms the warning, and the label and the send icon return.
+			view:SelectItemForTests(herbB)
+			AssertEq(btn._label:GetText(), Text("sell_post"), "disarmed: the label reads Publicar again")
+			AssertEq(btn._iconName, "send", "disarmed: the send icon is back")
+			AssertEq(PostRowState(view).postW, before.postW, "disarmed keeps the 30 px width")
+
+			-- With the label shown the icon stays the send icon, armed or not.
+			setCenterW(700)
+			view:SelectItemForTests(herbA)
+			view:PriceBoxForTests():SetCopper(10000)
+			btn._scripts.OnClick(btn)
+			AssertEq(btn._label:GetText(), Text("sell_post_confirm"), "armed with the label shown reads Confirmar")
+			AssertEq(btn._iconName, "send", "armed with the label shown keeps the send icon")
+		end)
+		Agio.PriceEngine.VendorVsAuction, Agio.Kit.Notify = savedVendor, savedNotify
+		Agio.AH.Gate.SetStateForTests(nil, false)
+		AssertTrue(ok, tostring(err))
+	end)
+
+	Test("Sell post row: with the label hidden the tooltip names the action, then the reason, and follows the state", function()
+		local savedVendor, savedNotify = Agio.PriceEngine.VendorVsAuction, Agio.Kit.Notify
+		local savedShow, savedHide = Theme.Tooltip.ShowLines, Theme.Tooltip.Hide
+		local tip = nil
+		Theme.Tooltip.ShowLines = function(_, lines) tip = lines end
+		Theme.Tooltip.Hide = function() tip = nil end
+		Agio.PriceEngine.VendorVsAuction = function()
+			return { vendorTotal = 3000, netAuction = 2500, gain = 500, vendorWins = true }
+		end
+		Agio.Kit.Notify = function() end
+		Agio.AH.Gate.SetStateForTests(nil, false)
+		local ok, err = pcall(WithSellView, 1232, nil, 1, "es", function(view, setCenterW)
+			local btn = view.tourParts.publish
+			btn.IsMouseOver = function() return true end
+			local function Hover()
+				tip = nil
+				btn._scripts.OnEnter(btn)
+				return tip
+			end
+			local PUBLICAR = Text("sell_post")
+			local CONFIRMAR = Text("sell_post_confirm")
+			local NO_PRICE = Text("sell_post_no_price")
+			local herbA, herbB = Herb("i:301", 301, 20), Herb("i:302", 302, 20)
+			ShowBags(view, { herbA, herbB })
+			view:SelectItemForTests(herbA)
+			view:PriceBoxForTests():SetCopper(10000)
+
+			setCenterW(700)
+			AssertEq(Hover(), nil, "label shown and enabled: no tooltip, as before")
+			view:PriceBoxForTests():SetCopper(0)
+			local lines = Hover()
+			AssertEq(lines and #lines, 1, "label shown and disabled: only the reason, as before")
+			AssertEq(lines and lines[1], NO_PRICE, "label shown and disabled: the reason")
+
+			local w = IconAloneWidth(view, setCenterW)
+			AssertTrue(w ~= nil, "the icon alone is reached in the sweep")
+			setCenterW(w)
+			lines = Hover()
+			AssertEq(lines and #lines, 2, "icon alone and disabled: the action, then the reason")
+			AssertEq(lines and lines[1], PUBLICAR, "icon alone: the action first")
+			AssertEq(lines and lines[2], NO_PRICE, "icon alone: the reason after it")
+			view:PriceBoxForTests():SetCopper(10000)
+			lines = Hover()
+			AssertEq(lines and #lines, 1, "icon alone and enabled: the action only")
+			AssertEq(lines and lines[1], PUBLICAR, "icon alone and enabled: Publicar")
+
+			-- Armed: the tooltip follows the state at once and names Confirmar.
+			btn._scripts.OnClick(btn)
+			AssertTrue(tip ~= nil and #tip == 1 and tip[1] == CONFIRMAR, "armed in the icon alone: the tooltip names Confirmar")
+
+			-- The label comes back in a wider column: armed, it has no reason and shows no name, so the tooltip closes.
+			setCenterW(700)
+			AssertEq(tip, nil, "the tooltip closes when the label is shown again")
+		end)
+		Theme.Tooltip.ShowLines, Theme.Tooltip.Hide = savedShow, savedHide
+		Agio.PriceEngine.VendorVsAuction, Agio.Kit.Notify = savedVendor, savedNotify
+		Agio.AH.Gate.SetStateForTests(nil, false)
+		AssertTrue(ok, tostring(err))
 	end)
 
 	Test("Sell post row: compression order keeps prototype sizes when room allows and drops in order when tight", function()

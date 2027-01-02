@@ -15,6 +15,60 @@ Agio.AH.Api = Api
 
 local LOG = "ah.api"
 
+local replicateHooked = false
+local replicateOwn = false
+local replicateListeners = {}
+
+--- True when the player is on a trial, veteran trial or restricted account (Full Scan is refused by the server).
+---@return boolean
+function Api.IsLimitedAccount()
+	local names = { "IsTrialAccount", "IsVeteranTrialAccount", "IsRestrictedAccount" }
+	for i = 1, #names do
+		local fn = _G[names[i]]
+		if type(fn) == "function" then
+			local ok, res = Agio.SafeCall(LOG, "limitedAccount." .. names[i], fn)
+			if ok and res == true then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+--- Installs one secure hook on C_AuctionHouse.ReplicateItems and calls fn(own) after every request.
+--- `own` is true only while Api.ReplicateItems is sending our own request. Never hooks twice.
+---@param fn fun(own: boolean)
+---@return boolean hooked
+function Api.OnReplicateRequested(fn)
+	if type(fn) ~= "function" then
+		return false
+	end
+	local exists = false
+	for i = 1, #replicateListeners do
+		if replicateListeners[i] == fn then
+			exists = true
+			break
+		end
+	end
+	if not exists then
+		replicateListeners[#replicateListeners + 1] = fn
+	end
+	if replicateHooked then
+		return true
+	end
+	if type(_G.hooksecurefunc) ~= "function" or not Api.Has("ReplicateItems") then
+		return false
+	end
+	replicateHooked = true
+	_G.hooksecurefunc(_G.C_AuctionHouse, "ReplicateItems", function()
+		local own = replicateOwn
+		for i = 1, #replicateListeners do
+			Agio.SafeCall(LOG, "fullscan.replicate.listener", replicateListeners[i], own)
+		end
+	end)
+	return true
+end
+
 ---@param val any
 ---@return boolean
 function Api.IsSecret(val)
@@ -291,10 +345,61 @@ function Api.SortOrderBuyout()
 	return (_G.Enum and _G.Enum.AuctionHouseSortOrder and _G.Enum.AuctionHouseSortOrder.Buyout) or 4
 end
 
+-- Every request that replaces or extends the client's browse results. The page reading of the scanner owns those results only
+-- until another one goes out (Api.OnBrowseSent).
+local BROWSE_REQUESTS = { "SendBrowseQuery", "SearchForItemKeys", "RequestMoreBrowseResults" }
+local browseListeners = {}
+local browseHookedOn = nil -- the C_AuctionHouse table that carries the hooks
+local browseSending = false -- true while Agio itself sends one: the hooks report the requests of others only
+
+local function NotifyBrowseSent(name, owner)
+	for i = 1, #browseListeners do
+		Agio.SafeCall(LOG, "browse.sent.listener", browseListeners[i], name, owner)
+	end
+end
+
+local function SendBrowse(name, ctx, owner, ...)
+	browseSending = true
+	local ok = Call(name, ctx, ...)
+	browseSending = false
+	if ok then
+		NotifyBrowseSent(name, owner or "agio")
+	end
+	return ok
+end
+
+--- Calls fn(request, owner) after every browse request the client took. `owner` is the one its sender gave, "agio" when it gave
+--- none, and "other_addon" for a request that Agio did not send (secure hooks, installed once).
+---@param fn fun(request: string, owner: string)
+function Api.OnBrowseSent(fn)
+	local known = false
+	for i = 1, #browseListeners do
+		known = known or browseListeners[i] == fn
+	end
+	if not known then
+		browseListeners[#browseListeners + 1] = fn
+	end
+	if browseHookedOn == _G.C_AuctionHouse or type(_G.hooksecurefunc) ~= "function" then
+		return
+	end
+	browseHookedOn = _G.C_AuctionHouse
+	for i = 1, #BROWSE_REQUESTS do
+		local name = BROWSE_REQUESTS[i]
+		if Api.Has(name) then
+			_G.hooksecurefunc(_G.C_AuctionHouse, name, function()
+				if not browseSending then
+					NotifyBrowseSent(name, "other_addon")
+				end
+			end)
+		end
+	end
+end
+
 ---@param query AuctionHouseBrowseQuery
+---@param owner string|nil who sends it (Api.OnBrowseSent)
 ---@return boolean ok
-function Api.SendBrowseQuery(query)
-	return (Call("SendBrowseQuery", "browse", query))
+function Api.SendBrowseQuery(query, owner)
+	return SendBrowse("SendBrowseQuery", "browse", owner, query)
 end
 
 ---@param itemKey table
@@ -309,7 +414,7 @@ end
 ---@param sorts table[]
 ---@return boolean ok
 function Api.SearchForItemKeys(itemKeys, sorts)
-	return (Call("SearchForItemKeys", "searchItemKeys", itemKeys, sorts))
+	return SendBrowse("SearchForItemKeys", "searchItemKeys", nil, itemKeys, sorts)
 end
 
 ---@return BrowseResultInfo[]|nil
@@ -452,9 +557,10 @@ function Api.HasSearchResults(itemKey)
 	return nil
 end
 
+---@param owner string|nil who sends it (Api.OnBrowseSent)
 ---@return boolean ok
-function Api.RequestMoreBrowseResults()
-	return (Call("RequestMoreBrowseResults", "browse.more"))
+function Api.RequestMoreBrowseResults(owner)
+	return SendBrowse("RequestMoreBrowseResults", "browse.more", owner)
 end
 
 -- Full Scan (replicate): the whole auction list in one download.
@@ -471,7 +577,10 @@ end
 
 ---@return boolean ok
 function Api.ReplicateItems()
-	return (Call("ReplicateItems", "fullscan.replicate"))
+	replicateOwn = true
+	local ok = Call("ReplicateItems", "fullscan.replicate")
+	replicateOwn = false
+	return ok == true
 end
 
 ---@return number|nil
@@ -494,6 +603,39 @@ function Api.GetReplicateItemRow(index)
 	end)
 	if ok then
 		return { count = c, buyout = bo, itemID = id }
+	end
+	return nil
+end
+
+--- The seller of one row of the replicated list; nil for a name the client does not give or keeps secret. Read only for
+--- the rows that need it, not for the whole list.
+---@param index number
+---@return string|nil owner
+---@return string|nil ownerFullName
+function Api.GetReplicateItemOwner(index)
+	local ok, owner, ownerFull = Agio.SafeCall(LOG, "fullscan.itemOwner", function()
+		local _, _, _, _, _, _, _, _, _, _, _, _, _, ownerName, ownerFullName = _G.C_AuctionHouse.GetReplicateItemInfo(index)
+		return ownerName, ownerFullName
+	end)
+	if not ok then
+		return nil, nil
+	end
+	local function Name(v)
+		if Api.IsSecret(v) or type(v) ~= "string" or v == "" then
+			return nil
+		end
+		return v
+	end
+	return Name(owner), Name(ownerFull)
+end
+
+--- The item link of one row of the replicated list, nil when the client does not give a readable one.
+---@param index number
+---@return string|nil
+function Api.GetReplicateItemLink(index)
+	local ok, link = Call("GetReplicateItemLink", "fullscan.itemLink", index)
+	if ok and not Api.IsSecret(link) and type(link) == "string" then
+		return link
 	end
 	return nil
 end

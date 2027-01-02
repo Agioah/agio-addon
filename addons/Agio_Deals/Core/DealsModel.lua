@@ -107,6 +107,58 @@ end
 
 -- A row is listed only while both of its prices are current: at most 10 hours old, each one.
 Model.MAX_AGE_SEC = 10 * 3600
+-- Duration shown for the estimated destination-house deposit line in the detail aside (#215).
+Model.DEPOSIT_HOURS = 8
+
+--- Estimated deposit in copper for posting 1 unit at `destHouse` for DEPOSIT_HOURS (8 h),
+--- reusing Sell's deposit rule (Agio.AH.Post.CalculateDeposit, #259). The game calculates the deposit for the OPEN
+--- auction house only, so this returns a value only when `destHouse` is the open house; otherwise nil ("sin dato").
+--- Never changes profit or sort order (#215).
+---@param row DealsRow|nil
+---@param destHouse string|nil
+---@return number|nil copper
+function Model.EstimateDeposit(row, destHouse)
+	if type(row) ~= "table" or not row.id or type(destHouse) ~= "string" then
+		return nil
+	end
+	local ah = Agio.AH
+	local openHouse = nil
+	if ah and type(ah.GetOpenHouseKey) == "function" then
+		openHouse = ah.GetOpenHouseKey()
+	elseif ah and type(ah.GetOpenHouse) == "function" then
+		openHouse = ah.GetOpenHouse()
+	end
+	if not openHouse or openHouse ~= destHouse then
+		return nil
+	end
+	local post = ah and ah.Post
+	if not post or type(post.CalculateDeposit) ~= "function" then
+		return nil
+	end
+	local isCommodity = nil
+	local api = ah and ah.Api
+	if api and type(api.GetItemKeyInfo) == "function" and type(api.MakeItemKey) == "function" then
+		local info = api.GetItemKeyInfo(api.MakeItemKey(row.id, 0, 0))
+		if type(info) == "table" and type(info.isCommodity) == "boolean" then
+			isCommodity = info.isCommodity
+		end
+	end
+	if isCommodity == nil then
+		-- Not known from the client yet (GetItemKeyInfo queues the request): never guess from maxStack.
+		-- Only maxStack == 1 is guaranteed non-commodity when GetItemKeyInfo has no answer.
+		local maxStack = Agio.ItemInfo and type(Agio.ItemInfo.MaxStack) == "function" and Agio.ItemInfo.MaxStack(row.id) or nil
+		if maxStack == 1 then
+			isCommodity = false
+		else
+			return nil
+		end
+	end
+	local deposit, known = post.CalculateDeposit(nil, isCommodity, row.id, Model.DEPOSIT_HOURS, 1)
+	if known == true and type(deposit) == "number" and deposit >= 0 then
+		return deposit
+	end
+	return nil
+end
 
 --- True when a house quote is a current listing: its lowest is a positive price, seen within MAX_AGE_SEC (10 h) with an exact
 --- age, the house has not been seen without the item since (noListings), and a provider row does not report 0 listings.
@@ -475,7 +527,7 @@ function Model.Filter(rows, opts)
 	local showHidden = type(opts) == "table" and opts.showHidden == true
 	local query = type(opts) == "table" and opts.query or nil
 	local nameOf = type(opts) == "table" and opts.nameOf or nil
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(query) or nil
+	local scoped = {}
 	local list = rows or {}
 	for i = 1, #list do
 		local row = list[i]
@@ -485,20 +537,15 @@ function Model.Filter(rows, opts)
 			kindOk = Agio.ItemCatalog.Kind(row.id) == kind
 		end
 		local ignored = Agio.Deals.Hidden.IsHidden(row.id) == true
-		local hiddenOk = ignored == showHidden
-		local queryOk = true
-		if parts and #parts > 0 then
-			local name = type(nameOf) == "function" and nameOf(row) or row.name
-			queryOk = Agio.ItemMatch.Matches(name, parts)
-		elseif query and type(query) == "string" and query ~= "" and not parts then
-			local name = type(nameOf) == "function" and nameOf(row) or row.name
-			queryOk = Agio.ItemMatch.Matches(name, query)
-		end
-		if salesOk and kindOk and hiddenOk and queryOk then
-			out[#out + 1] = row
+		if salesOk and kindOk and (ignored == showHidden) then
+			scoped[#scoped + 1] = row
 		end
 	end
-	return out
+	local matcher = Agio.ItemMatch
+	return matcher.FilterWide(scoped, query, function(row, parts, allowFuzzy)
+		local name = type(nameOf) == "function" and nameOf(row) or row.name
+		return matcher.MatchesWide(name, parts, allowFuzzy)
+	end)
 end
 
 -- The value a row is sorted by, for one field. nil when the row has no value (it sorts last).

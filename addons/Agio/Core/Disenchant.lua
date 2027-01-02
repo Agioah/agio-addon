@@ -198,4 +198,42 @@ function Disenchant.Describe(itemId)
 	return Result("nodata", nil, count, skill)
 end
 
+--- The expected material rows of an item for display (reuses the same reference/measured logic as Describe).
+---@param itemId number
+---@return table[] rows { { material, chance, min, max, price, seen? }, ... }
+---@return string source "measured" | "estimated" | "nodata" | "ineligible" | "off"
+function Disenchant.ExpectedMaterials(itemId)
+	local Catalog = Agio.ItemCatalog
+	if not Catalog then
+		return {}, "ineligible"
+	end
+	local ok, _, rec = Catalog.IsDisenchantable(itemId)
+	if not ok then
+		return {}, "ineligible"
+	end
+
+	local build = Catalog.ClientBuild and Catalog.ClientBuild()
+	local gate = Agio.DisenchantYields and Agio.DisenchantYields.build or ""
+	if type(build) ~= "string" or build:sub(1, #gate) ~= gate then
+		return {}, "off"
+	end
+
+	local band = Disenchant.Band(rec.itemLevel, rec.quality)
+	local key = band and Disenchant.Key(build, rec.classID, rec.quality, band) or nil
+	local learning = Agio.DisenchantLearning
+	local group = key and learning and learning.GetGroup and learning.GetGroup(key) or nil
+	local count = group and group.count or 0
+
+	if group and count >= MEASURED_AT then
+		return MeasuredRows(group), "measured"
+	end
+
+	local ref = band and ReferenceIndex()[rec.classID .. ":" .. rec.quality .. ":" .. band] or nil
+	if ref and ref.rows then
+		return ReferenceRows(ref), "estimated"
+	end
+
+	return {}, "nodata"
+end
+
 return Disenchant

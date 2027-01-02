@@ -26,7 +26,7 @@ local SHOWN = {
 	[Refusal.UNCONFIRMED] = true, [Refusal.GAME_ERROR] = true, [Refusal.FAILED] = true, [Refusal.NOT_ENOUGH_GOLD] = true,
 	[Refusal.PRICE_CHANGED] = true, [Refusal.QUANTITY_CHANGED] = true, [Refusal.UNAVAILABLE] = true,
 	[Refusal.API_MISSING] = true, [Refusal.INDEX_DESYNC] = true, [Refusal.DROPPED] = true, [Refusal.NO_QUOTE] = true,
-	[Refusal.BROWSING] = true, [PostRefusal.POST_FEWER_UNITS] = true,
+	[Refusal.STALE_QUOTE] = true, [Refusal.BROWSING] = true, [PostRefusal.POST_FEWER_UNITS] = true,
 }
 
 local function BV()
@@ -39,6 +39,9 @@ end
 ---@param ... any optional refusal arguments (e.g. Gate.GetBusyKind() or formatted gold amounts)
 function AHModals.ShowRefusal(reason, ...)
 	if reason == Refusal.OFFER_GONE then
+		return
+	end
+	if reason == Refusal.ROW_UNCONFIRMED then
 		return
 	end
 	local key = TEXT_KEY[reason or ""] or (SHOWN[reason or ""] and reason) or Refusal.CALL_FAILED
@@ -94,14 +97,6 @@ end
 function AHModals.CloseConfirm(handle)
 	if handle and Agio.Kit and type(Agio.Kit.CloseModal) == "function" then
 		Agio.Kit.CloseModal(handle)
-	end
-end
-
---- The offer of an Ask Mode confirmation is gone: the one toast for it (the buy service shows the same text on its own
---- outcome; this covers a confirm sent for a quote that no longer exists).
-function AHModals.ShowOfferGone()
-	if Agio.Kit and type(Agio.Kit.ShowRefusal) == "function" then
-		Agio.Kit.ShowRefusal(Refusal.OFFER_GONE)
 	end
 end
 

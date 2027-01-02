@@ -7,7 +7,7 @@
 -- (880 x 642 for browse, its own saved size; the QA fit and its Teardown). Only synthetic items are used
 -- (obviously fake ids and names). Loaded by tests/run.lua, which passes its helpers in. It is loaded last: it builds the
 -- window with a fake client, and no later test may find that window built.
-return function(Test, AssertEq, AssertTrue)
+return function(Test, AssertEq, AssertTrue, OnCleanup)
 	local Agio = _G.Agio
 	local AH = Agio.AH
 	local Gate = AH.Gate
@@ -294,6 +294,21 @@ return function(Test, AssertEq, AssertTrue)
 		local realRef = Agio.PriceEngine.GetReference
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			Agio.PriceEngine.GetReference = realRef
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
+		_G.debugprofilestop = function() return 0 end
 		Agio.PriceEngine.GetKnownItemKeys = function() return KEYS end
 		Agio.PriceEngine.GetReference = function(key)
 			if type(key) == "string" and key:match("^i:91000[1234]$") then
@@ -317,23 +332,30 @@ return function(Test, AssertEq, AssertTrue)
 		local browse = f._viewOf("buy"):BrowseLayoutForTests()
 		AssertEq(browse.categories, 2, "classes 0 and 7 have a named item; the item without a name adds none")
 		AssertEq(browse.categoriesShown, true, "the Categories tab is offered")
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		Agio.PriceEngine.GetReference = realRef
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 
 	Test("Browse window: no category picked shows no list and asks for one", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
 		local many = {}
 		for i = 1, 60 do
 			many[i] = "i:" .. tostring(920000 + i)
 		end
+		_G.debugprofilestop = function() return 0 end
 		Agio.PriceEngine.GetKnownItemKeys = function() return many end
 		BI.ReadKnown = function(id) return "Objeto " .. tostring(id), 7, 7 end
 		_G.C_Item = {
@@ -354,12 +376,6 @@ return function(Test, AssertEq, AssertTrue)
 		local state = buy:BrowseLoadStateForTests()
 		AssertEq(state.total, 0, "no category picked: the item list is empty")
 		AssertTrue(state.empty ~= nil, "the item list asks the player to pick a category")
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 
 	Test("Browse open without sales data: Más vendidos is not offered, the mode switch is hidden and the list is Categorías", function()
@@ -386,8 +402,36 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Browse window: a picked category loads its rows lazily by chunks while keeping the full list count", function()
 		local realKeys = Agio.PriceEngine.GetKnownItemKeys
 		local realRef = Agio.PriceEngine.GetReference
+		local realListPrices = Agio.PriceEngine.GetListPrices
 		local realRead = BI.ReadKnown
 		local realItemApi = _G.C_Item
+		local realClock = _G.debugprofilestop
+		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
+		local buy = f._viewOf("buy")
+		-- Two cleanups, run last first: the window goes back, then the readers and the clock, even if that fails.
+		OnCleanup(function()
+			Agio.PriceEngine.GetKnownItemKeys = realKeys
+			Agio.PriceEngine.GetReference = realRef
+			Agio.PriceEngine.GetListPrices = realListPrices
+			BI.ReadKnown = realRead
+			_G.C_Item = realItemApi
+			_G.debugprofilestop = realClock
+			BI.Invalidate("test")
+		end)
+		OnCleanup(function()
+			if buy and buy.SetItemOrderForTests then
+				buy:SetItemOrderForTests("")
+			end
+			if type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" then
+				Agio.db.windowLayout.ah.buyListTab = savedLayout
+			end
+			Agio.MODULES.ListPrices.Forget()
+			Agio.UI.BuyView.KeepCategoryForTests(nil)
+			AH.SetBrowse(false)
+			AHFrame.ApplyMode()
+		end)
+		-- Fixed clock so a busy PC never cuts the sort slice mid-test (tests/run.lua has no C_Timer).
+		_G.debugprofilestop = function() return 0 end
 		local many = {}
 		for i = 1, 60 do
 			many[i] = "i:" .. tostring(920000 + i)
@@ -405,13 +449,12 @@ return function(Test, AssertEq, AssertTrue)
 			GetItemSubClassInfo = function() return "General" end,
 		}
 		BI.Invalidate("test")
-		local savedLayout = type(Agio.db.windowLayout) == "table" and type(Agio.db.windowLayout.ah) == "table" and Agio.db.windowLayout.ah.buyListTab or nil
 		-- The category saved for the session ("b:7" is the class 7 of the fake items) is the one the list reads.
 		Agio.UI.BuyView.KeepCategoryForTests("b:7")
 		BI.Get()
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
-		local buy = f._viewOf("buy")
+		buy = f._viewOf("buy")
 		-- Leave the tab and come back, as a click does: the category's list is read again.
 		buy:SelectModeForTests("topsellers")
 		buy:SelectModeForTests("categories")
@@ -434,14 +477,12 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(buy:BrowseLoadStateForTests().loaded, 60, "and every row is now loaded")
 		-- Every order of the menu loads in parts too: the whole list is ordered, and only the rows needed are built. The prices
 		-- go down as the id goes up, so the cheapest item is the last one of the category.
-		local listRef = Agio.PriceEngine.GetReference
 		Agio.PriceEngine.GetReference = function(key, opts)
 			if opts and opts.market then
 				return 100000, 0, "typical"
 			end
 			return 2000000 - Agio.ItemKey.ToID(key), 0, "lowest"
 		end
-		local listPrices = Agio.PriceEngine.GetListPrices
 		Agio.PriceEngine.GetListPrices = function(key)
 			return 2000000 - Agio.ItemKey.ToID(key), 100000
 		end
@@ -468,18 +509,6 @@ return function(Test, AssertEq, AssertTrue)
 				AssertEq(ordered[1].id, highest, order .. ": the cheapest item of the whole category is first")
 			end
 		end
-		buy:SetItemOrderForTests("")
-		Agio.PriceEngine.GetReference = listRef
-		Agio.PriceEngine.GetListPrices = listPrices
-		Agio.MODULES.ListPrices.Forget()
-		Agio.UI.BuyView.KeepCategoryForTests(nil)
-		AH.SetBrowse(false)
-		AHFrame.ApplyMode()
-		Agio.PriceEngine.GetKnownItemKeys = realKeys
-		Agio.PriceEngine.GetReference = realRef
-		BI.ReadKnown = realRead
-		_G.C_Item = realItemApi
-		BI.Invalidate("test")
 	end)
 	Test("Browse window: the minimap menu has the item finder first, then Ver subasta with Agio Sync", function()
 		local MinimapMenu = Agio.UI.MinimapMenu
@@ -607,25 +636,30 @@ return function(Test, AssertEq, AssertTrue)
 		EndSession()
 	end)
 
-	Test("Browse window: the price panel shows the chart and the stat cards together", function()
+	Test("Browse window: the price panel shows the chart and the rows, with the current minimum", function()
 		local panel = hooks.sideChart
 		-- The mode change clears the buy view's selection, so the item is selected after each change: with no item the panel
 		-- shows its empty state only.
-		local item = { key = "test:browse-panel", id = 5, name = "Piedra férrea", quality = 1, icon = "" }
+		local item = { key = "test:browse-panel", id = 5, name = "Piedra férrea", quality = 1, icon = "",
+			offers = { { unitPrice = 100, price = 100 } } }
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
 		panel:SetItem(item)
 		AssertEq(panel:GetModeState().chart, true, "the normal mode shows the chart")
-		AssertEq(panel:GetModeState().neutral, false, "and no stat cards in place of it")
+		AssertEq(panel:GetModeState().neutral, false, "and is not the neutral mode")
 		AH.SetBrowse(true)
 		AHFrame.ApplyMode()
+		-- The marks show with history only: the chart reports a curve for this item.
+		local chart, hasHistory = panel.tourParts.chart, panel.tourParts.chart.HasHistory
+		chart.HasHistory = function() return true end
 		panel:SetItem(item)
+		chart.HasHistory = hasHistory
 		local state = panel:GetModeState()
 		AssertEq(state.chart, true, "browse mode keeps the chart")
-		-- The prototype's Ver subasta state (design/prototype/windows/ah.js, .ah-ppx in body[data-ahview]): the price block is
-		-- three columns (house prices and metrics, then the two stat boxes), and the chart stays above it.
-		AssertEq(state.stats, true, "and shows the two stat boxes in the three-column block (prototype Ver subasta)")
-		AssertEq(state.neutral, false, "the stat boxes do not replace the chart here: that is the neutral mode only")
+		-- Ver subasta has no offers table: the current minimum is the first row of the block (#266).
+		AssertEq(state.stats, true, "and the block of rows")
+		AssertEq(panel:GetRows().lowest.shown, true, "with the current minimum as a row")
+		AssertEq(state.neutral, false, "browse mode is never the neutral mode")
 		AssertEq(state.legend, true, "with its legend")
 		AH.SetBrowse(false)
 		AHFrame.ApplyMode()
@@ -1268,22 +1302,24 @@ return function(Test, AssertEq, AssertTrue)
 	local BIG = 12000
 	local SLICE_ITEMS = 150 -- BrowseIndex's PREWARM_KEYS: the most items a frame reads
 
-	-- Runs body with the big catalogue and a queue of timers; every change is put back, also when body fails.
+	-- Runs body with the big catalogue, a queue of timers and a controlled frame clock; every change is put back, also when body fails.
 	local function WithBigCatalogue(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
 		local realHasSales = Agio.PriceEngine.HasSalesData
-		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
-		-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
-		-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
-		Agio.PriceEngine.HasSalesData = function() return true end
-		Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
+		local realRef = Agio.PriceEngine.GetReference
+		local realItemApi, realTimer, realClock = _G.C_Item, _G.C_Timer, _G.debugprofilestop
 		local keys, classes = {}, { 7, 2, 4, 0, 9, 15, 8, 1 }
 		for i = 1, BIG do
 			keys[i] = "i:" .. tostring(900000 + i)
 		end
-		local env = { keys = keys, reads = 0, queue = {}, hidden = {} }
-		local realRef = Agio.PriceEngine.GetReference
+		local env = { keys = keys, reads = 0, queue = {}, hidden = {}, clockMs = 0 }
 		local ok, err = pcall(function()
+			-- Controlled frame clock: BrowseIndex's 4 ms budget never flakes on a loaded machine.
+			_G.debugprofilestop = function() return env.clockMs end
+			-- These tests count the category rows: the Top sellers tab is offered (sales data held on) as at HEAD, and the view is
+			-- asked again at once (PRICEBOOK_PUBLISHED), so its first answer is not the one from before the stub.
+			Agio.PriceEngine.HasSalesData = function() return true end
+			Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "test" })
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
 			Agio.PriceEngine.GetReference = function(key)
 				local id = Agio.ItemKey.ToID(key)
@@ -1311,7 +1347,7 @@ return function(Test, AssertEq, AssertTrue)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
 		Agio.PriceEngine.GetReference = realRef
 		Agio.PriceEngine.HasSalesData = realHasSales
-		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.C_Item, _G.C_Timer, _G.debugprofilestop = realItemApi, realTimer, realClock
 		BI.Invalidate("test")
 		if not ok then
 			error(err, 0)
@@ -1591,7 +1627,7 @@ return function(Test, AssertEq, AssertTrue)
 	local function WithPriceFeed(body)
 		local realKeys, realRead = Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown
 		local realRef = Agio.PriceEngine.GetReference
-		local realItemApi, realTimer = _G.C_Item, _G.C_Timer
+		local realItemApi, realTimer, realClock = _G.C_Item, _G.C_Timer, _G.debugprofilestop
 		local realCategories, realCopy = _G.AuctionCategories, Agio.Config.GetCategoryCopy()
 		local keys = {}
 		local env = { keys = keys, queue = {}, reads = 0 }
@@ -1601,6 +1637,7 @@ return function(Test, AssertEq, AssertTrue)
 			classes[i] = { name = "Clase " .. FEED_CLASSES[i], filters = { { classID = FEED_CLASSES[i] } } }
 		end
 		local ok, err = pcall(function()
+			_G.debugprofilestop = function() return 0 end
 			_G.AuctionCategories = classes
 			Agio.PriceEngine.GetKnownItemKeys = function() return keys end
 			Agio.PriceEngine.GetReference = function(key)
@@ -1630,7 +1667,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 		Agio.PriceEngine.GetKnownItemKeys, BI.ReadKnown = realKeys, realRead
 		Agio.PriceEngine.GetReference = realRef
-		_G.C_Item, _G.C_Timer = realItemApi, realTimer
+		_G.C_Item, _G.C_Timer, _G.debugprofilestop = realItemApi, realTimer, realClock
 		_G.AuctionCategories = realCategories
 		Agio.Config.SetCategoryCopy(realCopy)
 		BI.Invalidate("test")
@@ -1796,12 +1833,12 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(inCategory < 11, "the picked category holds fewer than the search will find")
 			UserType(buy, "Precio 1")
 			RunQueue(env)
-			-- "Precio 1" is 1 and 10 to 19 of the forty items: eleven, from every category.
-			AssertEq(#buy:GetBrowseItems(), 11, "the search looks at all the known items, not at the picked category")
+			-- Wide search matches both words independently: "Precio 1" matches 1, 10..19, 21 and 31 (13 items).
+			AssertEq(#buy:GetBrowseItems(), 13, "the search looks at all the known items, not at the picked category")
 			UserType(buy, "Precio 2; Precio 3")
 			RunQueue(env)
-			-- 2, 20 to 29 and 3, 30 to 39: twenty-two.
-			AssertEq(#buy:GetBrowseItems(), 22, "';' separates several names, as Buy's search does")
+			-- 2, 12, 20..29, 32 and 3, 13, 23, 30..39 (with 23/32 counted once): 24.
+			AssertEq(#buy:GetBrowseItems(), 24, "';' separates several names, as Buy's search does")
 			UserType(buy, "zzz")
 			RunQueue(env)
 			AssertEq(#buy:GetBrowseItems(), 0, "a text nothing matches gives no rows")
@@ -1844,7 +1881,7 @@ return function(Test, AssertEq, AssertTrue)
 			local ok, err = pcall(function()
 				UserType(buy, "Precio 1")
 				RunQueue(env)
-				AssertEq(#buy:GetBrowseItems(), 11, "the search answers from the index")
+				AssertEq(#buy:GetBrowseItems(), 13, "the search answers from the index")
 				UserType(buy, "")
 				RunQueue(env)
 			end)
@@ -1873,12 +1910,12 @@ return function(Test, AssertEq, AssertTrue)
 			buy:ApplyBrowseMode(true)
 			UserType(buy, "Precio 4")
 			RunQueue(env)
-			-- 4 and 40: two of the forty items.
-			AssertEq(#buy:GetBrowseItems(), 2, "the search finds the two items of the first scan")
+			-- Wide search matches both words independently: 4, 14, 24, 34 and 40 (5 items).
+			AssertEq(#buy:GetBrowseItems(), 5, "the search finds the five items of the first scan")
 			Scan(env, 10)
 			RunQueue(env)
-			-- Items 41 to 50 join the index: 41 to 49 hold "Precio 4", so the shown results grow to eleven.
-			AssertEq(#buy:GetBrowseItems(), 11, "the names the index gains while a search is shown join the results")
+			-- Items 41 to 50 join the index: 41 to 49 hold "Precio" and "4", so the shown results grow to fourteen.
+			AssertEq(#buy:GetBrowseItems(), 14, "the names the index gains while a search is shown join the results")
 			EndSession()
 		end)
 	end)
@@ -1894,14 +1931,14 @@ return function(Test, AssertEq, AssertTrue)
 			local buy = f._viewOf("buy")
 			UserType(buy, "Precio 4")
 			RunQueue(env)
-			AssertEq(#buy:GetBrowseItems(), 2, "the search finds the two items")
+			AssertEq(#buy:GetBrowseItems(), 5, "the search finds the five items")
 			buy:SelectModeForTests("topsellers")
 			local layout = buy:BrowseLayoutForTests()
 			AssertEq(layout.searchShown, false, "on Más vendidos the box is hidden: the list takes its room")
 			AssertEq(layout.searchText, "Precio 4", "and the text is kept for when the Categorías tab comes back")
 			buy:SelectModeForTests("categories")
 			AssertEq(buy:BrowseLayoutForTests().searchText, "Precio 4", "back on Categorías the text is still there")
-			AssertEq(#buy:GetBrowseItems(), 2, "and the search shows its results again")
+			AssertEq(#buy:GetBrowseItems(), 5, "and the search shows its results again")
 			Agio.Events.Emit("AH_CLOSED")
 			AssertEq(buy:BrowseLayoutForTests().searchText, "", "closing the window drops the text")
 			EndSession()

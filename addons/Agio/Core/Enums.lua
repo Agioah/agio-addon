@@ -55,6 +55,10 @@ Enums.PurchaseRefusal = {
 	-- A commodity confirm with no ready quote for its item and quantity: nothing is sent and the pending quote, if any, is
 	-- left as it is (its text key is no_quote).
 	NO_QUOTE = "no_quote",
+	-- A confirmation whose live quote is no longer active: nothing is sent, and the item is checked live again.
+	STALE_QUOTE = "stale_quote",
+	-- A non-commodity live row could not be confirmed because search results are incomplete or unavailable.
+	ROW_UNCONFIRMED = "row_unconfirmed",
 }
 
 -- The refusals of a posting or of cancelling an owned auction. Values are keys of the `ahnotice` namespace too, so each one
@@ -69,6 +73,10 @@ Enums.PostRefusal = {
 	ITEM_GONE = "item_gone",
 	-- The client refused the cancellation call of an owned auction: nothing was cancelled.
 	CANCEL_FAILED = "cancel_failed",
+	-- The client blocked the addon's own posting call (ADDON_ACTION_BLOCKED for Agio): nothing was posted.
+	POST_BLOCKED = "post_blocked",
+	-- The client blocked the addon's own cancellation call (ADDON_ACTION_BLOCKED for Agio): nothing was cancelled.
+	CANCEL_BLOCKED = "cancel_blocked",
 }
 
 ---@enum TWRefreshState

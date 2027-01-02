@@ -413,12 +413,13 @@ local CLOSE_GAP = 6
 local CENTERED_LOGO_GAP = 6
 
 --- Places the title, the close and the logo of a title bar: the close at the bar's right, the title centred (or left at its
---- inset when the variation aligns titles left, token `tla`), and the logo `opts.logo` just left of the title.
+--- inset when the variation aligns titles left, token `tla`), and the logo `opts.logo` just left of the title (`true` paints
+--- the look's "logo" mark, a string draws that icon, `false` hides the logo).
 ---@param _frame table
 ---@param bar table
 ---@param title table
 ---@param closeBtn table
----@param opts table|nil { closeInset = number, titleInset = number, logo = string, logoSize = number }
+---@param opts table|nil { closeInset = number, titleInset = number, logo = boolean|string, logoSize = number }
 function Parts.TitleBar(_frame, bar, title, closeBtn, opts)
 	local closeInset = Theme.TitleBar.Value("close_inset", type(opts) == "table" and opts.closeInset or 4)
 	closeBtn:ClearAllPoints()
@@ -426,18 +427,36 @@ function Parts.TitleBar(_frame, bar, title, closeBtn, opts)
 	local y = Theme.TitleBar.ContentY()
 	local logo = type(opts) == "table" and opts.logo or nil
 	local size = type(opts) == "table" and opts.logoSize or 18
+	local hasLogo = logo == true or type(logo) == "string"
 	local left = Theme.Enum("tla") == "left"
 	title:ClearAllPoints()
 	if left then
 		local inset = Theme.TitleBar.Value("title_inset", type(opts) == "table" and opts.titleInset or 10)
-		local x = inset + ((type(logo) == "string") and (size + CENTERED_LOGO_GAP) or 0)
+		local x = inset + (hasLogo and (size + CENTERED_LOGO_GAP) or 0)
 		title:SetJustifyH("LEFT")
 		title:SetPoint("LEFT", bar, "LEFT", x, y)
 	else
 		title:SetJustifyH("CENTER")
 		title:SetPoint("CENTER", bar, "CENTER", 0, y)
 	end
-	if type(logo) == "string" then
+	if logo == true then
+		if bar._twLogo then
+			bar._twLogo:Hide()
+		end
+		local logoFrame = bar._twLogoFrame
+		if not logoFrame then
+			logoFrame = Theme.Own(bar, _G.CreateFrame("Frame", nil, bar))
+			bar._twLogoFrame = logoFrame
+		end
+		logoFrame:ClearAllPoints()
+		logoFrame:SetSize(size, size)
+		logoFrame:SetPoint("RIGHT", title, "LEFT", -CENTERED_LOGO_GAP, 0)
+		Theme.Paint(logoFrame, "logo")
+		logoFrame:Show()
+	elseif type(logo) == "string" then
+		if bar._twLogoFrame then
+			bar._twLogoFrame:Hide()
+		end
 		local tex = bar._twLogo
 		if not tex then
 			tex = Theme.Own(bar, bar:CreateTexture(nil, "OVERLAY"))
@@ -448,8 +467,13 @@ function Parts.TitleBar(_frame, bar, title, closeBtn, opts)
 		tex:SetPoint("RIGHT", title, "LEFT", -CENTERED_LOGO_GAP, 0)
 		tex:Show()
 		Theme.Icons.Apply(tex, logo)
-	elseif bar._twLogo then
-		bar._twLogo:Hide()
+	else
+		if bar._twLogo then
+			bar._twLogo:Hide()
+		end
+		if bar._twLogoFrame then
+			bar._twLogoFrame:Hide()
+		end
 	end
 end
 

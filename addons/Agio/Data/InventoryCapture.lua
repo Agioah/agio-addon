@@ -744,6 +744,22 @@ function Capture.AddLiveItemIDs(out, includeBags, includeBank)
 	end
 end
 
+--- Reads one live bag slot's container info (shared core reader for modules that verify an exact slot).
+---@param bag number
+---@param slot number
+---@return ContainerItemInfo|nil
+function Capture.ReadBagSlot(bag, slot)
+	local cont = _G.C_Container
+	if not (cont and type(cont.GetContainerItemInfo) == "function") then
+		return nil
+	end
+	local ok, slotInfo = Agio.SafeCall(LOG, "slot.read", cont.GetContainerItemInfo, bag, slot)
+	if not (ok and type(slotInfo) == "table" and type(slotInfo.itemID) == "number") then
+		return nil
+	end
+	return slotInfo
+end
+
 --- Forgets the scheduling state (tests).
 function Capture.ResetForTests()
 	states = {}

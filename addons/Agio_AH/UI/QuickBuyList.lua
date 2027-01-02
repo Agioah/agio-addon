@@ -158,9 +158,26 @@ if Agio.Strings and Agio.Strings.Register then
 		menu_delete_list = { es = "Borrar la lista", en = "Delete the list" },
 		menu_undo = { es = "Deshacer: %s", en = "Undo: %s" },
 		menu_find_ah = { es = "Buscar en la subasta", en = "Search in the auction house" },
+		menu_price_alert = { es = "Avisar a este precio...", en = "Tell me at this price..." },
 		menu_move_to = { es = "Mover a", en = "Move to" },
 		menu_no_group = { es = "Sin grupo", en = "No group" },
 		menu_remove = { es = "Quitar de la lista", en = "Remove from the list" },
+		alert_title = { es = "Aviso de precio", en = "Price alert" },
+		alert_body = {
+			es = "Precio por unidad para «%s»\nUsa g, s o c (ej.: %s). Vacío para quitar.",
+			en = "Unit price for «%s»\nUse g, s or c (e.g. %s). Leave empty to remove.",
+		},
+		alert_thousands = {
+			es = "No uses separador de miles: escribe, por ejemplo, %s.",
+			en = "Do not use a thousands separator: type, for example, %s.",
+		},
+		alert_remove = { es = "Quitar aviso", en = "Remove alert" },
+		alert_saved = { es = "Aviso guardado para %s: %s.", en = "Alert saved for %s: %s." },
+		alert_removed = { es = "Aviso quitado de %s.", en = "Alert removed from %s." },
+		alert_invalid = {
+			es = "Escribe un precio válido con g, s o c (ej.: %s).",
+			en = "Type a valid price with g, s or c (e.g. %s).",
+		},
 		menu_group_rename = { es = "Renombrar", en = "Rename" },
 		menu_group_delete = { es = "Borrar el grupo", en = "Delete the group" },
 		tip_refresh = { es = "Actualizar los precios de la lista activa", en = "Refresh the active list's prices" },
@@ -213,6 +230,8 @@ if Agio.Strings and Agio.Strings.Register then
 		undo_add_item = { es = "Agregar %s", en = "Add %s" },
 		undo_remove_item = { es = "Quitar %s", en = "Remove %s" },
 		undo_move_item = { es = "Mover %s", en = "Move %s" },
+		undo_set_alert = { es = "Aviso para %s", en = "Alert for %s" },
+		undo_remove_alert = { es = "Quitar aviso de %s", en = "Remove alert for %s" },
 		undo_import = { es = "Importar listas", en = "Import lists" },
 		undo_edit = { es = "Editar como texto", en = "Edit as text" },
 		undone = { es = "Deshecho: %s", en = "Undone: %s" },
@@ -2048,34 +2067,32 @@ local function BuildEntries()
 		return out, maxPrice
 	end
 	local searching = searchText ~= ""
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(searchText) or {}
-	local function NameMatches(name)
-		if not searching then
-			return true
-		end
-		if Agio.ItemMatch then
-			return Agio.ItemMatch.Matches(name or "", parts)
-		end
-		return Fold(name):find(Fold(searchText), 1, true) ~= nil
-	end
+	local matcher = Agio.ItemMatch
 	local function Collect(container)
-		local rows = {}
+		local candidates = {}
 		for i = 1, #(container.items or {}) do
 			local rec = container.items[i]
 			if rec.id then
 				if not (BrowseOn() and not Listed(rec.id)) then
 					local info = InfoOf(rec.id)
-					if NameMatches(info.name) then
-						local e = { kind = "item", id = rec.id, record = rec, container = container, name = info.name, h = K.ROW_H }
-						maxPrice = math.max(maxPrice, StampItem(e))
-						rows[#rows + 1] = e
-					end
+					candidates[#candidates + 1] = { rec = rec, name = info.name or "", isItem = true }
 				end
 			else
-				local term = tostring(rec.term or "")
-				if NameMatches(term) then
-					rows[#rows + 1] = { kind = "term", record = rec, container = container, name = term, h = K.ROW_H }
-				end
+				candidates[#candidates + 1] = { rec = rec, name = tostring(rec.term or ""), isItem = false }
+			end
+		end
+		local matched = searching and matcher.FilterWide(candidates, searchText, function(c, parts, allowFuzzy)
+			return matcher.MatchesWide(c.name, parts, allowFuzzy)
+		end) or candidates
+		local rows = {}
+		for i = 1, #matched do
+			local c = matched[i]
+			if c.isItem then
+				local e = { kind = "item", id = c.rec.id, record = c.rec, container = container, name = c.name, h = K.ROW_H }
+				maxPrice = math.max(maxPrice, StampItem(e))
+				rows[#rows + 1] = e
+			else
+				rows[#rows + 1] = { kind = "term", record = c.rec, container = container, name = c.name, h = K.ROW_H }
 			end
 		end
 		return OrderEntries(rows, order)
@@ -2346,9 +2363,10 @@ end
 
 --- The undo snapshot of an edit, taken before it runs with the active list. It is kept with Commit only when the edit
 --- succeeds, so a refused edit leaves no "Deshacer" entry.
-local function Snap(label)
+--- `deletes` is the id of the list the edit deletes, when it deletes one.
+local function Snap(label, deletes)
 	local active = ActiveList()
-	return Transfer().Capture(label, active and active.id or nil)
+	return Transfer().Capture(label, active and active.id or nil, deletes)
 end
 
 local function Commit(snapshot)
@@ -2545,6 +2563,9 @@ F.OpenRowMenu = function(row)
 		{ label = T("menu_find_ah"), icon = "search", onClick = function()
 			F.LoadItem(id)
 		end },
+		{ label = T("menu_price_alert"), icon = "bell", onClick = function()
+			F.AskPriceAlert(id)
+		end },
 	}
 	local groups = {}
 	for i = 1, #active.groups do
@@ -2586,7 +2607,7 @@ F.OpenRowMenu = function(row)
 	items[#items + 1] = { label = T("menu_remove"), icon = "trash", onClick = function()
 		RemoveRowEntry(row)
 	end }
-	Theme.Menu.Show(row._more, items)
+	Theme.Menu.Show(row._more, items, { align = "right" })
 end
 
 F.OpenGroupMenu = function(group, anchor)
@@ -2816,6 +2837,76 @@ F.FinishNewGroup = function(how)
 	F.Render()
 end
 
+local function Alerts()
+	return Agio.MODULES.BuyAlerts
+end
+
+F.AskPriceAlert = function(id)
+	local active = ActiveList()
+	local alerts = Alerts()
+	if not active or not id or not alerts then
+		return
+	end
+	local name = NameOf(id)
+	local current = Model().GetItemAlert(active, id)
+	local example = alerts.FormatInput(105000)
+	-- Sets or clears the alert and keeps one undo step when the value changed, so "Undo" never reverts it unnamed.
+	local function Save(copper)
+		local before = Model().GetItemAlert(active, id)
+		local snap = Snap(T(copper and "undo_set_alert" or "undo_remove_alert", name))
+		local ok, why = Model().SetItemAlert(active, id, copper)
+		if not ok then
+			Toast(RefuseNameText(why, name), "warn")
+			return
+		end
+		if before ~= copper then
+			Commit(snap)
+		end
+		if copper then
+			Toast(T("alert_saved", name, Agio.Money.FormatCompact(copper)), "success")
+		else
+			Toast(T("alert_removed", name), "info")
+		end
+		EmitListsChanged()
+		F.Render()
+	end
+	local function Open(initial, problem)
+		local body = T("alert_body", name, example)
+		local actions = nil
+		if current then
+			actions = {
+				{
+					text = T("alert_remove"),
+					variant = "default",
+					onClick = function()
+						Save(nil)
+					end,
+				},
+			}
+		end
+		Theme.Dialog.Show({
+			title = T("alert_title"),
+			width = 420,
+			body = problem and (problem .. "\n" .. body) or body,
+			input = { value = initial or "", placeholder = example, maxLetters = 32 },
+			actions = actions,
+			ok = { text = T("btn_save"), variant = "primary" },
+			cancel = T("btn_cancel"),
+			onOk = function(dialog)
+				local raw = dialog:GetInput() or ""
+				local copper, reason = alerts.ParsePrice(raw)
+				if reason == "invalid" or reason == "thousands" then
+					Agio.Log("info", K.LOG, "alert.price.refused", "Price alert text refused", { reason = reason, itemID = id })
+					Open(raw, reason == "thousands" and T("alert_thousands", alerts.FormatInput(15000000)) or T("alert_invalid", example))
+					return
+				end
+				Save(copper)
+			end,
+		})
+	end
+	Open(current and alerts.FormatInput(current) or "")
+end
+
 F.AskRenameGroup = function(group)
 	if not group or group.unresolved == true or not TopListOf(group) then
 		return
@@ -2856,7 +2947,7 @@ F.AskDeleteList = function()
 			if not TopListOf(list) then
 				return
 			end
-			local snap = Snap(T("undo_delete_list", label))
+			local snap = Snap(T("undo_delete_list", label), list.id)
 			local ok, why = Model().DeleteNode(list)
 			if not ok then
 				Toast(RefuseNameText(why, label), "warn")
@@ -2938,7 +3029,8 @@ local function NodeSig(node, includeName)
 	end
 	for i = 1, #(node.items or {}) do
 		local r = node.items[i]
-		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or "")))
+		local alert = r.alertCopper and ("@A:" .. tostring(r.alertCopper)) or ""
+		out[#out + 1] = "I:" .. (r.id and tostring(r.id) or ("T:" .. tostring(r.term or ""))) .. alert
 	end
 	for i = 1, #(node.groups or {}) do
 		local g = node.groups[i]
@@ -3211,6 +3303,24 @@ local function SideFits(ah, side)
 	return left ~= nil and left * ahRatio - gap - width >= 0
 end
 
+local function RoomierSide(ah)
+	local screen = ScreenW()
+	if not (ah and screen and ah.GetLeft and ah.GetRight) then
+		return dockPref
+	end
+	local ahRatio = ScaleRatio(ah)
+	local left, right = ah:GetLeft(), ah:GetRight()
+	if not (left and right) then
+		return dockPref
+	end
+	local leftSpace = left * ahRatio
+	local rightSpace = screen - right * ahRatio
+	if math.abs(leftSpace - rightSpace) < 0.5 then
+		return dockPref
+	end
+	return leftSpace > rightSpace and "left" or "right"
+end
+
 local function DockSideFor(ah)
 	if not frame then
 		return "right"
@@ -3222,7 +3332,60 @@ local function DockSideFor(ah)
 	if SideFits(ah, other) then
 		return other
 	end
-	return dockPref
+	return RoomierSide(ah)
+end
+
+local function HasSavedHouseLayout(ah)
+	if not (ah and Agio.Config and Agio.Config.GetLayout) then
+		return true
+	end
+	local key = ah._agioResizeKey
+	if type(key) ~= "string" then
+		local browse = Agio.AH and Agio.AH.IsBrowse and Agio.AH.IsBrowse()
+		key = browse and "ahView" or "ah"
+	end
+	local saved = Agio.Config.GetLayout(key)
+	return type(saved) == "table" and saved.point ~= nil
+end
+
+-- When the Auction House has no saved position, centres the AH + buy lists pair as one unit if it fits on screen.
+-- Does not persist a layout for the house (it has not been moved by the player).
+local function PlaceInitialPair(ah)
+	if not (ah and frame) or HasSavedHouseLayout(ah) then
+		return
+	end
+	local screen = ScreenW()
+	if not screen or screen <= 0 then
+		return
+	end
+	local ahRatio = ScaleRatio(ah)
+	local fRatio = ScaleRatio(frame)
+	local ahW = (ah.GetWidth and ah:GetWidth() or 0) * ahRatio
+	if ahW <= 0 then
+		return
+	end
+	local listW = ((minimized and Dock.STRIP_W) or (frame.GetWidth and frame:GetWidth()) or expandedW) * fRatio
+	local gap = K.DOCK_GAP * fRatio
+	local pairW = ahW + gap + listW
+	if pairW > screen then
+		return
+	end
+	local pairLeftU = (screen - pairW) / 2
+	local ahLeftU = (dockPref == "left") and (pairLeftU + listW + gap) or pairLeftU
+	local top = ah.GetTop and ah:GetTop() or nil
+	ah:ClearAllPoints()
+	if top then
+		ah:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", ahLeftU / ahRatio, top)
+	else
+		local offsetU = ahLeftU + ahW / 2 - screen / 2
+		ah:SetPoint("CENTER", _G.UIParent, "CENTER", offsetU / ahRatio, 0)
+	end
+	if ah.GetLeft and ah.GetRight then
+		-- Keep cached test/client coordinates consistent after repositioning.
+		Agio.Log("debug", K.LOG, "dock.centre_pair", "Centred Auction House and quick buy list as one pair", {
+			side = dockPref, pairW = pairW, screen = screen, ahLeft = ahLeftU,
+		})
+	end
 end
 
 local MakeRoom -- defined below, used when the house is dropped or the side is picked
@@ -3352,6 +3515,7 @@ local function RestoreLayout()
 		end
 	end
 	ActiveList()
+	PlaceInitialPair(AHFrame())
 	F.ApplyPlacement()
 	Agio.Log("debug", K.LOG, "layout.restore", "Quick buy list placed", { side = placedSide, width = L.w, active = L.activeList, order = order })
 end
@@ -3954,7 +4118,7 @@ local function Build()
 		eventsRegistered = true
 		if Agio.Events and Agio.Events.RegisterWoWEvent then
 			local function OnBrowse()
-				if not built then
+				if not built or Agio.AH.Query.IsPageScanAnswer() then
 					return
 				end
 				local items = Agio.AH.Query.GetBrowseItems()

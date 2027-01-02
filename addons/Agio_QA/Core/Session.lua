@@ -172,9 +172,12 @@ local function NewContext()
 		end
 		local opened = nil
 		if openFn then
-			Agio.SafeCall("qa", "test.open", function()
+			local ok = Agio.SafeCall("qa", "test.open", function()
 				opened = openFn()
 			end)
+			if not ok then
+				active.status = "error"
+			end
 		end
 		f = opened or _G[frameName]
 		if f and f:IsShown() then

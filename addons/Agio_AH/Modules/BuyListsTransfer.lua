@@ -36,7 +36,9 @@ local MAX_ID, TERM_MAX = 2147483647, 100
 
 local LOG = "ah.lists"
 
---- The session undo stack: { label, lists = copy of Agio.db.shoppingLists, active = active list id }. Never saved.
+--- The session undo stack: { label, lists = copy of Agio.db.shoppingLists, active = active list id }, and for the deletion of
+--- a list { deletes = its id, preset = { key, state } of a ready-made list }, and { imported = ids a load added later }.
+--- Never saved.
 local history = {}
 
 local function Trim(s)
@@ -105,16 +107,25 @@ end
 --- until Commit, so an edit that is refused leaves no "Deshacer" entry behind.
 ---@param label string|nil
 ---@param active string|nil
+---@param deletes string|nil the id of the list this edit deletes: undo brings that list back as it is now
 ---@return table|nil snapshot nil without a store
-function Transfer.Capture(label, active)
-	if not Store() then
+function Transfer.Capture(label, active, deletes)
+	local db = Store()
+	if not db then
 		return nil
 	end
-	return {
+	local snapshot = {
 		label = tostring(label or ""),
 		lists = Lists().CopyTree(Model().GetLists()),
 		active = active,
+		deletes = deletes,
 	}
+	local Prebuilt = Agio.PrebuiltLists
+	local key = deletes and Prebuilt and Prebuilt.KeyFromListId(deletes) or nil
+	if key then
+		snapshot.preset = { key = key, state = Prebuilt.CaptureState(db, key) }
+	end
+	return snapshot
 end
 
 --- Keeps a snapshot from Capture on the undo stack. Call it only when the edit succeeded.
@@ -131,11 +142,75 @@ function Transfer.Commit(snapshot)
 	return true
 end
 
---- Drops the whole undo stack (tests; no normal window action).
+--- Drops the whole undo stack (tests, and confirmed ready-made list resets from Settings > Auction House).
 function Transfer.ClearUndo()
 	while #history > 0 do
 		table.remove(history)
 	end
+end
+
+--- Copies the current live version of each given list id into the snapshots on the undo stack, so undoing an earlier edit
+--- never removes or changes a list imported after that edit. The snapshot of that list's own deletion keeps it as it was
+--- deleted, and the snapshots older than the deletion take that version, so they do not change the list it brings back.
+---@param listIds string[]
+---@return number preserved count of live lists synced into existing snapshots
+function Transfer.PreserveInUndo(listIds)
+	if type(listIds) ~= "table" or #listIds == 0 or #history == 0 then
+		return 0
+	end
+	local db = Store()
+	if not db or type(db.shoppingLists) ~= "table" then
+		return 0
+	end
+	local live = {}
+	local preserved = 0
+	for i = 1, #listIds do
+		local id = listIds[i]
+		for j = 1, #db.shoppingLists do
+			local list = db.shoppingLists[j]
+			if type(list) == "table" and list.id == id then
+				live[id] = list
+				preserved = preserved + 1
+				break
+			end
+		end
+	end
+	if preserved == 0 then
+		return 0
+	end
+	local copyTree = Lists().CopyTree
+	local deletions = 0
+	for id, liveList in pairs(live) do
+		-- Newest first: `kept` is what the steps older than the one at hand must leave in place.
+		local kept = liveList
+		for s = #history, 1, -1 do
+			local snapshot = history[s]
+			local snapLists = snapshot.lists
+			if type(snapLists) == "table" then
+				local at = nil
+				for j = 1, #snapLists do
+					if type(snapLists[j]) == "table" and snapLists[j].id == id then
+						at = j
+						break
+					end
+				end
+				if snapshot.deletes == id and at then
+					kept = snapLists[at]
+					deletions = deletions + 1
+				else
+					snapLists[at or (#snapLists + 1)] = copyTree(kept)
+					snapshot.imported = snapshot.imported or {}
+					snapshot.imported[id] = true
+				end
+			end
+		end
+	end
+	Agio.Log("info", LOG, "undo.preserved", "Kept imported lists across existing undo snapshots", {
+		count = preserved,
+		snapshots = #history,
+		deletionsKept = deletions,
+	})
+	return preserved
 end
 
 --- True while a session edit can be undone.
@@ -149,6 +224,37 @@ end
 function Transfer.UndoLabel()
 	local last = history[#history]
 	return last and last.label or nil
+end
+
+--- The lists a load added to a snapshot can meet, once restored, a list with the same label (the player had it before the
+--- load took the free name). The player's list keeps its name and the imported one takes a free one.
+local function FreeImportedNames(lists, imported)
+	local model = Model()
+	for i = 1, #lists do
+		local list = lists[i]
+		if imported[list.id] and model.NameClashes(lists, list.name or model.LabelOf(list), list.names, list) then
+			local siblings = {}
+			for j = 1, #lists do
+				if j ~= i then
+					siblings[#siblings + 1] = lists[j]
+				end
+			end
+			list.name, list.names = model.FreeNames(siblings, list.name or model.LabelOf(list), list.names)
+			Agio.Log("info", LOG, "undo.renamed", "An imported list took a free name after an undo", { list = list.id })
+		end
+	end
+end
+
+--- The restored ready-made lists and their record of removed items agree: what the undo brings back has no record, and
+--- what it takes out stays out.
+local function NoteRestoredLists(db)
+	local Prebuilt = Agio.PrebuiltLists
+	if not Prebuilt then
+		return
+	end
+	for i = 1, #db.shoppingLists do
+		Prebuilt.NoteItems(db, db.shoppingLists[i])
+	end
 end
 
 --- Undoes the last edit: the store and the active list go back to the snapshot taken before it. The snapshot is popped
@@ -166,6 +272,13 @@ function Transfer.Undo()
 		return false, "no_store"
 	end
 	db.shoppingLists = Lists().CopyTree(last.lists)
+	if last.imported then
+		FreeImportedNames(db.shoppingLists, last.imported)
+	end
+	if last.preset then
+		Agio.PrebuiltLists.RestoreState(db, last.preset.key, last.preset.state)
+	end
+	NoteRestoredLists(db)
 	Agio.Log("info", LOG, "edit.undone", "Last list edit undone", { label = last.label })
 	return true, nil, last.active
 end
@@ -746,6 +859,8 @@ function Transfer.ApplyEdit(plan, target, opts)
 	-- The names are decided before the target is emptied: the groups are matched to the stored ones.
 	local src = DecideNames(plan.lists[1], found, labels)
 	plan.confirmed = nil
+	-- The text carries no price alerts: the alerts of the items that stay are the player's and are put back after the rebuild.
+	local alerts = model.AlertsOf(found)
 	local isFav = model.IsFavorites(target)
 	local result = { lists = 0, groups = 0, items = 0, unresolved = 0, failed = 0 }
 	if isFav then
@@ -755,11 +870,19 @@ function Transfer.ApplyEdit(plan, target, opts)
 		target.name = src.name
 		target.names = src.names
 	end
-	target.items = {}
-	target.groups = {}
-	MergeNode(target, src, result)
+	-- No sync while the list is empty or half built, then the removed items are recorded from what the text left.
+	local alertsKept = 0
+	model.WithoutPresetSync(function()
+		target.items = {}
+		target.groups = {}
+		MergeNode(target, src, result)
+		alertsKept = model.RestoreAlerts(target, alerts)
+		if Agio.PrebuiltLists then
+			Agio.PrebuiltLists.NoteItems(Store(), target)
+		end
+	end)
 	Agio.Log("info", LOG, "edit.applied", "Shopping list replaced from its edit", {
-		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed,
+		groups = result.groups, items = result.items, unresolved = result.unresolved, failed = result.failed, alertsKept = alertsKept,
 		durationSec = (_G.GetTime and _G.GetTime() or 0) - started,
 	})
 	return result, nil

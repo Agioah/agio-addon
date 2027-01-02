@@ -1229,8 +1229,8 @@ local function BuildFrame()
 		end
 		return FullScanStatus.TooltipText(status, block, LastScanLabel())
 	end
-	-- The cooldown ends without an event, so while the window is shown and the cooldown runs, it re-reads the status every
-	-- second (a sync supersedes the tick it armed before; a hidden window arms none, and OnShow syncs again).
+	-- The cooldown and the offer of Continue end without an event, so while the window is shown and one of them lasts, it re-reads
+	-- the status every second (a sync supersedes the tick it armed before; a hidden window arms none, and OnShow syncs again).
 	local cooldownTick = 0
 	local function SyncFullScanButton(st)
 		local status = st or (Agio.AuctionScanner and Agio.AuctionScanner.GetFullScanStatus and Agio.AuctionScanner.GetFullScanStatus())
@@ -1242,7 +1242,7 @@ local function BuildFrame()
 		if Agio.Motion and type(Agio.Motion.SetPulse) == "function" then
 			Agio.Motion.SetPulse(fullScanBtn, running)
 		end
-		Theme.FitText(fullScanBtn._label, FullScanStatus.ButtonLabel(), FULL_SCAN_W - 12)
+		Theme.FitText(fullScanBtn._label, FullScanStatus.ButtonLabel(status), FULL_SCAN_W - 12)
 		-- An open tooltip follows the wait: the minutes left change each second, and it changes when the wait ends.
 		if fullScanHovered then
 			Theme.Tooltip.Show(fullScanBtn, FullScanTipText(status))
@@ -1263,7 +1263,8 @@ local function BuildFrame()
 		RenderBar()
 		cooldownTick = cooldownTick + 1
 		local timer = _G.C_Timer
-		if status and (status.remainingCooldown or 0) > 0 and f:IsShown() and timer and timer.After then
+		local mayChange = status and ((status.remainingCooldown or 0) > 0 or status.otherAddon == true or status.offerPageScan == true)
+		if mayChange and f:IsShown() and timer and timer.After then
 			local mine = cooldownTick
 			timer.After(1, function()
 				if mine == cooldownTick and f:IsShown() then
@@ -1289,10 +1290,38 @@ local function BuildFrame()
 		self:SetAlpha(fullScanRunning and 1.0 or (fullScanLocked and FULL_SCAN_DISABLED_ALPHA or FULL_SCAN_REST_ALPHA))
 		Theme.Tooltip.Hide()
 	end)
+	-- A refused press, of Full Scan or of Continue, shows one toast with its reason.
+	local function NotifyScanRefusal(reason)
+		if reason == Agio.Enums.PurchaseRefusal.AH_CLOSED then
+			Agio.Kit.Notify(FullScanText("start_ah_closed"), "warn")
+		elseif reason == Agio.Enums.PurchaseRefusal.BUSY then
+			Agio.Kit.Notify(FullScanText("start_busy"), "warn")
+		elseif reason == Agio.Enums.PurchaseRefusal.THROTTLED then
+			Agio.Kit.Notify(FullScanText("start_throttled"), "warn")
+		elseif reason == "running" then
+			Agio.Kit.Notify(FullScanText("start_running"), "info")
+		elseif reason == "limited_account" then
+			Agio.Kit.Notify(FullScanText("start_limited_account"), "warn")
+		elseif reason == "unsupported" then
+			Agio.Kit.Notify(FullScanText("start_unsupported"), "error")
+		elseif type(reason) == "number" and reason > 0 then
+			Agio.Kit.Notify(FullScanText("start_cooldown", math.ceil(reason / 60)), "info")
+		end
+		-- A start refused by the client (replicate_failed) is announced by FULL_SCAN_FINISHED, not here.
+	end
 	fullScanBtn:SetScript("OnClick", function()
 		if not Agio.AuctionScanner or not Agio.AuctionScanner.StartFullScan then
 			Agio.Log("error", "ah", "fullscan.press.refused", "Full Scan press refused: the scanner is missing", { reason = "no_scanner" })
 			Agio.Kit.Notify(FullScanText("start_no_scanner"), "error")
+			return
+		end
+		local liveStatus = (Agio.AuctionScanner.GetFullScanStatus and Agio.AuctionScanner.GetFullScanStatus()) or fullScanStatus
+		-- Stop works even while the Sniper is running (B1).
+		if liveStatus and (liveStatus.pageScan == "running" or liveStatus.pageScan == "paused") then
+			if Agio.AuctionScanner.StopPageScan then
+				Agio.AuctionScanner.StopPageScan()
+			end
+			SyncFullScanButton()
 			return
 		end
 		local sniper = Agio.MODULES and Agio.MODULES.SniperEngine
@@ -1301,23 +1330,19 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
+		-- Continue reads by pages. While it is not offered, the press below asks for the full list.
+		if liveStatus and liveStatus.offerPageScan == true then
+			local started, pageReason = Agio.AuctionScanner.StartPageScan()
+			if not started then
+				NotifyScanRefusal(pageReason)
+			end
+			SyncFullScanButton()
+			return
+		end
 		-- Every refusal of the scanner is logged there (fullscan.blocked, with the busy, throttle and Sniper state).
 		local ok, reason = Agio.AuctionScanner.StartFullScan()
 		if not ok then
-			if reason == Agio.Enums.PurchaseRefusal.AH_CLOSED then
-				Agio.Kit.Notify(FullScanText("start_ah_closed"), "warn")
-			elseif reason == Agio.Enums.PurchaseRefusal.BUSY then
-				Agio.Kit.Notify(FullScanText("start_busy"), "warn")
-			elseif reason == Agio.Enums.PurchaseRefusal.THROTTLED then
-				Agio.Kit.Notify(FullScanText("start_throttled"), "warn")
-			elseif reason == "running" then
-				Agio.Kit.Notify(FullScanText("start_running"), "info")
-			elseif reason == "unsupported" then
-				Agio.Kit.Notify(FullScanText("start_unsupported"), "error")
-			elseif type(reason) == "number" and reason > 0 then
-				Agio.Kit.Notify(FullScanText("start_cooldown", math.ceil(reason / 60)), "info")
-			end
-			-- A start refused by the client (replicate_failed) is announced by FULL_SCAN_FINISHED, not here.
+			NotifyScanRefusal(reason)
 		else
 			Agio.Kit.Notify(FullScanText("start_started"), "info")
 		end
@@ -1718,6 +1743,8 @@ local function AttachReturnIcon()
 	end)
 end
 
+local StartDataPrewarm
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	-- Same behaviour as the game: when the player walks away from the auctioneer the client
 	-- closes AuctionHouseFrame. It is only alpha-hidden by us, so hooking its OnHide mirrors
@@ -1775,15 +1802,27 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 		-- The window and its buy lists open through the one function the return icon also uses (ShowHouseWindow); the
 		-- buy lists window opens with the Auction House, docked beside it, on every opening.
 		ShowHouseWindow(Timing)
-		-- The price history (the past series and the scans) loads with the first opening of the Auction House.
-		Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
+		-- The data (price history, browse index and top sellers) is prepared on the first opening in small steps per frame,
+		-- out of combat (Agio.Prewarm.Run); later openings only ensure the open house's ranking and any cancelled browse index.
+		local openHouse = Agio.AH and type(Agio.AH.GetOpenHouseKey) == "function" and Agio.AH.GetOpenHouseKey() or nil
+		local startedNow = StartDataPrewarm("ah.open", openHouse)
 		Timing.Mark("history")
-		Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
-		-- The Top sellers ranking of the open house is rebuilt here, in chunks, for the Más vendidos view (cached while
-		-- the data is unchanged). At the neutral house it uses the neutral house's own sales data.
-		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
-			local openHouse = Agio.AH and type(Agio.AH.GetOpenHouseKey) == "function" and Agio.AH.GetOpenHouseKey() or nil
-			Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+		if not startedNow then
+			Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.open")
+			Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+			-- The Top sellers ranking of the open house is rebuilt here, in chunks, for the Más vendidos view (cached while
+			-- the data is unchanged). At the neutral house it uses the neutral house's own sales data.
+			if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
+				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+			end
+			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
+			if BI and type(BI.StartPrewarm) == "function" and not BI.Peek() and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				BI.StartPrewarm(function()
+					if Agio.Events and Agio.Events.Emit then
+						Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
+					end
+				end)
+			end
 		end
 		Timing.Mark("ranking")
 		Timing.Finish()
@@ -1824,8 +1863,9 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 end
 
 -- Post-login prewarm (Agio.Prewarm runs the steps, one per frame, out of combat). Cheap and visible first: the window
--- shell, the item data (icons, names) of the favorites, the three views, QuickBuyList, Agio_History, BrowseIndex and
--- Top sellers. Live queries of the Auction House are never sent here.
+-- shell, the item data (icons, names) of the favorites, the three views and QuickBuyList. The heavy data (Agio_History,
+-- BrowseIndex and Top sellers) is prepared on the first opening of the Auction House or Browse Auction House so a player
+-- who never opens either pays nothing. Live queries of the Auction House are never sent here.
 local function PrewarmSteps()
 	local steps = {
 		{ name = "frame", run = function(done)
@@ -1871,41 +1911,78 @@ local function PrewarmSteps()
 		end
 		done()
 	end }
-	steps[#steps + 1] = { name = "history", run = function(done)
-		if Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
-			Agio.SafeCall("ah", "history.prewarm", Agio.HistoryStore.Ensure, "prewarm")
-		end
-		done()
-	end }
+	return steps
+end
+
+-- First-opening data prewarm (Agio.Prewarm runs the steps, one per frame, out of combat): Agio_History, BrowseIndex and
+-- Top sellers. Runs at most once per session when the Auction House or Browse Auction House opens for the first time.
+local function DataPrewarmSteps(reason, openHouse)
+	local steps = {
+		{ name = "history", run = function(done)
+			if Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
+				Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, reason or "ah.open")
+			end
+			if reason == "ah.open" and Agio.AuctionScanner and type(Agio.AuctionScanner.StartPassiveScan) == "function" then
+				local ahOpen = Agio.AH and type(Agio.AH.GetOpenHouse) == "function" and Agio.AH.GetOpenHouse() ~= nil
+				if ahOpen then
+					Agio.SafeCall("ah", "passive.start", Agio.AuctionScanner.StartPassiveScan)
+				end
+			end
+			done()
+		end },
+	}
 	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
 		steps[#steps + 1] = { name = "browse.index", run = function(done)
 			local BI = Agio.MODULES and Agio.MODULES.BrowseIndex
-			if BI and type(BI.StartPrewarm) == "function" then
-				BI.StartPrewarm(done)
+			if BI and type(BI.StartPrewarm) == "function" and not BI.Peek() then
+				BI.StartPrewarm(function()
+					if BI.Peek() and Agio.Events and Agio.Events.Emit then
+						Agio.Events.Emit("BROWSE_INDEX_CHANGED", 0)
+					end
+					done()
+				end)
 			else
 				done()
 			end
 		end }
-		steps[#steps + 1] = { name = "topsellers", run = function(done)
-			if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers and not Agio.IsNeutralAH() then
-				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows)
-			end
-			done()
-		end }
 	end
+	steps[#steps + 1] = { name = "topsellers", run = function(done)
+		if Agio.PriceEngine and Agio.PriceEngine.WarmTopSellers then
+			if openHouse ~= nil or not Agio.IsNeutralAH() then
+				Agio.PriceEngine.WarmTopSellers(RequestTopSellerRows, openHouse)
+			end
+		end
+		done()
+	end }
 	return steps
+end
+
+local dataPrewarmStarted = false
+StartDataPrewarm = function(reason, openHouse)
+	if dataPrewarmStarted then return false end
+	dataPrewarmStarted = true
+	local function Run()
+		Agio.Prewarm.Run(DataPrewarmSteps(reason, openHouse))
+	end
+	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+		_G.C_Timer.After(0, Run)
+	else
+		Run()
+	end
+	return true
 end
 
 -- The prewarm starts during the loading screen: on PLAYER_LOGIN, or at once when this addon loads after the login
 -- (IsLoggedIn). No fixed wait: every step runs on its own frame (Agio.Prewarm.Run) and is never sent in combat.
--- No step waits for PLAYER_ENTERING_WORLD: the window shell, the item requests, the views and the ranking need no
--- world state (the bag capture reads again on PLAYER_ENTERING_WORLD, and the sell view redraws on that change).
+-- No step waits for PLAYER_ENTERING_WORLD: the window shell, the item requests and the views need no world state
+-- (the bag capture reads again on PLAYER_ENTERING_WORLD, and the sell view redraws on that change).
 local prewarmStarted = false
 local function StartPrewarm()
 	if prewarmStarted then return end
 	prewarmStarted = true
 	Agio.Prewarm.Run(PrewarmSteps())
 end
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
 	if _G.IsLoggedIn and _G.IsLoggedIn() then
 		StartPrewarm()
@@ -1974,16 +2051,20 @@ function AHFrame.OpenBrowse()
 		end, { browse = true })
 	end
 	Timing.Mark("index")
-	-- The price history loads after the window is shown: the chart of a selected item reads it, and it waits for no frame here.
-	local function LoadHistory()
-		if Agio.AH.IsBrowse() then
-			Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.browse")
+	-- The data (price history, browse index and top sellers) is prepared on the first opening in small steps per frame,
+	-- out of combat (Agio.Prewarm.Run). The browse index build starts immediately if missing so loading rows show right away.
+	-- If a previous opening already started the data prewarm, Ensure is a no-op once loaded and retries otherwise.
+	if not StartDataPrewarm("ah.browse", nil) then
+		local function LoadHistory()
+			if Agio.AH.IsBrowse() and Agio.HistoryStore and type(Agio.HistoryStore.Ensure) == "function" then
+				Agio.SafeCall("ah", "history.ensure", Agio.HistoryStore.Ensure, "ah.browse")
+			end
 		end
-	end
-	if _G.C_Timer and type(_G.C_Timer.After) == "function" then
-		_G.C_Timer.After(0, LoadHistory)
-	else
-		LoadHistory()
+		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+			_G.C_Timer.After(0, LoadHistory)
+		else
+			LoadHistory()
+		end
 	end
 	Timing.Mark("history")
 	Timing.Finish()

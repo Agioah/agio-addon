@@ -616,9 +616,11 @@ end
 ---@param range string  "1D" | "7D" | "14D" | "30D" | "60D" | "90D"
 ---@param nowDay number|nil   UTC day key for the daily ranges
 ---@param nowHour number|nil  UTC hour key for the hourly ranges (defaults to the client clock)
----@param fill table[]|nil    pricebook history points { at, lowest, typical } in the unit of the range
+---@param fill table[]|nil        pricebook history points { at, lowest, typical } in the unit of the range
+---@param importFill table[]|nil  optional imported points filling only empty fields (lowestFrom / typicalFrom)
+---@param importFrom string|nil   name of the import addon filling empty fields
 ---@return table[]
-function History.GetSeries(itemKey, range, nowDay, nowHour, fill)
+function History.GetSeries(itemKey, range, nowDay, nowHour, fill, importFill, importFrom)
 	local db = History.EnsureDB()
 	local key = NormalizeKey(itemKey)
 	if not key then
@@ -633,7 +635,7 @@ function History.GetSeries(itemKey, range, nowDay, nowHour, fill)
 		for _, pt in ipairs(DecodeItemHours(series, key)) do
 			own[pt.hour] = pt.typical
 		end
-		return Agio.PriceEngine.BuildHourlySeries(own, fill, range, nowHour)
+		return Agio.PriceEngine.BuildHourlySeries(own, fill, range, nowHour, importFill, importFrom)
 	end
 	local window = DAILY_WINDOWS[range]
 	if not window then
@@ -659,6 +661,26 @@ function History.GetSeries(itemKey, range, nowDay, nowHour, fill)
 			end
 		end
 	end
+	-- Imported points fill only fields that remain empty after own samples and pricebook history.
+	if importFill and #importFill > 0 then
+		for _, pt in ipairs(importFill) do
+			if pt.at >= cutoff and pt.at <= today then
+				local cell = byDay[pt.at]
+				if cell == nil then
+					cell = {}
+					byDay[pt.at] = cell
+				end
+				if cell.lowest == nil and pt.lowest ~= nil then
+					cell.lowest = pt.lowest
+					cell.lowestFrom = importFrom
+				end
+				if cell.typical == nil and pt.typical ~= nil then
+					cell.typical = pt.typical
+					cell.typicalFrom = importFrom
+				end
+			end
+		end
+	end
 	local days = {}
 	for day in pairs(byDay) do
 		days[#days + 1] = day
@@ -675,6 +697,8 @@ function History.GetSeries(itemKey, range, nowDay, nowHour, fill)
 			label = label,
 			lowest = value.lowest,
 			typical = value.typical,
+			lowestFrom = value.lowestFrom,
+			typicalFrom = value.typicalFrom,
 			longTerm = value.longTerm,
 		}
 	end

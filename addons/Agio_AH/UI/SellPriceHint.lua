@@ -1,6 +1,7 @@
 -- The Sell view's price hints: the player's price line ("Tu precio") in the competition list, which marks where the posting
--- lands, and the reason a disabled Publicar gives on hover. The price box opens on the lowest price for sale
--- (SellPlanner.OpeningPrice, #160); nothing here chooses a price or posts an auction.
+-- lands, and the tooltip of Publicar on hover: its action name when the label is hidden, then the reason it is disabled.
+-- The price box opens on the lowest price for sale (SellPlanner.OpeningPrice, #160); nothing here chooses a price or
+-- posts an auction.
 local Agio = _G.Agio or {}
 _G.Agio = Agio
 Agio.UI = Agio.UI or {}
@@ -12,12 +13,14 @@ Agio.UI = Agio.UI or {}
 ---@field _tagFill Texture the tag's solid fill under its edge
 ---@field _tag FontString the tag text (Tu precio)
 ---@field _top number|nil the place the line was last put at (from the list's top)
+---@field _syncSize fun()|nil re-measures the slot height and tag width after font changes
 
 local SellPriceHint = {}
 Agio.UI.SellPriceHint = SellPriceHint
 
 local SLIDE_SEC = 0.22 -- the price line's slide when a competition row copies its price (the prototype's 220 ms)
 local TAG_PAD = 6 -- the padding of the "Tu precio" tag on each side of its text
+local TAG_MIN_H = 16 -- the tag's height at the default text size (#264)
 
 local function Text(key, ...)
 	return Agio.Strings.T("ah", key, ...)
@@ -37,10 +40,10 @@ if Agio.Strings and Agio.Strings.Register then
 	})
 end
 
--- The reason tooltip in use: the frame that shows it. Its reader gives the reason now, or nil when the frame is enabled. A
--- frame that is hidden, or that the pointer leaves, drops it.
+-- The tooltip in use: the frame that shows it. Its readers give its lines now (action name, then reason), or none.
+-- A frame that is hidden, or that the pointer leaves, drops it.
 local reasonOwner = nil
--- The reader of each frame that shows a reason (weak keys: a frame that is gone takes its reader with it).
+-- The readers of each frame that shows a tooltip (weak keys: a frame that is gone takes its readers with it).
 local reasonStates = setmetatable({}, { __mode = "k" })
 
 local function DropReason(frame)
@@ -51,22 +54,32 @@ local function DropReason(frame)
 end
 
 local function ShowReasonFor(frame)
-	local reader = reasonStates[frame]
-	local reason = reader and reader() or nil
-	if not reason then
+	local state = reasonStates[frame]
+	local lines = {}
+	local name = state and state.name and state.name() or nil
+	if name then
+		lines[#lines + 1] = name
+	end
+	local reason = state and state.reason and state.reason() or nil
+	if reason then
+		lines[#lines + 1] = reason
+	end
+	if #lines == 0 then
 		DropReason(frame)
 		return
 	end
 	reasonOwner = frame
-	Agio.Theme.Tooltip.ShowLines(frame, { reason })
+	Agio.Theme.Tooltip.ShowLines(frame, lines)
 end
 
 --- Makes `frame` show the reason it is disabled while the pointer is over it; enabled, it shows nothing. `reason` is a function
---- returning the reason text or nil, read at each show. Hooks only: the frame keeps its own scripts (a button keeps its look).
+--- returning the reason text or nil, read at each show. `name` (optional) returns the action name, shown first, or nil
+--- when there is none to show (the frame keeps its visible label). Hooks only: the frame keeps its own scripts.
 ---@param frame Frame
 ---@param reason fun(): string|nil
-function SellPriceHint.BindReason(frame, reason)
-	reasonStates[frame] = reason
+---@param name (fun(): string|nil)|nil
+function SellPriceHint.BindReason(frame, reason, name)
+	reasonStates[frame] = { reason = reason, name = name }
 	frame:HookScript("OnEnter", function(self)
 		ShowReasonFor(self)
 	end)
@@ -92,18 +105,24 @@ function SellPriceHint.RefreshReason()
 	end
 end
 
---- The player's price line ("Tu precio") of the competition list, one list row tall: a 1 px accent rule across the row and
---- a small tag. The whole row takes the pointer for its wheel, which scrolls the list it sits in; it takes no click. It covers
---- its own slot only, so the offers beside it keep their clicks and tooltips. `parent` is the competition box; the caller
---- places it with PlaceHereLine.
+--- Height of the thin "Tu precio" slot (#264), which the tag fills: 16 px at the default text size (and the smaller one),
+--- then one more px per step of the text size, as the tag's text grows. It reads only the text size, so the list lays its
+--- rows out with the same height before and after the line is first drawn.
+---@return number
+function SellPriceHint.HereLineHeight()
+	return TAG_MIN_H + math.max(0, Agio.Theme.Text.FontOffset() - 1)
+end
+
+--- The player's price line ("Tu precio") of the competition list: a thin slot exactly as tall as its tag (#264),
+--- with a 1 px accent rule running through its middle and the tag filling it (no extra space above or below).
+--- The slot takes the pointer for its wheel, which scrolls the list it sits in; it takes no click and shows no tooltip.
+--- `parent` is the competition box; the caller places it with PlaceHereLine.
 ---@param parent Frame
----@param rowH number
 ---@return AHHintLine line
-function SellPriceHint.CreateHereLine(parent, rowH)
+function SellPriceHint.CreateHereLine(parent)
 	local Theme = Agio.Theme
 	local line = CreateFrame("Frame", nil, parent)
 	---@cast line AHHintLine
-	line:SetHeight(rowH)
 	line:EnableMouse(true)
 	line:EnableMouseWheel(true)
 	line:SetScript("OnMouseWheel", function(_, delta)
@@ -117,11 +136,9 @@ function SellPriceHint.CreateHereLine(parent, rowH)
 	line._rule:SetHeight(1)
 	line._rule:SetPoint("LEFT", line, "LEFT", 0, 0)
 	line._rule:SetPoint("RIGHT", line, "RIGHT", 0, 0)
-	line._rule:SetPoint("TOP", line, "TOP", 0, -math.floor(rowH / 2))
 	local acc = Theme.Token("acc")
 	Theme.Color(line._rule, "acc", acc[1], acc[2], acc[3], 1)
 	line._tagBox = CreateFrame("Frame", nil, line)
-	line._tagBox:SetHeight(16)
 	line._tagBox:SetPoint("LEFT", line, "LEFT", 8, 0)
 	Theme.Paint(line._tagBox, "badge.acc", { outline = true })
 	-- The prototype's .sl-here span has a solid panel fill under its accent edge: the rule does not show through the tag.
@@ -137,7 +154,21 @@ function SellPriceHint.CreateHereLine(parent, rowH)
 	line._tag:SetText(Text("sell_here_tag"))
 	local text = Theme.Token("text")
 	line._tag:SetTextColor(text[1], text[2], text[3], 1)
-	line._tagBox:SetWidth((Theme.MeasureText(line._tag, 60) or 60) + 2 * TAG_PAD)
+	local function SyncSize()
+		local h = SellPriceHint.HereLineHeight()
+		line:SetHeight(h)
+		line._tagBox:SetHeight(h)
+		line._rule:ClearAllPoints()
+		line._rule:SetPoint("LEFT", line, "LEFT", 0, 0)
+		line._rule:SetPoint("RIGHT", line, "RIGHT", 0, 0)
+		line._rule:SetPoint("TOP", line, "TOP", 0, -math.floor(h / 2))
+		line._tagBox:SetWidth((Theme.MeasureText(line._tag, 60) or 60) + 2 * TAG_PAD)
+	end
+	SyncSize()
+	line._syncSize = SyncSize
+	if Theme.OnFontsChanged then
+		Theme.OnFontsChanged(SyncSize)
+	end
 	return line
 end
 

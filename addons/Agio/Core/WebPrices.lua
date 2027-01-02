@@ -140,6 +140,11 @@ local function Validate(tbl)
 	return true, nil
 end
 
+-- The houses in use changed: the market provider chooses the source of each house again.
+local function EmitChange()
+	Agio.Events.Emit(Agio.Contracts.EVENTS.PRICEBOOK_PUBLISHED, { kind = "web" })
+end
+
 local function MatchesScope(tbl, region, ruleset)
 	return LowerString(tbl.region) == region and LowerString(tbl.ruleset) == ruleset
 end
@@ -191,6 +196,7 @@ function WebPrices.Add(tbl)
 	if scopeRegion and scopeRuleset then
 		if MatchesScope(tbl, scopeRegion, scopeRuleset) and faction then
 			activeHouses[faction] = tbl
+			EmitChange()
 		end
 	else
 		pending[#pending + 1] = tbl
@@ -227,7 +233,14 @@ function WebPrices.ApplyScope(region, ruleset)
 		end
 	end
 	pending = {}
+	local changed = false
+	for faction in pairs(VALID_FACTIONS) do
+		changed = changed or activeHouses[faction] ~= nextActive[faction]
+	end
 	activeHouses = nextActive
+	if changed then
+		EmitChange()
+	end
 
 	FlushNotices()
 	if hadValidFile and next(activeHouses) == nil and not notifiedOtherRealm then
@@ -265,8 +278,9 @@ end
 --- Reads and lazily decodes one item row from `faction`'s web house table.
 ---@param faction string|nil
 ---@param itemKey string|number|table
+---@param exact boolean|nil  when true, a variant without its own row returns nil instead of the plain item
 ---@return table|nil
-function WebPrices.ReadItem(faction, itemKey)
+function WebPrices.ReadItem(faction, itemKey, exact)
 	local tbl = WebPrices.GetHouse(faction)
 	if not tbl then
 		return nil
@@ -274,7 +288,7 @@ function WebPrices.ReadItem(faction, itemKey)
 	local items = tbl.items
 	local idStr, suffixStr
 	if type(itemKey) == "string" then
-		idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
+		idStr, suffixStr = itemKey:match("^i:(%d+):(%-?%d+)")
 		if not idStr then
 			idStr = itemKey:match("^i:(%d+)")
 		end
@@ -286,10 +300,18 @@ function WebPrices.ReadItem(faction, itemKey)
 	end
 	local raw = nil
 	local suffix = tonumber(suffixStr)
-	if suffix and suffix > 0 then
+	if suffix and suffix ~= 0 then
 		raw = items[idStr .. ":" .. tostring(math.floor(suffix))]
+		if exact == true then
+			if raw == nil then
+				return nil
+			end
+		else
+			raw = raw or items[tonumber(idStr)] or items[idStr]
+		end
+	else
+		raw = items[tonumber(idStr)] or items[idStr]
 	end
-	raw = raw or items[tonumber(idStr)] or items[idStr]
 	if raw == nil then
 		return nil
 	end

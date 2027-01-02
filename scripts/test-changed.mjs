@@ -39,9 +39,14 @@ const MODULE_TEST_PREFIXES = new Map([
     "Agio_History",
     ["history_", "hourly_history", "chart_", "pricebook_history_reader"],
   ],
-  ["Agio_Prices", ["price_", "pricebook_", "latest_price"]],
+  ["Agio_HistoryCopy", ["saved_prices"]],
+  [
+    "Agio_Prices",
+    ["price_", "pricebook_", "latest_price", "saved_prices", "house_source"],
+  ],
   ["Agio_Houses", ["house_"]],
   ["Agio_Realms", ["realm_", "house_"]],
+  ["Agio_Import", ["import_"]],
 ]);
 
 function normalizePath(p) {

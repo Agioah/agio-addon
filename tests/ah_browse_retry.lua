@@ -274,7 +274,8 @@ return function(Test, AssertEq, AssertTrue)
 	Test("T1 Throttled browse: refused by the gate, parked silently with the waiting label and no timer", function()
 		Begin(false)
 		local root, _, edits = BuildBuy()
-		local before = client.timers
+		local afterBefore = #client.afters
+		local watchdogsBefore = #client.watchdogs
 		PressEnter(edits)
 		AssertEq(#client.sent, 0, "nothing is sent while throttled")
 		AssertEq(#captured.toasts, 0, "no toast")
@@ -285,7 +286,16 @@ return function(Test, AssertEq, AssertTrue)
 		local label = loading[#loading]
 		AssertEq(label.active, true, "the waiting label is on")
 		AssertEq(label.text, "Waiting for the auction house to be ready...", "the en waiting label")
-		AssertEq(client.timers, before, "parking arms no timer")
+		-- Parking arms no delay/retry timer (only the gate's 0.25 s poll; a 0 s frame yield from KnownBrowse may run when alone).
+		local delayTimers = 0
+		for i = afterBefore + 1, #client.afters do
+			local sec = client.afters[i].sec
+			if sec ~= 0 and sec ~= Agio.AH.Gate.PARK_POLL_SECONDS then
+				delayTimers = delayTimers + 1
+			end
+		end
+		AssertEq(delayTimers, 0, "parking arms no timer")
+		AssertEq(#client.watchdogs, watchdogsBefore, "parking arms no watchdog")
 		root:CancelParkedQuery("ah_closed")
 		End()
 	end)
@@ -485,7 +495,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("T18 Event ownership: the Buy view does not register the client event; the core registers it and emits AH_THROTTLE_READY", function()
-		local buy = ReadSource("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local core = ReadSource("Agio_AH/Modules/Services/AuctionBuyService.lua")
 		AssertEq(buy:find("RegisterWoWEvent(\"AUCTION_HOUSE_THROTTLED_SYSTEM_READY\"", 1, true), nil, "the Buy view registers nothing for it")
 		AssertTrue(core:find("RegisterWoWEvent(\"AUCTION_HOUSE_THROTTLED_SYSTEM_READY\"", 1, true) ~= nil, "the core registers the client event")
@@ -1158,7 +1168,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("PP3 The post-purchase callback never queries, buys, re-quotes, posts or shows a toast itself", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		local body = view:match("local function AfterPurchaseDone%(%)(.-)\n\tend")
 		AssertTrue(body ~= nil, "AfterPurchaseDone is found")
 		for _, name in ipairs({ "RunQuery", "SearchItem", "Browse", "PlaceBid", "StartCommoditiesPurchase",
@@ -1725,18 +1735,50 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("ST10 A parked search that outlives the park timeout is lost with park_timeout; parked and its reason are kept", function()
+	Test("ST10 A parked search stuck throttled past 8 s tries once: when refused, lost with park_timeout; parked and reason kept", function()
 		WithSearchFixture(false, function(fx)
+			local origSearch = Agio.AH.Query.SearchItem
+			local first = true
+			local attempts = 0
+			Agio.AH.Query.SearchItem = function(itemKey, ...)
+				if first then
+					first = false
+					-- First call runs through the real gate so it parks as throttled.
+					return origSearch(itemKey, ...)
+				end
+				attempts = attempts + 1
+				-- Simulate the single stuck retry still being refused by the client.
+				return false, Agio.Enums.PurchaseRefusal.THROTTLED
+			end
 			fx.Select(2589)
 			Advance(Agio.AH.Gate.PARK_TIMEOUT_SECONDS + 1)
 			AssertEq(RunTimer(Agio.AH.Gate.PARK_POLL_SECONDS), true, "the safety poll runs")
+			Agio.AH.Query.SearchItem = origSearch
+			AssertEq(attempts, 1, "tried once at 8 s even when click was first observer (#219)")
 			local lost = Events("search.timing.lost")
 			AssertEq(#lost, 1, "one lost line")
 			AssertEq(lost[1].data.reason, "park_timeout", "the reason")
 			AssertEq(lost[1].data.parked, true, "it was parked")
 			AssertEq(lost[1].data.parkReason, "throttled", "the park reason")
 			AssertEq(lost[1].data.sent, false, "never sent")
-			AssertEq(#client.sent, 0, "no query was sent")
+			AssertEq(#client.sent, 0, "no query was accepted")
+		end)
+	end)
+
+	Test("ST10b A parked search stuck throttled past 8 s tries once: when accepted and answered, sent once and drawn", function()
+		WithSearchFixture(false, function(fx)
+			fx.Select(2589)
+			Advance(Agio.AH.Gate.PARK_TIMEOUT_SECONDS + 1)
+			AssertEq(RunTimer(Agio.AH.Gate.PARK_POLL_SECONDS), true, "the safety poll runs")
+			AssertEq(#client.sent, 1, "tried and sent once at 8 s (#219)")
+			Advance(0.2)
+			fx.ShowOffers()
+			local rows = Events("search.timing")
+			AssertEq(#rows, 1, "one timing record when answered")
+			AssertEq(rows[1].data.parked, true, "it was parked")
+			AssertEq(rows[1].data.reason, "throttled", "the park reason")
+			AssertEq(Count("search.timing.lost"), 0, "no lost line when answered")
+			AssertEq(#client.sent, 1, "never sent a second time")
 		end)
 	end)
 
@@ -1832,7 +1874,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("ST15 Every selected-item search goes through the timed path: no bare SearchItem query in the Buy view", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(select(2, view:gsub('RunQuery%("search"', "")), 1, "the one RunQuery(search) is the timed helper")
 		local count = 0
 		for _ in view:gmatch("RunSearchTimed%(\"[%w_]+\"") do count = count + 1 end
@@ -2408,12 +2450,12 @@ return function(Test, AssertEq, AssertTrue)
 		if not ok then error(err, 0) end
 	end)
 
-	Test("TS6 Opening the AH warms the open house ranking (including neutral); login prewarm stays own-house only", function()
+	Test("TS6 Opening the AH warms the open house ranking (including neutral); login prewarm skips top sellers", function()
 		local frame = ReadSource("Agio_AH/UI/AHFrame.lua")
 		AssertTrue(frame:find("WarmTopSellers(RequestTopSellerRows, openHouse)", 1, true) ~= nil,
 			"opening the AH warms the open house ranking")
-		AssertTrue(frame:find("WarmTopSellers and not Agio.IsNeutralAH() then", 1, true) ~= nil,
-			"login prewarm stays own-house only")
+		AssertTrue(frame:find("if openHouse ~= nil or not Agio.IsNeutralAH() then", 1, true) ~= nil,
+			"first-opening data prewarm stays own-house only when openHouse is nil")
 	end)
 
 	Test("TS10 House change to neutral while warm-up runs: GetTopSellers is not called, own rows clear, loading shows, then rows fill", function()

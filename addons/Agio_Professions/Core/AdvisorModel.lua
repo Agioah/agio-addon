@@ -1255,16 +1255,10 @@ function AdvisorModel.FilterUnknownRows(rows, query)
 	if type(rows) ~= "table" then
 		return {}
 	end
-	local parts = Agio.ItemMatch.Parse(query)
-	local out = {}
-	for i = 1, #rows do
-		local r = rows[i]
-		local matchQ = Agio.ItemMatch.Matches(r.name, parts) or Agio.ItemMatch.Matches(r.source, parts)
-		if matchQ then
-			out[#out + 1] = r
-		end
-	end
-	return out
+	local matcher = Agio.ItemMatch
+	return matcher.FilterWide(rows, query, function(r, parts, allowFuzzy)
+		return matcher.MatchesWide(r.name, parts, allowFuzzy) or matcher.MatchesWide(r.source, parts, allowFuzzy)
+	end)
 end
 
 return AdvisorModel

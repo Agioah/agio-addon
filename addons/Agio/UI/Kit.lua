@@ -1256,6 +1256,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "El juego bloqueó la compra; no se compró nada.",
 			en = "The game blocked the purchase; nothing was bought.",
 		},
+		post_blocked = {
+			es = "El juego bloqueó la publicación; no se publicó nada.",
+			en = "The game blocked the posting; nothing was posted.",
+		},
+		cancel_blocked = {
+			es = "El juego bloqueó la cancelación; no se canceló nada.",
+			en = "The game blocked the cancellation; nothing was cancelled.",
+		},
 		price_changed = {
 			es = "El precio cambió.",
 			en = "The price changed.",
@@ -1324,6 +1332,14 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "La oferta ya no está disponible.",
 			en = "The offer is no longer available.",
 		},
+		stale_quote = {
+			es = "La cotización ya no es válida. Vuelve a consultar el objeto.",
+			en = "The quote is no longer valid. Check the item again.",
+		},
+		row_unconfirmed = {
+			es = "No se pudo confirmar si la oferta sigue en venta. Pulsa R.",
+			en = "Could not confirm whether the offer is still for sale. Press R.",
+		},
 		sniper_stopped_busy = {
 			es = "Sniper detenido: hay una operación en curso.",
 			en = "Sniper stopped: an operation is in progress.",
@@ -1356,7 +1372,8 @@ end
 -- like every other refusal. Any other key is `warn`.
 local REFUSAL_SEVERITY = {
 	call_failed = "error", unconfirmed = "error", buy_blocked = "error",
-	post_rejected = "error", post_unconfirmed = "error", post_error = "error", cancel_failed = "error",
+	post_rejected = "error", post_unconfirmed = "error", post_error = "error", post_blocked = "error",
+	cancel_failed = "error", cancel_blocked = "error",
 }
 
 local BUSY_KIND_KEYS = {
@@ -2958,7 +2975,7 @@ end
 Agio.UI.CreateSlimScrollBar = Kit.CreateSlimScrollBar
 
 ---@param parent Frame
----@param opts table|nil { barWidth = number, wheelStep = number, onScroll = fun(offset: number) }
+---@param opts table|nil { barWidth = number, wheelStep = number, chainWheel = boolean, onScroll = fun(offset: number) }
 ---@return AgioKitScrollContainer|nil container, ScrollFrame|nil scrollFrame, Frame|nil scrollChild, AgioSlimScrollBar|nil scrollBar
 function Kit.CreateSlimScrollFrame(parent, opts)
 	if not parent or not _G.CreateFrame then
@@ -2967,6 +2984,7 @@ function Kit.CreateSlimScrollFrame(parent, opts)
 	local cfg = type(opts) == "table" and opts or {}
 	local barW = tonumber(cfg.barWidth) or 5
 	local wheelStep = tonumber(cfg.wheelStep) or 32
+	local chainWheel = cfg.chainWheel == true
 	local barReserve = barW + 1
 
 	---@class AgioKitScrollContainer: Frame
@@ -3012,11 +3030,38 @@ function Kit.CreateSlimScrollFrame(parent, opts)
 		scrollFrame:SetVerticalScroll(scrollBar:GetOffset())
 	end
 
+	local function ForwardWheel(delta)
+		---@type table|nil
+		local p = container.GetParent and container:GetParent() or nil
+		while p do
+			local getType = p.GetObjectType
+			local isScroll = (type(getType) == "function" and getType(p) == "ScrollFrame") or type(p.SetVerticalScroll) == "function"
+			if isScroll then
+				local onWheel = p.GetScript and p:GetScript("OnMouseWheel")
+				if onWheel then
+					onWheel(p, delta)
+					return
+				end
+			end
+			local getParent = p.GetParent
+			p = type(getParent) == "function" and getParent(p) or nil
+		end
+	end
+
 	scrollFrame:SetScript("OnMouseWheel", function(_, delta)
-		if scrollBar:GetMaxOffset() <= 0 then
+		local maxOffset = scrollBar:GetMaxOffset()
+		if maxOffset <= 0 then
+			if chainWheel then
+				ForwardWheel(delta)
+			end
 			return
 		end
-		scrollBar:SetOffset(scrollBar:GetOffset() - (delta * wheelStep))
+		local offset = scrollBar:GetOffset()
+		if chainWheel and ((delta > 0 and offset <= 0) or (delta < 0 and offset >= maxOffset)) then
+			ForwardWheel(delta)
+			return
+		end
+		scrollBar:SetOffset(offset - (delta * wheelStep))
 	end)
 	container:SetScript("OnSizeChanged", function()
 		SyncLayout()

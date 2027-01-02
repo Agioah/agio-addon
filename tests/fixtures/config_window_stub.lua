@@ -62,9 +62,18 @@ return fn(...)
 	end
 end
 function M:RegisterEvent(event) self.__events[event] = true end
+-- As the client: a show that changes nothing on screen runs no OnShow, and a frame that comes on screen runs its own and then
+-- the one of every shown child.
+local function RunOnShow(frame)
+	if frame.__scripts.OnShow then frame.__scripts.OnShow(frame) end
+	for _, child in ipairs(frame.__children) do
+		if child.__shown then RunOnShow(child) end
+	end
+end
 function M:Show()
+	if self.__shown then return end
 	self.__shown = true
-	if self.__scripts.OnShow then self.__scripts.OnShow(self) end
+	if self:IsVisible() then RunOnShow(self) end
 end
 function M:Hide()
 	self.__shown = false
@@ -94,7 +103,23 @@ function M:GetObjectType() return self.__type end
 function M:IsObjectType(t) return self.__type == t end
 function M:GetParent() return self.__parent end
 function M:GetName() return self.__name end
-function M:GetChildren() return unpack(self.__children) end
+-- As the client, when a test asks for it (Fixture.ClientRegions): texts and textures are regions, not children.
+local clientRegions = false
+local REGION = { FontString = true, Texture = true, MaskTexture = true }
+local function Split(frame, regions)
+	local out = {}
+	for _, child in ipairs(frame.__children) do
+		if (REGION[child.__type] == true) == regions then out[#out + 1] = child end
+	end
+	return unpack(out)
+end
+function M:GetChildren()
+	if clientRegions then return Split(self, false) end
+	return unpack(self.__children)
+end
+function M:GetRegions()
+	if clientRegions then return Split(self, true) end
+end
 function M:GetNumChildren() return #self.__children end
 function M:GetFrameLevel() return 1 end
 function M:GetScale() return 1 end
@@ -237,6 +262,10 @@ Fixture.Subtree = Subtree
 Fixture.ShownUnder = ShownUnder
 Fixture.VisibleTexts = VisibleTexts
 Fixture.FindText = FindText
-function Fixture.Reset() created = {} end
+function Fixture.ClientRegions(on) clientRegions = on == true end
+function Fixture.Reset()
+	created = {}
+	clientRegions = false
+end
 
 return Fixture

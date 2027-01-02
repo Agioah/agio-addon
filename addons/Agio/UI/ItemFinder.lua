@@ -41,6 +41,8 @@ local ICON = 28
 local ROW_TEXT_LEFT = 8 + ICON + 10
 local SCROLL_BAR_W = 8
 local MAX_CANDIDATES = 200
+local MAX_FUZZY_POOL = 5000 -- measured with luajit -joff: <= 3 ms worst case at 5,000 items (keeps a frame under 5 ms)
+Finder.MAX_FUZZY_POOL = MAX_FUZZY_POOL
 local TOP_FRACTION = 0.15
 local REFRESH_DELAY = 0.2
 local TYPING_DELAY = 0.12
@@ -105,6 +107,9 @@ end
 ---@return string
 function Finder.Fold(text)
 	local s = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if Agio.ItemMatch and Agio.ItemMatch.NormalizeWide then
+		return Agio.ItemMatch.NormalizeWide(s)
+	end
 	if Agio.ItemMatch and Agio.ItemMatch.Normalize then
 		return Agio.ItemMatch.Normalize(s)
 	end
@@ -131,25 +136,54 @@ end
 ---@param entries table[]
 ---@return table[] owned  the matching owned entries, in the order of the panel
 function Finder.Rank(query, entries)
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(query) or nil
+	local matcher = Agio.ItemMatch
+	local useWide = matcher ~= nil and matcher.ParseWide ~= nil and matcher.MatchesWideFolded ~= nil
+	local wideParts = useWide and matcher.ParseWide(query) or nil
+	local parts = (not useWide and matcher) and matcher.Parse(query) or nil
 	local key = Finder.Fold(query)
-	local blank = (parts and #parts == 0) or (not parts and key == "")
+	local blank = (wideParts and #wideParts == 0) or (parts and #parts == 0) or (not wideParts and not parts and key == "")
 	local owned = {}
+	local ranks = (wideParts and wideParts.fullQuery) and {} or nil
 	for i = 1, #entries do
 		local e = entries[i]
 		local ok = (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name)
+		local cls = nil
 		if ok and not blank then
-			if parts then
-				ok = Agio.ItemMatch.Matches(e.name, parts)
+			if useWide and wideParts then
+				cls = matcher.ClassifyWideFolded(Finder.Fold(e.name), wideParts, false)
+				ok = cls ~= nil
+			elseif parts then
+				ok = matcher.Matches(e.name, parts)
 			else
 				ok = string.find(e.folded or Finder.Fold(e.name), key, 1, true) ~= nil
 			end
 		end
 		if ok then
 			owned[#owned + 1] = e
+			if ranks and cls ~= nil then
+				ranks[e] = cls
+			end
+		end
+	end
+	-- Fuzzy fallback only when nothing else matched and the pool fits within the frame budget (MAX_FUZZY_POOL).
+	if #owned == 0 and not blank and useWide and wideParts and wideParts.hasFuzzy and #entries <= MAX_FUZZY_POOL then
+		for i = 1, #entries do
+			local e = entries[i]
+			if (e.units or 0) > 0 and not Finder.IsPlaceholderName(e.name) then
+				local cls = matcher.ClassifyWideFolded(Finder.Fold(e.name), wideParts, true)
+				if cls then
+					owned[#owned + 1] = e
+					if ranks then
+						ranks[e] = cls
+					end
+				end
+			end
 		end
 	end
 	table.sort(owned, function(a, b)
+		if ranks and ranks[a] ~= ranks[b] then
+			return (ranks[a] or 9) < (ranks[b] or 9)
+		end
 		if a.name ~= b.name then
 			return a.name < b.name
 		end
@@ -397,54 +431,84 @@ local function PoolAddLoaded(id)
 	return false
 end
 
---- A query that is one plain part: no ";" and no synonym alternative (Agio.ItemMatch.Parse gives one part). Only such a
---- query narrows the matches of a shorter query it starts with. A synonym widens the match: "lingot" matches no name,
---- but "lingote" also searches "barra", so the names of "Barra" are not among the matches of "lingot".
-local function IsPlainQuery(key, parts)
-	return type(key) == "string" and parts ~= nil and #parts == 1 and not key:find(";", 1, true)
+--- True only when every item matching `nextParts` (without fuzzy) is guaranteed to have matched `prevParts`.
+--- Rejects multi-part queries, variants/synonyms, and cases where a connecting word is dropped ("x d" -> "x de").
+---@param prevParts AgioWideQuery|nil
+---@param nextParts AgioWideQuery
+---@param key string
+---@return boolean
+local function IsStricterWide(prevParts, nextParts, key)
+	if not prevParts or #prevParts ~= 1 or #nextParts ~= 1 or key:find("[;,]") then
+		return false
+	end
+	local prevWords = prevParts[1].words
+	local nextWords = nextParts[1].words
+	for i = 1, #prevWords do
+		if prevWords[i].variants then
+			return false
+		end
+	end
+	for j = 1, #nextWords do
+		if nextWords[j].variants then
+			return false
+		end
+	end
+	for i = 1, #prevWords do
+		local pw = prevWords[i].w
+		local covered = false
+		for j = 1, #nextWords do
+			if nextWords[j].w:find(pw, 1, true) ~= nil then
+				covered = true
+				break
+			end
+		end
+		if not covered then
+			return false
+		end
+	end
+	return true
 end
 
---- The pool items whose name matches the query through Agio.ItemMatch (parts split on ";"). A plain query that extends
---- the previous plain query only narrows the previous matches. Owned items always stay; of the rest, names that start with a
---- query part come first and at most MAX_CANDIDATES are kept, so a short query stays cheap on every keystroke.
+--- The pool items whose name matches the query through Agio.ItemMatch. Narrowing reuses previous results only when
+--- IsStricterWide proves the new parsed query is at least as strict as the previous non-fuzzy query.
 local function Matches(key)
 	if state.poolDirty or not state.pool then
 		BuildPool()
 	end
-	local parts = Agio.ItemMatch and Agio.ItemMatch.Parse(key)
-	if parts and #parts == 0 then
+	local matcher = Agio.ItemMatch
+	local wideParts = matcher.ParseWide(key)
+	if #wideParts == 0 then
 		return {}
 	end
-	local plain = IsPlainQuery(key, parts)
 	local source = state.pool or {}
 	local lastMatches = state.lastMatches
-	if plain and state.lastPlain and state.lastKey and lastMatches and not state.lastCapped
-		and type(state.lastKey) == "string" and key:sub(1, #state.lastKey) == state.lastKey then
+	if not state.lastUsedFuzzy and lastMatches and not state.lastCapped
+		and IsStricterWide(state.lastParts, wideParts, key) then
 		source = lastMatches
 	end
 	state.lastScanned = #source
 	local keep, prefix, inner = {}, {}, {}
-	for _, p in ipairs(source) do
-		local at = nil
-		if parts then
-			for pi = 1, #parts do
-				local pos = string.find(p.folded, parts[pi], 1, true)
-				if pos and (not at or pos < at) then
-					at = pos
+	local function ScanPass(allowFuzzy)
+		for _, p in ipairs(source) do
+			local cls = matcher.ClassifyWideFolded(p.folded, wideParts, allowFuzzy)
+			if cls then
+				if state.owned[p.id] then
+					keep[#keep + 1] = p
+				elseif cls <= 1 then
+					prefix[#prefix + 1] = p
+				else
+					inner[#inner + 1] = p
 				end
 			end
-		else
-			at = string.find(p.folded, key, 1, true)
 		end
-		if at then
-			if state.owned[p.id] then
-				keep[#keep + 1] = p
-			elseif at == 1 then
-				prefix[#prefix + 1] = p
-			else
-				inner[#inner + 1] = p
-			end
-		end
+	end
+	ScanPass(false)
+	local usedFuzzy = false
+	if #keep == 0 and #prefix == 0 and #inner == 0 and wideParts.hasFuzzy
+		and #(state.pool or {}) <= MAX_FUZZY_POOL then
+		usedFuzzy = true
+		source = state.pool or {}
+		ScanPass(true)
 	end
 	local capped = false
 	for _, list in ipairs({ prefix, inner }) do
@@ -456,7 +520,7 @@ local function Matches(key)
 			keep[#keep + 1] = list[i]
 		end
 	end
-	state.lastKey, state.lastMatches, state.lastCapped, state.lastPlain = key, keep, capped, plain
+	state.lastKey, state.lastParts, state.lastMatches, state.lastCapped, state.lastUsedFuzzy = key, wideParts, keep, capped, usedFuzzy
 	return keep
 end
 

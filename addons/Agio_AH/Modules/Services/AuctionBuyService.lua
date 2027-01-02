@@ -460,7 +460,7 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 		-- `buyout` while `price` stays the unit price for its thresholds.
 		buyout = tonumber(offer and (offer.buyout or offer.price)) or tonumber(buyout),
 	}
-	local live = Agio.AH.Query.GetLiveAuctionRow(offer, itemKey)
+	local live, liveComplete = Agio.AH.Query.GetLiveAuctionRow(offer, itemKey)
 	-- `itemKey` may arrive as the client's key table (live read); accounting wants the string key.
 	local accountKey = type(itemKey) == "string" and itemKey
 		or (type(offer) == "table" and offer.key)
@@ -478,7 +478,18 @@ function Buy.BuySingle(auctionID, buyout, itemKey, name, qty, offer, onComplete)
 			expectedBuyout = expected.buyout,
 			liveBuyout = live and live.buyoutAmount or nil,
 			liveQuantity = live and live.quantity or nil,
+			complete = liveComplete,
 		})
+		-- A lot missing from complete results is OFFER_GONE; when results are incomplete it could not be confirmed
+		-- (ROW_UNCONFIRMED). Both mark the list stale and show exactly one toast (AHModals.ShowRefusal skips both).
+		if reason == "no_live_row" then
+			local refusal = (liveComplete == false) and Refusal.ROW_UNCONFIRMED or Refusal.OFFER_GONE
+			Buy.MarkListStale(refusal)
+			if Agio.Kit and type(Agio.Kit.ShowRefusal) == "function" then
+				Agio.Kit.ShowRefusal(refusal)
+			end
+			return false, refusal
+		end
 		return false, Refusal.ABORTED
 	end
 	local gateOk, refusal = Gate.CanSend("bid")

@@ -353,9 +353,12 @@ Add("ah_buy_rows", "t_ah_buy_rows", function(ctx)
 end)
 
 Add("ah_buy_offers", "t_ah_buy_offers", function(ctx)
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
 	ctx.swap(Agio.PriceDownload, "RangeDownloaded", function() return true end)
 	BuyOffersScreen(ctx, false)
 	SideChartOnRange(ctx, "30D")
+	_G.C_Timer = timer
 end)
 
 Add("ah_buy_empty", "t_ah_buy_empty", function(ctx)
@@ -379,14 +382,14 @@ Add("ah_buy_empty", "t_ah_buy_empty", function(ctx)
 	end
 end)
 
-Add("ah_sell_tab", "t_ah_sell", function(ctx)
+local function SetupSellTab(ctx)
 	if AHWindow(ctx) == nil then
-		return
+		return false
 	end
 	local Post = Agio.AH and Agio.AH.Post
 	if not (Post and Post.ScanSellableBags) then
 		ctx.notice("n_sell_bags")
-		return
+		return false
 	end
 	-- The bags of the test are sample stacks: the real bags are not read. The tab selects the first stack itself.
 	local bags = Fixtures.BagItems()
@@ -461,6 +464,109 @@ Add("ah_sell_tab", "t_ah_sell", function(ctx)
 			view:Refresh()
 		end
 	end)
+	return true
+end
+
+local function SetupSellWidth(ctx, w, col1Ratio)
+	local frame = ahWindow
+	if not (frame and frame.SetSize and frame.GetWidth) then
+		return
+	end
+	local ow, oh = frame:GetWidth(), frame:GetHeight()
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or nil
+	local oldRatio = layout and layout.col1Ratio or nil
+	if col1Ratio and Agio.Config and Agio.Config.SaveLayout then
+		Agio.Config.SaveLayout("ah", { col1Ratio = col1Ratio })
+		if Agio.Events and Agio.Events.Emit then
+			Agio.Events.Emit("AH_LAYOUT_RESET")
+		end
+	end
+	frame:SetSize(w, oh or 680)
+	ctx.onClose(function()
+		if col1Ratio and Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { col1Ratio = oldRatio })
+			if Agio.Events and Agio.Events.Emit then
+				Agio.Events.Emit("AH_LAYOUT_RESET")
+			end
+		end
+		frame:SetSize(ow, oh)
+	end)
+end
+
+local function FindButtonByText(root, label)
+	if not root or not label then
+		return nil
+	end
+	local queue = { root }
+	local head = 1
+	while head <= #queue do
+		local node = queue[head]
+		head = head + 1
+		local text = node._label and type(node._label.GetText) == "function" and node._label:GetText()
+			or (type(node.GetText) == "function" and node:GetText() or nil)
+		if text == label and type(node.GetScript) == "function" and node:GetScript("OnClick") then
+			return node
+		end
+		if type(node.GetChildren) == "function" then
+			local kids = { node:GetChildren() }
+			for i = 1, #kids do
+				queue[#queue + 1] = kids[i]
+			end
+		end
+	end
+	return nil
+end
+
+Add("ah_sell_tab", "t_ah_sell", function(ctx)
+	SetupSellTab(ctx)
+end)
+
+Add("ah_sell_post_text", "t_ah_sell_post_text", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	-- Narrowed as a player does (window width and bag column) so the Spanish label fits without its icon (the shorter
+	-- English one keeps it).
+	SetupSellWidth(ctx, 1125, 0.23)
+end)
+
+Add("ah_sell_post_icon", "t_ah_sell_post_icon", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	-- Narrowed as a player does (window width and bag column) so the post button shows the icon only (30 px square).
+	SetupSellWidth(ctx, 1080, 0.24)
+end)
+
+Add("ah_sell_post_icon_confirm", "t_ah_sell_post_icon_confirm", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	SetupSellWidth(ctx, 1085, 0.24)
+	local view = AHView("sell")
+	if not view then
+		return
+	end
+	-- Select Illusion Dust (16204), whose NPC sell price beats the market, so clicking Post arms Confirm without posting.
+	local bags = type(view.GetBagItems) == "function" and view:GetBagItems() or {}
+	for i = 1, #bags do
+		local it = bags[i]
+		if it and (it.id == 16204 or it.itemID == 16204) then
+			if type(view.SelectItemForTests) == "function" then
+				view:SelectItemForTests(it)
+			end
+			break
+		end
+	end
+	local postLabel = Agio.Strings and Agio.Strings.T("ah", "sell_post") or "Publicar"
+	local btn = FindButtonByText(view, postLabel)
+	local onClick = btn and btn:GetScript("OnClick") or nil
+	if onClick then
+		onClick(btn, "LeftButton")
+		if Agio.Kit and type(Agio.Kit.ClearToasts) == "function" then
+			Agio.Kit.ClearToasts()
+		end
+	end
 end)
 
 Add("ah_sniper_tab", "t_ah_sniper", function(ctx)
@@ -494,7 +600,7 @@ Add("ah_sniper_tab", "t_ah_sniper", function(ctx)
 	-- The prototype's Sniper opens idle with no lot selected: the tab shows its empty state.
 end)
 
-Add("ah_browse", "t_ah_browse", function(ctx)
+local function BrowseScreen(ctx)
 	local AH, AHFrame = Agio.AH, Agio.UI and Agio.UI.AHFrame
 	if not Need(ctx, "Agio_AH", Agio.db and AH and AH.SetBrowse and AHFrame and AHFrame.OpenBrowse) then
 		return
@@ -544,7 +650,9 @@ Add("ah_browse", "t_ah_browse", function(ctx)
 	local sample = Fixtures.SELECTED
 	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
 	view:SelectItemForTests(item)
-end)
+end
+
+Add("ah_browse", "t_ah_browse", BrowseScreen)
 
 Add("ah_ask_modal", "t_ah_ask", function(ctx)
 	local Modals = Agio.UI and Agio.UI.AHModals
@@ -601,6 +709,8 @@ local function ListsWindow(ctx, fill)
 	fill()
 	local f = ctx.open("AgioQuickBuyListFrame", function()
 		QB.Show()
+		local win = QB.WindowForTests and QB.WindowForTests()
+		return win and win.frame or nil
 	end)
 	-- The capture frames the list alone, not the Auction House beside it.
 	ctx.subject(f)
@@ -729,6 +839,100 @@ Add("lists_empty_group", "t_lists_empty_group", function(ctx)
 		ctx.swap(Agio.db, "windowLayout", copy)
 	end
 	QB.SetActiveList(listId)
+end)
+
+-- Buy list item menu with the price alert entry (#222), opened on the second sample row.
+Add("lists_alert_menu", "t_lists_alert_menu", function(ctx)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1])
+	local more = row and row._more
+	if not more then
+		ctx.notice("n_no_view")
+		return
+	end
+	more:Show()
+	local click = more.GetScript and more:GetScript("OnClick")
+	if click then
+		Agio.SafeCall("qa", "test.lists.alert_menu", click, more)
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+	end)
+end)
+
+-- Buy list price alert dialog (#222): an existing target price ready to edit or remove, or a refused price.
+local function AlertDialogScene(ctx, typed)
+	local QB = Agio.UI and Agio.UI.QuickBuyList
+	local BL = Agio.MODULES and Agio.MODULES.BuyLists
+	local f = ListsWindow(ctx, Fixtures.ShoppingLists)
+	if not f or not (QB and QB.WindowForTests and BL) then
+		return
+	end
+	local win = QB.WindowForTests()
+	local row = win and win.rows and (win.rows[2] or win.rows[1]) --[[@as AgioQuickItemRow|nil]]
+	local list = win and win.activeList
+	local id = row and row._entry and row._entry.id
+	if not (list and id) then
+		ctx.notice("n_no_view")
+		return
+	end
+	BL.SetItemAlert(list, id, 87500)
+	local more = row and row._more
+	if more then
+		more:Show()
+		local click = more.GetScript and more:GetScript("OnClick")
+		if click then
+			Agio.SafeCall("qa", "test.lists.alert_dialog.menu", click, more)
+		end
+		local Theme = Agio.Theme
+		local menu = Theme and Theme.Menu and Theme.Menu.Active and Theme.Menu.Active()
+		local rows = menu and menu._rows
+		if rows then
+			for i = 1, #rows do
+				local r = rows[i]
+				if r and r:IsShown() and r._item and r._item.icon == "bell" then
+					local rClick = r.GetScript and r:GetScript("OnClick")
+					if rClick then
+						Agio.SafeCall("qa", "test.lists.alert_dialog.open", rClick, r)
+					end
+					break
+				end
+			end
+		end
+	end
+	local dlg = Agio.Theme.Dialog.Active()
+	-- A refused price: the player's text is saved, and the dialog opens again saying why.
+	if dlg and dlg.input and typed then
+		dlg.input:SetText(typed)
+		dlg:Confirm()
+		dlg = Agio.Theme.Dialog.Active()
+	end
+	if dlg and dlg.box then
+		ctx.subject(dlg.box)
+	end
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Theme and Agio.Theme.Dialog and Agio.Theme.Dialog.CloseActive then
+			Agio.Theme.Dialog.CloseActive()
+		end
+	end)
+end
+
+Add("lists_alert_dialog", "t_lists_alert_dialog", function(ctx)
+	AlertDialogScene(ctx)
+end)
+
+Add("lists_alert_refused", "t_lists_alert_refused", function(ctx)
+	AlertDialogScene(ctx, "1.500g")
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1280,7 +1484,7 @@ Add("prof_enchant", "t_prof_enchant", function(ctx)
 	ctx.swap(CQ, "IsEnchantTargetValid", function() return true end)
 	ctx.swap(CQ, "GetEnchantTarget", function()
 		return { guid = "sample", itemID = blade.id, name = Fixtures.NameOf(blade), quality = blade.quality,
-			icon = Agio.Client.GetItemIconByID(blade.id), hasEnchant = true, currentEnchant = "Golpe" }
+			icon = Agio.Client.GetItemIconByID(blade.id), hasEnchant = true, currentEnchant = Agio.Strings.Lang() == "es" and "Golpe" or "Striking" }
 	end)
 	AdvisorOnSection(ctx, "recipes")
 end)
@@ -1498,7 +1702,7 @@ local function DealsWindowTest(ctx, openOwnHouse)
 	_G.C_Timer = timer
 	-- The first row is selected (a click on a row selects it), so the aside shows its detail as the window does.
 	local rows = win and FindFrames(win, function(f)
-		return f._rowData ~= nil and HasClick(f)
+		return f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown())
 	end) or {}
 	if rows[1] then
 		Click(rows[1])
@@ -1705,6 +1909,62 @@ Toast("toast_success", "t_toast_success", "success", "toast_success_text")
 Toast("toast_warn", "t_toast_warn", "warn", "toast_warn_text")
 Toast("toast_error", "t_toast_error", "error", "toast_error_text")
 
+-- `namespace`: where the text is registered (the refusals by default); `...` are the values of its placeholders.
+local function RefusalToast(id, name, key, kind, namespace, ...)
+	local values = { ... }
+	Add(id, name, function(ctx)
+		if not Need(ctx, "Agio", Agio.Kit and Agio.Kit.Notify and Agio.Strings and Agio.Strings.T) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		if type(Agio.Kit.ClearToasts) == "function" then
+			Agio.Kit.ClearToasts()
+		end
+		Agio.Kit.Notify(Agio.Strings.T(namespace or "ahnotice", key, unpack(values)), kind, 5)
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+RefusalToast("toast_post_blocked", "t_toast_post_blocked", "post_blocked", "error")
+RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked", "error")
+RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
+RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
+RefusalToast("toast_search_unanswered_one", "t_toast_search_unanswered_one", "search_unanswered_one", "warn", "ah")
+RefusalToast("toast_search_unanswered_many", "t_toast_search_unanswered_many", "search_unanswered_many", "warn", "ah", 50)
+
+-- The price alert toast (#222) as BuyAlerts words it: one item, or many found by one scan.
+local function AlertToast(id, name, hits)
+	Add(id, name, function(ctx)
+		local Alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+		if not Need(ctx, "Agio_AH", Alerts and Alerts.Notify and Agio.Kit and Agio.Kit.ClearToasts) then
+			return
+		end
+		if Agio.db and Agio.db.uiToastsEnabled == false then
+			ctx.notice("n_toasts_off")
+			return
+		end
+		-- The item name comes from the sample catalogue, as in the lists.
+		SampleStores(ctx)
+		Agio.Kit.ClearToasts()
+		Alerts.Notify(hits)
+		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
+			ctx.subject(Agio.Kit.GetVisibleToastFrame())
+		end
+	end)
+end
+
+AlertToast("toast_price_alert", "t_toast_price_alert", { { id = 13446, found = 84000, target = 87500 } })
+AlertToast("toast_price_alert_many", "t_toast_price_alert_many", {
+	{ id = 13446, found = 84000, target = 87500 },
+	{ id = 13444, found = 120000, target = 125000 },
+	{ id = 14047, found = 900, target = 1000 },
+})
+
 -- ---------------------------------------------------------------------------
 -- Configuration (Agio core): one test per sidebar page, opened by its stable key (ConfigWindow.SelectPage).
 -- The keys are the ones the window lists; a page whose optional module is not installed is not listed, and its test says so.
@@ -1734,3 +1994,971 @@ for i = 1, #CONFIG_PAGE_KEYS do
 		end
 	end, { pageKey })
 end
+
+-- The Ready-made lists section of the Auction House page (#260), over throwaway lists: the raid list and the healer list are
+-- there, the tank list was deleted, and the others were never imported. The raid list and two roles, healer and tank, are ticked.
+-- With `ask`, the button was pressed: the question names the two lists that are there.
+local function ReadyListsScreen(ctx, ask)
+	local CW = Agio.UI and Agio.UI.ConfigWindow
+	local Prebuilt = Agio.PrebuiltLists
+	if not Need(ctx, "Agio", Agio.db and Prebuilt and CW and CW.RevealZone) then
+		return
+	end
+	if not Need(ctx, "Agio_AH", Agio.MODULES and Agio.MODULES.BuyLists) then
+		return
+	end
+	ctx.swap(Agio.db, "shoppingLists", {})
+	ctx.swap(Agio.db, "shoppingListPresets", {})
+	Prebuilt.Import(Agio.db, { "raid_consumes", "dungeon_healer", "dungeon_tank" })
+	if ask then
+		-- Really change the present lists so the reset confirmation question has changes to warn about.
+		local Model = Agio.MODULES.BuyLists
+		Model.AddItem(Prebuilt.FindList(Agio.db, "raid_consumes"), 2592)
+		Model.AddItem(Prebuilt.FindList(Agio.db, "dungeon_healer"), 2592)
+	end
+	Agio.MODULES.BuyLists.DeleteNode(Prebuilt.FindList(Agio.db, "dungeon_tank"))
+	-- A window that shows the lists follows a load made while the scene is open: it reads the player's own lists at the end.
+	ctx.onRestored(function()
+		Agio.Events.Emit("AH_LISTS_CHANGED")
+	end)
+	ctx.open("AgioConfigFrame", function()
+		Agio.UI.OpenConfig("qa")
+	end)
+	if not CW.SelectPage("ah", "qa") then
+		ctx.notice("n_no_page", "ah")
+		return
+	end
+	CW.RevealZone("ah", { section = "cfg_sec_ah_lists" })
+	local frame = CW.GetFrame()
+	-- The cards, the chips and the button carry a mark (ConfigAH.lua): a label is not unique in the window.
+	local function Marked(mark)
+		return FindFrames(frame, function(f)
+			return f._readyLists == mark
+		end)[1]
+	end
+	local function SetTicks(on)
+		-- Click the dungeon roles first and the raid list last so the items panel shows the 23 raid items with their names and scroll bar.
+		for _, key in ipairs({ "dungeon_healer", "dungeon_tank", "raid_consumes" }) do
+			local control = Marked(key)
+			local ticked = control and (control._active == true or (control.check ~= nil and control.check.mark:IsShown()))
+			if control and ticked ~= on then
+				Click(control)
+			end
+		end
+	end
+	SetTicks(true)
+	-- A settings window that the player already had open stays open: no tick of the scene is left on it.
+	ctx.onClose(function()
+		SetTicks(false)
+	end)
+	if not ask then
+		return
+	end
+	Click(Marked("load"))
+	-- The question closes by its own Cancel, so nothing is loaded.
+	ctx.onClose(function()
+		local box = FindFrames(frame, function(f)
+			return f._agioConfirmCancel == true
+		end)[1]
+		Click(box)
+	end)
+end
+
+Add("config_ready_lists", "t_config_lists", function(ctx)
+	ReadyListsScreen(ctx, false)
+end)
+
+Add("config_ready_lists_reset", "t_config_lists_reset", function(ctx)
+	ReadyListsScreen(ctx, true)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Auction House offer scenes (#262, #221, #219, #241)
+-- ---------------------------------------------------------------------------
+
+local function FindPriceWarning(root)
+	return FindFrames(root, function(f)
+		return f._tex ~= nil and f._tipTitle ~= nil and f:IsShown() == true
+	end)[1]
+end
+
+local function FindOrderButton(root)
+	return FindFrames(root, function(f)
+		return f._chev ~= nil and f._label ~= nil and f:IsShown() == true and f:GetScript("OnClick") ~= nil
+	end)[1]
+end
+
+local function BaitOffersBuy(sample)
+	local base = Fixtures.Offers(sample)
+	local out = {}
+	for i = 1, #base do
+		local o = base[i]
+		local copy = {}
+		for k, v in pairs(o) do
+			copy[k] = v
+		end
+		if i == 1 then
+			copy.unitPrice = 3800
+			copy.price = 3800
+		end
+		out[i] = copy
+	end
+	return out
+end
+
+local function BaitOffersSell(itemKey)
+	local prices = { 3800, 12200, 12700, 13600, 14300 }
+	local qtys = { 20, 5, 12, 400, 20 }
+	local sellers = { 1, 1, 2, 3, 1 }
+	local out = {}
+	for i = 1, #prices do
+		out[i] = {
+			id = "qa_sell_bait_" .. tostring(i),
+			itemID = itemKey.itemID,
+			itemKey = itemKey,
+			unitPrice = prices[i],
+			price = prices[i],
+			qty = qtys[i],
+			ownerCount = sellers[i],
+			isCommodity = true,
+			hasBuyout = true,
+		}
+	end
+	return out
+end
+
+local function BuyWithOffers(ctx, offers, withFlip, showTip)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local sample = Fixtures.SELECTED
+	local item = RowOf(view:GetBrowseItems(), sample.id) or Fixtures.Item(sample)
+	item.isCommodity = true
+	item.offers = offers
+	view:SelectItemForTests(item)
+	if withFlip then
+		local offerRows = OfferRows(ahWindow)
+		if offerRows[7] then
+			Click(offerRows[7], "MiddleButton")
+		elseif offerRows[2] then
+			Click(offerRows[2], "MiddleButton")
+		end
+	end
+	if showTip then
+		local warn = FindPriceWarning(ahWindow)
+		local onEnter = warn and warn:GetScript("OnEnter") or nil
+		if onEnter then
+			onEnter(warn)
+		end
+		ctx.onClose(function()
+			if _G.GameTooltip and _G.GameTooltip.Hide then
+				_G.GameTooltip:Hide()
+			end
+		end)
+	end
+end
+
+Add("ah_sort_buy", "t_ah_sort_buy", function(ctx)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local oldOrder, oldDir = layout.itemOrder, layout.itemOrderDir
+	view:SetItemOrderForTests("price")
+	view:SetItemOrderForTests("price")
+	local btn = FindOrderButton(view)
+	Click(btn)
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { itemOrder = oldOrder, itemOrderDir = oldDir })
+		end
+	end)
+end)
+
+Add("ah_sort_sell", "t_ah_sort_sell", function(ctx)
+	if not SetupSellTab(ctx) then
+		return
+	end
+	local view = AHView("sell")
+	local layout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local oldOrder, oldDir = layout.sellOrder, layout.sellOrderDir
+	local btn = FindOrderButton(view)
+	Click(btn)
+	local menu = Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Active and Agio.Theme.Menu.Active() or nil
+	local function ClickMenuLabel(target)
+		if not menu or not menu._rows then
+			return
+		end
+		for i = 1, #menu._rows do
+			local r = menu._rows[i]
+			if r and r:IsShown() and r._label and r._label:GetText() == target then
+				Click(r)
+				return
+			end
+		end
+	end
+	local priceLabel = Agio.Strings.T("ahorder", "order_price")
+	ClickMenuLabel(priceLabel)
+	Click(btn)
+	ClickMenuLabel(priceLabel)
+	Click(btn)
+	ctx.onClose(function()
+		if Agio.Theme and Agio.Theme.Menu and Agio.Theme.Menu.Hide then
+			Agio.Theme.Menu.Hide()
+		end
+		if Agio.Config and Agio.Config.SaveLayout then
+			Agio.Config.SaveLayout("ah", { sellOrder = oldOrder, sellOrderDir = oldDir })
+		end
+	end)
+end)
+
+Add("ah_buy_too_low", "t_ah_buy_too_low", function(ctx)
+	BuyWithOffers(ctx, BaitOffersBuy(Fixtures.SELECTED), false, true)
+end)
+
+Add("ah_buy_too_low_flip", "t_ah_buy_too_low_flip", function(ctx)
+	BuyWithOffers(ctx, BaitOffersBuy(Fixtures.SELECTED), true, false)
+end)
+
+local function SetupSellStepScene(ctx, unitCopper)
+	if not SetupSellTab(ctx) then
+		return nil
+	end
+	local view = AHView("sell")
+	if not view then
+		return nil
+	end
+	local sample = Fixtures.SELECTED
+	local bags = view:GetBagItems()
+	local target = nil
+	for i = 1, #bags do
+		if bags[i].id == sample.id then
+			target = bags[i]
+			break
+		end
+	end
+	if not target then
+		target = bags[1]
+	end
+	if not target then
+		ctx.notice("n_no_view")
+		return nil
+	end
+	local baitOffers = BaitOffersSell(target.itemKey or { itemID = target.id, itemLevel = 0, itemSuffix = 0 })
+	local Query = Agio.AH and Agio.AH.Query
+	if Query and Query.RememberOffers and target.itemKey then
+		Query.RememberOffers(target.itemKey, baitOffers, true)
+	end
+	target.offers = baitOffers
+	target.offersAwaited = nil
+	view:SelectItemForTests(target)
+	if unitCopper ~= nil and type(view.PriceBoxForTests) == "function" then
+		local input = view:PriceBoxForTests()
+		if input and type(input.SetCopper) == "function" then
+			input:SetCopper(unitCopper)
+		elseif input and input.gold and input.silver and input.copper then
+			local g = math.floor(unitCopper / 10000)
+			local s = math.floor((unitCopper % 10000) / 100)
+			local c = unitCopper % 100
+			input.gold:SetText(tostring(g))
+			input.silver:SetText(tostring(s))
+			input.copper:SetText(tostring(c))
+			local onChange = input.copper.GetScript and input.copper:GetScript("OnTextChanged")
+			if onChange then
+				onChange(input.copper, true)
+			end
+		end
+	end
+	return view
+end
+
+Add("ah_sell_step", "t_ah_sell_step", function(ctx)
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
+	local warn = FindPriceWarning(ahWindow)
+	local onEnter = warn and warn:GetScript("OnEnter") or nil
+	if onEnter then
+		onEnter(warn)
+	end
+	ctx.onClose(function()
+		if _G.GameTooltip and _G.GameTooltip.Hide then
+			_G.GameTooltip:Hide()
+		end
+	end)
+end)
+
+Add("ah_sell_here_first", "t_ah_sell_here_first", function(ctx)
+	SetupSellStepScene(ctx, 2000)
+end)
+
+Add("ah_sell_here_middle", "t_ah_sell_here_middle", function(ctx)
+	SetupSellStepScene(ctx, 13000)
+end)
+
+Add("ah_sell_here_last", "t_ah_sell_here_last", function(ctx)
+	SetupSellStepScene(ctx, 20000)
+end)
+
+Add("ah_sell_step_900", "t_ah_sell_step_900", function(ctx)
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
+	SetupSellWidth(ctx, 900, 0.23)
+end)
+
+Add("ah_sell_step_large_text", "t_ah_sell_step_large_text", function(ctx)
+	-- The scene first: its swaps keep a redraw of every window away from the player's stores. Then the largest text size,
+	-- in the session's throwaway settings.
+	if not SetupSellStepScene(ctx, nil) then
+		return
+	end
+	ctx.swap(Agio.db, "uiFontOffset", 4)
+	Agio.Theme.Text.Refresh()
+	-- The texts are drawn again once the player's settings are back. A window fills the stores of a new profile as it draws,
+	-- so this draw reads a throwaway copy of the saved data and the player's is left as it was.
+	ctx.onRestored(function()
+		local real = Agio.db
+		Agio.db = QA.Prototype.Copy(real)
+		Agio.SafeCall("qa", "test.redraw", Agio.Theme.Text.Refresh)
+		Agio.db = real
+	end)
+end)
+
+Add("ah_buy_refresh_busy", "t_ah_buy_refresh_busy", function(ctx)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	if Agio.AH and Agio.AH.Gate then
+		ctx.swap(Agio.AH.Gate, "WaitReason", function()
+			return "throttled"
+		end)
+	end
+	view:SetRefreshBusyForTests(true)
+	ctx.onClose(function()
+		view:SetRefreshBusyForTests(false)
+	end)
+end)
+
+local function BuySubtitleScene(ctx, itemId, infoTuple, tipLines, extraFields)
+	BuyOffersScreen(ctx, false)
+	local view = AHView("buy")
+	if not view then
+		return
+	end
+	local origGetItemInfo = Agio.Client.GetItemInfo
+	local origHas = Agio.Client.Has
+	local origTip = rawget(_G, "C_TooltipInfo")
+	local origFmt = rawget(_G, "CONTAINER_SLOTS")
+	ctx.swap(Agio.Client, "Has", function(name)
+		if name == "GetItemInfo" then return true end
+		return origHas(name)
+	end)
+	ctx.swap(Agio.Client, "GetItemInfo", function(id)
+		if id == itemId then
+			return unpack(infoTuple, 1, 14)
+		end
+		return origGetItemInfo(id)
+	end)
+	if tipLines then
+		_G.CONTAINER_SLOTS = "%d Slot %s"
+		_G.C_TooltipInfo = {
+			GetItemByID = function(id)
+				if id == itemId then return { lines = tipLines } end
+				return origTip and origTip.GetItemByID and origTip.GetItemByID(id) or nil
+			end,
+		}
+		ctx.onClose(function()
+			_G.C_TooltipInfo = origTip
+			_G.CONTAINER_SLOTS = origFmt
+		end)
+	end
+	local item = {
+		id = itemId,
+		key = "i:" .. tostring(itemId),
+		itemKey = { itemID = itemId, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 },
+		name = infoTuple[1],
+		quality = infoTuple[3],
+		icon = infoTuple[10],
+		maxStack = 1,
+		isCommodity = false,
+		offers = {
+			{ id = "qa_sub_1", itemID = itemId, qty = 1, ownerCount = 2, price = 164600, unitPrice = 164600, isCommodity = false, hasBuyout = true },
+			{ id = "qa_sub_2", itemID = itemId, qty = 1, ownerCount = 1, price = 172000, unitPrice = 172000, isCommodity = false, hasBuyout = true },
+			{ id = "qa_sub_3", itemID = itemId, qty = 1, ownerCount = 4, price = 174400, unitPrice = 174400, isCommodity = false, hasBuyout = true },
+		},
+	}
+	if extraFields then
+		for k, v in pairs(extraFields) do
+			item[k] = v
+		end
+	end
+	view:SelectItemForTests(item)
+end
+
+Add("ah_buy_header_gear", "t_ah_buy_header_gear", function(ctx)
+	BuySubtitleScene(ctx, 10776, { "Capa de seda de araña", "link", 3, 57, 52, "Armor", "Cloth", 1, "INVTYPE_CLOAK", 133768, 12000, 4, 1, 2 })
+end)
+
+Add("ah_buy_header_bag", "t_ah_buy_header_bag", function(ctx)
+	BuySubtitleScene(
+		ctx,
+		900008,
+		{ "Bolsa de tela lunar", "link", 1, 50, 0, "Container", "Bolsa", 1, "INVTYPE_BAG", 133658, 10000, 1, 0, 2 },
+		{ { leftText = "Bolsa de tela lunar" }, { leftText = "14 Slot Bolsa" } },
+		{ slots = 14 }
+	)
+end)
+
+-- Disenchant window scenes (#203): invented sample data on throwaway stores only.
+---@param extra table|nil more fields of the sample data (hidden, hiddenView, setsUnreadable, reason, openItem, session) and `edit`, a function that
+--- changes the bag items
+local function DisenchantScene(ctx, stateOverrides, withItems, withSession, extra)
+	local win = Agio.UI and Agio.UI.DisenchantWindow
+	if not Need(ctx, "Agio_Professions", win and Agio.DisenchantPlanner) then
+		return
+	end
+	local origDescribe = Agio.Disenchant.Describe
+	local origExpected = Agio.Disenchant.ExpectedMaterials
+	local origIsDe = Agio.ItemCatalog.IsDisenchantable
+	local origRef = Agio.PriceEngine.GetReference
+	local DE_ITEM_1, DE_ITEM_2, DE_ITEM_3 = 900004, 10776, 900008
+	ctx.swap(Agio.Disenchant, "Describe", function(id)
+		if id == DE_ITEM_1 then
+			return { state = "estimated", value = 68000, count = 0, skill = { required = 150, player = 225 } }
+		elseif id == DE_ITEM_2 then
+			return { state = "estimated", value = 61000, count = 0, skill = { required = 125, player = 225 } }
+		elseif id == DE_ITEM_3 then
+			return { state = "estimated", value = 14500, count = 0, skill = { required = 75, player = 225 } }
+		end
+		return origDescribe(id)
+	end)
+	ctx.swap(Agio.Disenchant, "ExpectedMaterials", function(id)
+		if id == DE_ITEM_1 then
+			return {
+				{ material = 16203, chance = 0.75, min = 1, max = 2, price = 42000 },
+				{ material = 16204, chance = 0.2, min = 2, max = 5, price = 5800 },
+				{ material = 14344, chance = 0.046, min = 1, max = 1, price = 90000 },
+				{ material = 20725, chance = 0.004, min = 1, max = 1, price = 150000 },
+			}, "estimated"
+		elseif id == DE_ITEM_2 then
+			return { { material = 900002, chance = 1.0, min = 1, max = 1, price = 61000 } }, "estimated"
+		elseif id == DE_ITEM_3 then
+			return { { material = 16204, chance = 0.8, min = 2, max = 3, price = 5800 } }, "estimated"
+		end
+		return origExpected(id)
+	end)
+	ctx.swap(Agio.ItemCatalog, "IsDisenchantable", function(id)
+		if id == DE_ITEM_1 or id == DE_ITEM_2 or id == DE_ITEM_3 then
+			return true, nil, { quality = id == DE_ITEM_2 and 3 or 2, itemLevel = 45, classID = 4 }
+		end
+		return origIsDe(id)
+	end)
+	ctx.swap(Agio.PriceEngine, "GetReference", function(key, opts)
+		if key == "i:" .. DE_ITEM_1 then return 31000 end
+		if key == "i:" .. DE_ITEM_2 then return 42000 end
+		if key == "i:" .. DE_ITEM_3 then return 9000 end
+		if key == "i:16203" then return 42000 end
+		if key == "i:16204" then return 5800 end
+		if key == "i:14344" then return 90000 end
+		if key == "i:20725" then return 150000 end
+		if key == "i:16202" then return 14000 end
+		return origRef(key, opts)
+	end)
+	local state = {
+		hasEnchanting = true,
+		skillRank = 225,
+		inCombat = false,
+		bagsFull = false,
+		lootOpen = false,
+		isCasting = false,
+	}
+	if type(stateOverrides) == "table" then
+		for k, v in pairs(stateOverrides) do
+			state[k] = v
+		end
+	end
+	local bagItems = withItems and {
+		{ bag = 0, slot = 1, itemID = DE_ITEM_1, itemGUID = "QA-GUID-1", link = "item:" .. DE_ITEM_1, name = Fixtures.ItemNameOf(DE_ITEM_1) or tostring(DE_ITEM_1), quality = 3, icon = 135033, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 2, itemID = DE_ITEM_2, itemGUID = "QA-GUID-2", link = "item:" .. DE_ITEM_2, name = Fixtures.ItemNameOf(DE_ITEM_2) or tostring(DE_ITEM_2), quality = 3, icon = 133768, stackCount = 1, isLocked = false },
+		{ bag = 0, slot = 3, itemID = DE_ITEM_3, itemGUID = "QA-GUID-3", link = "item:" .. DE_ITEM_3, name = Fixtures.ItemNameOf(DE_ITEM_3) or tostring(DE_ITEM_3), quality = 2, icon = 133633, stackCount = 1, isLocked = false },
+	} or {}
+	local sampleSession = extra and extra.session or withSession and { count = 2, materials = { [16203] = 2, [16204] = 3 } } or Agio.DisenchantPlanner.NewSession()
+	local more = extra or {}
+	if more.edit then
+		more.edit(bagItems, { DE_ITEM_1, DE_ITEM_2, DE_ITEM_3 })
+	end
+	win.SetDataSource({
+		bagItems = bagItems,
+		state = state,
+		equipmentSet = {},
+		hidden = more.hidden or {},
+		hiddenView = more.hiddenView,
+		setsUnreadable = more.setsUnreadable,
+		reason = more.reason,
+		openItem = more.openItem,
+		session = sampleSession,
+	})
+	Fixtures.SetMaterials(true)
+	ctx.onClose(function()
+		win.SetDataSource(nil)
+		win.Close()
+		Fixtures.SetMaterials(false)
+	end)
+	ctx.open("AgioDisenchantFrame", function()
+		win.Open()
+	end)
+end
+
+Add("disenchant_ready", "t_disenchant_ready", function(ctx) DisenchantScene(ctx, nil, true, false) end)
+Add("disenchant_session", "t_disenchant_session", function(ctx) DisenchantScene(ctx, nil, true, true) end)
+Add("disenchant_session_three", "t_disenchant_session_three", function(ctx)
+	DisenchantScene(ctx, nil, true, true, { session = { count = 3, materials = { [16203] = 2, [16204] = 3, [14344] = 1 } } })
+end)
+Add("disenchant_session_long", "t_disenchant_session_long", function(ctx)
+	DisenchantScene(ctx, nil, true, true, {
+		session = { count = 9, materials = { [16203] = 2, [16204] = 3, [14344] = 1, [20725] = 1, [16202] = 4 } },
+	})
+end)
+Add("disenchant_empty", "t_disenchant_empty", function(ctx) DisenchantScene(ctx, nil, false, false) end)
+Add("disenchant_no_enchanting", "t_disenchant_no_enchanting", function(ctx) DisenchantScene(ctx, { hasEnchanting = false }, true, false) end)
+Add("disenchant_low_skill", "t_disenchant_low_skill", function(ctx) DisenchantScene(ctx, { skillRank = 50 }, true, false) end)
+Add("disenchant_skill_mixed", "t_disenchant_skill_mixed", function(ctx) DisenchantScene(ctx, { skillRank = 100 }, true, false) end)
+-- A list longer than the window: 20 bag slots with the three sample items again and again.
+local function LongList(items, ids)
+	for slot = #items + 1, 20 do
+		local copy = {}
+		for k, v in pairs(items[(slot - 1) % #ids + 1]) do
+			copy[k] = v
+		end
+		copy.slot, copy.itemGUID = slot, "QA-GUID-" .. slot
+		items[slot] = copy
+	end
+end
+Add("disenchant_scroll", "t_disenchant_scroll", function(ctx) DisenchantScene(ctx, nil, true, false, { edit = LongList }) end)
+Add("disenchant_open", "t_disenchant_open", function(ctx) DisenchantScene(ctx, nil, true, true, { openItem = 1 }) end)
+Add("disenchant_open_skill", "t_disenchant_open_skill", function(ctx)
+	DisenchantScene(ctx, { skillRank = 100 }, true, false, { openItem = 2 })
+end)
+Add("disenchant_open_last", "t_disenchant_open_last", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { edit = function(items)
+		-- Only the item with several materials.
+		items[2], items[3] = nil, nil
+		LongList(items, { 1 })
+	end, openItem = 20 })
+end)
+Add("disenchant_left_out", "t_disenchant_left_out", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { edit = function(items) items[2].isBound = true end })
+end)
+Add("disenchant_some_hidden", "t_disenchant_some_hidden", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { hidden = { [900008] = true } })
+end)
+Add("disenchant_hidden", "t_disenchant_hidden", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { hidden = { [10776] = true, [900008] = true }, hiddenView = true })
+end)
+Add("disenchant_new_target", "t_disenchant_new_target", function(ctx) DisenchantScene(ctx, nil, true, false, { reason = "new_target" }) end)
+Add("disenchant_uncertain", "t_disenchant_uncertain", function(ctx) DisenchantScene(ctx, nil, true, false, { reason = "target_uncertain" }) end)
+Add("disenchant_sets_unreadable", "t_disenchant_sets_unreadable", function(ctx)
+	DisenchantScene(ctx, nil, true, false, { setsUnreadable = true })
+end)
+Add("disenchant_bags_full", "t_disenchant_bags_full", function(ctx) DisenchantScene(ctx, { bagsFull = true }, true, false) end)
+Add("disenchant_loot_open", "t_disenchant_loot_open", function(ctx) DisenchantScene(ctx, { lootOpen = true }, true, false) end)
+Add("disenchant_casting", "t_disenchant_casting", function(ctx) DisenchantScene(ctx, { isCasting = true }, true, false) end)
+
+-- ---------------------------------------------------------------------------
+-- Market marks (#216, #215, #217, #224): throwaway swaps, never touches real stores.
+-- ---------------------------------------------------------------------------
+
+-- The side panel of the Auction House (#266): item, period, chart, marks, a block of rows and the three house prices. Its
+-- figures are invented and swapped in the core for the test.
+local SAMPLE_BEST_TIME = {
+	hasDays = true, buyDay = 3, buyDayPct = -8, sellDay = 1, sellDayPct = 6,
+	hasHours = true, buyBucket = 1, buyBucketPct = -5,
+}
+local SAMPLE_PANEL = {
+	stats = { lowest = 9900, typical = 11500, salesPerDay = 198 },
+	own = 4.2,
+	best = SAMPLE_BEST_TIME,
+	history = true,
+}
+
+local function SidePanelSample(ctx, sample, screen)
+	local PE = Agio.PriceEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil) then
+		return
+	end
+	ctx.swap(PE, "GetHouseStats", function()
+		return sample.stats
+	end)
+	ctx.swap(PE, "GetDemand", function()
+		return nil, nil
+	end)
+	ctx.swap(PE, "GetOwnSalesPerDay", function()
+		return sample.own, sample.own and 12 or 0
+	end)
+	ctx.swap(PE, "GetBestTime", function()
+		return sample.best or {}
+	end)
+	ctx.swap(PE, "HasPricebookHistory", function()
+		return sample.history == true
+	end)
+	ctx.swap(PE, "IsHistoryAllItems", function()
+		return false
+	end)
+	if sample.history ~= true then
+		ctx.swap(PE, "GetSeries", function()
+			return {}
+		end)
+	end
+	if Agio.Sync then
+		ctx.swap(Agio.Sync, "IsPresent", function()
+			return true
+		end)
+	end
+	-- The chart is drawn at once, so the capture holds it and the rows read with it.
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
+	ctx.swap(Agio.PriceDownload, "RangeDownloaded", function() return true end)
+	if screen then
+		screen(ctx)
+	else
+		BuyOffersScreen(ctx, false)
+	end
+	SideChartOnRange(ctx, "30D")
+	_G.C_Timer = timer
+end
+
+local function SidePanel()
+	local hooks = ahWindow and ahWindow._browseHooks
+	return hooks and hooks.sideChart or nil
+end
+
+-- Hovers a frame of the side panel as the mouse would, and leaves it when the test closes.
+local function Hover(ctx, frame)
+	local enter = frame and frame:GetScript("OnEnter")
+	if not enter then
+		ctx.notice("n_no_view")
+		return
+	end
+	enter(frame)
+	ctx.onClose(function()
+		local leave = frame:GetScript("OnLeave")
+		if leave then
+			leave(frame)
+		end
+	end)
+end
+
+Add("ah_panel_full", "t_ah_panel_full", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+end)
+
+Add("ah_panel_no_history", "t_ah_panel_no_history", function(ctx)
+	SidePanelSample(ctx, {})
+end)
+
+Add("ah_panel_some_rows", "t_ah_panel_some_rows", function(ctx)
+	SidePanelSample(ctx, {
+		stats = { lowest = 9900 },
+		own = 4.2,
+		best = { hasHours = true, buyBucket = 1, buyBucketPct = -5 },
+		history = true,
+	})
+end)
+
+Add("ah_panel_browse", "t_ah_panel_browse", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL, BrowseScreen)
+end)
+
+Add("ah_panel_neutral", "t_ah_panel_neutral", function(ctx)
+	local SideChart = Agio.UI and Agio.UI.SideChartPanel
+	if not Need(ctx, "Agio_AH", SideChart ~= nil) then
+		return
+	end
+	ctx.swap(SideChart, "IsNeutralMode", function()
+		return true
+	end)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+end)
+
+Add("ah_panel_mark_tip", "t_ah_panel_mark_tip", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	local side = SidePanel()
+	local marks = side and side:GetMarks()
+	Hover(ctx, marks and marks[2] and marks[2].btn)
+end)
+
+Add("ah_panel_cheapest_tip", "t_ah_panel_cheapest_tip", function(ctx)
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	local side = SidePanel()
+	local rows = side and side:GetRows()
+	Hover(ctx, rows and rows.cheapest.frame)
+end)
+
+-- The narrowest side panel with long prices: compact house rows instead of three cards. The text size is left to the player:
+-- changing it here would redraw every window of the game.
+Add("ah_panel_narrow", "t_ah_panel_narrow", function(ctx)
+	local PE = Agio.PriceEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil) then
+		return
+	end
+	SidePanelSample(ctx, SAMPLE_PANEL)
+	-- After the sample stores, which answer the house prices too.
+	local reading = { copper = 123456, ageSec = 7200 }
+	ctx.swap(PE, "GetHousePrices", function()
+		return { own = "horde", horde = reading, alliance = reading, neutral = reading }
+	end)
+	local side = SidePanel()
+	if not side then
+		ctx.notice("n_no_view")
+		return
+	end
+	local width = side:GetWidth()
+	ctx.onClose(function()
+		side:SetWidth(width)
+	end)
+	side:SetWidth(210)
+	side:Refresh()
+end)
+
+Add("ah_sniper_slow", "t_ah_sniper_slow", function(ctx)
+	local PE = Agio.PriceEngine
+	local Engine = Agio.MODULES and Agio.MODULES.SniperEngine
+	if not Need(ctx, "Agio_AH", PE ~= nil and Engine ~= nil and Engine.GetGroups) then
+		return
+	end
+	if AHWindow(ctx) == nil then
+		return
+	end
+	local groups = Fixtures.SniperGroups()
+	if #groups == 0 then
+		groups = {
+			{
+				key = "i:14047", itemID = 14047, name = "Tela rúnica", quality = 1, icon = 132904,
+				bestPctMarket = 66, bestUnitPrice = 7590, bestProfit = 1334,
+				auctions = { { count = 20, buyout = 7590, pctMarket = 66, estProfit = 1334 } },
+			},
+			{
+				key = "i:13464", itemID = 13464, name = "Sansam dorado", quality = 1, icon = 134207,
+				bestPctMarket = 52, bestUnitPrice = 71600, bestProfit = 72800,
+				auctions = { { count = 1, buyout = 71600, pctMarket = 52, estProfit = 72800 } },
+			},
+		}
+	end
+	ctx.swap(Engine, "GetGroups", function()
+		return groups
+	end)
+	local slowId = groups[2] and groups[2].itemID or nil
+	ctx.swap(PE, "GetDemand", function(k)
+		if slowId and tostring(k):find(tostring(slowId), 1, true) then
+			return 0.4, "provider"
+		end
+		return 12, "provider"
+	end)
+	SampleStores(ctx)
+	BlockAuctionWrites(ctx)
+	if not AHTab(ctx, ahWindow, "ah_tab_sniper") then
+		return
+	end
+	local view = AHView("sniper")
+	if view then
+		ctx.onRestored(function()
+			view:SelectItemForTests(nil)
+			view:Refresh()
+		end)
+		view:Refresh()
+	end
+end)
+
+local function DealsMarkScene(ctx, openHouse, salesPerDay, depCopper, depKnown)
+	local W = Agio.UI and Agio.UI.DealsWindow
+	if not Need(ctx, "Agio_Deals", W and W.Show and W.Hide) then
+		return
+	end
+	SampleStores(ctx)
+	local AH = Agio.AH
+	if AH then
+		if type(AH.GetOpenHouseKey) == "function" then
+			ctx.swap(AH, "GetOpenHouseKey", function() return openHouse end)
+		end
+		if type(AH.GetOpenHouse) == "function" then
+			ctx.swap(AH, "GetOpenHouse", function() return openHouse end)
+		end
+		if AH.Post and type(AH.Post.CalculateDeposit) == "function" then
+			ctx.swap(AH.Post, "CalculateDeposit", function()
+				return depCopper or 100, depKnown == true
+			end)
+		end
+		if AH.Api and type(AH.Api.GetItemKeyInfo) == "function" then
+			ctx.swap(AH.Api, "GetItemKeyInfo", function()
+				return { isCommodity = depKnown == true }
+			end)
+		end
+	end
+	local Config = Agio.Config
+	if Config and type(Config.Get) == "function" then
+		local realGet = Config.Get
+		ctx.swap(Config, "Get", function(key)
+			if key == "dealsOpenKind" then
+				return "components"
+			end
+			if key == "dealsOpenDirection" then
+				return "own_to_neutral"
+			end
+			return realGet(key)
+		end)
+	end
+	local PE = Agio.PriceEngine
+	if PE then
+		ctx.swap(PE, "GetHousesAvailability", function()
+			return { connected = true, houses = { horde = true, alliance = true, neutral = true }, stale = false }
+		end)
+		ctx.swap(PE, "GetHouseItemKeys", function(houseKey)
+			local keys = Fixtures.DealsKeys(houseKey)
+			if #keys > 0 then
+				return keys
+			end
+			return { "i:13468" }
+		end)
+		ctx.swap(PE, "GetHouseQuote", function(itemKey, houseKey)
+			local q = Fixtures.DealsQuote(itemKey, houseKey)
+			if q then
+				if salesPerDay ~= nil then
+					local copy = {}
+					for k, v in pairs(q) do
+						copy[k] = v
+					end
+					copy.salesPerDay = salesPerDay
+					return copy
+				end
+				return q
+			end
+			local now = (_G.time and _G.time()) or 1700000000
+			local isNeutral = houseKey == "neutral"
+			return {
+				house = houseKey,
+				lowest = isNeutral and 1016500 or 791300,
+				lowestSource = "scan",
+				lowestAt = now - 600,
+				lowestAgeSec = 600,
+				lowestAgeDays = 0,
+				lowestStale = false,
+				salesPerDay = salesPerDay or 6,
+				activeListings = true,
+			}
+		end)
+	end
+	if Agio.ItemCatalog and type(Agio.ItemCatalog.Kind) == "function" then
+		local realKind = Agio.ItemCatalog.Kind
+		ctx.swap(Agio.ItemCatalog, "Kind", function(id)
+			local k = realKind(id)
+			if k then return k end
+			return "components"
+		end)
+	end
+	local timer = _G.C_Timer
+	_G.C_Timer = nil
+	local win = ctx.open("AgioDealsFrame", function()
+		W.Show()
+		return _G["AgioDealsFrame"]
+	end)
+	_G.C_Timer = timer
+	local targetRow = nil
+	if type(W.TourParts) == "function" then
+		local parts = W.TourParts()
+		local pool = parts and parts.rows
+		if pool then
+			for i = 1, #pool do
+				local f = pool[i]
+				if f and f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown()) then
+					targetRow = f
+					break
+				end
+			end
+		end
+	end
+	if not targetRow and win then
+		local rows = FindFrames(win, function(f)
+			return f._rowData ~= nil and HasClick(f) and (not f.IsShown or f:IsShown())
+		end)
+		targetRow = rows[1]
+	end
+	if targetRow then
+		Click(targetRow)
+	end
+end
+
+Add("deals_slow", "t_deals_slow", function(ctx)
+	DealsMarkScene(ctx, "neutral", 0.35, 47500, true)
+end)
+
+Add("deals_deposit_known", "t_deals_deposit_known", function(ctx)
+	DealsMarkScene(ctx, "neutral", 6, 47500, true)
+end)
+
+Add("deals_deposit_unknown", "t_deals_deposit_unknown", function(ctx)
+	DealsMarkScene(ctx, "horde", 6, 47500, true)
+end)
+
+-- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil. Agio knows the turn as spent unless `freeTurn`.
+local function FullScanStateScene(ctx, mode, ended, freeTurn)
+	local scanner = Agio.AuctionScanner
+	local f = AHWindow(ctx)
+	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
+		return
+	end
+	local house = (Agio.AH and Agio.AH.GetOpenHouseKey and Agio.AH.GetOpenHouseKey()) or "horde"
+	local savedOpen = Agio.AH and Agio.AH.GetOpenHouseKey
+	if Agio.AH then
+		Agio.AH.GetOpenHouseKey = function() return house end
+	end
+	if Agio.History365 and type(Agio.History365.EnsureDB) == "function" then
+		local db = Agio.History365.EnsureDB()
+		if type(db.meta) ~= "table" then
+			db.meta = {}
+		end
+		ctx.swap(db.meta, "lastFullScanAt", freeTurn and 0 or (_G.time and _G.time() or 0) - 60)
+	end
+	scanner.SetOfferPageScanForTests(mode, house)
+	if ended and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
+		local msg, kind = Agio.UI.FullScanStatus.FinishNotice(ended)
+		if msg then
+			Agio.Kit.Notify(msg, kind)
+		end
+	end
+	ctx.onClose(function()
+		scanner.SetOfferPageScanForTests(false, house)
+		if Agio.AH then
+			Agio.AH.GetOpenHouseKey = savedOpen
+		end
+	end)
+end
+
+Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
+	FullScanStateScene(ctx, "closed")
+end)
+
+Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
+	FullScanStateScene(ctx, "timeout", { outcome = "timeout", offerPageScan = true }, true)
+end)
+
+Add("fullscan_closed_free_turn", "t_fullscan_closed_free_turn", function(ctx)
+	FullScanStateScene(ctx, "closed", nil, true)
+end)
+
+Add("fullscan_continue_pages", "t_fullscan_continue_pages", function(ctx)
+	FullScanStateScene(ctx, "pages", { outcome = "cancelled", pageScan = true, items = 300 })
+end)
+
+Add("fullscan_page_reading", "t_fullscan_page_reading", function(ctx)
+	FullScanStateScene(ctx, "reading")
+end)

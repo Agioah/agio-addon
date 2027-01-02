@@ -64,10 +64,7 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Relevance: the ledger of the last 90 days and the owned stock are relevant through the core sources", function()
 		Fresh()
 		KeepOnly({})
-		if type(_G.time) ~= "function" then
-			AssertTrue(true, "no clock in this run: the ledger window is not checked")
-			return
-		end
+		AssertTrue(type(_G.time) == "function", "clock required to check the ledger window")
 		local nowSec = _G.time()
 		local acc = Agio.db.accounting
 		-- The store as the ledger writes it today: day strings in ledgerDays, written through the ledger's own Append.
@@ -87,10 +84,7 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Relevance: the 90-day edge is decided by the movement's instant, not by its day", function()
 		Fresh()
 		KeepOnly({})
-		if type(_G.time) ~= "function" then
-			AssertTrue(true, "no clock in this run: the ledger edge is not checked")
-			return
-		end
+		AssertTrue(type(_G.time) == "function", "clock required to check the ledger edge")
 		local nowSec = _G.time()
 		local acc = Agio.db.accounting
 		local limit = nowSec - 90 * 86400

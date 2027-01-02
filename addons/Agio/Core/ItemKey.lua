@@ -105,6 +105,44 @@ function ItemKey.Same(a, b)
 		and (a.battlePetSpeciesID or 0) == (b.battlePetSpeciesID or 0)
 end
 
+--- Whether a client item key names the plain item: no random suffix, and no item level other than the base level of the
+--- item. nil while the base level is not known: Agio.ItemCatalog asks the client for it, so a later call can answer.
+---@param key table { itemID, itemLevel, itemSuffix }
+---@return boolean|nil
+function ItemKey.IsBaseVariant(key)
+	if (tonumber(key.itemSuffix) or 0) ~= 0 then
+		return false
+	end
+	local level = tonumber(key.itemLevel) or 0
+	if level == 0 then
+		return true
+	end
+	local record = Agio.ItemCatalog and Agio.ItemCatalog.Get(key.itemID)
+	local base = record and record.itemLevel
+	if not base then
+		return nil
+	end
+	return level == base
+end
+
+--- The random suffix of an item link (the seventh field of "item:"), 0 when it has none; nil for a text with no item.
+---@param link string|nil
+---@return number|nil
+function ItemKey.LinkSuffix(link)
+	local payload = type(link) == "string" and link:match("item:([%-%d:]+)")
+	if not payload then
+		return nil
+	end
+	local index = 0
+	for field in (payload .. ":"):gmatch("([^:]*):") do
+		index = index + 1
+		if index == 7 then
+			return tonumber(field) or 0
+		end
+	end
+	return 0
+end
+
 -- The random-enchant suffix of an item key ("i:<id>:<suffix>"), 0 when it has none.
 ---@param raw any
 ---@return number
@@ -113,7 +151,7 @@ local function SuffixOf(raw)
 		return math.floor(tonumber(raw.itemSuffix) or 0)
 	end
 	if type(raw) == "string" then
-		local _, suffix = raw:match("^i:(%d+):(%d+)")
+		local _, suffix = raw:match("^i:(%d+):(%-?%d+)")
 		return math.floor(tonumber(suffix) or 0)
 	end
 	return 0

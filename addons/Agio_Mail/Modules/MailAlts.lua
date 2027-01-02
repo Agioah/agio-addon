@@ -1216,12 +1216,12 @@ function Alts.AddChoices(alt, query, opts)
 		seenCats[cat] = true
 		cats[#cats + 1] = { kind = "cat", v = cat, name = cat }
 	end
-	-- Categories matching the query text first.
-	for i = 1, #Alts.CATEGORIES do
-		local cat = Alts.CATEGORIES[i]
-		if not ItemMatch or ItemMatch.Matches(cat, q) then
-			AddCat(cat)
-		end
+	-- Categories matching the query text first (wide two-pass filter).
+	local matchedCats = ItemMatch.FilterWide(Alts.CATEGORIES, q, function(cat, parts, allowFuzzy)
+		return ItemMatch.MatchesWide(cat, parts, allowFuzzy)
+	end)
+	for i = 1, #matchedCats do
+		AddCat(matchedCats[i])
 	end
 	local items = {}
 	local seenItems = {}
@@ -1236,17 +1236,24 @@ function Alts.AddChoices(alt, query, opts)
 		items[#items + 1] = { kind = "item", v = tonumber(id) or id, name = name or Alts.ItemName(id) }
 		AddCat(Alts.CategoryOf(it))
 	end
-	-- Bag items the player has are the most useful suggestions.
+	-- Bag items the player has are the most useful suggestions (wide two-pass filter).
 	local bags = type(opts) == "table" and type(opts.bag) == "table" and opts.bag or {}
-	for i = 1, #bags do
-		local it = bags[i]
-		if type(it) == "table" then
-			local id = it.itemID or it.id
-			local name = it.name or (id ~= nil and Alts.ItemName(id) or "")
-			if id ~= nil and (not ItemMatch or ItemMatch.Matches(name, q)) then
-				AddItem(it, id, name)
-			end
+	local matchedBags = ItemMatch.FilterWide(bags, q, function(it, parts, allowFuzzy)
+		if type(it) ~= "table" then
+			return false
 		end
+		local id = it.itemID or it.id
+		if id == nil then
+			return false
+		end
+		local name = it.name or Alts.ItemName(id)
+		return ItemMatch.MatchesWide(name, parts, allowFuzzy)
+	end)
+	for i = 1, #matchedBags do
+		local it = matchedBags[i]
+		local id = it.itemID or it.id
+		local name = it.name or Alts.ItemName(id)
+		AddItem(it, id, name)
 	end
 	local out = {}
 	for i = 1, #cats do
@@ -1256,7 +1263,22 @@ function Alts.AddChoices(alt, query, opts)
 		out[#out + 1] = items[i]
 	end
 	if not Has("text", q) and Alts.ValidSearch(q) then
-		out[#out + 1] = { kind = "text", v = q, name = q }
+		-- A saved rule matches its text as written. It is offered unless the bags show that this text needs another word order:
+		-- the wide search finds items without any typing correction, and the search of the rules finds none.
+		local strictParts, wideParts = ItemMatch.Parse(q), ItemMatch.ParseWide(q)
+		local strictMatch, wideMatch = false, false
+		for i = 1, #matchedBags > 0 and #bags or 0 do
+			local it = bags[i]
+			local id = type(it) == "table" and (it.itemID or it.id) or nil
+			if id ~= nil then
+				local name = it.name or Alts.ItemName(id)
+				strictMatch = strictMatch or ItemMatch.Matches(name, strictParts)
+				wideMatch = wideMatch or ItemMatch.MatchesWide(name, wideParts, false)
+			end
+		end
+		if strictMatch or not wideMatch then
+			out[#out + 1] = { kind = "text", v = q, name = q }
+		end
 	end
 	return out
 end

@@ -308,15 +308,32 @@ money, itemsValue, total, averageGoldPerHour }`.
 
 ### Item catalog search and the shared matcher (`Agio.ItemMatch`, `Agio.ItemCatalog`)
 
-- `Agio.ItemMatch.Parse(query)`: `;` separates the parts, each folded (case and accents). A part that holds the whole word
+- **Strict match (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`, `Agio.ItemMatch.Normalize`).** `;` separates the parts,
+  each folded (case and Latin accents). A part matches as a plain continuous substring. A part that holds the whole word
   `lingote` or `lingotes` also adds the same part with `barra` or `barras`, and the reverse. `ingot` or `ingots` also adds
   `bar` or `bars`, one way only. The synonyms are extra parts, so they widen the search (a name matches when any part is in
-  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`.
+  it). Whole words only: `barrana` is not changed. The client names the bar `Barra`; players say `lingote`. Kept for saved
+  mail rules and every action that takes or sends mail.
+- **Wide match (`Agio.ItemMatch.ParseWide`, `Agio.ItemMatch.MatchesWide`, `Agio.ItemMatch.ClassifyWide`,
+  `Agio.ItemMatch.NormalizeWide`).** Used by search boxes that only list things (including the Farm sound picker). `;` and
+  `,` separate searches; leading, trailing and doubled separators are dropped and never create an empty search that matches
+  everything. Full-width and Arabic commas are not treated as separators (only ASCII `;` and `,`). When the typed or pasted
+  text contains a comma and its normalised full form matches the target name (exact or start of name), that match ranks
+  strictly first (`0`, ahead of `1`–`4`) so a name containing a comma (such as `"Thunderfury, Blessed Blade of the
+  Windseeker"`) is not drowned by the matches of each half. Each part matches when every word is in the target name, in any
+  order, at the start or inside a word. Extra spaces, apostrophes, hyphens and connecting words in the ten languages are
+  ignored when other words remain in the part; Cyrillic capital letters are folded. Singular and plural forms are matched
+  (`plural` option). One wrong, missing or extra letter in words of five or more letters is accepted only when nothing else
+  matched (`fuzzy` option). Each option can be turned off on its own. Exact and "starts with" results come first where the
+  list is ordered by match; matches that needed a typing correction come last.
 - `Agio.ItemCatalog.FindByName(name)`: the lowest stored id of the name. When that id is replaced by another name, the next
   lowest id of the old name takes it, so a name shared by several items is still found.
-- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that contain the text, one id per name (the lowest), sorted
-  by name.
-- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches, including every id that shares
+- `Agio.ItemCatalog.SearchNames(text, limit)`: the stored names that match the text under the **strict** matcher
+  (`Agio.ItemMatch.Parse`, `Agio.ItemMatch.Matches`), one id per name (the lowest), sorted by name. Kept strict because
+  `AuctionApi.ResolveItemID` uses it to resolve a name to an item ID and feed actions.
+- `Agio.ItemCatalog.SearchSellable(text, opts) -> hits, total`: every stored id that matches under the **wide** matcher
+  without typing correction (keeps synchronous 20k-item scans under 5 ms/frame in plain Lua 5.1; folded wide keys are cached
+  lazily and dropped on index reset), including every id that shares
   a name, and the entries of `opts.extra` (a browse index: names not stored yet; a stored one is left to the stored pass).
   Ranked: `opts.isKnown(id)` first (an item with a market price), then a name that starts with a part, then a word of the
   name that starts with one, then the name, then the id. Left out: `opts.exclude(id)`, and every item that is not
@@ -387,12 +404,32 @@ The Agio Sync tables live in four addon folders (`Agio_Prices`, `Agio_History`, 
 namespace, so every table is handed to the core here (`Agio/Core/Pricebook.lua`; the folders and their publish files are in
 `docs/spec/02`, "Where the Agio Sync tables are").
 
-- `Agio.Pricebook.Set(kind, tbl) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
+- `Agio.Pricebook.Set(kind, tbl, info) -> boolean`: publishes a table of kind `active`, `status`, `extras`, `history`, `houses` or `realms`.
   A value that is not a table, or an unknown kind, is not published. A publish is logged (`pricebook.published`, with the row
-  count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`.
+  count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`. The optional `info` says where the table came from
+  (`origin`: `file`, `copy` or `mixed`), its `date` and the `ms` it took, for the log.
+- `Agio.Pricebook.Origin(kind) -> string|nil`: the origin of the published table.
 - `Agio.Pricebook.Get(kind) -> table|nil`: the published table, nil while its addon is not loaded.
 
-Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads these tables; the prices still go through
+`Agio.SavedPrices` (`Agio/Core/SavedPrices.lua`) stands between the folders and the registry: it compares each file with its copy in
+the saved variables and publishes the best one (rules in `docs/spec/02`, "Saved copy of the Agio Sync tables").
+
+- `Offer(folder, ns, fields)`: the publish file of a folder hands over its tables; `fields` maps each kind to its field of `ns`,
+  which is emptied.
+- `Settle(folder) -> boolean`: compares and publishes what the folder offered. Called at the `ADDON_LOADED` of the folder and after
+  each load on demand; the second call does nothing.
+
+`Agio.PriceDates` (`Agio/Core/PriceDates.lua`) is the one comparison of two dates of prices: `DayOfIso(text)` and
+`IsNewer(a, b)`, with `{ hour, day }` on each side.
+
+`Agio.PriceRows` (`Agio/Core/PriceRows.lua`) is the only reader of the rows and of the history of these tables, in the raw and in the
+compact form (`docs/spec/02`, "Compact form of the prices"). Nothing else walks `items.data`, the `data` of a house or the `items` of the history.
+
+`Agio.FrameJobs` (`Agio/Core/FrameJobs.lua`) runs long work in small steps: `New({ log, budgetMs, pauseInCombat })` gives a queue with
+`Start(name, body, onDone, valid, onAbort)`, `Pace()` (called by the body between small pieces of work) and `Reset()`. The packing of the prices and
+`Agio.ItemCatalog` use it.
+
+Only the market provider (`Agio/Adapters/MarketProviderAdapter.lua`) reads the published tables; the prices still go through
 `Agio.PriceEngine` (see `docs/spec/02`).
 
 ## Website price files (`Agio.WebPrices`)
@@ -406,7 +443,7 @@ faction house and the neutral house).
 - `Add(tbl) -> boolean`: validates the schema (`"agio.web_prices"`, `schema_version = 1`) and field types. A broken file or a
   newer `schema_version` is ignored with one warning log and one short notice per session.
 - Scope filtering: accepted tables are kept pending until the player's region and ruleset are resolved, then only houses of that
-  region and ruleset are kept and the rest are dropped. When only files of other realms were loaded, one short notice per session
+  region and ruleset are kept and the rest are dropped. A house added after that fires `PRICEBOOK_PUBLISHED` with kind `web`. When only files of other realms were loaded, one short notice per session
   names `agioah.com`.
 - Nothing is copied to `SavedVariables` and nothing is decoded until read. Rows and daily history are read lazily through
   `Agio.PackedRow` and the market provider's history decoder, and exposed only through `Agio.PriceEngine`.
@@ -416,7 +453,8 @@ faction house and the neutral house).
 
 1. `AgioDB` - Hot settings, window layouts, shopping lists, mail history and alt rules, accounting ledger, the latest price of every item the core has seen (`latestPrices`, see `docs/spec/02`), the last known prices of the other houses (`houseLatest`) the list of history requests for Agio Sync (`historyWanted`), and the price download preference that Agio Sync reads (`priceDownload`, see `docs/spec/02`). The farm addon keeps its loot session and its archive in `AgioFarmDB` (see `docs/spec/09-FARM.md`).
 2. `AgioHistoryStore` — The price history of the relevant items (daily and hourly, per series), owned by the load-on-demand addon `Agio_History` (see `docs/spec/02`).
-3. `AgioLogDB` - Structured operational log, one list per day, last 7 days.
+3. `AgioPricesCopy`, `AgioHousesCopy`, `AgioRealmsCopy` and `AgioHistoryCopy` - The saved copies of the Agio Sync tables, each in the saved file of an addon that holds nothing of the player (see `docs/spec/02`).
+4. `AgioLogDB` - Structured operational log, one list per day, last 7 days.
 
 ## User feedback: toasts, never chat (strict)
 
@@ -427,7 +465,7 @@ faction house and the neutral house).
 ## Icon-only controls (strict, all windows)
 
 - A small control that only shows a glyph (hide, remove, block, ignore, favorite star) is **the icon alone**: no button frame, no background, no border, no text. The icon is dimmed at rest, full brightness on hover, and carries a translated tooltip that names the action.
-- Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `minimap`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
+- Every UI glyph is one of the prototype icons generated into `Agio/UI/Theme/IconsData.lua` (PNGs in `Agio/Media/Icons/`), drawn by name through `Theme.Icon` / `Theme.Icons.Apply` or `Theme.Icons.Bind`; no window writes a texture path by hand. Window names are aliases in `Agio/UI/Theme/Icons.lua` (`blocked` -> `eyeoff`, `close` -> `x`, `favorite` -> `star`, `lists` -> `list`, `menu_*` -> the prototype menu icons, and so on); `Agio.Kit.Icons` exposes the path table. Content textures (`agio`, `agio_mark`, `minimap_mark`) keep their own files. Agio draws no WoW icon; item icons and the minimap content are the same everywhere.
 - **Grid cells.** `Theme.FitCell(fs, text)` (also `Theme.Text.FitCell`) cuts a cell's text with an ellipsis to the width its column gives it (one line; a cell with
   no width yet preserves the text whole and re-fits on `OnContainerShown` once laid out, and `Text.Fit` preserves the full
   text instead of returning bare `"…"` when `maxW <= 0` or the width is smaller than the ellipsis). The cell's room is read with

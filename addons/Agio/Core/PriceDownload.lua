@@ -31,17 +31,18 @@ for i = 1, #PriceDownload.RANGES do
 end
 local ITEMS_SET = { own = true, all = true }
 
--- Memory cost constants, from the in-game memory report of 2026-12-16 (approximate). The current prices are row tables:
--- the own house had 55,146 rows (19.8 MB), Blackwater 29,163 and the other faction 54,643 (about 0.33 KB per row). The
--- history is one packed string per item: 7,796 items with data for "all", about 13.5 bytes per point plus about 0.15 KB per
--- item. 1D keeps 24 hourly points; 7D and longer keep 48 (24 hourly and 24 six-hour buckets); a daily range adds one point
--- per day. Sizes in KB unless stated; the total is shown in MB (1 MB = 1024 KB).
+-- Memory cost constants (approximate). The rows and the items are those of the in-game memory report of 2026-12-16: the own house
+-- had 55,146 rows, Blackwater 29,163 and the other faction 54,643; the history had 7,796 items with data for "all". The sizes are
+-- those of the compact form (Core/PriceRows.lua), measured offline with invented data of that size: about 26 bytes per row, and for
+-- the history about 35 % of the 13.5 bytes per point that the report gave for the raw text, plus about 0.06 KB per item. While
+-- a new download is being packed the raw one is in memory too. 1D keeps 24 hourly points; 7D and longer keep 48 (24 hourly and
+-- 24 six-hour buckets); a daily range adds one point per day. Sizes in KB unless stated; the total is shown in MB (1 MB = 1024 KB).
 PriceDownload.COST = {
-	ownPricesMB = 20, -- the own faction's current prices: always downloaded
-	neutralPricesMB = 10, -- Blackwater's current prices
-	otherPricesMB = 18, -- the other faction's current prices
-	pointKB = 0.0135, -- one history point (hourly, bucket or daily)
-	itemKB = 0.15, -- the fixed cost of one item's history string
+	ownPricesMB = 1.4, -- the own faction's current prices: always downloaded
+	neutralPricesMB = 0.7, -- Blackwater's current prices
+	otherPricesMB = 1.4, -- the other faction's current prices
+	pointKB = 0.0047, -- one history point (hourly, bucket or daily)
+	itemKB = 0.06, -- the fixed cost of one item's history string
 	allItems = 7800, -- the items of "all" (the items the history has data for)
 	ownItems = 500, -- the items of "own" (the typical count the player is relevant to)
 }

@@ -21,11 +21,7 @@ end
 
 if Agio.Strings and Agio.Strings.Register then
 	Agio.Strings.Register("ah", {
-		chart_npc_none = { es = "NPC: —", en = "NPC: —" },
 		chart_request_btn = { es = "Pedir historial", en = "Request history" },
-		metric_hist_market = { es = "HISTÓRICO", en = "HISTORICAL" },
-		metric_demand_day = { es = "VENTAS/DÍA", en = "SALES/DAY" },
-		metric_demand_hour = { es = "VENTAS/H", en = "SALES/H" },
 		range_period = { es = "Periodo", en = "Period" },
 		range_change_tip = { es = "Cambiar el periodo", en = "Change the period" },
 		range_no_history = { es = "Sin historial", en = "No history" },
@@ -43,7 +39,6 @@ if Agio.Strings and Agio.Strings.Register then
 			es = "Historial pedido · disponible tras /reload",
 			en = "History requested · available after /reload",
 		},
-		chart_npc_sell = { es = "NPC Venta: %s", en = "NPC sale: %s" },
 		chart_pick_item = {
 			es = "Selecciona un objeto para ver su historial de precios",
 			en = "Select an item to see its price history",
@@ -59,16 +54,32 @@ if Agio.Strings and Agio.Strings.Register then
 		age_days = { es = "hace %d d", en = "%d d ago" },
 		age_under_day = { es = "hace menos de 1 d", en = "less than 1 d ago" },
 		stat_lowest = { es = "Mínimo actual", en = "Current minimum" },
-		stat_median14 = { es = "Mediana 14 d", en = "14-day median" },
-		stat_median60 = { es = "Mediana 60 d", en = "60-day median" },
-		stat_recent = { es = "Últimas 3 h", en = "Last 3 hours" },
+		stat_usual = { es = "Precio normal", en = "Normal price" },
 		stat_sales = { es = "Ventas/día", en = "Sales/day" },
-		stat_listings = { es = "Subastas", en = "Listings" },
-		stat_as_of = { es = "Fecha del dato", en = "Data date" },
-		stat_net = { es = "Neto tras %d%%", en = "Net after %d%%" },
 		stat_breakeven = { es = "Equilibrio", en = "Break-even" },
-		house_title = { es = "Precio por casa", en = "House prices" },
-		house_sync_badge = { es = "SYNC", en = "SYNC" },
+		stat_cheapest = { es = "Más barato", en = "Cheapest" },
+		own_sales = { es = "tú %s", en = "you %s" },
+		own_sales_after = { es = " · tú %s", en = " · you %s" },
+		decimal_mark = { es = ",", en = "." },
+		cheapest_when = { es = "%s, %s", en = "%s, %s" },
+		cheapest_tip_day = { es = "El %s: %+d %% frente al promedio", en = "On %s: %+d %% against the average" },
+		cheapest_tip_hours = {
+			es = "De %s: %+d %% frente al promedio",
+			en = "From %s: %+d %% against the average",
+		},
+		cheapest_tip_sell = { es = "Mejor día para vender: %s (%+d %%)", en = "Best day to sell: %s (%+d %%)" },
+		best_time_hours = { es = "%02d–%02d h", en = "%02d–%02d h" },
+		mark_min_tip = { es = "El precio más bajo publicado.", en = "The lowest price listed." },
+		mark_market_tip = { es = "El precio típico de venta.", en = "The typical selling price." },
+		mark_history_tip = { es = "El precio habitual a largo plazo.", en = "The usual price over the long term." },
+		mark_click_tip = { es = "Clic para ocultar o mostrar la línea.", en = "Click to hide or show the line." },
+		wday_1 = { es = "domingo", en = "Sunday" },
+		wday_2 = { es = "lunes", en = "Monday" },
+		wday_3 = { es = "martes", en = "Tuesday" },
+		wday_4 = { es = "miércoles", en = "Wednesday" },
+		wday_5 = { es = "jueves", en = "Thursday" },
+		wday_6 = { es = "viernes", en = "Friday" },
+		wday_7 = { es = "sábado", en = "Saturday" },
 	})
 end
 
@@ -81,104 +92,60 @@ local NEUTRAL_HOUSE = "neutral"
 local FALLBACK_COLOR = { 0.5, 0.5, 0.5, 1 }
 local MISSING = "--"
 
--- The geometry of the prototype's side panel (design/prototype/app.css: .aside, .ah-pp, .ah-house, .ah-stat, .kpi, .badge.sync,
--- .ico.lg2; 1 CSS px = 1 px). The content scrolls vertically when it is taller than the panel, as the prototype's aside does.
+-- The geometry of the prototype's side panel (design/prototype/app.css: .aside, .ah-pp, .ah-house, .ah-stat; 1 CSS px =
+-- 1 px). The content scrolls vertically when it is taller than the panel, as the prototype's aside does.
 local PANEL_PAD = 16 -- the inset of the content on every side (.aside .in)
 local DEFAULT_PANEL_W = 280 -- the width of the aside, used while the frame has no size yet
-local SCROLL_BAR_W = 6 -- the scroll bar at the right edge of the panel; while it shows, the content is that much narrower
-local SCROLL_WHEEL_STEP = 24
-local BLOCK_GAP = 12 -- between the blocks of the panel (.ah-pp and .ah-ppx gap)
-local ICON_SIZE = 40 -- the framed item icon (.ico.lg2)
-local RANGE_H = 18
-local CHART_PLOT_H = 150 -- the least height of the price chart, with its axis texts (ah.js: h 150)
-local CHART_AXIS_H = 20 -- the line of its axis texts
-local LEGEND_H = 22
-local LEGEND_TOP_GAP = 12
-local LEGEND_GAP = 6 -- between two legend entries and between two lines of them (.ah-leg)
-local LEGEND_PAD_X = 6 -- the inner padding of an entry on each side (.ah-leg button)
-local LEGEND_SW_W = 12 -- the colour mark of a series (.ah-sw)
-local LEGEND_SW_H = 3
-local HELP_SIZE = 11 -- the legend explanation (.ah-help)
-local REQUEST_H = 24 -- the small button row (.bt.sm)
-local REQUEST_BUTTON_MIN_WIDTH = 72
-local REQUEST_ICON = 14 -- the download icon of the request button
-local REQUEST_ICON_GAP = 6
-local REQUEST_PAD_X = 10
-local REQUEST_TEXT_PAD = 20 -- the text padding of a small button (Theme.Button)
-local TITLE_GAP = 12 -- between the section title row and the houses
-local BADGE_H = 17
-local BADGE_PAD_X = 7 -- the badge's inner padding (.badge)
-local HOUSE_DOT = 8 -- the house colour dot (.ah-dot)
-local HOUSE_NAME_LINE = 13.5 -- the line heights of a house card (10 px and 12 px texts at 1.35)
-local HOUSE_VALUE_LINE = 16.2
-local HOUSE_PAD_X = 7 -- the house card padding and its border (.ah-house)
-local HOUSE_PAD_Y = 5
-local HOUSE_CELL_GAP = 4 -- between the three house cards (grid gap 4px)
-local HOUSE_NAME_GAP = 6 -- between the dot and the house name
-local STAT_LINE = 16.8 -- the line height of a stats row (.ah-stat, 12 px at 1.4)
-local STAT_PAD_X = 11 -- the stats box padding and its border (.ah-stats)
-local STAT_PAD_Y = 5
-local ROW_PAD = 2 -- the padding above and below a stats row (.ah-stat)
-local CARD_ROW_GAP = 1 -- the rule line between two stats rows (1 px border)
-local FIRST_CARD_ROWS = 7 -- the first stats box holds the market figures; the second the net and the break-even
-local STAT_ROW_COUNT = 9 -- the stats of the open house: 7 figures, then the 2 figures of the cut
-local METRIC_GAP = 4
-local METRIC_H = 40
-local METRIC_PAD_X = 7
-local METRIC_LABEL_Y = 11 -- the middle of the label and of the value, from the top of the tile
-local METRIC_VALUE_Y = 27
--- Browse mode (Ver subasta): the lower block is three columns (house prices, metrics and NPC line, then the two stat boxes), 12 px
--- apart, the first one 1.3 parts of the three (the prototype's .ah-ppx grid 1.3fr 1fr 1fr).
-local BROWSE_COL1_SHARE = 1.3 / 3.3
 local LIVE_AGE_SEC = 3600 -- a current house's price younger than this reads "now"
--- The geometry above in one table: Create reads it as LAYOUT.NAME (one upvalue, not one per constant).
+-- The geometry above and the rest of it in one table: Create reads it as LAYOUT.NAME (one upvalue, not one per constant).
 local LAYOUT = {
 	PANEL_PAD = PANEL_PAD,
 	DEFAULT_PANEL_W = DEFAULT_PANEL_W,
-	SCROLL_BAR_W = SCROLL_BAR_W,
-	SCROLL_WHEEL_STEP = SCROLL_WHEEL_STEP,
-	BLOCK_GAP = BLOCK_GAP,
-	ICON_SIZE = ICON_SIZE,
-	RANGE_H = RANGE_H,
-	CHART_PLOT_H = CHART_PLOT_H,
-	CHART_AXIS_H = CHART_AXIS_H,
-	LEGEND_H = LEGEND_H,
-	LEGEND_TOP_GAP = LEGEND_TOP_GAP,
-	LEGEND_GAP = LEGEND_GAP,
-	LEGEND_PAD_X = LEGEND_PAD_X,
-	LEGEND_SW_W = LEGEND_SW_W,
-	LEGEND_SW_H = LEGEND_SW_H,
-	HELP_SIZE = HELP_SIZE,
-	REQUEST_H = REQUEST_H,
+	SCROLL_BAR_W = 6, -- the scroll bar at the right edge of the panel; while it shows, the content is that much narrower
+	SCROLL_WHEEL_STEP = 24,
+	BLOCK_GAP = 12, -- between the blocks of the panel (.ah-pp and .ah-ppx gap)
+	ICON_SIZE = 40, -- the framed item icon (.ico.lg2)
+	RANGE_H = 18,
+	RANGE_GAP = 6, -- between "Period" and its picker
+	RANGE_LINE_GAP = 4, -- between them when the picker takes a second line
+	CHART_PLOT_H = 150, -- the least height of the price chart, with its axis texts (ah.js: h 150)
+	CHART_AXIS_H = 20, -- the line of its axis texts
+	MARK_H = 22, -- the height of a chart mark's entry, all of it clickable
+	MARK_TOP_GAP = 12,
+	MARK_GAP = 6, -- between two marks (.ah-leg)
+	MARK_PAD_X = 6, -- the inner padding of a mark on each side (.ah-leg button)
+	MARK_W = 20, -- the colour mark of a series (.ah-sw)
+	MARK_LINE_H = 3,
+	REQUEST_H = 24, -- the small button row (.bt.sm)
 	REQUEST_BUTTON_MIN_WIDTH = REQUEST_BUTTON_MIN_WIDTH,
-	REQUEST_ICON = REQUEST_ICON,
-	REQUEST_ICON_GAP = REQUEST_ICON_GAP,
-	REQUEST_PAD_X = REQUEST_PAD_X,
-	REQUEST_TEXT_PAD = REQUEST_TEXT_PAD,
-	TITLE_GAP = TITLE_GAP,
-	BADGE_H = BADGE_H,
-	BADGE_PAD_X = BADGE_PAD_X,
-	HOUSE_DOT = HOUSE_DOT,
-	HOUSE_NAME_LINE = HOUSE_NAME_LINE,
-	HOUSE_VALUE_LINE = HOUSE_VALUE_LINE,
-	HOUSE_PAD_X = HOUSE_PAD_X,
-	HOUSE_PAD_Y = HOUSE_PAD_Y,
-	HOUSE_CELL_GAP = HOUSE_CELL_GAP,
-	HOUSE_NAME_GAP = HOUSE_NAME_GAP,
-	STAT_LINE = STAT_LINE,
-	STAT_PAD_X = STAT_PAD_X,
-	STAT_PAD_Y = STAT_PAD_Y,
-	ROW_PAD = ROW_PAD,
-	CARD_ROW_GAP = CARD_ROW_GAP,
-	FIRST_CARD_ROWS = FIRST_CARD_ROWS,
-	STAT_ROW_COUNT = STAT_ROW_COUNT,
-	METRIC_GAP = METRIC_GAP,
-	METRIC_H = METRIC_H,
-	METRIC_PAD_X = METRIC_PAD_X,
-	METRIC_LABEL_Y = METRIC_LABEL_Y,
-	METRIC_VALUE_Y = METRIC_VALUE_Y,
-	BROWSE_COL1_SHARE = BROWSE_COL1_SHARE,
+	REQUEST_ICON = 14, -- the download icon of the request button
+	REQUEST_ICON_GAP = 6,
+	REQUEST_PAD_X = 10,
+	REQUEST_TEXT_PAD = 20, -- the text padding of a small button (Theme.Button)
+	REQUEST_STATUS_SIZE = 11,
+	HOUSE_DOT = 8, -- the house colour dot (.ah-dot)
+	HOUSE_NAME_LINE = 13.5, -- the line heights of a house card (10 px and 12 px texts at 1.35)
+	HOUSE_VALUE_LINE = 16.2,
+	HOUSE_PAD_X = 7, -- the house card padding and its border (.ah-house)
+	HOUSE_PAD_Y = 5,
+	HOUSE_CELL_GAP = 4, -- between the three house cards (grid gap 4px)
+	HOUSE_NAME_GAP = 6, -- between the dot and the house name
+	HOUSE_ROW_GAP = 8, -- the least room between the texts of a compact house row
+	STAT_LINE = 16.8, -- the line height of a row of the block (.ah-stat, 12 px at 1.4)
+	STAT_PAD_X = 11, -- the block padding and its border (.ah-stats)
+	STAT_PAD_Y = 5,
+	ROW_PAD = 4, -- the padding above and below a row (.ah-stat)
+	CARD_ROW_GAP = 1, -- the rule line between two rows (1 px border)
+	ROW_LABEL_GAP = 8, -- the least room between a row's label and its value on one line
+	BROWSE_COL_MIN_W = 248, -- in Ver subasta the block and the house prices stand side by side from this width each
 	LIVE_AGE_SEC = LIVE_AGE_SEC,
+}
+
+-- The rows of the block, in draw order. "lowest" shows only in Ver subasta, which has no offers table.
+local ROWS = { "lowest", "usual", "sales", "breakeven", "cheapest" }
+local ROW_LABEL = {
+	lowest = "stat_lowest", usual = "stat_usual", sales = "stat_sales",
+	breakeven = "stat_breakeven", cheapest = "stat_cheapest",
 }
 
 --- True when the open auction house is the neutral one (Blackwater). Closed or faction: the chart mode.
@@ -244,48 +211,34 @@ local function LowestUnitPrice(offers)
 	return lowest
 end
 
-local function CountOrMissing(n)
-	if type(n) == "number" and n > 0 then
-		return string.format("%d", math.floor(n))
+-- A sales rate as the block writes it: a whole number from ten up, one decimal below, with the language's decimal mark.
+-- nil without a rate.
+local function RateText(n)
+	if type(n) ~= "number" or n <= 0 then
+		return nil
 	end
-	return MISSING
+	return (string.format(n >= 10 and "%.0f" or "%.1f", n):gsub("%.", Text("decimal_mark")))
 end
 
-local function RateOrMissing(n)
-	if type(n) == "number" and n > 0 then
-		-- A rate of ten or more reads as a whole number; a low one keeps its decimal.
-		return string.format(n >= 10 and "%.0f" or "%.1f", n)
-	end
-	return MISSING
+local function Positive(n)
+	return type(n) == "number" and n > 0 and n or nil
 end
 
--- The date of the data: asOfDay is a day number (days since the epoch), shown in the short local format of the language
--- (the "date_short" key: day/month in Spanish, month/day in English), at noon to keep the day.
-local function DateOrMissing(day)
-	if type(day) == "number" and day > 0 then
-		return date(Text("date_short"), math.floor(day) * 86400 + 43200)
-	end
-	return MISSING
-end
-
---- The figures of one house for one item (the stats block): the market stats of the house file, the net of its reference
---- price (PriceEngine.GetHouseReference: typical, else lowest) after that house's cut, and the break-even of the own house's
---- reference price (PriceEngine.GetReference: the own house's latest price, the market when there is no lowest). A house the
---- market data does not have shows the player's own last reading of it. No house gives no stats, never an invented figure.
+--- The figures of one house for one item: the market stats of the house file and the break-even of the own house's
+--- reference price (PriceEngine.GetReference: the own house's latest price, the market when there is no lowest) at that
+--- house's cut. A house the market data does not have shows the player's own last reading of it. No house gives no stats,
+--- never an invented figure.
 ---@param key string the item key
 ---@param house string|nil "horde" | "alliance" | "neutral"
----@return table { stats: table|nil, pct: number, net: number|nil, breakEven: number|nil }
+---@return table { stats: table|nil, breakEven: number|nil }
 function SideChart.FiguresOf(key, house)
 	local PE = Agio.PriceEngine
 	local stats = nil
-	local base = nil
 	if house ~= nil then
 		stats = PE and type(PE.GetHouseStats) == "function" and PE.GetHouseStats(key, house) or nil
-		base = PE and type(PE.GetHouseReference) == "function" and PE.GetHouseReference(key, house) or nil
 		if stats == nil and PE and type(PE.GetHouseQuote) == "function" then
 			local quote = PE.GetHouseQuote(key, house)
 			if quote and quote.lowest then
-				base = quote.lowest
 				stats = {
 					lowest = quote.lowest,
 					asOfDay = quote.lowestAt and math.floor(quote.lowestAt / 86400) or nil,
@@ -297,17 +250,8 @@ function SideChart.FiguresOf(key, house)
 	local pct = Agio.Money.CutPctFor(house)
 	return {
 		stats = stats,
-		pct = pct,
-		net = (type(base) == "number" and base > 0) and Agio.Money.NetAfterCut(base, pct) or nil,
 		breakEven = (type(ownCopper) == "number" and ownCopper > 0) and Agio.Money.BreakEven(ownCopper, pct) or nil,
 	}
-end
-
---- The figures of the neutral house for one item (see FiguresOf).
----@param key string the item key
----@return table
-function SideChart.NeutralFigures(key)
-	return SideChart.FiguresOf(key, NEUTRAL_HOUSE)
 end
 
 local ICON_FALLBACK = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -422,7 +366,7 @@ SideChart.ICON_FALLBACK_ID = ICON_FALLBACK_ID
 
 --- The side chart panel of the Auction House Buy and Sell tabs and of the Sniper (SideChart.Create).
 ---@class AHSideChartPanel: Frame
----@field tourParts table<string, Frame> the frames of the guided tour's zones: header, houses, range, chart, legend, stats, metrics
+---@field tourParts table<string, Frame> the frames of the guided tour's zones: header, houses, range, chart, legend, stats
 ---@field SetHostAllowed fun(self: AHSideChartPanel, allowed: boolean|nil)
 ---@field SetBrowseLayout fun(self: AHSideChartPanel, on: boolean)
 ---@field HasItem fun(self: AHSideChartPanel): boolean
@@ -431,8 +375,10 @@ SideChart.ICON_FALLBACK_ID = ICON_FALLBACK_ID
 ---@field GetRangePicker fun(self: AHSideChartPanel): Button|nil, table
 ---@field ChooseRangeForTests fun(self: AHSideChartPanel, id: string)
 ---@field GetHouseRow fun(self: AHSideChartPanel): table, number
----@field GetStatsBlock fun(self: AHSideChartPanel): table, table
+---@field GetRows fun(self: AHSideChartPanel): table
+---@field GetMarks fun(self: AHSideChartPanel): table[]
 ---@field GetModeState fun(self: AHSideChartPanel): table
+---@field GetHouseList fun(self: AHSideChartPanel): table|nil
 ---@field SetItem fun(self: AHSideChartPanel, item: table|nil)
 ---@field Refresh fun(self: AHSideChartPanel)
 
@@ -599,7 +545,7 @@ local function AxisSeries(series, range)
 	return out
 end
 
--- The house the stats block reads: the neutral house while it is the open one, else the house the price row marks as current
+-- The house the block reads: the neutral house while it is the open one, else the house the price row marks as current
 -- (the open house, or the own house while the Auction House is closed).
 local function StatsHouseFor(key)
 	if SideChart.IsNeutralMode() then
@@ -636,9 +582,11 @@ function SideChart.Create(parent)
 	local shownRange = false
 	local shownChart = false
 	local shownStats = false
-	local shownStatsSlot = false
-	local shownStatsColumn = false
 	local shownRequest = false
+	-- The best time of the item shown (PriceEngine.GetBestTime), read with the chart; nil until then and without a chart.
+	local bestTime = nil
+	local bestTimeKey = nil
+	local rowsSignature = nil
 	local modeNeutral = false
 
 	-- The scroll area of the panel: the content is its scroll child and is laid out as one column from the top (the prototype's
@@ -727,7 +675,7 @@ function SideChart.Create(parent)
 	if Theme.Choice and Theme.Choice.CreateMinimalPicker then
 		rangePicker = Theme.Choice.CreateMinimalPicker(rangeBar, rangeItems, currentRange, ChooseRange,
 			{ header = Text("range_period"), tooltip = Text("range_change_tip"), small = true })
-		rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", 6, 1)
+		rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", LAYOUT.RANGE_GAP, 1)
 	end
 	---@param id string
 	function panel:ChooseRangeForTests(id)
@@ -736,79 +684,71 @@ function SideChart.Create(parent)
 
 	local chart = Agio.UI.ChartWidget.Create(content, { plain = true })
 
-	-- The legend under the chart: one clickable entry per drawn line (the colours of the series) and a short explanation.
+	-- The chart's marks: one clickable entry per series, the colour alone, and a tooltip with its name. A hidden series
+	-- stays dimmed.
 	local legend = CreateFrame("Frame", nil, content)
-	legend:SetHeight(LAYOUT.LEGEND_H)
+	legend:SetHeight(LAYOUT.MARK_H)
 
 	local visibleSeries = { lowest = true, typical = true, longTerm = true }
 	local legendItems = {}
 	local RefreshLegend
-	local function AddLegendItem(labelKey, seriesKey, colorFn)
+	local function AddLegendItem(nameKey, tipKey, seriesKey, token)
 		local btn = CreateFrame("Button", nil, legend)
-		btn:SetHeight(LAYOUT.LEGEND_H)
 		local sw = btn:CreateTexture(nil, "OVERLAY")
-		sw:SetSize(LAYOUT.LEGEND_SW_W, LAYOUT.LEGEND_SW_H)
-		sw:SetPoint("LEFT", btn, "LEFT", LAYOUT.LEGEND_PAD_X, 0)
-		local lbl = Theme.CreateText(btn, "small", "dim")
-		lbl:SetWordWrap(false)
-		lbl:SetPoint("LEFT", sw, "RIGHT", 6, 0)
+		sw:SetSize(LAYOUT.MARK_W, LAYOUT.MARK_LINE_H)
+		sw:SetPoint("LEFT", btn, "LEFT", LAYOUT.MARK_PAD_X, 0)
+		btn:SetScript("OnEnter", function(self)
+			Theme.Paint(self, "menu.item", { hover = true })
+			Theme.Tooltip.ShowLines(self, {
+				Agio.Strings.T("core", nameKey),
+				Text(tipKey),
+				{ text = Text("mark_click_tip"), muted = true },
+			}, "ANCHOR_BOTTOMRIGHT")
+		end)
+		btn:SetScript("OnLeave", function(self)
+			Theme.Paint(self, "menu.item", { hover = false })
+			Theme.Tooltip.Hide()
+		end)
 		btn:SetScript("OnClick", function()
 			visibleSeries[seriesKey] = not visibleSeries[seriesKey]
 			if chart.SetVisibleSeries then
 				chart:SetVisibleSeries(visibleSeries)
 			end
-			if RefreshLegend then
-				RefreshLegend()
-			end
+			RefreshLegend()
 		end)
-		legendItems[#legendItems + 1] = { btn = btn, sw = sw, lbl = lbl, key = labelKey, seriesKey = seriesKey, color = colorFn }
+		legendItems[#legendItems + 1] = { btn = btn, sw = sw, seriesKey = seriesKey, token = token }
 	end
-	AddLegendItem("chart_min", "lowest", function() local r, g, b = Theme.Get("good"); return r, g, b, 1 end)
-	AddLegendItem("chart_market", "typical", function() local r, g, b = Theme.Get("acc"); return r, g, b, 1 end)
-	AddLegendItem("chart_long_term", "longTerm", function() local r, g, b = Theme.Get("hist"); return r, g, b, 1 end)
+	AddLegendItem("chart_min", "mark_min_tip", "lowest", "good")
+	AddLegendItem("chart_market", "mark_market_tip", "typical", "acc")
+	AddLegendItem("chart_long_term", "mark_history_tip", "longTerm", "hist")
 
-	-- Places the entries from left to right, on a new line when one does not fit in the legend's width. The height of the
-	-- legend follows its lines.
+	-- The marks show only while the chart draws history: without a curve there is nothing to show or hide.
+	local shownMarks = false
+	local function SetMarksShown(on)
+		if shownMarks ~= on and type(Agio.Log) == "function" then
+			Agio.Log("debug", "ah.sidechart", "marks.shown", "Chart marks shown or hidden", { shown = on })
+		end
+		shownMarks = on
+		legend:SetShown(on)
+	end
+
+	-- Places the marks from left to right, on one line, and paints them.
 	RefreshLegend = function()
-		local width = legend:GetWidth() or 0
-		local x, y = 0, 0
+		local itemW = 2 * LAYOUT.MARK_PAD_X + LAYOUT.MARK_W
 		for i = 1, #legendItems do
 			local it = legendItems[i]
-			local r, g, b, a = it.color()
-			Agio.Theme.Color(it.sw, "series", r, g, b, a or 1)
-			it.lbl:SetText(Agio.Strings.T("core", it.key))
-			local itemW = 2 * LAYOUT.LEGEND_PAD_X + LAYOUT.LEGEND_SW_W + 6 + (it.lbl:GetStringWidth() or 40)
-			if x > 0 and width > 1 and x + itemW > width then
-				x = 0
-				y = y + LAYOUT.LEGEND_H + LAYOUT.LEGEND_GAP
-			end
+			local r, g, b = Theme.Get(it.token)
+			Agio.Theme.Color(it.sw, "series", r, g, b, 1)
 			it.btn:ClearAllPoints()
-			it.btn:SetSize(itemW, LAYOUT.LEGEND_H)
-			it.btn:SetPoint("TOPLEFT", legend, "TOPLEFT", x, -y)
+			it.btn:SetSize(itemW, LAYOUT.MARK_H)
+			it.btn:SetPoint("TOPLEFT", legend, "TOPLEFT", (i - 1) * (itemW + LAYOUT.MARK_GAP), 0)
 			it.btn:SetAlpha((visibleSeries[it.seriesKey] ~= false) and 1 or 0.35)
-			x = x + itemW + LAYOUT.LEGEND_GAP
 		end
-		legend:SetHeight(y + LAYOUT.LEGEND_H)
-		return y + LAYOUT.LEGEND_H
 	end
 	RefreshLegend()
 	if Theme.OnChange then
 		Theme.OnChange(RefreshLegend)
 	end
-
-	-- The section title of the house prices, with the SYNC badge (the prototype's .lb and .badge.sync).
-	local titleRow = CreateFrame("Button", nil, content)
-	local houseTitle = Theme.CreateText(titleRow, "caps", "muted")
-	houseTitle:SetJustifyH("LEFT")
-	houseTitle:SetWordWrap(false)
-	Theme.Text.SetComposed(houseTitle, function() return Theme.Text.Caps(Text("house_title")) end)
-
-	local badge = CreateFrame("Frame", nil, titleRow)
-	local badgeText = Theme.CreateText(badge, "header", "info")
-	badgeText:SetPoint("CENTER", badge, "CENTER", 0, 0)
-	badgeText:SetWordWrap(false)
-	badgeText:SetText(Text("house_sync_badge"))
-	Theme.Paint(badge, "badge.sync", {})
 
 	-- The price row of the three houses: a card per house (a bordered box), the round dot and the name, the price and the age
 	-- line. The open house (the own house while the Auction House is closed) is washed with the accent. A missing price reads
@@ -836,63 +776,148 @@ function SideChart.Create(parent)
 		}
 	end
 
-	-- The stats block: two boxes of label and value rows (the prototype's .pn.ah-stats). The first holds the market figures, the
-	-- second the net after the house's cut and the break-even. The block sits where the chart is while the neutral house is
-	-- open, and under the house prices otherwise. In browse mode the two boxes stand side by side.
-	local statsFrame = CreateFrame("Frame", nil, content)
-	local statCards = {}
-	for c = 1, 2 do
-		local card = CreateFrame("Frame", nil, statsFrame)
-		Theme.Paint(card, "panel")
-		statCards[c] = card
+	-- The same three houses as compact rows in one block, for a panel where a card cannot show its whole price. Built the
+	-- first time it is needed. The ages stand on the rows when all of them fit, else each is in its row's tooltip.
+	local houseList = nil
+	local function HouseList()
+		if houseList then
+			return houseList
+		end
+		local block = CreateFrame("Frame", nil, houseRow)
+		Theme.Paint(block, "panel")
+		local list = { block = block, rows = {} }
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local frame = CreateFrame("Frame", nil, block)
+			local row = { frame = frame, ageInTip = false, stacked = false }
+			row.dot = Agio.Kit.CreateRoundDot(frame, LAYOUT.HOUSE_DOT)
+			row.label = Theme.CreateText(frame, "small", "muted")
+			row.label:SetJustifyH("LEFT")
+			row.label:SetWordWrap(false)
+			row.label:SetText(Text(HOUSE_LABEL[house]))
+			row.value = Theme.CreateText(frame, "small_strong", "text")
+			row.value:SetJustifyH("RIGHT")
+			row.value:SetWordWrap(false)
+			row.age = Theme.CreateText(frame, "tiny", "muted")
+			row.age:SetJustifyH("RIGHT")
+			row.age:SetWordWrap(false)
+			row.rule = frame:CreateTexture(nil, "OVERLAY")
+			row.rule:SetHeight(LAYOUT.CARD_ROW_GAP)
+			local ruleTok = Agio.Theme.Token("rule")
+			Agio.Theme.Color(row.rule, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
+			frame:EnableMouse(true)
+			frame:SetScript("OnEnter", function(self)
+				if not row.ageInTip then
+					return
+				end
+				Theme.Tooltip.ShowLines(self, {
+					Text(HOUSE_LABEL[house]),
+					row.value:GetText(),
+					{ text = houseCells[house].ageText, muted = true },
+				}, "ANCHOR_LEFT")
+			end)
+			frame:SetScript("OnLeave", function() Theme.Tooltip.Hide() end)
+			list.rows[house] = row
+		end
+		houseList = list
+		return list
 	end
-	local statRows = {}
-	for i = 1, LAYOUT.STAT_ROW_COUNT do
-		local card = (i <= LAYOUT.FIRST_CARD_ROWS) and statCards[1] or statCards[2]
-		local lbl = Theme.CreateText(card, "small", "muted")
+
+	-- The block of rows (the prototype's .pn.ah-stats): a label on the left and its value on the right, with a muted second
+	-- part for the player's own sales. A row without data is not shown.
+	local statsFrame = CreateFrame("Frame", nil, content)
+	Theme.Paint(statsFrame, "panel")
+	local rows = {}
+	local ShowCheapestTip
+	for i = 1, #ROWS do
+		local id = ROWS[i]
+		local frame = CreateFrame("Frame", nil, statsFrame)
+		local lbl = Theme.CreateText(frame, "small", "muted")
 		lbl:SetJustifyH("LEFT")
-		lbl:SetWordWrap(true)
-		local val = Theme.CreateText(card, "small", "text")
+		lbl:SetWordWrap(false)
+		lbl:SetText(Text(ROW_LABEL[id]))
+		local val = Theme.CreateText(frame, "small", "text")
 		val:SetJustifyH("RIGHT")
-		val:SetWordWrap(true)
-		local rule = card:CreateTexture(nil, "OVERLAY")
+		val:SetWordWrap(false)
+		local extra = Theme.CreateText(frame, "small", "muted")
+		extra:SetJustifyH("RIGHT")
+		extra:SetWordWrap(false)
+		local rule = frame:CreateTexture(nil, "OVERLAY")
 		rule:SetHeight(LAYOUT.CARD_ROW_GAP)
 		local ruleTok = Agio.Theme.Token("rule")
 		Agio.Theme.Color(rule, "fill", ruleTok.r, ruleTok.g, ruleTok.b, ruleTok.a)
-		statRows[i] = { card = card, label = lbl, value = val, rule = rule, top = 0, height = 0 }
+		frame:Hide()
+		rows[id] = { frame = frame, label = lbl, value = val, extra = extra, rule = rule, shown = false, top = 0, height = 0 }
+	end
+	rows.cheapest.frame:EnableMouse(true)
+	rows.cheapest.frame:SetScript("OnEnter", function(self) ShowCheapestTip(self) end)
+	rows.cheapest.frame:SetScript("OnLeave", function() Theme.Tooltip.Hide() end)
+
+	local function SetRow(id, value, extra)
+		local row = rows[id]
+		row.shown = value ~= nil or extra ~= nil
+		row.value:SetText(value or "")
+		row.extra:SetText(extra or "")
+		row.frame:SetShown(row.shown)
 	end
 
-	-- The NPC line under the metric tiles (the prototype's .m 12 px line).
-	local npcLine = Theme.CreateText(content, "small", "muted")
-	npcLine:SetJustifyH("LEFT")
-	npcLine:SetWordWrap(false)
-	npcLine:SetText(Text("chart_npc_none"))
-
-	-- The three metric tiles (the prototype's .ah-metrics .kpi): the label, then the value.
-	local metricsFrame = CreateFrame("Frame", nil, content)
-	---@class AgioSideMetricCard: Frame
-	---@field _lbl FontString
-	---@field _val FontString
-	local function CreateMetricCard(labelTxt)
-		local c = CreateFrame("Frame", nil, metricsFrame) --[[@as AgioSideMetricCard]]
-		Theme.Paint(c, "kpi")
-		local lbl = Theme.CreateText(c, "tiny_caps", "muted")
-		lbl:SetPoint("LEFT", c, "TOPLEFT", LAYOUT.METRIC_PAD_X, -LAYOUT.METRIC_LABEL_Y)
-		lbl:SetWordWrap(false)
-		lbl:SetText(labelTxt)
-		c._lbl = lbl
-		local val = Theme.CreateText(c, "small_strong", "text")
-		val:SetPoint("LEFT", c, "TOPLEFT", LAYOUT.METRIC_PAD_X, -LAYOUT.METRIC_VALUE_Y)
-		val:SetPoint("RIGHT", c, "TOPRIGHT", -LAYOUT.METRIC_PAD_X, -LAYOUT.METRIC_VALUE_Y)
-		val:SetJustifyH("LEFT")
-		val:SetWordWrap(false)
-		c._val = val
-		return c
+	local function WeekdayName(wday)
+		return Text("wday_" .. tostring(wday))
 	end
 
-	local cardHistMkt = CreateMetricCard(Agio.Strings.T("ah", "metric_hist_market"))
-	local cardDemDay = CreateMetricCard(Agio.Strings.T("ah", "metric_demand_day"))
-	local cardDemHour = CreateMetricCard(Agio.Strings.T("ah", "metric_demand_hour"))
+	local function HoursText(bucket)
+		local startH = (bucket or 0) * 6
+		return Text("best_time_hours", startH, startH + 6)
+	end
+
+	-- The tooltip of "Cheapest": how far each recommendation is from the average, and the best day to sell (#217).
+	function ShowCheapestTip(owner)
+		local bt = bestTime
+		if not bt then
+			return
+		end
+		local lines = { Text("stat_cheapest") }
+		if bt.hasDays then
+			lines[#lines + 1] = Text("cheapest_tip_day", WeekdayName(bt.buyDay), bt.buyDayPct or 0)
+		end
+		if bt.hasHours then
+			lines[#lines + 1] = Text("cheapest_tip_hours", HoursText(bt.buyBucket), bt.buyBucketPct or 0)
+		end
+		if bt.hasDays then
+			lines[#lines + 1] = Text("cheapest_tip_sell", WeekdayName(bt.sellDay), bt.sellDayPct or 0)
+		end
+		Theme.Tooltip.ShowLines(owner, lines)
+	end
+
+	-- Which rows show: the block is hidden with none. Logged when the set changes (no item or player names).
+	local function RowsChanged()
+		local ids = {}
+		for i = 1, #ROWS do
+			if rows[ROWS[i]].shown then
+				ids[#ids + 1] = ROWS[i]
+			end
+		end
+		shownStats = #ids > 0
+		statsFrame:SetShown(shownStats)
+		local signature = table.concat(ids, ",")
+		if signature ~= rowsSignature and type(Agio.Log) == "function" then
+			rowsSignature = signature
+			Agio.Log("debug", "ah.sidechart", "rows.shown", "Side panel rows changed",
+				{ rows = signature, neutral = modeNeutral, browse = browseLayout })
+		end
+	end
+
+	local function UpdateCheapest()
+		local bt = bestTime
+		local day = bt and bt.hasDays and WeekdayName(bt.buyDay) or nil
+		local hours = bt and bt.hasHours and HoursText(bt.buyBucket) or nil
+		local text = day or hours
+		if day and hours then
+			text = Text("cheapest_when", day, hours)
+		end
+		SetRow("cheapest", text)
+		RowsChanged()
+	end
 
 	-- Shown instead of the whole content while no item is selected: a chart icon, then the message, as the prototype's .empty
 	-- (40 px from the top of the content, 8 px between the icon and the text). The message keeps the dim 11 role of the offers
@@ -933,7 +958,7 @@ function SideChart.Create(parent)
 		requestBtn._label:ClearAllPoints()
 		requestBtn._label:SetPoint("LEFT", requestIcon, "RIGHT", LAYOUT.REQUEST_ICON_GAP, 0)
 	end
-	local requestStatus = Theme.CreateText(requestRow, "dim", LAYOUT.HELP_SIZE)
+	local requestStatus = Theme.CreateText(requestRow, "dim", LAYOUT.REQUEST_STATUS_SIZE)
 	requestStatus:SetPoint("TOPLEFT", requestRow, "TOPLEFT", 0, 0)
 	requestStatus:SetPoint("BOTTOMLEFT", requestRow, "BOTTOMLEFT", 0, 0)
 	requestStatus:SetPoint("RIGHT", requestBtn, "LEFT", -8, 0)
@@ -974,18 +999,109 @@ function SideChart.Create(parent)
 		end
 	end
 
-	-- Lays out the house cards at width w for the current font sizes: equal cards, each as tall as its lines measure, the value
-	-- and the age line under the name. Returns the height of the row.
+	-- The natural width of a text: a width set earlier would cut it, so it is cleared before measuring.
+	local function NaturalWidth(fs)
+		fs:SetWidth(0)
+		return Theme.MeasureText(fs, 0) or 0
+	end
+
+	local function PaintDot(dot, house, hasPrice)
+		local color = Theme.Token(HOUSE_TOKEN[house]) or FALLBACK_COLOR
+		dot:SetVertexColor(color[1], color[2], color[3], (color[4] or 1) * (hasPrice and 1 or 0.35))
+	end
+
+	-- Whether the three cards at width w show every price whole.
+	local function CardsFit(w)
+		local cellW = (w - (#HOUSES - 1) * LAYOUT.HOUSE_CELL_GAP) / #HOUSES
+		for i = 1, #HOUSES do
+			if NaturalWidth(houseCells[HOUSES[i]].value) > cellW - 2 * LAYOUT.HOUSE_PAD_X then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- Lays the houses out as compact rows at width w: dot, name and price, with the ages before the prices when all of them fit. A
+	-- price that does not fit beside the name takes a second line, so it is never cut. Returns the height of the block.
+	local function LayoutHouseList(w)
+		local list = HouseList()
+		local innerW = math.max(1, w - 2 * LAYOUT.STAT_PAD_X)
+		local nameX = LAYOUT.HOUSE_DOT + LAYOUT.HOUSE_NAME_GAP
+		local y = LAYOUT.STAT_PAD_Y
+		-- One rule for the block's ages: all the rows that have one show it, or none does.
+		local showAges = true
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local cell, row = houseCells[house], list.rows[house]
+			cell.frame:Hide()
+			PaintDot(row.dot, house, cell.hasPrice)
+			row.value:SetText(cell.value:GetText())
+			row.age:SetText(cell.ageText)
+			local nameW, valueW = NaturalWidth(row.label), NaturalWidth(row.value)
+			local ageW = NaturalWidth(row.age)
+			-- Each text is given its whole width: none of them may be left without one, or cut.
+			row.label:SetWidth(nameW)
+			row.value:SetWidth(valueW)
+			row.age:SetWidth(ageW)
+			local line = math.max(LAYOUT.STAT_LINE, row.label:GetStringHeight() or 0, row.value:GetStringHeight() or 0)
+			row.stacked = nameX + nameW + LAYOUT.HOUSE_ROW_GAP + valueW > innerW
+			if cell.ageText ~= ""
+				and (row.stacked or nameX + nameW + ageW + valueW + 2 * LAYOUT.HOUSE_ROW_GAP > innerW) then
+				showAges = false
+			end
+			local h = (row.stacked and 2 or 1) * line + 2 * LAYOUT.ROW_PAD
+			local nameMid = LAYOUT.ROW_PAD + line / 2
+			local valueMid = row.stacked and (nameMid + line) or nameMid
+			row.frame:ClearAllPoints()
+			row.frame:SetPoint("TOPLEFT", list.block, "TOPLEFT", LAYOUT.STAT_PAD_X, -y)
+			row.frame:SetSize(innerW, h)
+			row.dot:ClearAllPoints()
+			row.dot:SetPoint("LEFT", row.frame, "TOPLEFT", 0, -nameMid)
+			row.label:ClearAllPoints()
+			row.label:SetPoint("LEFT", row.frame, "TOPLEFT", nameX, -nameMid)
+			row.value:ClearAllPoints()
+			row.value:SetPoint("RIGHT", row.frame, "TOPRIGHT", 0, -valueMid)
+			row.age:ClearAllPoints()
+			row.age:SetPoint("RIGHT", row.value, "LEFT", -LAYOUT.HOUSE_ROW_GAP, 0)
+			row.rule:ClearAllPoints()
+			row.rule:SetPoint("TOPLEFT", row.frame, "BOTTOMLEFT", 0, 0)
+			row.rule:SetPoint("TOPRIGHT", row.frame, "BOTTOMRIGHT", 0, 0)
+			row.rule:SetShown(i < #HOUSES)
+			y = y + h + LAYOUT.CARD_ROW_GAP
+		end
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local row, hasAge = list.rows[house], houseCells[house].ageText ~= ""
+			row.ageInTip = hasAge and not showAges
+			row.age:SetShown(hasAge and showAges)
+		end
+		local blockH = math.max(1, math.floor(y - LAYOUT.CARD_ROW_GAP + LAYOUT.STAT_PAD_Y + 0.5))
+		list.block:ClearAllPoints()
+		list.block:SetPoint("TOPLEFT", houseRow, "TOPLEFT", 0, 0)
+		list.block:SetSize(w, blockH)
+		list.block:Show()
+		return blockH
+	end
+
+	-- Lays out the house prices at width w for the current font sizes: three equal cards, each as tall as its lines measure,
+	-- the value and the age line under the name; compact rows when a card cannot show its whole price. Returns the height.
 	local function LayoutHouseRow(w)
+		if not CardsFit(w) then
+			houseRowH = LayoutHouseList(w)
+			houseRow:SetSize(w, houseRowH)
+			return houseRowH
+		end
+		if houseList then
+			houseList.block:Hide()
+		end
 		local cellW = math.max(1, (w - (#HOUSES - 1) * LAYOUT.HOUSE_CELL_GAP) / #HOUSES)
 		local inner = math.max(1, cellW - 2 * LAYOUT.HOUSE_PAD_X)
 		local tallest = 0
 		for i = 1, #HOUSES do
 			local house = HOUSES[i]
 			local cell = houseCells[house]
-			local color = Theme.Token(HOUSE_TOKEN[house]) or FALLBACK_COLOR
-			local alpha = (color[4] or 1) * (cell.hasPrice and 1 or 0.35)
-			cell.dot:SetVertexColor(color[1], color[2], color[3], alpha)
+			cell.frame:Show()
+			PaintDot(cell.dot, house, cell.hasPrice)
 
 			cell.label:SetWidth(math.max(1, inner - LAYOUT.HOUSE_DOT - LAYOUT.HOUSE_NAME_GAP))
 			cell.value:SetWidth(inner)
@@ -1017,135 +1133,52 @@ function SideChart.Create(parent)
 		return houseRowH
 	end
 
-	-- Lays out the stats boxes in statsFrame at width w: one column of two boxes, or the two side by side in browse mode. Each
-	-- row is a label on the left and a value on the right, its height the taller of the two, and a rule line between two rows.
-	-- Returns the height of the block.
+	-- Lays the shown rows out in the block at width w, with a rule between two rows. A row whose label and value do not fit
+	-- side by side (a narrow panel, a large text) puts the value on a second line. Returns the height of the block.
 	local function LayoutStats(w)
-		local cardW = w
-		if browseLayout then
-			cardW = math.max(1, math.floor((w - LAYOUT.BLOCK_GAP) / 2))
-		end
-		local innerW = math.max(1, cardW - 2 * LAYOUT.STAT_PAD_X)
-		local labelW = math.max(1, math.floor(innerW * 0.6))
-		local valueW = math.max(1, innerW - labelW)
-		local heights = {}
-		for c = 1, 2 do
-			local card = statCards[c]
-			local y = LAYOUT.STAT_PAD_Y
-			local rowsOfCard = {}
-			for i = 1, LAYOUT.STAT_ROW_COUNT do
-				local row = statRows[i]
-				if row.card == card then
-					row.label:SetWidth(labelW)
-					row.value:SetWidth(valueW)
-					local h = math.max(LAYOUT.STAT_LINE, row.label:GetStringHeight() or 0, row.value:GetStringHeight() or 0) + 2 * LAYOUT.ROW_PAD
-					row.top = y
-					row.height = h
-					rowsOfCard[#rowsOfCard + 1] = row
-					row.label:ClearAllPoints()
-					row.label:SetPoint("LEFT", card, "TOPLEFT", LAYOUT.STAT_PAD_X, -(y + h / 2))
-					row.value:ClearAllPoints()
-					row.value:SetPoint("RIGHT", card, "TOPRIGHT", -LAYOUT.STAT_PAD_X, -(y + h / 2))
-					y = y + h + LAYOUT.CARD_ROW_GAP
+		local y = LAYOUT.STAT_PAD_Y
+		local innerW = math.max(1, w - 2 * LAYOUT.STAT_PAD_X)
+		local last = nil
+		for i = 1, #ROWS do
+			local row = rows[ROWS[i]]
+			if row.shown then
+				local line = math.max(LAYOUT.STAT_LINE, row.label:GetStringHeight() or 0, row.value:GetStringHeight() or 0,
+					row.extra:GetStringHeight() or 0)
+				local hasExtra = (row.extra:GetText() or "") ~= ""
+				local valueW = (row.value:GetStringWidth() or 0) + (hasExtra and row.extra:GetStringWidth() or 0)
+				row.stacked = (row.label:GetStringWidth() or 0) + LAYOUT.ROW_LABEL_GAP + valueW > innerW
+				local h = (row.stacked and 2 or 1) * line + 2 * LAYOUT.ROW_PAD
+				-- The middle of the label and of the value, from the top of the row.
+				local labelMid = LAYOUT.ROW_PAD + line / 2
+				local valueMid = row.stacked and (labelMid + line) or labelMid
+				row.top, row.height = y, h
+				row.frame:ClearAllPoints()
+				row.frame:SetPoint("TOPLEFT", statsFrame, "TOPLEFT", LAYOUT.STAT_PAD_X, -y)
+				row.frame:SetSize(innerW, h)
+				row.label:ClearAllPoints()
+				row.label:SetPoint("LEFT", row.frame, "TOPLEFT", 0, -labelMid)
+				row.extra:ClearAllPoints()
+				row.extra:SetPoint("RIGHT", row.frame, "TOPRIGHT", 0, -valueMid)
+				row.value:ClearAllPoints()
+				if hasExtra then
+					row.value:SetPoint("RIGHT", row.extra, "LEFT", 0, 0)
+				else
+					row.value:SetPoint("RIGHT", row.frame, "TOPRIGHT", 0, -valueMid)
 				end
-			end
-			for k = 1, #rowsOfCard do
-				local row = rowsOfCard[k]
 				row.rule:ClearAllPoints()
-				row.rule:SetPoint("TOPLEFT", card, "TOPLEFT", LAYOUT.STAT_PAD_X, -math.floor(row.top + row.height + 0.5))
-				row.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -LAYOUT.STAT_PAD_X, -math.floor(row.top + row.height + 0.5))
-				row.rule:SetShown(k < #rowsOfCard)
-			end
-			heights[c] = math.max(1, math.floor(y - LAYOUT.CARD_ROW_GAP + LAYOUT.STAT_PAD_Y + 0.5))
-			card:SetSize(cardW, heights[c])
-		end
-		local blockH = 0
-		for c = 1, 2 do
-			local card = statCards[c]
-			card:ClearAllPoints()
-			if browseLayout then
-				card:SetPoint("TOPLEFT", statsFrame, "TOPLEFT", (c - 1) * (cardW + LAYOUT.BLOCK_GAP), 0)
-				blockH = math.max(blockH, heights[c])
-			else
-				card:SetPoint("TOPLEFT", statsFrame, "TOPLEFT", 0, -((c == 1) and 0 or (heights[1] + LAYOUT.BLOCK_GAP)))
-				blockH = (c == 1) and heights[1] or (heights[1] + LAYOUT.BLOCK_GAP + heights[2])
+				row.rule:SetPoint("TOPLEFT", row.frame, "BOTTOMLEFT", 0, 0)
+				row.rule:SetPoint("TOPRIGHT", row.frame, "BOTTOMRIGHT", 0, 0)
+				row.rule:Show()
+				last = row
+				y = y + h + LAYOUT.CARD_ROW_GAP
 			end
 		end
-		statsFrame:SetSize(w, math.max(1, blockH))
-		return math.max(1, blockH)
-	end
-
-	-- Lays out the three metric tiles across width w.
-	local function LayoutMetrics(w)
-		local cw = math.max(60, (w - 2 * LAYOUT.METRIC_GAP) / 3)
-		local cards = { cardHistMkt, cardDemDay, cardDemHour }
-		for i = 1, #cards do
-			local c = cards[i]
-			c:ClearAllPoints()
-			c:SetSize(cw, LAYOUT.METRIC_H)
-			c:SetPoint("TOPLEFT", metricsFrame, "TOPLEFT", (i - 1) * (cw + LAYOUT.METRIC_GAP), 0)
+		if last then
+			last.rule:Hide()
 		end
-	end
-
-	-- The section title row at width w: the title on the left, the SYNC badge at the right end.
-	local function LayoutTitleRow(w)
-		local badgeW = math.ceil(badgeText:GetStringWidth() or 0) + 2 * LAYOUT.BADGE_PAD_X
-		badge:ClearAllPoints()
-		badge:SetPoint("TOPRIGHT", titleRow, "TOPRIGHT", 0, 0)
-		badge:SetSize(badgeW, LAYOUT.BADGE_H)
-		houseTitle:SetWidth(math.max(1, w - badgeW - LAYOUT.TITLE_GAP))
-		houseTitle:ClearAllPoints()
-		houseTitle:SetPoint("LEFT", titleRow, "LEFT", 0, 0)
-		titleRow:SetSize(math.max(1, w), LAYOUT.BADGE_H)
-	end
-
-	-- The price column from (x, y) at width w, top to bottom: the house section (with Sync), the stats boxes when they stand in
-	-- the column, the metric tiles and the NPC line. Each block hangs under the one before it (the first one sits at y), so a
-	-- block that is not shown leaves no gap. Returns the y below the last line.
-	local function StackColumn(x, y, w, withStats)
-		local prev = nil
-		local gap = 0
-		local function Hang(frame, h)
-			frame:ClearAllPoints()
-			if prev then
-				frame:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -gap)
-			else
-				frame:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-			end
-			frame:SetWidth(math.max(1, w))
-			if h then
-				frame:SetHeight(math.max(1, h))
-			end
-			prev = frame
-		end
-		LayoutTitleRow(w)
-		Hang(titleRow)
-		gap = LAYOUT.TITLE_GAP
-		Hang(houseRow)
-		gap = LAYOUT.BLOCK_GAP
-		y = y + LAYOUT.BADGE_H + LAYOUT.TITLE_GAP + LayoutHouseRow(w) + LAYOUT.BLOCK_GAP
-		if withStats then
-			Hang(statsFrame)
-			y = y + LayoutStats(w) + LAYOUT.BLOCK_GAP
-			gap = LAYOUT.BLOCK_GAP
-		end
-		Hang(metricsFrame, LAYOUT.METRIC_H)
-		LayoutMetrics(w)
-		y = y + LAYOUT.METRIC_H + LAYOUT.BLOCK_GAP
-		gap = LAYOUT.BLOCK_GAP
-		Hang(npcLine)
-		return y + (npcLine:GetStringHeight() or 0)
-	end
-
-	-- Browse mode (Ver subasta): from y, the three columns of the prices block (the prototype's .ah-ppx): column one holds the
-	-- house section, the metric tiles and the NPC line; the stats boxes take columns two and three. Returns the y below the block.
-	local function StackBrowse(y, w)
-		local col1W = math.floor((w - 2 * LAYOUT.BLOCK_GAP) * LAYOUT.BROWSE_COL1_SHARE + 0.5)
-		local statsW = math.max(1, w - col1W - LAYOUT.BLOCK_GAP)
-		local bottomCol1 = StackColumn(0, y, col1W, false)
-		Place(statsFrame, col1W + LAYOUT.BLOCK_GAP, y, statsW)
-		local statsBottom = y + LayoutStats(statsW)
-		return math.max(bottomCol1, statsBottom)
+		local blockH = math.max(1, math.floor(y - LAYOUT.CARD_ROW_GAP + LAYOUT.STAT_PAD_Y + 0.5))
+		statsFrame:SetSize(w, blockH)
+		return blockH
 	end
 
 	-- The request row: its height (never shorter than the button, grown by the status text) and the pinned width of the button
@@ -1160,43 +1193,72 @@ function SideChart.Create(parent)
 		return math.max(LAYOUT.REQUEST_H, textH + 6)
 	end
 
-	-- Lays the whole panel out from the top of the content, block by block, in the prototype's order, and sets the height of the
-	-- scroll area. Each block is placed only when Refresh decided it shows.
+	-- "Period" and its picker on one line, or the picker under the label when both do not fit. Returns the height.
+	local function LayoutRangeBar(w)
+		if not rangePicker then
+			return LAYOUT.RANGE_H
+		end
+		local labelW = Theme.MeasureText(rangeLabel, 0) or 0
+		rangeLabel:ClearAllPoints()
+		rangePicker:ClearAllPoints()
+		if labelW + LAYOUT.RANGE_GAP + (rangePicker:GetWidth() or 0) <= w then
+			rangeLabel:SetPoint("LEFT", rangeBar, "LEFT", 0, 0)
+			rangePicker:SetPoint("LEFT", rangeLabel, "RIGHT", LAYOUT.RANGE_GAP, 1)
+			return LAYOUT.RANGE_H
+		end
+		local labelH = math.max(LAYOUT.RANGE_H, rangeLabel:GetStringHeight() or 0)
+		local pickerH = math.max(LAYOUT.RANGE_H, rangePicker:GetHeight() or 0)
+		rangeLabel:SetPoint("TOPLEFT", rangeBar, "TOPLEFT", 0, 0)
+		rangePicker:SetPoint("TOPLEFT", rangeBar, "TOPLEFT", 0, -(labelH + LAYOUT.RANGE_LINE_GAP))
+		return labelH + LAYOUT.RANGE_LINE_GAP + pickerH
+	end
+
+	-- Lays the whole panel out from the top of the content, block by block, and sets the height of the scroll area. Each
+	-- block is placed only when Refresh decided it shows. In Ver subasta the block of rows and the house prices stand side
+	-- by side when both fit.
 	local function LayoutBlocks(w)
 		-- The blocks that may not be shown lose their old anchors: only the ones placed below are anchored.
 		statsFrame:ClearAllPoints()
-		titleRow:ClearAllPoints()
 		houseRow:ClearAllPoints()
 		local y = LAYOUT.PANEL_PAD
 		Place(header, 0, y, w, LAYOUT.ICON_SIZE)
 		y = y + LAYOUT.ICON_SIZE + LAYOUT.BLOCK_GAP
 		if shownRange then
-			Place(rangeBar, 0, y, w, LAYOUT.RANGE_H)
-			y = y + LAYOUT.RANGE_H + LAYOUT.BLOCK_GAP
+			local rangeH = LayoutRangeBar(w)
+			Place(rangeBar, 0, y, w, rangeH)
+			y = y + rangeH + LAYOUT.BLOCK_GAP
 		end
 		if shownChart then
 			-- The prototype's chart keeps its 600 x 200 shape under its axis texts, and is never shorter than CHART_PLOT_H.
 			local chartH = math.max(LAYOUT.CHART_PLOT_H, math.floor(w / 3 + 0.5) + LAYOUT.CHART_AXIS_H)
 			Place(chart, 0, y, w, chartH)
-			y = y + chartH + LAYOUT.LEGEND_TOP_GAP
-			Place(legend, 0, y, w)
-			y = y + RefreshLegend() + LAYOUT.BLOCK_GAP
-		end
-		if shownStatsSlot then
-			Place(statsFrame, 0, y, w)
-			y = y + LayoutStats(w) + LAYOUT.BLOCK_GAP
+			y = y + chartH
+			if shownMarks then
+				y = y + LAYOUT.MARK_TOP_GAP
+				Place(legend, 0, y, w, LAYOUT.MARK_H)
+				RefreshLegend()
+				y = y + LAYOUT.MARK_H
+			end
+			y = y + LAYOUT.BLOCK_GAP
 		end
 		if shownRequest then
 			local reqH = LayoutRequestRow(w)
 			Place(requestRow, 0, y, w, reqH)
 			y = y + reqH + LAYOUT.BLOCK_GAP
 		end
-		if browseLayout then
-			y = StackBrowse(y, w)
-		else
-			y = StackColumn(0, y, w, shownStatsColumn)
+		local colW = math.floor((w - LAYOUT.BLOCK_GAP) / 2)
+		if browseLayout and shownStats and colW >= LAYOUT.BROWSE_COL_MIN_W then
+			Place(statsFrame, 0, y, colW)
+			local statsH = LayoutStats(colW)
+			Place(houseRow, colW + LAYOUT.BLOCK_GAP, y, colW)
+			return y + math.max(statsH, LayoutHouseRow(colW)) + LAYOUT.PANEL_PAD
 		end
-		return y + LAYOUT.PANEL_PAD
+		if shownStats then
+			Place(statsFrame, 0, y, w)
+			y = y + LayoutStats(w) + LAYOUT.BLOCK_GAP
+		end
+		Place(houseRow, 0, y, w)
+		return y + LayoutHouseRow(w) + LAYOUT.PANEL_PAD
 	end
 
 	-- Lays the blocks out at the full width of the panel; when they are taller than it, once more beside the scroll bar.
@@ -1249,39 +1311,58 @@ function SideChart.Create(parent)
 		end
 	end
 
-	-- Sets the stats boxes' texts for the item and the house the stats block reads (StatsHouseFor).
+	-- Fills the rows of the block for the item and the house the block reads (StatsHouseFor). "Cheapest" is filled with
+	-- the chart (UpdateCheapest).
 	local function UpdateStats(key)
-		local f = SideChart.FiguresOf(key, StatsHouseFor(key))
+		local PE = Agio.PriceEngine
+		local house = StatsHouseFor(key)
+		local f = SideChart.FiguresOf(key, house)
 		local s = f.stats or {}
-		-- The offers listed beside the panel are newer than the stored figures: the minimum and the count follow them.
-		local lowest, listings = s.lowest, s.listings
-		local offers = currentItem and currentItem.offers
-		if type(offers) == "table" and #offers > 0 then
-			lowest, listings = LowestUnitPrice(offers), #offers
+		local lowest = nil
+		if browseLayout then
+			local offers = currentItem and currentItem.offers
+			lowest = Positive((type(offers) == "table" and LowestUnitPrice(offers)) or s.lowest)
 		end
-		local figures = {
-			{ Text("stat_lowest"), MoneyOrMissing(lowest) },
-			{ Text("stat_median14"), MoneyOrMissing(s.typical) },
-			{ Text("stat_median60"), MoneyOrMissing(s.longTerm) },
-			{ Text("stat_recent"), MoneyOrMissing(s.recent) },
-			{ Text("stat_sales"), RateOrMissing(s.salesPerDay) },
-			{ Text("stat_listings"), CountOrMissing(listings) },
-			{ Text("stat_as_of"), DateOrMissing(s.asOfDay) },
-			{ Text("stat_net", f.pct), MoneyOrMissing(f.net) },
-			{ Text("stat_breakeven"), MoneyOrMissing(f.breakEven) },
-		}
-		for i = 1, LAYOUT.STAT_ROW_COUNT do
-			statRows[i].label:SetText(figures[i][1])
-			statRows[i].value:SetText(figures[i][2])
+		SetRow("lowest", lowest and Agio.Money.FormatCompact(lowest) or nil)
+		SetRow("usual", Positive(s.typical) and Agio.Money.FormatCompact(s.typical) or nil)
+
+		-- The market's units a day: the house's own figure, else (own house only) the provider's.
+		local market, source = Positive(s.salesPerDay), "house"
+		if not market then
+			local prices = PE and type(PE.GetHousePrices) == "function" and PE.GetHousePrices(key) or {}
+			if PE and type(PE.GetDemand) == "function" and (house == nil or house == prices.own) then
+				local demand, demandSource = PE.GetDemand(key)
+				market, source = Positive(demand), demandSource
+			end
 		end
+		local ownSales, ownSalesCount = nil, 0
+		if PE and type(PE.GetOwnSalesPerDay) == "function" then
+			ownSales, ownSalesCount = PE.GetOwnSalesPerDay(key)
+		end
+		local marketText, ownText = RateText(market), RateText(ownSales)
+		if marketText then
+			SetRow("sales", marketText, ownText and Text("own_sales_after", ownText) or nil)
+		else
+			SetRow("sales", nil, ownText and Text("own_sales", ownText) or nil)
+		end
+		SetRow("breakeven", f.breakEven and Agio.Money.FormatCompact(f.breakEven) or nil)
+		if type(Agio.Log) == "function" then
+			Agio.Log("debug", "ah.sidechart", "demand.resolved", "Side chart sales source resolved", {
+				source = marketText and source or "none",
+				hasOwnSales = ownSales ~= nil,
+				ownSalesCount = ownSalesCount or 0,
+			})
+		end
+		UpdateCheapest()
 	end
 
-	-- The request button and its status for the item. The row is hidden when Agio Sync is not active or when the history
-	-- of every item is downloaded.
+	-- The request button and its status for the item. The row shows only for an item with no downloaded history of its
+	-- own, with Agio Sync active and while its history does not already cover every item.
 	local function RefreshRequest(key)
 		local allItems = Agio.PriceEngine ~= nil and type(Agio.PriceEngine.IsHistoryAllItems) == "function"
 			and Agio.PriceEngine.IsHistoryAllItems() == true
-		if not syncOn or allItems then
+		local hasHistory = Agio.PriceEngine ~= nil and key ~= nil and Agio.PriceEngine.HasPricebookHistory(key) == true
+		if not syncOn or allItems or hasHistory or not shownChart then
 			requestRow:Hide()
 			requestBtn:Hide()
 			requestStatus:SetText("")
@@ -1293,11 +1374,9 @@ function SideChart.Create(parent)
 		requestBtn:SetShown(currentItem ~= nil)
 		shownRequest = currentItem ~= nil
 		local requested = Agio.HistoryWanted ~= nil and key ~= nil and Agio.HistoryWanted.IsRequested(key) == true
-		local hasHistory = Agio.PriceEngine ~= nil and key ~= nil and Agio.PriceEngine.HasPricebookHistory(key) == true
 		Theme.SetButtonActive(requestBtn, requested)
-		local waiting = requested and not hasHistory
-		requestStatus:SetText(waiting and Text("chart_request_status") or "")
-		requestStatus:SetShown(waiting)
+		requestStatus:SetText(requested and Text("chart_request_status") or "")
+		requestStatus:SetShown(requested)
 	end
 
 	local function ScheduleChartDraw(key, range)
@@ -1309,6 +1388,8 @@ function SideChart.Create(parent)
 			end
 			if not key or not Agio.PriceEngine then
 				chart:SetData({})
+				SetMarksShown(false)
+				Layout()
 				return
 			end
 			if Agio.PriceEngine.EnsureHistory then
@@ -1349,6 +1430,10 @@ function SideChart.Create(parent)
 			if chart.SetVisibleSeries then
 				chart:SetVisibleSeries(visibleSeries)
 			end
+			SetMarksShown(chart:HasHistory() == true)
+			bestTime = Agio.PriceEngine.GetBestTime and Agio.PriceEngine.GetBestTime(key) or nil
+			UpdateCheapest()
+			Layout()
 		end
 		if _G.C_Timer and _G.C_Timer.After then
 			_G.C_Timer.After(0, function()
@@ -1393,28 +1478,22 @@ function SideChart.Create(parent)
 		if not currentItem then
 			drawSeq = drawSeq + 1
 			modeNeutral = false
-			shownRange, shownChart, shownStats, shownStatsSlot, shownStatsColumn, shownRequest = false, false, false, false, false, false
+			shownRange, shownChart, shownStats, shownRequest = false, false, false, false
+			bestTime, bestTimeKey = nil, nil
 			iconTex:SetTexture(nil)
 			itemName:SetText("")
-			npcLine:SetText("")
-			cardHistMkt._val:SetText("—")
-			cardDemDay._val:SetText("—")
-			cardDemHour._val:SetText("—")
 			chart:SetData({})
 			header:Hide()
 			rangeBar:Hide()
-			legend:Hide()
+			SetMarksShown(false)
 			chart:Hide()
 			houseRow:Hide()
-			titleRow:Hide()
 			statsFrame:Hide()
 			scrollWrap:Hide()
-			npcLine:Hide()
 			requestRow:Hide()
 			requestBtn:Hide()
 			requestStatus:SetText("")
 			requestStatus:Hide()
-			metricsFrame:Hide()
 			-- The panel itself stays shown (its tab decides that): only the empty-state message is drawn in it.
 			emptyLbl:SetText(Text("chart_pick_item"))
 			emptyLbl:Show()
@@ -1430,24 +1509,20 @@ function SideChart.Create(parent)
 		end
 		header:Show()
 		iconBox:Show()
-		-- The neutral house has no chart: the stats block takes its place, and the range tabs go with the chart. Browse mode
-		-- (Ver subasta) shows the chart and the stats together, in its three columns.
+		-- There is no price history of the neutral house: its panel has no chart, period or marks. Ver subasta is never
+		-- neutral (no house is open).
 		local neutral = SideChart.IsNeutralMode()
 		modeNeutral = neutral
 		local chartShown = (not neutral) or browseLayout
 		shownChart = chartShown
 		shownRange = chartShown
-		shownStatsSlot = neutral and not browseLayout
-		shownStatsColumn = (not neutral) and (not browseLayout)
-		shownStats = browseLayout or shownStatsSlot or shownStatsColumn
 		rangeBar:SetShown(chartShown)
-		legend:SetShown(chartShown)
+		-- While a chart is shown the marks keep their state until its data is drawn.
+		if not chartShown then
+			SetMarksShown(false)
+		end
 		chart:SetShown(chartShown)
-		statsFrame:SetShown(shownStats)
 		houseRow:SetShown(true)
-		titleRow:SetShown(true)
-		npcLine:Show()
-		metricsFrame:Show()
 		local r, g, b = Theme.QualityColor(currentItem.quality)
 		ApplyItemIcon(iconTex, currentItem)
 		Theme.PaintItemIcon(iconBox, currentItem.quality)
@@ -1455,48 +1530,13 @@ function SideChart.Create(parent)
 		itemName:SetTextColor(r, g, b, 1)
 
 		local key = CurrentKey()
+		if key ~= bestTimeKey or not chartShown then
+			bestTime, bestTimeKey = nil, key
+		end
 		RefreshRequest(key)
-		local PE = Agio.PriceEngine
-		local prices = PE and PE.GetPrice(key) or nil
-
-		local perDay = PE and PE.GetDemand(key) or nil
-		cardDemDay._val:SetText(PE and PE.FormatDemandDaily(perDay) or "—")
-		cardDemHour._val:SetText(PE and PE.FormatDemandHourly(type(perDay) == "number" and perDay / 24 or nil) or "—")
-
-		local liveMin = currentItem.offers and LowestUnitPrice(currentItem.offers) or nil
-
-		-- The lowest live offer, else the stored buyout of today (its latest reading). The longTerm market card shows
-		-- only the longTerm value: a market or minimum value is never substituted into it.
-		-- The minimum is the latest lowest only (GetReference, tag "lowest"); a market value is never shown as the minimum.
-		local refCopper, _, refTag = PE.GetReference(key, { house = Agio.AH.GetOpenHouseKey() })
-		local minP = liveMin or (refTag == "lowest" and refCopper) or 0
-		local histP = (prices and prices.longTerm) or 0
-
-		if histP > 0 then
-			cardHistMkt._val:SetText(Agio.Money.FormatCompact(histP))
-		else
-			cardHistMkt._val:SetText("—")
-		end
-
-		local vInfo = PE and PE.GetVendorInfo(key) or nil
-		local vSell = (vInfo and vInfo.sell) or 0
-		if vSell > 0 then
-			local sellFmt = Agio.Money.FormatCompact(vSell)
-			local coloured = minP > 0 and vSell > minP
-			-- The NPC line is a render: its label follows the language (Agio.Theme.Text.SetComposed).
-			Agio.Theme.Text.SetComposed(npcLine, function()
-				local line = Text("chart_npc_sell", sellFmt)
-				return coloured and ("|cff0CD29D" .. line .. "|r") or line
-			end)
-		else
-			npcLine:SetText(Text("chart_npc_none"))
-		end
-
 		UpdateRangePicker()
 		UpdateHouseRow(key)
-		if shownStats then
-			UpdateStats(key)
-		end
+		UpdateStats(key)
 		if chartShown then
 			ScheduleChartDraw(key, currentRange)
 		end
@@ -1526,9 +1566,8 @@ function SideChart.Create(parent)
 		panel:SetShown(hostAllowed)
 	end
 
-	--- Browse mode (Ver subasta) on or off, set by the window before its controls are drawn: the stats and the house prices
-	--- stand in three columns at the bottom (the chart is wider there, so it is taller). The panel is
-	--- drawn again at once.
+	--- Browse mode (Ver subasta) on or off, set by the window before its controls are drawn: the current minimum is the
+	--- first row, and the block and the house prices stand side by side when both fit. The panel is drawn again at once.
 	---@param on boolean
 	function panel:SetBrowseLayout(on)
 		local want = on == true
@@ -1623,7 +1662,7 @@ function SideChart.Create(parent)
 				return
 			end
 			UpdateHouseRow(key)
-			if shownStats and payload.house == StatsHouseFor(key) then
+			if payload.house == StatsHouseFor(key) then
 				UpdateStats(key)
 			end
 			Layout()
@@ -1645,22 +1684,34 @@ function SideChart.Create(parent)
 		return houseCells, houseRowH
 	end
 
-	--- The stats boxes: their nine rows (label and value texts, top and height inside the box) and their two boxes.
-	---@return table rows, table cards
-	function panel:GetStatsBlock()
-		return statRows, statCards
+	--- The compact house rows ({ block, rows by house }), or nil while the three cards show every price whole.
+	---@return table|nil
+	function panel:GetHouseList()
+		return houseList and houseList.block:IsShown() and houseList or nil
 	end
 
-	--- What the panel shows now: the neutral mode (the stats block in the chart's place), the stats boxes (in that place, under
-	--- the house prices, or in browse mode's columns) and the chart with its legend and period. The house section is shown in
-	--- every mode.
+	--- The rows of the block by id (lowest, usual, sales, breakeven, cheapest): frame, label, value, extra, shown, top and
+	--- height inside the block.
+	---@return table
+	function panel:GetRows()
+		return rows
+	end
+
+	--- The chart's marks in draw order: { btn, sw, seriesKey }.
+	---@return table[]
+	function panel:GetMarks()
+		return legendItems
+	end
+
+	--- What the panel shows now: the neutral mode (no chart), the block of rows and the chart with its marks and period. The
+	--- house prices are shown in every mode.
 	---@return table
 	function panel:GetModeState()
 		return {
 			neutral = modeNeutral,
 			stats = shownStats,
 			chart = shownChart,
-			legend = shownChart,
+			legend = shownMarks,
 			range = shownChart,
 			houseRow = currentItem ~= nil,
 		}
@@ -1688,7 +1739,6 @@ function SideChart.Create(parent)
 		chart = chart,
 		legend = legend,
 		stats = statsFrame,
-		metrics = metricsFrame,
 	}
 
 	Refresh()

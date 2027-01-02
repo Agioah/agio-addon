@@ -65,6 +65,7 @@ local Pricebook = assert(loadFile("../tests/fixtures/pricebook.lua"))()
 local History = assert(loadFile("../tests/fixtures/pricebook_history.lua"))()
 local DAY_KEY = math.floor(realTime() / 86400)
 -- The scanner is in the core's TOC and the client loads it: ui_smoke does not list it, so the profile loads it here.
+assert(loadFile("./Agio/Data/FullScanReady.lua"))()
 assert(loadFile("./Agio/Data/AuctionScanner.lua"))()
 
 Agio.Motion.SetSuppressed(true)
@@ -880,9 +881,16 @@ local function WrapAnswerPath()
 	WrapUpvalue(handle, "RenderOffers", "render.offers")
 	-- The helpers of the offers paint, reached through the original RenderOffers (the wrapper keeps it as "fn").
 	local renderOffers = UpvalueValue(UpvalueValue(handle, "RenderOffers", 0), "fn", 0)
-	for _, inner in ipairs({ "LotSummary", "SelectionSummary", "ProfitLastRow", "LayoutOfferArea", "LayoutCenterTop", "SetOffersTitle", "IsFavoriteEntry", "CurrentBatch" }) do
+	for _, inner in ipairs({ "LayoutOfferArea", "IsFavoriteEntry", "CurrentBatch" }) do
 		WrapUpvalue(renderOffers, inner, "offers." .. inner)
 	end
+	-- The parts of the view in their own files (BuyFlipBar, BuyHeader, BuyLot).
+	local flip, header = UpvalueValue(renderOffers, "flip", 0), UpvalueValue(renderOffers, "header", 0)
+	WrapField(flip, "LotSummary", "offers.LotSummary")
+	WrapField(flip, "SelectionSummary", "offers.SelectionSummary")
+	WrapField(header, "Layout", "offers.header.Layout")
+	WrapField(header, "SetTitle", "offers.header.SetTitle")
+	WrapField(Agio.MODULES.BuyLot, "ProfitLastRow", "offers.ProfitLastRow")
 	local blocksOfView = UpvalueValue(renderOffers, "blocks", 0)
 	if type(blocksOfView) == "table" then
 		WrapField(blocksOfView, "SyncQtyMax", "offers.blocks.syncQtyMax")

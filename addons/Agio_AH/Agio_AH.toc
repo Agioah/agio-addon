@@ -13,7 +13,7 @@
 ## Category-zhCN: 拍卖
 ## Category-zhTW: 拍賣
 ## Notes: Auction House UI with unified Sell, Shopping Lists, Flip Radar and docked charts
-## Version: 0.18.3
+## Version: 0.19.0-beta1
 ## X-Agio-Module: ah
 ## X-Agio-Order: 10
 ## IconTexture: Interface\AddOns\Agio\Media\agio.png
@@ -30,8 +30,10 @@ Modules\Buy\BuyPolicy.lua
 Modules\Buy\BuyModeSniper.lua
 Modules\Buy\BuyCoordinator.lua
 Modules\Buy\Purchase.lua
+Modules\Buy\BuyQueries.lua
 Modules\ShoppingLists.lua
 Modules\BuyLists.lua
+Modules\BuyAlerts.lua
 Modules\BuyListsTransfer.lua
 Modules\SellPlanner.lua
 Modules\OfferColumns.lua
@@ -44,6 +46,7 @@ Modules\SearchTiming.lua
 Modules\TopSellers.lua
 Modules\BrowseIndex.lua
 Modules\KnownBrowse.lua
+Modules\SearchBatches.lua
 Modules\OwnedAuctions.lua
 Modules\UndercutScan.lua
 Modules\SniperEngine.lua
@@ -53,6 +56,8 @@ UI\AHModals.lua
 UI\OfferGrid.lua
 UI\ItemSortToggles.lua
 UI\BuyNavPanel.lua
+UI\BuyHeader.lua
+UI\BuyFlipBar.lua
 UI\BuyView.lua
 UI\QuickBuyDock.lua
 UI\QuickBuyList.lua

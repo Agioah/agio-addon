@@ -44,11 +44,15 @@ $DeployableModules = @(
     'Agio_Farm',
     'Agio_Deals',
     'Agio_History',
+    'Agio_HistoryCopy',
     'Agio_Prices',
     'Agio_Houses',
-    'Agio_Realms'
+    'Agio_Realms',
+    'Agio_Import'
 )
 $DevOnlyModules = @('Agio_QA')
+# Development addons installed by -Dev but never removed by a plain deploy (deploy:release leaves them intact).
+$KeepDevModules = @('Agio_LiveTests')
 # Retired modules (not installed any more). Any installed copy is removed. Agio_HistorySeed was retired in 0.10.0; the
 # Dashboard is part of the core since 0.18.0 and Agio_Backup was removed in the same change. Agio_Arbitrage became Agio_Deals.
 $DisabledModules = @('Agio_HistorySeed', 'Agio_Dashboard', 'Agio_Backup', 'Agio_Arbitrage')
@@ -59,7 +63,7 @@ $SyncOwnedPatterns = @('.etag-state.json', 'pricebook_*.lua', 'pricebook_*.json'
 # Dev: everything. Player build: the release list only. Only the Agio modules this script manages are ever removed;
 # nothing else in the AddOns folder is touched.
 if ($Dev) {
-    $Wanted = @($DeployableModules + $DevOnlyModules)
+    $Wanted = @($DeployableModules + $DevOnlyModules) + $KeepDevModules
 } else {
     $Wanted = @(Get-AgioReleaseModules -AddonRoot $AddonRoot)
 }
@@ -124,7 +128,7 @@ foreach ($mod in $Wanted) {
         [System.IO.File]::WriteAllBytes((Join-Path $dst $name), $kept[$name])
         Write-Output ('KEPT_SYNC_FILE: ' + $mod + '\' + $name)
     }
-    if ($DevOnlyModules -contains $mod) {
+    if ($DevOnlyModules -contains $mod -or $KeepDevModules -contains $mod) {
         Write-Output ('DEPLOYED_DEV: ' + $mod + ' -> ' + $dst)
     } else {
         Write-Output ('DEPLOYED: ' + $mod + ' -> ' + $dst)

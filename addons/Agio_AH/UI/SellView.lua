@@ -306,18 +306,21 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		return ""
 	end
-	local sellOrder = ValidOrderKey((Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}).sellOrder)
+	local sellLayout = Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout("ah") or {}
+	local sellOrder = ValidOrderKey(sellLayout.sellOrder)
+	local sellOrderDir = Agio.MODULES.ItemListSort.ValidDir(sellOrder, sellLayout.sellOrderDir)
 	-- Declared before S: its functions call them, and Lua binds a local only after its declaration.
 	local N, RenderBags
 	local S = {
 		ShowHidden = function() return showHidden end,
 		LastHidden = function() return lastHidden end,
 		SetSellOrder = function(key)
-			sellOrder = ValidOrderKey(key)
+			local nextKey, nextDir = Agio.MODULES.ItemListSort.NextOrder(sellOrder, sellOrderDir, ValidOrderKey(key))
+			sellOrder, sellOrderDir = nextKey, nextDir
 			if Agio.Config and Agio.Config.SaveLayout then
-				Agio.Config.SaveLayout("ah", { sellOrder = sellOrder })
+				Agio.Config.SaveLayout("ah", { sellOrder = sellOrder, sellOrderDir = sellOrderDir })
 			end
-			N.SyncSellOrder(sellOrder)
+			N.SyncSellOrder(sellOrder, sellOrderDir)
 			revealSelection = true
 			RenderBags()
 		end,
@@ -396,14 +399,19 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- The unit price in three boxes, gold, silver and copper (the prototype's `.coins`). Every keystroke the player types
 	-- counts as an edit and refreshes the net line at once; a value set by the window (the cheapest offer) does not.
+	local RenderComp
 	local priceInput = Theme.Fields.CreateMoneyInput(postBar, { height = 30 })
 	priceInput:SetPoint("BOTTOMLEFT", maxBtn, "BOTTOMRIGHT", 10, -1)
 	for _, box in ipairs({ priceInput.gold, priceInput.silver, priceInput.copper }) do
 		box:HookScript("OnTextChanged", function(_, userInput)
+			local flipped = userInput and not userEditedPrice
 			if userInput then
 				userEditedPrice = true
 			end
 			UpdateNetLine()
+			if flipped and selectedItem then
+				RenderComp()
+			end
 		end)
 	end
 	do
@@ -431,6 +439,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 		btn:SetScript("OnClick", function()
 			durIndex = i
 			PaintDuration()
+			-- The deposit follows the duration, and the NPC marks of the list follow the deposit.
+			RenderBags()
 			UpdateNetLine()
 		end)
 		durBtns[i] = btn
@@ -487,6 +497,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 		boxBusy = false, -- inside SyncCompBoxSize's redraw
 		columnBusy = false, -- inside a resize trigger (guards repeated layout from one client resize)
 		renderBusy = false, -- inside RenderComp
+		maxOff = 0, -- the last scroll position of the competition list, as last drawn
+		textSize = nil, -- the text size the competition rows were last drawn at (the "Tu precio" slot follows it, #264)
 		lastColW = nil, -- the column (center) size the competition area was last laid out for
 		lastColH = nil,
 		lastPostW = nil, -- the posting box width last laid out (catches the width before the column reports it)
@@ -522,9 +534,11 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 	-- Keeps quantity, Max, price, duration and Publicar on one line in that order. When room is short, gives up space in
 	-- order: gaps (10 -> 6 px), button spare padding, quantity and price widths (down to their longest real values), then
-	-- the button's send icon. Wraps Publicar to a second line only as the last resort when one line cannot fit.
-	-- Returns the height the second line adds to the box (0 on one line).
+	-- the button itself: icon and text, text alone, the icon alone (a square of ICON_ONLY_W px). Wraps Publicar to a
+	-- second line only as the last resort, when even the icon alone cannot fit on one line. Returns the height the second
+	-- line adds to the box (0 on one line).
 	local function LayoutPostBar()
+		local ICON_ONLY_W = 30 -- the square button of the icon alone
 		local postLabels = { Text("sell_post"), Text("sell_post_confirm") }
 		local postWDef = Agio.Kit.LabelsWidth(postLabels, 74, POST_ICON_PAD, "button_on")
 		local postWTight = Agio.Kit.LabelsWidth(postLabels, 0, POST_ICON_PAD_MIN, "button_on")
@@ -538,6 +552,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local gap = BAR_GAP
 		local postW = postWDef
 		local showIcon = true
+		local showLabel = true
 		local qtyW = QTY_W_DEF
 		local goldW = PRICE_GOLD_DEF
 		local partW = PRICE_PART_DEF
@@ -572,18 +587,25 @@ function SellView.Create(parent, sideChart, executePurchase)
 					goldW = math.max(goldMin, goldW - (RowWidth() - room))
 				end
 			end
-			-- 4. Drop the button's send icon.
+			-- 4. Drop the button's send icon: the text alone.
 			if RowWidth() > room then
 				showIcon = false
 				postW = math.min(postW, postWNoIcon)
 			end
-			-- 5. Last resort: Publicar moves to a second line under quantity. Restore the full button (padding + icon)
-			--    and squeeze only the first line (without the button) to stay inside the column.
+			-- 5. Drop the label too: the send icon alone, in a square button.
+			if RowWidth() > room then
+				showIcon = true
+				showLabel = false
+				postW = ICON_ONLY_W
+			end
+			-- 6. Last resort: Publicar moves to a second line under quantity. Restore the full button (padding, icon and
+			--    label) and squeeze only the first line (without the button) to stay inside the column.
 			if RowWidth() > room then
 				wraps = true
 				gap = BAR_GAP
 				postW = postWDef
 				showIcon = true
+				showLabel = true
 				qtyW = QTY_W_DEF
 				goldW = PRICE_GOLD_DEF
 				partW = PRICE_PART_DEF
@@ -621,10 +643,15 @@ function SellView.Create(parent, sideChart, executePurchase)
 		durSeg:ClearAllPoints()
 		durSeg:SetPoint("BOTTOMLEFT", priceInput, "BOTTOMRIGHT", gap, 0)
 		postBtn._twPinnedWidth = postW
+		if postBtn.SetLabelShown then
+			postBtn:SetLabelShown(showLabel)
+		end
 		if postBtn.SetIconShown then
 			postBtn:SetIconShown(showIcon)
 		end
+		N.SyncPostIcon()
 		postBtn:Fit()
+		Agio.UI.SellPriceHint.RefreshReason()
 		postBtn:ClearAllPoints()
 		if wraps then
 			postBtn:SetPoint("TOPLEFT", qtyBox, "BOTTOMLEFT", 0, -BAR_GAP)
@@ -632,6 +659,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		postBtn:SetPoint("BOTTOMLEFT", durSeg, "BOTTOMRIGHT", gap, 0)
 		return 0
+	end
+	-- The rows of the competition list are placed by the height of the "Tu precio" slot, which follows the text size (#264):
+	-- a size they were not drawn at places them again. Only on screen; a hidden view does it when it is shown.
+	local function RedrawForTextSize()
+		if RenderComp and root:IsShown() and compLayout.textSize ~= Theme.Text.FontOffset() then
+			RenderComp()
+		end
 	end
 	Theme.OnFontsChanged(function()
 		compLayout.Guarded("columnBusy", function()
@@ -643,6 +677,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		if LayoutCompArea then
 			LayoutCompArea(flipBar ~= nil and flipBar:IsShown() == true)
 		end
+		RedrawForTextSize()
 	end)
 	-- The competition area follows both dimensions of the column: its width (also reported by the posting box) and its
 	-- height (a vertical resize of the window only changes the height).
@@ -679,7 +714,6 @@ function SellView.Create(parent, sideChart, executePurchase)
 	compTitle:SetPoint("LEFT", 0, 0)
 	compTitle:SetText(Text("sell_competition"))
 
-	local RenderComp
 
 	local function AlertWarn(message)
 		-- Toast, not a modal: routine sell hints never cover the window.
@@ -1116,7 +1150,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		if not selectedItem or not selectedItem.offers then return end
-		local maxOff = math.max(0, (hint.displayCount or #selectedItem.offers) - visibleCompRows)
+		local SP = Agio.MODULES.SellPlanner
+		local totalOffers = hint.displayCount or #selectedItem.offers
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local maxOff = SP.CompMaxScroll(totalOffers, hint.hereAt, compBox:GetHeight() or 280, COMP_ROW_H, hereH)
 		local nextOff = math.max(0, math.min(maxOff, compScrollOffset - delta))
 		if nextOff ~= compScrollOffset then
 			compScrollOffset = nextOff
@@ -1132,14 +1169,46 @@ function SellView.Create(parent, sideChart, executePurchase)
 		priceInput:SetCopper(copper)
 	end
 
+	-- The client's deposit for `qty` units of a bag row at the duration on screen, and whether the client told it. The row's own
+	-- location is used (a commodity needs none), so the placeholder of Post.CalculateDeposit only applies when it cannot tell.
+	function N.PostingDeposit(item, qty)
+		local loc = nil
+		if item.bag and item.slot then
+			loc = Agio.AH.Api.ItemLocationFromBagSlot(item.bag, item.slot)
+		end
+		return Agio.AH.Post.CalculateDeposit(loc, item.isCommodity == true, item.id, DURATIONS[durIndex], qty)
+	end
+
+	-- The unit price a posting of this row really carries: a commodity's is whole silver when the client takes no copper, as the
+	-- posting service rounds it.
+	function N.PostedPrice(item, unit)
+		if item.isCommodity == true and not Agio.AH.Api.SupportsCopperValues() then
+			return Agio.AH.Post.RoundCommodityPrice(unit)
+		end
+		return unit
+	end
+
+	-- What `qty` units of a bag row leave after the fee at the price they are really posted at, and the fee (0 with no price).
+	function N.PostingNet(item, unit, qty)
+		if unit <= 0 then
+			return 0, 0
+		end
+		return Agio.Money.PostingNet(N.PostedPrice(item, unit), qty)
+	end
+
 	-- Selling `qty` units of `item` to an NPC pays more than listing them on the auction house at `unit`? (the rule lives in
-	-- the core: it already takes the auction cut off). The posting warning and the Sell list's NPC marks both use it.
+	-- the core: it takes the auction cut and the deposit off; a deposit the client does not tell counts as nothing). The
+	-- posting warning and the Sell list's NPC marks both use it.
 	local function VendorBeatsAuctionFor(item, qty, unit)
 		local PE = Agio.PriceEngine
 		if not (item and PE and PE.VendorVsAuction) then
 			return nil
 		end
-		local cmp = PE.VendorVsAuction(item.key or ("i:" .. tostring(item.id)), unit, qty)
+		local deposit, known = N.PostingDeposit(item, qty)
+		if unit and unit > 0 then
+			unit = N.PostedPrice(item, unit)
+		end
+		local cmp = PE.VendorVsAuction(item.key or ("i:" .. tostring(item.id)), unit, qty, known and deposit or nil)
 		if cmp and cmp.vendorWins then
 			return cmp
 		end
@@ -1275,10 +1344,26 @@ function SellView.Create(parent, sideChart, executePurchase)
 		return nil
 	end
 
-	local function PaintPostButton()
+	-- Whether a click on Publicar is awaited now: the client holds the posting (Confirmar), or the NPC warning is armed.
+	-- The label, the icon and the tooltip read it alike, so they never disagree.
+	N.PostAwaitingClick = function()
 		local held = pendingPost ~= nil and pendingPost.awaitingConfirm == true
 		local armed = npcWarn ~= nil and not (pendingPost ~= nil and not held)
-		postBtn._label:SetText(Text((held or armed) and "sell_post_confirm" or "sell_post"))
+		return held or armed
+	end
+	-- The icon of Publicar: the send icon with its label, and with the label hidden (the icon alone) the check icon while
+	-- a click is awaited (Confirmar), so the second click is never taken for the first. SetIcon refits the button, so it is
+	-- only called when the name changes; the pinned width stays.
+	N.SyncPostIcon = function()
+		local name = (postBtn._labelHidden == true and N.PostAwaitingClick()) and "check" or "send"
+		if postBtn._iconName ~= name then
+			postBtn:SetIcon(name)
+		end
+	end
+
+	local function PaintPostButton()
+		postBtn._label:SetText(Text(N.PostAwaitingClick() and "sell_post_confirm" or "sell_post"))
+		N.SyncPostIcon()
 		postBtn:Fit()
 		local enabled = PostBlockReason() == nil
 		if enabled then
@@ -1296,8 +1381,14 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- An open reason tooltip of Publicar follows the new state.
 		Agio.UI.SellPriceHint.RefreshReason()
 	end
-	-- Publicar's reason tooltip: the reason it is disabled, shown only while it is.
-	Agio.UI.SellPriceHint.BindReason(postBtn, PostBlockReason)
+	-- Publicar's tooltip: the reason it is disabled, shown only while it is. With the label hidden (the icon alone) it
+	-- first names the action (Publicar, or Confirmar while a click is awaited).
+	Agio.UI.SellPriceHint.BindReason(postBtn, PostBlockReason, function()
+		if postBtn._labelHidden ~= true then
+			return nil
+		end
+		return Text(N.PostAwaitingClick() and "sell_post_confirm" or "sell_post")
+	end)
 
 	local function WaitPostReady(token, polls)
 		if token ~= postReadyToken or pendingPost then
@@ -1518,9 +1609,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		SnapPostQtyBox()
 		local qty = PostQty()
 		local unit = CurrentUnitPrice()
-		local gross = unit * qty
-		local net = Agio.Money.NetAfterCut(gross)
-		local cut = gross - net
+		local net, cut = N.PostingNet(selectedItem, unit, qty)
 		local dur = DURATIONS[durIndex]
 		local typedOk = TypedQtyReads()
 		-- A changed selection, quantity, price or duration disarms an armed NPC-pays-more warning: the next Publicar
@@ -1562,13 +1651,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 				DropHeldPost(reason)
 			end
 		end
-		-- The client's deposit for the bag row: its own location (a commodity needs none), so the placeholder of
-		-- Post.CalculateDeposit only applies when the client cannot tell.
-		local loc = nil
-		if selectedItem.bag and selectedItem.slot then
-			loc = Agio.AH.Api.ItemLocationFromBagSlot(selectedItem.bag, selectedItem.slot)
-		end
-		local deposit = Agio.AH.Post.CalculateDeposit(loc, selectedItem.isCommodity == true, selectedItem.id, dur, qty)
+		local deposit, depositKnown = N.PostingDeposit(selectedItem, qty)
 		-- The prototype's `.sl-net`: muted labels, the values muted too, and the commission in
 		-- the bad colour (a negative money).
 		local function Label(key)
@@ -1579,7 +1662,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		-- The items are spaced as the prototype's .sl-net (a 16 px gap), and the amounts are the prototype's money() (no copper
 		-- once gold is shown): "Depósito 10g 50s   Comisión -10g 50s   Neto 199g 50s".
-		local text = Label("sell_net_deposit") .. Value(Agio.Money.FormatCompact(deposit), "muted")
+		local text = Label("sell_net_deposit") .. Value(depositKnown and Agio.Money.FormatCompact(deposit) or "—", "muted")
 			.. NET_GAP .. Label("sell_net_fee") .. Value("-" .. Agio.Money.FormatCompact(cut), "bad")
 			.. NET_GAP .. Label("sell_net_net") .. Value(Agio.Money.FormatCompact(net), "muted")
 		local better = VendorBeatsAuction(qty, unit)
@@ -1614,11 +1697,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		compLayout.boxW, compLayout.boxH = w, h
-		local nextVis = math.max(1, math.floor(h / COMP_ROW_H))
-		local visChanged = nextVis ~= visibleCompRows
-		if visChanged then
-			visibleCompRows = nextVis
-		end
+		-- The thin "Tu precio" slot makes the count of whole rows depend on more than h / row height (#264): a change of
+		-- it, or of the last scroll position, redraws.
+		local SP = Agio.MODULES.SellPlanner
+		local total, hereH = hint.displayCount or 0, Agio.UI.SellPriceHint.HereLineHeight()
+		local nextVis = SP.CompVisibleCount(total, hint.hereAt, compScrollOffset, h, COMP_ROW_H, hereH)
+		local nextMax = SP.CompMaxScroll(total, hint.hereAt, h, COMP_ROW_H, hereH)
+		local visChanged = nextVis ~= visibleCompRows or nextMax ~= (compLayout.maxOff or 0)
 		if compLayout.renderBusy or compLayout.boxBusy then
 			return
 		end
@@ -1655,7 +1740,9 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- column; it also keeps the head plus at least two whole rows. When the room is smaller than that the card keeps
 		-- its usable minimum and the column clips its bottom (the card never moves up over the posting box).
 		local room = (center:GetHeight() or 0) - cardY
-		local rowsH = selectedItem and selectedItem.offers and (hint.displayCount or #selectedItem.offers) * COMP_ROW_H or 0
+		local SP = Agio.MODULES.SellPlanner
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local rowsH = selectedItem and selectedItem.offers and SP.CompTotalHeight(#selectedItem.offers, hint.hereAt, COMP_ROW_H, hereH) or 0
 		local minCardH = 2 + COMP_HDR_H + compRowsBottom + COMP_MIN_ROWS * COMP_ROW_H
 		local wanted = math.max(COMP_CARD_MIN_H, minCardH, 2 + COMP_HDR_H + rowsH + compRowsBottom)
 		local height = wanted
@@ -1722,7 +1809,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		-- The prototype's `.sl-adv`: a good-tinted fill (12 %) with a good rule (30 %), the text in the good colour.
 		local good = Theme.Token("good")
 		PaintFlipStrip({ good[1], good[2], good[3], 0.12 }, { good[1], good[2], good[3], 0.30 })
-		flipSummary:SetText(Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact(Agio.Money.NetAfterCut(unit * qty))))
+		flipSummary:SetText(Agio.Strings.T("ah", "sell_summary_quote", qty, Agio.Money.FormatCompact((N.PostingNet(selectedItem, unit, qty)))))
 		LayoutCompArea(true)
 	end
 
@@ -1759,6 +1846,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			return
 		end
 		ShowEmptyState(false)
+		compLayout.textSize = Theme.Text.FontOffset()
 		if selectedItem.offers == nil then
 			selectedItem.offers, selectedItem.offersAwaited = {}, true
 		end
@@ -1821,17 +1909,38 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local offers = selectedItem.offers
 		local totalOffers = hint.displayCount
 		local hereAt = hint.hereAt
+		local itemVariant = Agio.AH.Query.VariantOf(selectedItem.itemKey)
+		local farBelowMedian = SP.FarBelowMedian(offers, itemVariant)
+		local stepPrice, stepped = nil, false
+		if farBelowMedian then
+			stepPrice, stepped = SP.SteppedPrice(offers, itemVariant)
+		end
+		local warnTitle = farBelowMedian and Text("price_far_below_title") or nil
+		local warnBody = nil
+		if farBelowMedian then
+			if stepped and stepPrice then
+				warnBody = userEditedPrice
+					and Text("price_far_below_sell_kept")
+					or string.format(Text("price_far_below_sell"), Agio.Money.FormatCompact(stepPrice))
+			else
+				warnBody = Text("price_far_below_buy")
+			end
+		end
 
 		COMP_ROW_H = Theme.Num("rowh") or 30
-		visibleCompRows = math.max(1, math.floor((compBox:GetHeight() or 280) / COMP_ROW_H))
-		local maxCompOff = math.max(0, totalOffers - visibleCompRows)
+		local hereH = Agio.UI.SellPriceHint.HereLineHeight()
+		local boxH = compBox:GetHeight() or 280
+		local maxCompOff = SP.CompMaxScroll(totalOffers, hereAt, boxH, COMP_ROW_H, hereH)
 		if compScrollOffset > maxCompOff then compScrollOffset = maxCompOff end
 		if compScrollOffset < 0 then compScrollOffset = 0 end
+		visibleCompRows = SP.CompVisibleCount(totalOffers, hereAt, compScrollOffset, boxH, COMP_ROW_H, hereH)
+		compLayout.maxOff = maxCompOff
 		if compScrollBar then
-			compScrollBar:SetRange(totalOffers, visibleCompRows)
+			-- The bar ends where the wheel ends: the rows of the last page, which may differ from those on screen.
+			compScrollBar:SetRange(totalOffers, totalOffers - maxCompOff)
 			compScrollBar:SetOffset(compScrollOffset, true)
 		end
-		local rightPad = (compScrollBar and totalOffers > visibleCompRows) and -SCROLL_W or 0
+		local rightPad = (compScrollBar and maxCompOff > 0) and -SCROLL_W or 0
 
 		local cumQty = 0
 		for pre = 1, math.min(compScrollOffset, totalOffers) do
@@ -1849,7 +1958,8 @@ function SellView.Create(parent, sideChart, executePurchase)
 		local acc = Theme.Token("acc")
 
 		local hereSlotShown = false
-		for slot = 1, math.min(visibleCompRows, totalOffers) do
+		local firstTop = SP.CompRowTop(hereAt, compScrollOffset + 1, COMP_ROW_H, hereH)
+		for slot = 1, math.min(visibleCompRows, totalOffers - compScrollOffset) do
 			local idx = slot + compScrollOffset
 			local oi = SP.OfferRowAt(hereAt, idx)
 			local offer = oi and offers[oi] or nil
@@ -1857,6 +1967,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			if offer then
 				cumQty = cumQty + (tonumber(offer.qty) or 1)
 			end
+			local rowTop = SP.CompRowTop(hereAt, idx, COMP_ROW_H, hereH) - firstTop
 			local row = compRows[slot]
 			if not row then
 				row = CreateFrame("Button", nil, compBox)
@@ -1893,15 +2004,18 @@ function SellView.Create(parent, sideChart, executePurchase)
 
 			row:ClearAllPoints()
 			row:SetHeight(COMP_ROW_H)
-			row:SetPoint("TOPLEFT", compBox, "TOPLEFT", 0, -((slot - 1) * COMP_ROW_H))
-			row:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", rightPad, -((slot - 1) * COMP_ROW_H))
+			row:SetPoint("TOPLEFT", compBox, "TOPLEFT", 0, -rowTop)
+			row:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", rightPad, -rowTop)
 
 			if not offer then
-				-- The player's price line takes this slot: the pooled row stays hidden and the line sits in its place.
+				-- The player's price line takes a thin slot of its own (#264), sized to its tag height.
 				row:Hide()
-				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox, COMP_ROW_H)
-				hint.hereLine:SetHeight(COMP_ROW_H)
-				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, (slot - 1) * COMP_ROW_H, rightPad, hint.slideNext)
+				Agio.UI.OfferGrid.PlacePriceWarning(row, nil, false)
+				hint.hereLine = hint.hereLine or Agio.UI.SellPriceHint.CreateHereLine(compBox)
+				if hint.hereLine._syncSize then
+					hint.hereLine._syncSize()
+				end
+				Agio.UI.SellPriceHint.PlaceHereLine(hint.hereLine, compBox, rowTop, rightPad, hint.slideNext)
 				hint.hereLine:Show()
 				hereSlotShown = true
 			else
@@ -1936,6 +2050,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 					flipMark = flipMark,
 					targetPrice = radar and radar.targetPrice or nil,
 				}
+				local priceCell = nil
 				for j = 1, #visibleCols do
 					local cell = row._cells[j]
 					if not cell then
@@ -1944,7 +2059,13 @@ function SellView.Create(parent, sideChart, executePurchase)
 						row._cells[j] = cell
 					end
 					cell:SetText(CompCellText(visibleCols[j].key, offer, ctx, (oi <= profitLast) and CompRowProfit(offer, targetNet) or nil))
+					if visibleCols[j].key == "price" then
+						priceCell = cell
+					end
 				end
+				local unitVal = tonumber(offer.unitPrice or offer.price) or 0
+				local isFarBelow = farBelowMedian ~= nil and SP.SameVariant(offer, itemVariant) and SP.IsFarBelow(unitVal, farBelowMedian)
+				Agio.UI.OfferGrid.PlacePriceWarning(row, priceCell, isFarBelow, warnTitle, warnBody)
 
 				-- Normal click copies exact price (ZERO automatic undercut) and paints the row blue;
 				-- MiddleClick (green) toggles the Flip Radar target exactly like in Buy.
@@ -2264,7 +2385,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 			end
 			-- While a price refresh runs the prices change in place; the list is ordered once, when it ends.
 			local kept = N.orderKept
-			local holding = kept ~= nil and kept.order == sellOrder and N.refresh ~= nil and N.refresh.IsRunning()
+			local holding = kept ~= nil and kept.order == sellOrder and kept.dir == sellOrderDir and N.refresh ~= nil and N.refresh.IsRunning()
 			local values = {}
 			bagItems = Agio.MODULES.ItemListSort.SortByOrder(bagItems, sellOrder, function(it)
 				local value = nil
@@ -2276,10 +2397,10 @@ function SellView.Create(parent, sideChart, executePurchase)
 				end
 				values[it.key] = value
 				return value or nil
-			end)
-			N.orderKept = { order = sellOrder, values = values }
+			end, sellOrderDir == "desc")
+			N.orderKept = { order = sellOrder, dir = sellOrderDir, values = values }
 			bagItems = Agio.MODULES.SellPlanner.MarkedLast(bagItems)
-			N.SyncSellOrder(sellOrder)
+			N.SyncSellOrder(sellOrder, sellOrderDir)
 			if matched then
 				selectedItem = matched
 				SyncPostQtyControls()
@@ -2504,14 +2625,16 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		if not showHidden then
 			N.orderFade = N.orderFade or Agio.UI.OfferGrid.NewOrderFade()
-			N.orderFade.Drawn(table.concat({ "bags", sellOrder, bagScrollOffset }, "|"), drawn)
+			N.orderFade.Drawn(table.concat({ "bags", sellOrder, tostring(sellOrderDir), bagScrollOffset }, "|"), drawn)
 		end
 		SyncPostQtyMax()
 	end
 
 	-- The accent of the competition rows and the bag rows is read at each draw: a palette change draws them again.
-	Theme.OnChange(function()
-		if RenderComp then RenderComp() end
+	Theme.OnChange(function(_, reason)
+		-- A new text size already placed the competition rows, when the theme refreshed the texts just before this.
+		local placed = reason == "uiFontOffset" and root:IsShown() and compLayout.textSize == Theme.Text.FontOffset()
+		if RenderComp and not placed then RenderComp() end
 		if RenderBags then RenderBags() end
 	end)
 	-- A text size change re-measures the bag rows: the name's room and the NPC tag's pill are as wide as their texts.
@@ -2878,7 +3001,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 		end
 		DisarmNpcWarn("changed")
 
-		-- The NPC pays more than this auction would after the cut: warn and arm the button. Nothing is posted yet.
+		-- The NPC pays more than this auction would after the cut and the deposit: warn and arm the button. Nothing is posted yet.
 		local better = VendorBeatsAuction(qty, unit)
 		if better then
 			local message = Agio.Strings.T("ah", "sell_npc_pays_more",
@@ -3166,6 +3289,7 @@ function SellView.Create(parent, sideChart, executePurchase)
 	if root.HookScript then
 		root:HookScript("OnShow", function()
 			LayoutCompArea(flipBar:IsShown())
+			RedrawForTextSize()
 		end)
 	end
 

@@ -79,9 +79,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(BV.TEXT.qty_placeholder_ask, nil, "there is no Quick-only placeholder any more")
 		AssertEq(BV.TEXT.qty_placeholder.es:find("M", 1, true), nil, "no Máx/Max placeholder in any mode")
 		AssertTrue(BV.TEXT.qty_tip_buy.es ~= nil and BV.TEXT.qty_tip_zero.es ~= nil, "one tooltip for the field in every mode")
-		local h = assert(io.open("Agio_AH/UI/BuyView.lua", "rb"))
-		local view = (h:read("*a"):gsub("\r\n", "\n"))
-		h:close()
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(view:find('placeholder = Agio.MODULES.BuyValidation.Text("qty_placeholder")', 1, true) ~= nil, "the field takes the one placeholder")
 		AssertTrue(view:find('"qty_tip_buy"', 1, true) ~= nil and view:find('"qty_tip_zero"', 1, true) ~= nil, "the field takes the one tooltip")
 		AssertEq(view:find("ahGoblinMode", 1, true), nil, "BuyView does not read the mode for the field, the legend or the lot")
@@ -136,7 +134,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: the Cantidad field starts empty on every item, keeps its number after a completed purchase, and is never restored across items", function()
-		local h = assert(io.open("Agio_AH/UI/BuyView.lua", "rb")); local view = (h:read("*a"):gsub("\r\n", "\n")); h:close()
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(view:find("qtyByItem", 1, true), nil, "no per-item quantity memory is kept (qtyByItem removed, ah-quantity-max-default)")
 		AssertTrue(view:find('quickQtyBox:SetValue(StacksMode() and 1 or 0)', 1, true) ~= nil, "switching item empties the field or defaults to 1 in stacks mode")
 		AssertEq(view:find('quickQtyBox:SetText(item and (qtyByItem[item.key]', 1, true), nil, "no typed value is restored for another item")
@@ -718,7 +716,8 @@ return function(Test, AssertEq, AssertTrue)
 	-- string.format() or concatenation would fail here, and the AH row button never shows dots.
 	Test("AH UI: buy and confirm labels are static and never show waiting dots", function()
 		local files = {
-			"Agio_AH/UI/OfferGrid.lua", "Agio_AH/UI/BuyView.lua", "Agio_AH/UI/AHFrame.lua",
+			"Agio_AH/UI/OfferGrid.lua", "Agio_AH/UI/BuyView.lua", "Agio_AH/UI/BuyHeader.lua", "Agio_AH/UI/BuyFlipBar.lua",
+			"Agio_AH/Modules/Buy/BuyQueries.lua", "Agio_AH/UI/AHFrame.lua",
 			"Agio_AH/UI/SellView.lua", "Agio_AH/UI/SniperView.lua",
 		}
 		local binds = 0
@@ -939,7 +938,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: a row of an item auction is bought directly, never as a commodity", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(src:find("offer.isCommodity == false", 1, true) ~= nil, "the row route follows the offer type")
 		AssertTrue(src:find("lot.offer.isCommodity ~= true", 1, true) ~= nil,
 			"a plan that reaches an item auction falls back to the direct lot")
@@ -969,7 +968,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("Lists and tables: the rows, the empty states and the swap buttons follow the prototype", function()
 		local buyNav = ReadSource("Agio_AH/UI/BuyNavPanel.lua")
-		local buyView = ReadSource("Agio_AH/UI/BuyView.lua")
+		local buyView = assert(loadfile("../tests/buy_view_source.lua"))()
 		local sell = ReadSource("Agio_AH/UI/SellView.lua")
 		local bags = ReadSource("Agio_AH/UI/SellBagsPanel.lua")
 		local sniper = ReadSource("Agio_AH/UI/SniperView.lua")
@@ -1463,7 +1462,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(pocket, 123456, "the wallet comes from GetMoney through the core")
 		AssertEq(none, 0, "without the client the wallet is 0, so nothing warns")
 
-		local buy = ReadSource("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local sell = ReadSource("Agio_AH/UI/SellView.lua")
 		AssertTrue(buy:find("ExceedsWalletShare", 1, true) ~= nil, "the Buy advisor shows the warning")
 		AssertTrue(sell:find("ExceedsWalletShare", 1, true) ~= nil, "the Sell advisor shows the warning")
@@ -1502,7 +1501,7 @@ return function(Test, AssertEq, AssertTrue)
 		-- The ribbon and its toggle are the shared component (FavoriteRibbon, #250): the star writes the local list there.
 		local src = ReadSource("Agio_AH/UI/FavoriteRibbon.lua")
 		AssertTrue(src:find("Lists.SetFavorite(id, nextFavorite)", 1, true) ~= nil, "the star click writes the local list")
-		AssertTrue(ReadSource("Agio_AH/UI/BuyView.lua"):find("OfferGrid.PaintFavoriteMark(btn, btn._favOn)", 1, true) ~= nil
+		AssertTrue(assert(loadfile("../tests/buy_view_source.lua"))():find("OfferGrid.PaintFavoriteMark(btn, btn._favOn)", 1, true) ~= nil
 			or ReadSource("Agio_AH/UI/FavoriteRibbon.lua"):find("OfferGrid.PaintFavoriteMark(row, row._favOn)", 1, true) ~= nil,
 			"the list ribbon reads the local favorite")
 		AssertTrue(src:find('nextFavorite and "favorite_added" or "favorite_removed"', 1, true) ~= nil,
@@ -1532,7 +1531,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: no top-bar Comprar; Cantidad is stackable-only and rows own the buttons", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(src:find('Theme.Button.Create(centerTop, { text = "Comprar"', 1, true), nil, "no top-bar Comprar button")
 		AssertEq(src:find("amountLbl", 1, true), nil, "no separate Cantidad/Pilas text label: the pill names the mode")
 		AssertTrue(src:find("selector:SetShown(pills)", 1, true) ~= nil, "the pills hide for non-stackables (ShowQuantity)")
@@ -1690,7 +1689,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: the Cantidad hint says an empty field buys nothing and 0 buys nothing, in every mode", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(view:find("desde la más barata", 1, true), nil, "the Cantidad tooltip no longer says empty buys the row stack")
 		AssertEq(view:find('SetText("Auto")', 1, true), nil, "the Cantidad placeholder is no longer Auto")
 		AssertTrue(BV.Text("qty_tip_zero"):find("0 no compra", 1, true) ~= nil, "the tooltip says 0 buys nothing")
@@ -2395,7 +2394,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("No automatic retries: the AH UI never queues or re-sends a request", function()
-		local buy = ReadSource("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local auctions = ReadSource("Agio_AH/UI/AuctionsView.lua")
 		local sniper = ReadSource("Agio_AH/Modules/SniperEngine.lua")
 		local sell = ReadSource("Agio_AH/UI/SellView.lua")
@@ -3075,7 +3074,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: the Goblin advisor is informational only and clears on AH close", function()
-		local src = ReadSource("Agio_AH/UI/BuyView.lua")
+		local src = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(src:find("flipBuyBtn", 1, true), nil, "no Comprar button in the advisor")
 		AssertEq(src:find("flipClearBtn", 1, true), nil, "no X button in the advisor")
 		AssertEq(src:find("Comprar todo", 1, true), nil, "no Comprar todo in the Buy advisor")
@@ -3095,7 +3094,7 @@ return function(Test, AssertEq, AssertTrue)
 
 	Test("AHFrame: R runs at once (no cooldown, no automatic refresh); a refresh that is never refused shows no toast", function()
 		local frame = ReadSource("Agio_AH/UI/AHFrame.lua")
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		local svc = ReadSource("Agio/Adapters/AH/AuctionRefreshService.lua")
 		AssertTrue(view:find("Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)", 1, true) ~= nil,
 			"the offers refresh button is a player refresh (never the frame argument of OnClick)")
@@ -3536,7 +3535,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy tab: Ask Mode's three quantity refusals are modals, every other quantity refusal is a toast, no units refreshes nothing by itself", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(view:find("local ASK_QTY_MODALS = { qty_required = true, qty_zero = true, no_offers = true }", 1, true) ~= nil,
 			"exactly the three Ask Mode quantity modals")
 		AssertTrue(view:find("if quick ~= true and ASK_QTY_MODALS[key] then", 1, true) ~= nil, "the modal is Ask Mode only")
@@ -4000,7 +3999,7 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end))
 	Test("Favorites: a list star never calls the client, and the star and the Favoritos list read the fixed list", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		local api = ReadSource("Agio/Adapters/AH/AuctionApi.lua")
 		local query = ReadSource("Agio/Adapters/AH/AuctionQueryService.lua")
 		AssertEq(view:find("CheckItemFavorite", 1, true), nil, "the client's favorite does not turn a star on")
@@ -4027,7 +4026,7 @@ return function(Test, AssertEq, AssertTrue)
 	end)
 
 	Test("Buy listings: an empty cell stays empty, never a dash, and every listing price is the compact form", function()
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertEq(view:find('"-"', 1, true), nil, "the Buy listings never show a dash")
 		AssertEq(view:find("Agio.Money.Format(", 1, true), nil, "the Buy listings use FormatCompact, never the full amount")
 		AssertTrue(view:find('FormatCell(key, ctx, "")', 1, true) ~= nil, "the Buy grid leaves an empty cell empty")
@@ -4122,7 +4121,7 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(frame:find("RequestRefresh(RefreshSource.BUTTON)", 1, true), nil, "the button refresh moved to the offers button")
 		AssertTrue(frame:find("buyView:SetOffersStale(true)", 1, true) ~= nil, "AH_LIST_STALE marks the offers stale")
 		AssertTrue(frame:find("buyView:SetOffersStale(false)", 1, true) ~= nil, "AH_LIST_FRESH clears the stale mark")
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		AssertTrue(view:find("RequestRefresh(Agio.Enums.RefreshSource.BUTTON)", 1, true) ~= nil,
 			"the offers button asks through RequestRefresh")
 		AssertTrue(view:find('offers_refresh = { es = "Actualizar ofertas", en = "Refresh offers" }', 1, true) ~= nil,
@@ -4139,7 +4138,7 @@ return function(Test, AssertEq, AssertTrue)
 		end
 		local nav = ReadSource("Agio_AH/UI/BuyNavPanel.lua")
 		local kit = ReadSource("Agio/UI/Kit.lua")
-		local view = ReadSource("Agio_AH/UI/BuyView.lua")
+		local view = assert(loadfile("../tests/buy_view_source.lua"))()
 		local quick = ReadSource("Agio_AH/UI/QuickBuyList.lua")
 		AssertTrue(nav:find("Agio.Kit.CreateSegmented(N.left, {", 1, true) ~= nil, "the mode switch is the kit's segmented control")
 		AssertTrue(nav:find("fill = true,", 1, true) ~= nil, "it spans the full row with equal buttons")
@@ -4149,15 +4148,15 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(view:find("N.modeSeg:IsOptionShown(\"categories\")", 1, true) ~= nil, "the categories tab state reads the switch")
 		AssertEq(nav:find("ItemSortToggles", 1, true), nil, "the Buy header has no column sort toggles")
 		AssertEq(view:find("ldir", 1, true), nil, "no sort direction remains in the Buy view")
-		local buyView = ReadSource("Agio_AH/UI/BuyView.lua")
-		AssertTrue(buyView:find("local itemOrder = ValidOrderKey((Agio.Config and Agio.Config.GetLayout and Agio.Config.GetLayout(\"ah\") or {}).itemOrder)", 1, true) ~= nil,
+		local buyView = assert(loadfile("../tests/buy_view_source.lua"))()
+		AssertTrue(buyView:find("local itemOrder = ValidOrderKey(initLayout.itemOrder)", 1, true) ~= nil,
 			"the Buy list order is restored from the Auction House layout")
-		AssertTrue(buyView:find('Agio.Config.SaveLayout("ah", { itemOrder = itemOrder })', 1, true) ~= nil,
+		AssertTrue(buyView:find('Agio.Config.SaveLayout("ah", { itemOrder = itemOrder, itemOrderDir = itemOrderDir })', 1, true) ~= nil,
 			"the chosen Buy list order is saved in the Auction House layout")
 		local reset = buyView:match("function root:ResetItemSort%(%)(.-)\n\tend")
 		AssertTrue(reset ~= nil, "ResetItemSort is read")
 		AssertEq(reset:find('itemOrder = ""', 1, true), nil, "closing the Auction House keeps the saved order")
-		AssertTrue(view:find("ItemListSort.SortByOrder(part, itemOrder, function(item) return valueOf[item] end)", 1, true) ~= nil,
+		AssertTrue(view:find("ItemListSort.SortByOrder(part, itemOrder, function(item) return valueOf[item] end, itemOrderDir == \"desc\")", 1, true) ~= nil,
 			"the Buy list is sorted by the order menu")
 		AssertTrue(nav:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the header menu lists the shared orders")
 		AssertTrue(nav:find('Agio.Strings.T("ahorder", "order_header")', 1, true) ~= nil, "the header menu has the shared header")
@@ -4167,4 +4166,160 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(quick:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the quick buy list uses the same orders")
 		AssertEq(quick:find('T("order_', 1, true), nil, "the quick buy list reads the shared order texts")
 	end)
+
+	Test("BuyFlipBar (#219): dims after 0.35 s under continuous throttle polling and brightens on ready", Undoable(function()
+		local prevTimer = _G.C_Timer
+		local prevTime = _G.GetTime
+		local prevReady = Agio.AH.Api.IsMessageSystemReady
+		local now = 100
+		local timers = {}
+		local ready = false
+		_G.GetTime = function() return now end
+		_G.C_Timer = {
+			After = function(sec, cb)
+				timers[#timers + 1] = { at = now + sec, cb = cb, done = false }
+			end,
+		}
+		Agio.AH.Api.IsMessageSystemReady = function() return ready end
+		Agio.AH.Gate.ResetForTests()
+		Agio.AH.Gate.SetStateForTests(true, false)
+		OnUndo(function()
+			_G.C_Timer = prevTimer
+			_G.GetTime = prevTime
+			Agio.AH.Api.IsMessageSystemReady = prevReady
+			Agio.AH.Gate.ResetForTests()
+		end)
+		local function Advance(sec)
+			local target = now + sec
+			while true do
+				local nextIdx, nextAt = nil, nil
+				for i = 1, #timers do
+					local t = timers[i]
+					if not t.done and t.at <= target and (nextAt == nil or t.at < nextAt) then
+						nextIdx, nextAt = i, t.at
+					end
+				end
+				if not nextIdx then break end
+				now = nextAt
+				timers[nextIdx].done = true
+				timers[nextIdx].cb()
+			end
+			now = target
+		end
+		local center = Agio.Theme and CreateFrame("Frame")
+		local hint = CreateFrame("Frame", nil, center)
+		hint:SetShown(true)
+		local bar = Agio.UI.BuyFlipBar.Create(center, hint)
+		local onShow = hint:GetScript("OnShow")
+		local onHide = hint:GetScript("OnHide")
+		OnUndo(function()
+			if onHide then onHide(hint) end
+			hint:SetShown(false)
+		end)
+		if onShow then onShow(hint) end
+		Advance(0.20)
+		AssertEq(bar.IsDimmed(), false, "stays bright before 0.35 s")
+		Advance(0.30)
+		AssertEq(bar.IsDimmed(), true, "dims after 0.35 s even while SyncBusy polls every 0.25 s")
+		Advance(2.0)
+		AssertEq(bar.IsDimmed(), true, "stays dimmed while throttle continues")
+		ready = true
+		Agio.Events.Emit("AH_THROTTLE_READY")
+		AssertEq(bar.IsDimmed(), false, "brightens when the auction house is ready again")
+	end))
+
+	Test("Far-below (#221): Sell tooltip keeps user price text when player edited price, and Buy excludes other variants", Undoable(function()
+		local prevPlace = Agio.UI.OfferGrid.PlacePriceWarning
+		local prevVariant = Agio.AH.Query.VariantOf
+		local prevOffers = Agio.AH.Query.GetSearchOffers
+		local prevScan = Agio.AH.Post.ScanSellableBags
+		local prevFind = Agio.AH.Post.FindSellableBag
+		local prevPost = Agio.AH.Post.PostFromBag
+		local prevOpen = Agio.AH.Gate.IsAHOpen()
+		local buyRoot, sellRoot = nil, nil
+		local calls = {}
+		Agio.UI.OfferGrid.PlacePriceWarning = function(row, cell, show, tipTitle, tipBody)
+			calls[#calls + 1] = { show = show, title = tipTitle, body = tipBody }
+			return prevPlace(row, cell, show, tipTitle, tipBody)
+		end
+		OnUndo(function()
+			if buyRoot then
+				buyRoot:SelectItemForTests(nil)
+				buyRoot:Hide()
+			end
+			if sellRoot then
+				sellRoot:Hide()
+			end
+			Agio.AH.Gate.ResetForTests()
+			Agio.AH.Gate.SetAHOpen(prevOpen)
+			Agio.UI.OfferGrid.PlacePriceWarning = prevPlace
+			Agio.AH.Query.VariantOf = prevVariant
+			Agio.AH.Query.GetSearchOffers = prevOffers
+			Agio.AH.Post.ScanSellableBags = prevScan
+			Agio.AH.Post.FindSellableBag = prevFind
+			Agio.AH.Post.PostFromBag = prevPost
+		end)
+		local item = {
+			key = "i:9100", id = 9100, name = "Test Cloak", maxStack = 1, bagQty = 1, quality = 2, icon = 134400,
+			bag = 0, slot = 1, isCommodity = false,
+			itemKey = { itemID = 9100, itemLevel = 20, itemSuffix = 0 },
+			offers = {
+				{ id = 1, unitPrice = 1000, price = 1000, qty = 1, variant = "5:12", hasBuyout = true },
+				{ id = 2, unitPrice = 2000, price = 2000, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 3, unitPrice = 10000, price = 10000, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 4, unitPrice = 10500, price = 10500, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 5, unitPrice = 11000, price = 11000, qty = 1, variant = "20:0", hasBuyout = true },
+			},
+		}
+		-- 1.4: verify BuyView does NOT flag offer #1 (variant 5:12) but DOES flag offer #2 (variant 20:0).
+		calls = {}
+		buyRoot = BuildView(function(parent, side, onBuy)
+			return Agio.UI.BuyView.Create(parent, side, onBuy)
+		end)
+		buyRoot:SelectItemForTests(item)
+		local flagged = {}
+		for i = 1, #calls do
+			if calls[i].show ~= nil then
+				flagged[#flagged + 1] = calls[i].show
+			end
+		end
+		AssertTrue(#flagged >= 2, "BuyView rendered price warning checks for offers")
+		AssertEq(flagged[1], false, "other variant (5:12) does not get the far-below triangle")
+		AssertEq(flagged[2], true, "own variant bait offer (20:0) gets the far-below triangle")
+
+		-- 1.5: verify SellView tooltip when price is auto-stepped vs edited by player.
+		Agio.AH.Post.ScanSellableBags = function() return { item } end
+		Agio.AH.Post.FindSellableBag = function() return item end
+		Agio.AH.Query.GetSearchOffers = function() return item.offers, false end
+		sellRoot = BuildView(function(parent, side, onBuy)
+			return Agio.UI.SellView.Create(parent, side, onBuy)
+		end)
+		calls = {}
+		sellRoot:SelectItemForTests(item)
+		local autoBody = nil
+		for i = 1, #calls do
+			if calls[i].show and calls[i].body then
+				autoBody = calls[i].body
+			end
+		end
+		local expectedAuto = string.format(Agio.Strings.T("ah", "price_far_below_sell"), Agio.Money.FormatCompact(10000))
+		AssertEq(autoBody, expectedAuto, "auto-stepped tooltip names the stepped price")
+		-- Now simulate player typing another price in the Sell price input.
+		local priceInput = sellRoot:PriceBoxForTests()
+		local goldBox = priceInput and priceInput.gold or nil
+		AssertTrue(goldBox ~= nil, "SellView price input exposes gold box")
+		local onText = goldBox:GetScript("OnTextChanged")
+		AssertTrue(onText ~= nil, "gold box has OnTextChanged hook")
+		calls = {}
+		goldBox:SetText("12")
+		onText(goldBox, true)
+		local keptBody = nil
+		for i = 1, #calls do
+			if calls[i].show and calls[i].body then
+				keptBody = calls[i].body
+			end
+		end
+		AssertTrue(keptBody == Agio.Strings.T("ah", "price_far_below_sell_kept"),
+			"player-edited tooltip says price was kept, got: " .. tostring(keptBody))
+	end))
 end

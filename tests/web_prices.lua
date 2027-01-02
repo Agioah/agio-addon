@@ -243,7 +243,7 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 		end)
 	end)
 
-	Test("WebPrices: Agio Sync wins for a house and blocks web history fallback", function()
+	Test("WebPrices: Agio Sync wins a house at the same hour, and does not hide the website history", function()
 		Agio.WebPrices.ResetForTests()
 		local today = math.floor(_G.time() / 86400)
 		local hour = math.floor((_G.time() - 3600) / 3600)
@@ -270,9 +270,9 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 			AssertEq(pe.typical, 2200, "Agio Sync typical wins")
 			AssertEq(pe.source, "provider", "source is provider")
 
-			AssertEq(Agio.MarketProvider.HasHistory(), false, "web history blocked when Agio Sync active")
-			AssertEq(Agio.MarketProvider.GetHistoryPoints("i:2589"), nil, "GetHistoryPoints nil when Agio Sync active")
-			AssertEq(Agio.MarketProvider.HasWebHistory(), false, "HasWebHistory false when Agio Sync active")
+			AssertEq(Agio.MarketProvider.HasHistory(), true, "the history of the website is not hidden")
+			AssertEq(#Agio.MarketProvider.GetHistoryPoints("i:2589").daily, 2, "its points are read")
+			AssertEq(Agio.MarketProvider.HasWebHistory(), true, "HasWebHistory true: Agio Sync has no history")
 		end)
 	end)
 
@@ -442,18 +442,67 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 		)
 		collectgarbage("collect")
 		local memBefore = collectgarbage("count")
-		local t0 = (_G.debugprofilestop and _G.debugprofilestop()) or ((_G.GetTime and _G.GetTime() * 1000) or 0)
-		local chunk, err = loadstring(src)
-		AssertTrue(chunk ~= nil, "loadstring compiles: " .. tostring(err))
-		WithScope("US", "Normal", "Horde", function()
-			chunk()
-			local pe = Agio.PriceEngine.GetPrice("i:10001")
-			AssertEq(pe.lowest, 1000, "lazy read works after loadstring")
+		-- The limit reads the machine's clock (run.lua keeps it, also with AGIO_TEST_JUMP). The addon's slices read
+		-- debugprofilestop: it stands still during this test, as in the other slice tests (ah_browse, top_sellers), because
+		-- the offline run has no C_Timer and would run every slice inside this call. Jumped reads would add 50 ms each (#265).
+		local wallClock = _G.__realDebugprofilestop or _G.debugprofilestop
+		AssertTrue(wallClock ~= nil, "the machine's clock is available for the limit")
+		local realClock = _G.debugprofilestop
+		_G.debugprofilestop = function()
+			return 0
+		end
+		local t0 = wallClock()
+		local ok, err = pcall(function()
+			local chunk, loadErr = loadstring(src)
+			AssertTrue(chunk ~= nil, "loadstring compiles: " .. tostring(loadErr))
+			WithScope("US", "Normal", "Horde", function()
+				chunk()
+				local pe = Agio.PriceEngine.GetPrice("i:10001")
+				AssertEq(pe.lowest, 1000, "lazy read works after loadstring")
+			end)
 		end)
-		local t1 = (_G.debugprofilestop and _G.debugprofilestop()) or ((_G.GetTime and _G.GetTime() * 1000) or 0)
+		local t1 = wallClock()
+		_G.debugprofilestop = realClock
+		if not ok then
+			error(err, 0)
+		end
 		local elapsedMs = t1 - t0
 		local memDeltaKB = collectgarbage("count") - memBefore
 		print(string.format("BENCH web_prices loadstring 5000x30d: %d bytes, %.2f ms, %.1f KB delta", #src, elapsedMs, memDeltaKB))
 		AssertTrue(elapsedMs < 2000, "loadstring + Add + single read completes quickly")
+	end)
+
+	Test("WebPrices: GetItemPrices and GetHouseItemPrices agree when web row has no price and desktop app has one", function()
+		Agio.WebPrices.ResetForTests()
+		Agio.MarketProvider.ResetForTests()
+		local now = _G.time()
+		local hour = math.floor(now / 3600)
+		local ITEM = 998877
+		local KEY = "i:" .. ITEM
+		WithScope("US", "Normal", "Horde", function()
+			Agio.WebPrices.Add(MakeHouse({
+				region = "us",
+				ruleset = "normal",
+				faction = "horde",
+				as_of_hour = hour,
+				items = {
+					-- salesPerDay only: no lowest, typical, or longTerm
+					[ITEM] = string.format(",,,3,0,%d", hour),
+				},
+			}))
+			local block = string.format(
+				'return {downloadTime=%d,fields={"itemString","minBuyout","marketValue"},data={{%d,4CK,4S8}}}',
+				now, ITEM
+			)
+			-- 4*1024 + 12*32 + 20 = 4500 (4CK), 4*1024 + 28*32 + 8 = 5000 (4S8)
+			Agio.MarketProvider.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde", block)
+			Agio.MarketProvider.RefreshScopes()
+			local fromItem = Agio.MarketProvider.GetItemPrices(KEY)
+			local fromHouse = Agio.MarketProvider.GetHouseItemPrices("horde", KEY)
+			AssertEq(fromItem and fromItem.lowest, 4500, "GetItemPrices falls back to desktop app price")
+			AssertEq(fromHouse and fromHouse.lowest, fromItem and fromItem.lowest, "GetHouseItemPrices returns the same lowest price")
+			AssertEq(fromHouse and fromHouse.typical, fromItem and fromItem.typical, "GetHouseItemPrices returns the same typical price")
+			AssertEq(fromHouse and fromHouse.salesPerDay, fromItem and fromItem.salesPerDay, "GetHouseItemPrices returns the same salesPerDay")
+		end)
 	end)
 end

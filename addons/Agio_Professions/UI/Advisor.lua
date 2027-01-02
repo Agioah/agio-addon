@@ -2076,6 +2076,20 @@ end
 Agio.Modules.Register({
 	key = "prof",
 	addon = "Agio_Professions",
+	ns = "prof",
+	slash = {
+		{
+			name = "disenchant",
+			helpKey = "slash_disenchant",
+			handler = function()
+				local win = Agio.UI and Agio.UI.DisenchantWindow
+				if win and type(win.Open) == "function" then
+					win.Open()
+				end
+				return nil
+			end,
+		},
+	},
 	configPage = {
 		key = "prof",
 		labelKey = "cfg_mod_prof",
@@ -2100,6 +2114,7 @@ Agio.Modules.Register({
 		Agio.ConfigSchema.Field("profMatChecked", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 		Agio.ConfigSchema.Field("profFavorites", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 		Agio.ConfigSchema.Field("profIgnored", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
+		Agio.ConfigSchema.Field("disenchantHidden", Agio.Enums.ConfigKind.TABLE, Agio.Enums.ConfigPage.STATE, {}),
 	},
 })
 

@@ -255,9 +255,9 @@ function Bridge.Install()
 	if not eventsSubscribed and Agio.Events and type(Agio.Events.On) == "function" then
 		eventsSubscribed = true
 		-- Other add-ons process the whole price list on every announcement, so only a Full Scan that ended "done" is
-		-- announced: never opening the Auction House or loading the price history.
+		-- announced: never a page reading, opening the Auction House or loading the price history.
 		Agio.Events.On("FULL_SCAN_FINISHED", function(payload)
-			if type(payload) == "table" and payload.outcome == "done" then
+			if type(payload) == "table" and payload.outcome == "done" and payload.pageScan ~= true then
 				Api.NotifyUpdate()
 				PublishScanComplete()
 			end

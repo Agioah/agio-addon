@@ -141,6 +141,7 @@ end
 ---@field searchBox EditBox|nil the item search over the list (Agio.ItemMatch)
 ---@field refreshBtn ArbToolButton|nil the refresh of the list's prices, at the right of the search box (always shown; dimmed when it cannot run)
 ---@field selectedKey string|nil the key of the selected row (the aside shows its detail)
+---@field chartDrawSeq integer|nil sequence counter for deferred aside chart draws
 ---@field aside table|nil the aside's parts (BuildAside, UpdateAside)
 ---@field refresh AHPriceRefreshRun|nil the price refresh run of Agio_AH (PriceRefresh.New), started and stopped by the window
 ---@field warnBanner Frame|nil
@@ -1037,6 +1038,9 @@ local function BuildAside(body)
     y = y + 26
     A.gainSub = AddLine(detail, y, "dim", 11)
     y = y + 20
+    A.slowLine = AddLine(detail, y, "warn", 11)
+    A.slowLine:Hide()
+    A.slowTop = y
     A.chart = Agio.UI.ChartWidget.Create(detail)
     A.chart:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, -y)
     A.chart:SetPoint("TOPRIGHT", detail, "TOPRIGHT", 0, -y)
@@ -1051,6 +1055,8 @@ local function BuildAside(body)
     A.sell = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H
     A.net = AddPair(detail, below, "dim", "text", 11, A.chart)
+    below = below + ASIDE_ROW_H
+    A.deposit = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H
     A.seen = AddPair(detail, below, "dim", "text", 11, A.chart)
     below = below + ASIDE_ROW_H + 2
@@ -1138,10 +1144,46 @@ UpdateAside = function()
     A.gainSub:SetText(Strings.T("aside_margin", FormatMargin(row.margin), sales))
 
     local PE = Agio.PriceEngine
-    local series = PE and PE.GetSeries and PE.GetSeries(row.id, "7D") or {}
-    A.chart:SetData(series, nil, { identity = tostring(row.id) .. "|7D" })
-    if A.chart.SetVisibleSeries then
-        A.chart:SetVisibleSeries({ lowest = true, typical = false, longTerm = false })
+    local isSlow = PE and type(PE.IsSlowSeller) == "function" and PE.IsSlowSeller(row.salesPerDay) == true
+    local chartTop = A.slowTop
+    if isSlow then
+        A.slowLine:SetText(Strings.T("aside_slow"))
+        A.slowLine:Show()
+        chartTop = A.slowTop + ASIDE_ROW_H
+    else
+        A.slowLine:SetText("")
+        A.slowLine:Hide()
+    end
+    if A.chartTop ~= chartTop then
+        A.chartTop = chartTop
+        A.chart:ClearAllPoints()
+        A.chart:SetPoint("TOPLEFT", A.detail, "TOPLEFT", 0, -chartTop)
+        A.chart:SetPoint("TOPRIGHT", A.detail, "TOPRIGHT", 0, -chartTop)
+    end
+    local itemId = row.id
+    S.chartDrawSeq = (S.chartDrawSeq or 0) + 1
+    local mySeq = S.chartDrawSeq
+    local function CommitChart()
+        if mySeq ~= S.chartDrawSeq or not IsShown() then return end
+        local engine = Agio.PriceEngine
+        if engine and engine.EnsureHistory then
+            engine.EnsureHistory("deals.chart")
+        elseif Agio.HistoryStore and Agio.HistoryStore.Ensure then
+            Agio.HistoryStore.Ensure("deals.chart")
+        end
+        if mySeq ~= S.chartDrawSeq or not IsShown() then return end
+        local series = engine and engine.GetSeries and engine.GetSeries(itemId, "7D") or {}
+        A.chart:SetData(series, nil, { identity = tostring(itemId) .. "|7D" })
+        if A.chart.SetVisibleSeries then
+            A.chart:SetVisibleSeries({ lowest = true, typical = false, longTerm = false })
+        end
+    end
+    local timer = _G.C_Timer
+    if timer and type(timer.After) == "function" then
+        -- Draw any already-loaded series on the next frame and load Agio_History without stalling the open/click frame.
+        timer.After(0, CommitChart)
+    elseif PE then
+        CommitChart()
     end
     A.chartCaption:SetText(Strings.T("aside_chart"))
 
@@ -1153,6 +1195,15 @@ UpdateAside = function()
     Text.Apply(A.sell.value, row.sellStale and "warn" or "text", 11)
     A.net.label:SetText(Strings.T("aside_net", Agio.Money.CutPctFor(dir.to)))
     A.net.value:SetText(Agio.Money.FormatCompact(row.net))
+    local dep = Model.EstimateDeposit(row, dir.to)
+    A.deposit.label:SetText(Strings.T("aside_deposit", Model.DEPOSIT_HOURS))
+    if dep ~= nil then
+        A.deposit.value:SetText(Agio.Money.FormatCompact(dep))
+        Text.Apply(A.deposit.value, "text", 11)
+    else
+        A.deposit.value:SetText(Strings.T("aside_no_data"))
+        Text.Apply(A.deposit.value, "dim", 11)
+    end
     A.seen.label:SetText(Strings.T("aside_seen"))
     A.seen.value:SetText(FormatAge(row))
     Text.Apply(A.seen.value, row.stale and "warn" or "text", 11)
@@ -1734,6 +1785,26 @@ function M.OnHousePricesUpdated(keys)
 end
 
 Agio.Events.On(EVENTS.ITEM_INFO_LOADED, OnItemInfoLoaded)
+
+if Agio.Events and type(Agio.Events.RegisterWoWEvent) == "function" then
+    Agio.Events.RegisterWoWEvent("ITEM_KEY_ITEM_INFO_RECEIVED", function(_, itemID)
+        if not (IsShown() and S.aside and S.selectedKey) then return end
+        local id = tonumber(itemID)
+        if not id then return end
+        local selected = SelectedRow()
+        if selected and selected.id == id then
+            UpdateAside()
+        end
+    end)
+end
+
+if Agio.HistoryStore and Agio.HistoryStore.CHANGED_EVENT then
+    Agio.Events.On(Agio.HistoryStore.CHANGED_EVENT, function()
+        if IsShown() and S.aside and S.selectedKey then
+            UpdateAside()
+        end
+    end)
+end
 
 -- The configuration changes the open window live: the columns shown and their order (laid out again), the directions offered
 -- (the route picker follows; a direction that is no longer shown is replaced by the first shown one) and the sales filter.

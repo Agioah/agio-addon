@@ -108,7 +108,7 @@ Each row is one item and one direction.
 - **Title bar:** the SYNC badge only (accent while Agio Sync runs, warning when it is stopped), at the right, left of the close
   button. The ignore icon is not in the title bar: it sits in the list header, and it is the toggle of the ignored view (see
   "Ignored items"); its tooltip is "Ignorados" (en: "Ignored"), without a number.
-- **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch`, and `;` separates
+- **Search:** one search box over the list, above the rows: it matches the item names through `Agio.ItemMatch` wide match, and `;` or `,` separates
   several searches. At its right, 6 px away and vertically centred on it, is the refresh icon of the open house (see "Refresh of
   the open house"). The search box takes the rest of the row.
 - **Columns:** the item (its icon and name; the name is fixed and first), then the shown columns of the `deals` grid in their saved
@@ -140,10 +140,15 @@ Each row is one item and one direction.
   the item in the Auction House window when `Agio_AH` is open (`Agio.UI.AHFrame.ShowBuyItem`); otherwise a toast asks the player to
   open the Auction House. The window never buys. A new route clears the selection; a filter that hides the row leaves the aside empty.
 - **Aside** (the shell's side panel): without a selection it says "Elige un objeto para ver su detalle"; with one it shows the item
-  (icon and name), the profit (`GANANCIA`, signed) with the margin and the sales per day (`sin ventas` when unknown), a chart of the
+  (icon and name), the profit (`GANANCIA`, signed) with the margin and the sales per day (`sin ventas` when unknown), a slow-seller
+  line ("Lento: vende menos de una unidad al día" / "Slow: sells less than one unit a day") when `PriceEngine.IsSlowSeller(salesPerDay)`
+  is true (never in the table rows, and nothing when sales data is missing, #216), a chart of the
   lowest published price over the last 7 days (`GetSeries`, the price engine's real series), the buy price in the source house with
   its age, the sell price in the destination house with its age (the sell line says whether it is the lowest or the typical price),
-  the net after the house cut (`Money.CutPctFor`), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
+  the net after the house cut (`Money.CutPctFor`), the estimated deposit line (`Depósito (8 h)` / `Deposit (8 h)`) for the
+  destination house reusing Sell's deposit rule (`Agio.AH.Post.CalculateDeposit`, #259) only when the destination house is the
+  open Auction House (the client calculates deposits for the open house only), without changing the profit or the order
+  (`sin dato` / `no data` otherwise, #215), the age of the older price (`Dato antiguo` in warning when the quote is stale), and
   the lowest price of each house (`GetHousePrices`, `Sin precio` when a house has none). Its buttons: "Buscar en la Subasta" (the
   same as a second click on the row) and "Ignorar" (the same as the row's icon; the selection clears). Nothing in the aside is
   estimated: every value is a price or a count the addon holds.

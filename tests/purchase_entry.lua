@@ -40,7 +40,7 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		local acct = Agio.Accounting
 		local savedRecordBuy = acct and acct.RecordBuy
-		local env = { client = {}, modals = {}, toasts = {}, refusals = {}, closes = 0, gone = 0, logs = {}, cancelCalls = 0 }
+		local env = { client = {}, modals = {}, toasts = {}, refusals = {}, closes = 0, logs = {}, cancelCalls = 0 }
 		Agio.Log = function(level, module, event, message, data)
 			env.logs[#env.logs + 1] = { level = level, module = module, event = event, data = data }
 		end
@@ -84,7 +84,6 @@ return function(Test, AssertEq, AssertTrue)
 			end,
 			CloseConfirm = function() env.closes = env.closes + 1 end,
 			ShowRefusal = function(reason) env.refusals[#env.refusals + 1] = reason end,
-			ShowOfferGone = function() env.gone = env.gone + 1 end,
 			Notify = function(severity, message) env.toasts[#env.toasts + 1] = { severity = severity, message = message } end,
 			AfterPurchase = function() end,
 		})
@@ -229,7 +228,7 @@ return function(Test, AssertEq, AssertTrue)
 			f:close()
 			return s
 		end
-		local buy = Read("Agio_AH/UI/BuyView.lua")
+		local buy = assert(loadfile("../tests/buy_view_source.lua"))()
 		local sell = Read("Agio_AH/UI/SellView.lua")
 		local sniper = Read("Agio_AH/UI/SniperView.lua")
 		local frame = Read("Agio_AH/UI/AHFrame.lua")
@@ -396,7 +395,8 @@ return function(Test, AssertEq, AssertTrue)
 			Coord.Reset()
 			accept()
 			AssertEq(Count(env, "confirm:5"), 0, "modal: nothing is confirmed")
-			AssertEq(env.gone, 1, "modal: the offer is told gone")
+			AssertEq(#env.refusals, 1, "modal: one refusal is shown")
+			AssertEq(env.refusals[1], Refusal.STALE_QUOTE, "modal: stale quote has its own reason")
 			AssertEq(Buy.IsListStale(), true, "modal: the list is marked out of date")
 		end)
 		-- Quick surface: the row's quote is reset, then its click is handed to the same path.

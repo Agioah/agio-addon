@@ -67,16 +67,12 @@ local ALIASES = {
 -- Content textures: the brand marks, drawn as they are.
 local CONTENT = {
 	agio = MEDIA .. "agio.png",
-	minimap = MEDIA .. "minimap.png",
-	-- The minimap button's mark: white, tinted with the skin's accent (token acc, drawn by Icons.Bind). Its own file: the
-	-- portraits and the Agio skin logo keep minimap.png.
+	-- The minimap button's mark: white, tinted with the skin's accent (token acc, drawn by Icons.Bind).
 	minimap_mark = MEDIA .. "minimap_mark.png",
 	agio_mark = MEDIA .. "agio_mark.png",
-	portrait_auction = MEDIA .. "minimap.png",
-	portrait_mail = MEDIA .. "minimap.png",
-	portrait_accounting = MEDIA .. "minimap.png",
 	chart_line = MEDIA .. "line_soft.png",
 	chevron_right = MEDIA .. "chevron_right.png",
+	warning = MEDIA .. "warning.png",
 }
 
 -- The alpha of an icon's "off" state, by icon name. The favorite needs none: its off state is another icon, favorite_off.

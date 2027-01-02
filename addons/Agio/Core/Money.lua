@@ -112,6 +112,20 @@ function Money.NetAfterCut(copper, cutPct)
 	return math.max(0, val - Money.CutAmount(val, cutPct))
 end
 
+--- What a posting of `qty` units at `unitPrice` leaves after the cut, and the cut. A unit price whose own cut does not reach
+--- 1 copper (under 20c at 5 %) pays none, however many units are sold; any other posting pays the cut of its total.
+---@param unitPrice number
+---@param qty number|nil
+---@param cutPct number|nil percent of the sale kept by the AH (default: Money.CurrentCutPct())
+---@return number net
+---@return number cut
+function Money.PostingNet(unitPrice, qty, cutPct)
+	local unit = math.max(0, math.floor(tonumber(unitPrice) or 0))
+	local total = unit * math.max(1, math.floor(tonumber(qty) or 1))
+	local cut = Money.CutAmount(unit, cutPct) > 0 and Money.CutAmount(total, cutPct) or 0
+	return total - cut, cut
+end
+
 --- Break-even sale price: the smallest whole-copper price whose net after the cut covers `cost`. The cut is the strict
 --- floor of Money.CutAmount, so the answer is searched from the estimate ceil(cost / (1 - pct / 100)): at 15 % that is
 --- cost * 1.1765 rounded up, and the search can step one copper below it. nil when no price covers the cost (100 %).

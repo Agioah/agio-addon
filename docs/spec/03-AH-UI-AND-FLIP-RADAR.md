@@ -247,6 +247,11 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   loses the focus and the live search runs. Every search box of the addon submits this way (`Widgets.OnSearchSubmit`).
 - **No `Comprar` / `Confirmar` button exists in the top bar.** The only `Comprar` / `Confirmar`
   buttons are the plain-text buttons of each offer row.
+- **Item subtitle under the name (#241).** For equipment (weapons and armor), the line directly under the item's name in
+  the Buy header shows `Nivel de objeto %d` / `Item level %d`. For containers (bags, quivers, profession bags), it shows
+  `%d ranuras · %s` / `%d slots · %s` (or `%d ranuras` / `%d slots` without a subtype) only when the real capacity can be
+  read; if it cannot be read, nothing is shown rather than a guess. Other items show nothing. The header reserves the
+  subtitle space so late-arriving data completes the line without moving the header.
 - **Stackable item (`maxStack > 1`):** the top bar shows the unit pills and the `Cantidad` box (see "Unit selector"),
   with no separate label. The empty box shows the placeholder `Cant.` / `Qty` (never `Auto`), and its tooltip says that
   an empty or `0` field buys nothing and that the quantity is taken from the cheapest offers (`qty_placeholder`,
@@ -343,6 +348,19 @@ Every commodity quote logs `info buy.quote` with `itemID`, `qty`, `expectedTotal
   shows the lot buyout itself as the unit price: it is never divided by the quantity the client reports. The
   reported quantity stays as is (the live buyout validation compares it). Stackable item auctions keep
   `buyout / quantity`.
+- **Far-below offer notice and Sell opening price (#221).** The rule is shared once by `SellPlanner.FarBelowMedian`,
+  `SellPlanner.IsFarBelow` and `SellPlanner.SteppedPrice`:
+  - Take the first 5 offers of the item's own variant, sorted by unit price. With fewer than 3 there is no notice and no step.
+  - An offer is far below when its unit price is strictly under 50 % of the median unit price of those first 5 offers.
+  - In Buy offers and in Sell competition, a warning triangle appears immediately before the unit price inside the price
+    column (it takes no column and never moves the price column), with a tooltip explaining why. With Flip on, nothing else
+    changes: the marked offer stays green when profitable, counts in the batch, and keeps the triangle if chosen as target.
+  - Sell opens its price box on the lowest offer of that variant that is not far below, at its exact price (no undercut, no
+    rounding, always a real price of the list). With no offer far below it opens on the lowest price as before. A price typed
+    by the player is never replaced, and clicking any row still copies its exact price. In Sell, the triangle tooltip names
+    the price the box was set to.
+  - Flip, the batch, purchase guards, `ListPrices`, history, scans, the left list and `Mínimo actual` keep using the real
+    lowest price. The NPC comparison and `% del mercado` of Sell follow the price in the box.
 - **No silent purchase failures.** `BuyCoordinator` logs `buy.route` for every attempt (item, `isCommodity`,
   `auctionID`, quantity, price, `maxStack`). A non-commodity row without `auctionID` logs
   `ah/buy.no_auction_id` plus `ah.buy/buy.item.no_auction_id` and shows a toast instead of doing
@@ -593,21 +611,21 @@ quantity rule, the unit selector and the price checks are the same in both.
 - **Marking.** Every time the sell list is built (the Sell tab opens, and each rebuild of the bag list), each item is checked
   with the rule of the posting warning below (`PriceEngine.VendorVsAuction`, read through `SellView`'s vendor rule). The
   price is its cheapest offer or the price read in this visit, else the latest lowest known of the open house, else the market
-  price, and the units are those of its default posting. The price is the same for a row that is selected and one that is not: a
+  price, and the units are those of its default posting, at the duration on screen: a change of duration checks the marks again. The price is the same for a row that is selected and one that is not: a
   selection whose answer is still awaited does not change the mark. An item the NPC pays more for is **marked**. The check only reads prices the addon already has: no
   auction house request is sent per row. An item without a known price is not marked.
 - **Red tag.** A marked row shows the red tag `NPC` (en: `NPC`) in the skin's red token, between its name and its held
   count. Unmarked rows show no tag.
-- **Order.** A marked item keeps its place in the list: the sort toggles order every row, marked or not, as the prototype's
-  bag list does (`Polvo ilusorio` with its tag stays where the sort puts it). The mark adds the tag only.
+- **Order.** Marked items go last in the list, after every unmarked one, in any order of the menu and in either direction. The
+  marked ones keep that order among themselves. Only the items locked in the bags come after them.
 - **Selection.** An automatic selection never lands on a marked item while an unmarked one is left: the first draw, a
-  selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting
-  (`SellPlanner.SkipNpcMarked`). A marked item is selected only by a click on its row, or when only marked items remain.
+  selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting. A
+  marked item is selected only by a click on its row, or when only marked items remain.
   A stack still in the bags keeps its own row.
 - **Still postable.** A marked item can be selected and posted like any other row. Its Publicar click follows the warning
   below: the first click arms `Confirmar`, the second one posts.
 - **Logs.** Each list build writes one `debug` line, `sell.npc_marked` (`ah.sell`), with `marked` and `total`.
-- Pure rules: `SellPlanner.NpcMarked`, `SellPlanner.SkipNpcMarked`. Covered offline by
+- Pure rules: `SellPlanner.NpcMarked`. Covered offline by
   `tests/ah_sell_npc_mark.lua`.
 
 ## Sell tab: publishing when the NPC pays more
@@ -616,7 +634,12 @@ quantity rule, the unit selector and the price checks are the same in both.
   the units on screen), the net line under the posting strip ends with the red line `Al vender al NPC ganas <X> más` (en:
   `Selling to the NPC pays you <X> more`), where `<X>` is the difference in money. It shows without a click and goes when the rule no
   longer holds.
-- If an NPC would pay more than the auction nets after the cut (`PriceEngine.VendorVsAuction`), the first click on
+- **What the auction leaves.** The price of the units, minus the fee, minus the deposit of that posting (its units and its
+  duration). A unit price whose fee does not reach 1 copper (under 20c at 5 %) pays no fee, however many units are posted
+  (`Money.PostingNet`); the fee and the net of the posting box follow the same rule. The `Neto` of the box leaves the deposit out:
+  it has its own figure beside it. A deposit the client does not tell counts as nothing and reads `—`. The price is the one
+  that is really posted: a commodity's is rounded up to whole silver when the client takes no copper.
+- If an NPC would pay more than the auction leaves (`PriceEngine.VendorVsAuction`), the first click on
   `Publicar` posts nothing. It shows the warning as a toast (kind `warn`, `ah.sell_npc_pays_more`, es/en, with the vendor
   total and the auction net) and arms the button, whose label becomes `Confirmar` (`post.npc_warn.armed`).
 - The second physical click on the armed button posts exactly what was armed (same item, units, unit price and duration).
@@ -778,9 +801,10 @@ bolsas` / `Select an item from your bags` (`sell_pick_item`). Selecting an item 
 - **Price chart (side panel).** With no item selected, the chart panel shows the centred text `Selecciona un objeto para ver
 su historial de precios` / `Select an item to see its price history` (`chart_pick_item`) in place of the chart. The chart
   never keeps the item the previous tab left behind. The panel stays visible; its tab decides that. The `Pedir historial` /
-  `Request history` row shows only while Agio Sync is active (`Agio.Sync.IsPresent()`); without it the row, its button and
-  its status hide and leave no empty place, and come back when Agio Sync returns. The saved requests (`Agio.HistoryWanted`)
-  are not changed.
+  `Request history` row sits under the chart's marks and shows only for an item with no downloaded history of its own
+  (`PriceEngine.HasPricebookHistory` is false), while Agio Sync is active (`Agio.Sync.IsPresent()`) and its history does not
+  already cover every item. Otherwise the row, its button and its status hide and leave no empty place. The saved requests
+  (`Agio.HistoryWanted`) are not changed.
 - **Chart ranges.** `1D` plots 24 hourly slots ending with the current hour and `7D` plots 28 six-hour buckets aligned to
   local 00, 06, 12 and 18 (`Agio.PriceEngine.BuildHourlySeries`, see `docs/spec/02-HISTORY365-MARKET-PROVIDER.md`). A slot with no
   real reading is a gap: the curve breaks there and is not interpolated. An isolated reading between gaps is drawn as a short mark.
@@ -826,7 +850,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - Bar states: `waiting` is indeterminate with the label `Descargando subastas del servidor...`. `processing` and `writing`
   fill to progress / total with the label of their phase only, `Procesando subastas` or `Guardando precios`. `paused` keeps
   its fill and its label names the state only, `En pausa (combate u operación)`. The bar never shows a number or a percentage.
-- The texts are the same whoever asked for the list: the client does not tell it, so no text names another addon.
+- The bar's texts are the same whoever asked for the list. Only the button's tooltip says that another addon is scanning.
 - While our own wait has no answer for 30 s (`slow`) the label of the waiting state reads `Sin respuesta del servidor, esperando`;
   the scan keeps waiting, and the wait still ends at 120 s.
 - The bar shows no elapsed time.
@@ -835,8 +859,11 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   after a scan. While a scan runs it stays fully readable and breathes (the pulse is the activity signal); only the cooldown
   greys it (45 % alpha). Its tooltip (`FullScanStatus.TooltipText`) says why it cannot scan and how long is left: `Ya hay un
   Full Scan en curso.` while a scan runs, `Solo se puede repetir un Full Scan cada N minutos.` with `Podrás escanear de nuevo
-  en <time>.` during the cooldown, and otherwise `Lee todas las subastas de la casa abierta. Se puede repetir cada N minutos.`
-  followed by the last scan line. No percentage is shown anywhere in the Full Scan UI. While the window is shown and a cooldown
+  en <time>.` during the cooldown, and otherwise `Lee todas las subastas de la casa abierta. Se puede repetir cada N minutos.`,
+  `Deja la subasta abierta hasta que termine.` (en: `Keep the Auction House open until it ends.`) and the last scan line. While another
+  addon's list is on its way (`otherAddon`) the button is greyed and the tooltip says `Otro addon está escaneando. Agio usará el
+  resultado.` (en: `Another addon is scanning. Agio will use the result.`) with the time left. On an account with limits it says `El Full Scan no funciona con una cuenta de prueba.`
+  (en: `Full Scan does not work on a trial account.`), also as the toast of a press. No percentage is shown anywhere in the Full Scan UI. While the window is shown and a cooldown
   runs, the button re-reads the status every second, so it re-enables at the end of the cooldown.
 - A press refused by the scanner shows one toast: `start_busy` when a purchase or posting is in flight (`Espera a que termine
   la compra o publicación.`), `start_throttled` when the Auction House's client message system is throttled (`La subasta está
@@ -845,8 +872,9 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
 - When a scan ends (`FULL_SCAN_FINISHED`) the window shows one toast through `Agio.Kit.Notify`, so the toast preferences
   of the configuration module apply (master switch and per-kind switches): `done` is `success`
   (`Full Scan terminado: N objetos actualizados en Xs`), `empty` is `info` (`... el servidor no devolvió subastas`),
-  `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
-  (`No se pudo iniciar el Full Scan`). All these texts are in the `fullscan` namespace, es and en.
+  `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Pulsa Continuar para leer por páginas.`, en: `Full Scan: no answer in 120 s. Press Continue to read by pages.`; without `Continuar` in the button: `Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
+  (`No se pudo iniciar el Full Scan`). `cancelled` is `warn` (`Full Scan cancelado. Quizá debas esperar %d min para otro.`, en: `Full
+  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. One button serves all states: `Full Scan` normally, `Continuar` (en: `Continue`) while the last Full Scan of the open house is unfinished (closed before completion, or a page reading that did not reach the end) and its turn is spent, or until 15 minutes after the request of a Full Scan with no answer in 120 s, and `Detener` (en: `Stop`) while reading by pages. `Continuar` never runs by itself: the click reads by pages. In every other case with a free turn the button is a normal `Full Scan`, which asks for the full list again; a page reading that runs at that moment goes on with `Detener`. Its tooltip explains in one line what is missing and what `Continuar` will do, followed by the remaining wait of the turn when Agio knows it. After no answer it does not say that the turn is spent, because Agio does not know it. The page reading ends with one toast: `Lectura por páginas terminada: %d objetos actualizados en %ds` when it read the last page, or `Lectura por páginas detenida. Se guardaron %d objetos (incompleta).` when the Auction House closed, the player stopped it or another search went out. Except after the player's own stop, the button offers `Continuar` again for as long as above and its tooltip says `La lectura por páginas no llegó al final. Continuar empezará desde la primera página.` (en: `The page scan did not reach the end. Continue will start from the first page.`). A refused press of `Continuar` shows the same toasts as a refused Full Scan. When the open house is unknown there is no `Continuar`. Only the `timeout` notice mentions `Continuar`, exactly when the button has it. A list that finished arriving before the window closed is complete and shows no `Continuar`. If the page scan gets no answer after bounded retries, it stops with `warn` (`Lectura por páginas detenida: el servidor no respondió. Se guardaron %d objetos (incompleta).`). All these texts are in the `fullscan` namespace, es and en.
 - After a `done` scan, the Buy lists refresh without any list query: the session's live minimums are dropped, `Más vendidos`
   and Categorías re-render with the latest stored price and % Mkt, and the selected item's offers are searched once (the
   player's request). The hourly samples of the scan were already stored at that point.
@@ -964,7 +992,8 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   is hidden (its answer or its parked request) is searched again on the next show.
 - A selection made while the tab is hidden (the first row, the row at the position of a removed item, the selection after a
   posting) sends nothing; the next show searches it.
-- A search the client refuses (throttled or busy) is parked in the gate's one slot and sent on readiness. Leaving the tab
+- A search the client refuses (throttled or busy) is parked in the gate's one slot and sent on readiness, also a search with
+  several texts: its batch gives way to other waiting requests, never to itself. Leaving the tab
   drops the parked search (see "Navigation versus purchases"); the next show asks again.
 - Every selection logs `sell.select` (`ah.sell`, info): `trigger` (`click` for a row click, `auto` otherwise), `cause`
   (`select`, `auto`, `bag`, `post` or `show`), `itemID`, `search` (`sent`, `parked`, `skipped` or `failed`) and `reason`
@@ -1020,9 +1049,8 @@ auction house.
   offers column is not shown.
 - **Layout.** The list keeps a narrow left column of 262 px by default (`AHFrame.lua`, `BROWSE_LIST_W = 262`, the prototype's
   `.ah-left` width). The player resizes it with the divider; the ratio is saved as `browseCol1Ratio` and kept between 0.15 and
-  0.45 of the window (`AHFrame.lua` lines 235-237). The price panel takes the rest of the window. The panel's chart takes the height above a three-column block at its bottom: the house
-  prices, the metrics and the NPC line in the first column (1.3 parts), the market stats and the net stats in the other two (1 part
-  each). The stat cards show in browse mode with the chart, not in place of it (`SideChartPanel:SetBrowseLayout`).
+  0.45 of the window (`AHFrame.lua` lines 235-237). The price panel takes the rest of the window. Under its chart, the block of rows and the three house prices stand side by
+  side when both fit (the block on the left), and one under the other in a narrow panel (`SideChartPanel:SetBrowseLayout`).
 - **Source line.** The title band shows where the prices come from and how old they are: with Agio Sync present, "Precios de Agio
   Sync · <age>" (the age of the newest Agio Sync price, in minutes, hours or days, or "sin fecha"), then "Tu último escaneo: <age>" (or "nunca"), the
   age of the player's last Full Scan. Without Agio Sync only the scan part shows. The line is hidden when it does not fit between
@@ -1034,7 +1062,7 @@ auction house.
   tab only (no refresh icon); on Más vendidos the box is hidden and the list takes its room. With one tab only, the switch is hidden
   and the box is at the top.
 - **Text search (#158).** The box searches the browse index, not the picked category: every known item whose name holds the text
-  (by part of the name, folded as the names are; several names separated by `;`, as Buy's search does), in
+  (by part of the name, folded as the names are; several names separated by `;` or `,`, as Buy's search does), in
   slices of 400 index entries per frame so the list does not stall, debounced while typing. It sends no query to the client. The
   results use the list's sort and price columns and take the same clicks as a category row. An empty box (or its clear button)
   brings back the category or Más vendidos that was shown; a text nothing matches shows "No item matches the search." (es:
@@ -1059,7 +1087,7 @@ auction house.
 - **No Full Scan yet.** While the player's house has no Full Scan and no market data, every empty list says "Haz al menos un Full
   Scan en la casa de subastas para ver aquí sus objetos." (en: "Run at least one Full Scan at the auction house to see its items
   here."). With the house open, `Más vendidos` says "Haz un Full Scan para empezar." in the same case.
-- **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel: price by house") shows the price chart of the
+- **Right: the side panel.** The side panel (`SideChartPanel`, see "Side panel") shows the price chart of the
   selected item and its last known price.
 - **Buy lists window.** It opens with the browse window, docked beside it as in the Auction House, open or minimised as the
   player left it. It has no close button here either: it is minimised, never closed on its own. Its lists stay
@@ -1108,7 +1136,7 @@ auction house.
   window docks to the highlighted side, and that side is remembered. When it does not fit there, the Auction House moves
   sideways just enough to make room; when both are wider than the screen, a toast says so and it stays where it was. A press with no drag does not move it. A drag that is
   interrupted (the Auction House closes) keeps the side it had.
-- **Following the Auction House.** While the Auction House is dragged by its title bar, the buy lists window is unclamped so it follows without overlapping the house. When dropped, the lists are clamped and placed again whole and on screen: on the opposite side if the preferred side has no room, or moving the house only as much as needed if neither fits (saving the house's final position). The player's preferred side is not changed. A live press or drag on the visible strip and a valid open-window width during a resize are preserved when placement runs.
+- **Following the Auction House.** When the Auction House has no saved position (`windowLayout.ah` / `windowLayout.ahView`), the pair (Auction House and buy lists window) opens centred as one unit when it fits on screen; when the pair is wider than the screen, the lists window docks on the side with more room. A saved position is not changed when opening. While the Auction House is dragged by its title bar, the buy lists window is unclamped so it follows without overlapping the house. When dropped, the lists are clamped and placed again whole and on screen: on the opposite side if the preferred side has no room, or moving the house only as much as needed if neither fits (saving the house's final position). The player's preferred side is not changed. A live press or drag on the visible strip and a valid open-window width during a resize are preserved when placement runs.
 - **Title bar.** The active list's name at the left (with the star icon for Favorites), the minimise button and one
   `Listas` menu. The menu is the only place for list actions: each list with its count (Favorites first, marked with its
   star), `Nueva lista`, and for the active list `Renombrar`, `Nuevo grupo`, `Editar como texto` (`exportar · importar`) and
@@ -1131,12 +1159,21 @@ auction house.
   takes both names when Agio creates it; a list stored before keeps its plain name (no migration). A list or group the player
   creates or renames has no `names`, so its name is never translated: a player's "Pociones" or "Consumibles de raid" stays as
   written. Favorites and the unresolved group keep their own translated labels.
+- **Deleted ready-made lists (#260).** Agio remembers which prebuilt lists the player deleted, and which items the player removed
+  from one (`Agio.db.shoppingListPresets`), so neither a reload nor an update brings them back. Only the player does: with the
+  Welcome (a list the player does not have comes back complete; finishing it again never brings back an item removed from a
+  list that is there), or with **Load selected** in Configuration > Auction House > Ready-made lists, which also puts a prebuilt list that is
+  there back to its original items (`docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`, "Auction House page"). An item leaves a prebuilt list as removed by any way:
+  removing it, moving it to another list (dragging it there too), or saving a text that no longer has it. Moving it back, adding it
+  by hand or writing it again in the text clears that record; a move inside the same list, or deleting one of its groups, removes
+  nothing. **Undo** brings back the item and the record as they were. A prebuilt list created while another list
+  holds its name takes a suffix, as the next rule says.
 - **One label per name, in both languages.** A list (or a group of one list) never shows the same label as a sibling in either
   language. A name a sibling holds, in its plain name or in either `names` entry, is taken, for a create, a rename, an import
   and a text edit alike; the fixed Favorites name and the unresolved name are reserved in both languages. A repeated name takes
   one suffix (` 2`, or ` (2)` for an imported list) that is the same in every form of the name.
 - **Search and suggestions.** One search box ("Buscar o añadir (separa con ;)", shared tooltip from Theme) uses the shared
-  `Agio.ItemMatch` matcher (`;` separates terms, case and accents folded; `lingote` also finds `Barra`, see 01-CORE-API). It
+  `Agio.ItemMatch` wide matcher (`;` and `,` separate terms, case and accents folded; `lingote` also finds `Barra`, see 01-CORE-API). It
   filters the active list. Above the list, the box "Añadir a <lista>" offers the sellable catalogue items (`Agio.ItemCatalog.SearchSellable`:
   the stored names and the browse index's names not stored yet) that are not in the active list root or groups, each with +,
   icon, name and price. Items with a market price come first, then names that start with the text, then words that start with
@@ -1161,11 +1198,44 @@ auction house.
   the Auction House or reloading the client; an unknown stored value reads as Manual. Items without the chosen value go last;
   ties keep stored order. Each block (root, each group, unresolved) sorts on its own.
 - **Rows.** Item icon, quality-coloured name, compact price and coloured % of market; an unresolved text shows the `?` icon,
-  italic text and `—` as price. The hover `⋯` menu (`Más acciones`) offers `Buscar en la subasta`, `Mover a <grupo>` /
-  `Sin grupo` (when the active list has groups and the item is in a group) and `Quitar de la lista`; the unresolved row only
-  offers `Quitar de la lista`. Removing takes an item out of the active list root and groups; a row click shows the item in the
-  Buy tab (`AHFrame.ShowBuyItem`, same selection as the Buy list) and the row highlight follows the Buy tab selection
-  (`AH_BUY_SELECTION_CHANGED`, `AHFrame.GetBuyItemId`). Hovering an item row shows the game item tooltip.
+  italic text and `—` as price. The hover `⋯` menu (`Más acciones`) offers `Buscar en la subasta`, `Avisar a este precio...`
+  (icon `bell`), `Mover a <grupo>` / `Sin grupo` (when the active list has groups and the item is in a group) and
+  `Quitar de la lista`; the unresolved row only offers `Quitar de la lista`. Removing takes an item out of the active list root
+  and groups; a row click shows the item in the Buy tab (`AHFrame.ShowBuyItem`, same selection as the Buy list) and the row
+  highlight follows the Buy tab selection (`AH_BUY_SELECTION_CHANGED`, `AHFrame.GetBuyItemId`). Hovering an item row shows the
+  game item tooltip.
+- **Price alerts (#222).** From an item's `⋯` menu, `Avisar a este precio...` / `Tell me at this price...` opens a dialog where
+  the player enters, changes or removes a target unit price (in gold, silver and copper, e.g. `10g 50s`; empty or the remove
+  button clears it). A text that is not a price is refused and the dialog says why, keeping what was typed. A thousands
+  separator is refused (`1.500g` or `1,500g`: a point or comma followed by exactly three digits is never read as decimals).
+  The target is saved on the item record as `alertCopper` by `BuyLists`; old saved lists without it keep loading normally, and
+  `PrebuiltLists.WouldLoseChanges` / `Reset` treat it as player data so a reset that would remove it asks first. Setting,
+  changing and removing an alert each keep an undo step. **Edit as text** keeps the alert of every item that stays in the list.
+  Exported lists, and lists imported as new, carry no alerts.
+  The rule lives in the pure module `Agio_AH/Modules/BuyAlerts.lua`. When a search, a refresh or a Full Scan reads the item
+  live in the open house at or below `alertCopper` per unit, Agio shows an in-game toast only (never the bell) with the item
+  name, the price found and the player's target; many items found in one scan produce one toast with the count instead of a row
+  of toasts. Each alert fires once per drop and arms again only after the item has been read above its target (a reading of the
+  player's own auction above the target counts too). The fired state
+  belongs to the house where the item was read and survives closing the house, until the client is reloaded. Saved, imported or
+  synced prices never trigger an alert, nor does the total price of a stack. Alerts never buy and never send a search. Their one
+  request: when the house opens and the player has at least one alert, Agio asks once for the player's own auctions through the
+  shared query service, behind anything the player does; it never asks again for this in that visit, and asks nothing when there
+  is no alert. Refused or unanswered, there is no toast and no retry loop: the own auctions stay as the client knows them. When no alert is set, a scan pays no extra work; with alerts set, each row does one lookup by item id,
+  and only the rows of an item with an alert read more (their link, and their owner).
+- **Price alerts: another variant.** A reading never fires for another variant of the item: a random suffix, or an item level
+  other than the base level of the item. While the base level is not known, Agio asks the client for it and does not judge that
+  reading; the next one is judged. In a Full Scan the variant is read from the auction link, and a row of an alerted item with
+  no readable link is not judged.
+- **Price alerts: the player's own auctions** never fire.
+  - A search skips them. A refresh or a browse that says the player has an auction of the item fires only when the price it
+    shows is lower than the player's own lowest unit price for that variant, as the list of own auctions of the client holds it
+    (and the auctions posted through Agio in this session, until the client's list is read
+    again or the auction is cancelled). While that list holds no auction of the item, nothing fires from
+    that row. Limit: an auction posted outside Agio after the list was last read is not known, and may fire.
+  - A Full Scan skips the rows whose owner is one of the player's characters. A row with no owner name does not fire when the
+    player is known to have an auction of that item (the own auctions captured for the inventory, the client's list, or an
+    auction posted through Agio in this session). Limit: an auction Agio has never seen is not known.
 - **Groups.** A chevron header with the name in small caps and its count; a click collapses/opens it. Hover `⋯` offers
   `Renombrar` and `Borrar el grupo` (items stay in the list root). An open empty group shows `Vacío. Arrastra objetos aquí o usa «Mover a» en su
 menú.` It wraps to a second line at the narrowest window and is never cut. The unresolved group is always last, stays open, has no group actions and uses warning styling.
@@ -1186,7 +1256,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 "groups":[{"name","items":[...]}]}]}` through `Agio.Json` and `BuyListsTransfer`; unresolved texts are kept and reported. An
   item of a list holds only its item id (or its text, when it matches no item): a list has no wanted units and no maximum
   price per item. An imported text that still carries `want` or `maxPrice` imports its items and ignores those two fields. Edits, imports and Undo keep the whole store in the session undo stack (`BuyListsTransfer`, up to 30 steps,
-  never saved) with the label of the last edit.
+  never saved) with the label of the last edit. A confirmed load of ready-made lists from Settings > Auction House that resets a list clears the session undo stack, so no earlier undo can bring that list back; a load that only imports missing lists keeps the undo stack, and undoing an earlier edit never removes or changes the imported lists. The lists the Welcome imports follow the same rule (`Agio.PrebuiltLists.ApplySelection`); a list the player already had does not count as imported. When an undo brings back another list with the label of an imported one, the player's list keeps its name and the ready-made one takes a free name (the suffix of the one-label rule). One step is different: **Undo** of a list's deletion brings the list back as it was when it was deleted, with the player's items, groups and removed items, also when the same list was loaded again since; the loaded copy, which can be loaded at any time, is replaced. Steps are taken in order, so later edits of the loaded copy are undone first. Steps older than the deletion do not change the list it brought back.
 - **Status bar.** At the bottom of the window: `Precios del último escaneo` before any completed refresh,
   `Actualizando precios: x de y` while the price refresh runs (it covers every list and subgroup, active list prices first,
   through `PriceRefresh` with owner `quick`), `Precios actualizados ahora` within the first minute and `Precios de hace N min`
@@ -1212,32 +1282,58 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
   - neither: copper only: `56c`, and `0c` for zero;
   - a negative value gets a leading `-` (`-56c`, `-1g 25s`); `nil` or a non-number is `0c`.
 
-## Side panel: price by house (`SideChartPanel`)
+## Side panel (`SideChartPanel`)
 
-- The docked side panel of Buy and Sell shows the price of the item in the three compact house boxes, in one row, in this
-  order: Horde, Alliance and Blackwater, the neutral house (`house_horde`, `house_alliance`, `house_neutral`). The row is
-  always shown, in both modes below. Each small box has a round dot and its label, the value (`Agio.Money.FormatCompact`,
-  or `--` when there is no real price) and an age line. The dot and the top line take the skin's house colour
-  (`houseHorde`, `houseAlliance`, `houseNeutral`, painted with `Theme.Tint`).
+The docked side panel of Buy, Sell and the Sniper shows, in this order and nothing else: the item (icon and name), the
+period picker, the price chart, the chart's marks, the block of rows and the three house prices. The panel is the same
+whichever house is open. It scrolls when it is taller than the window.
+
+### Chart marks
+
+- One line under the chart with one mark per series, no text: minimum, market and historical, each in the colour of its
+  line. The whole height of an entry is clickable and it takes a hover tint.
+- A click hides or shows the series; the mark of a hidden series stays dimmed.
+- The tooltip of a mark (`Theme.Tooltip.ShowLines`) has the name of the series, one short line that says what it is and,
+  muted, that a click hides or shows the line.
+
+### Block of rows
+
+A row without data is not shown; with no row the block is not drawn. When a label and its value do not fit side by side
+(a narrow panel, a large text), the value goes on a second line. The chart's marks show only while the chart has history
+to draw. A house price is never cut: when the three cards cannot show every price whole, the houses are three compact rows in
+one block (dot, name, price at the right; the age on every row that has one when all of them fit, else on none and each in its row's tooltip). The period picker goes
+under its label when both do not fit.
+
+| Row | Value |
+|---|---|
+| `Mínimo actual` / `Current minimum` | only in `Ver subasta`, which has no offers table: the house's lowest price |
+| `Precio normal` / `Normal price` | the 14-day median (`typical` of `PriceEngine.GetHouseStats`) |
+| `Ventas/día` / `Sales/day` | the market's units a day and, muted, the player's own: `198 · tú 4,2`. With only one of the two, that one |
+| `Equilibrio` / `Break-even` | `Money.BreakEven` of the own house's reference price at the shown house's cut |
+| `Más barato` / `Cheapest` | the cheapest weekday and 6-hour window to buy: `martes, 06–12 h`. With only one of the two, that one |
+
+- The shown house is the neutral one while it is open, else the open house, or the own house while the Auction House is
+  closed. The market's units a day are the house's `salesPerDay`; for the own house without that figure,
+  `PriceEngine.GetDemand`. The player's own are `PriceEngine.GetOwnSalesPerDay` (from 3 sales in 14 days).
+- The tooltip of `Más barato` gives each percentage against the average and the most expensive weekday as the best day to
+  sell (`PriceEngine.GetBestTime`).
+
+### Price by house
+
+- Three compact house boxes in one row, in this order: Horde, Alliance and Blackwater, the neutral house (`house_horde`,
+  `house_alliance`, `house_neutral`), with no section title. Each small box has a round dot and its label, the value
+  (`Agio.Money.FormatCompact`, or `--` when there is no real price) and an age line.
 - **Values.** The player's own house shows its reference price (`PriceEngine.GetHousePrices`); the other houses show the
   most recent of their last known price and of the houses file (see `docs/spec/02`, "Auction House prices by house"). Nothing is estimated.
-- **Current house.** The open house is washed with the accent colour. While the Auction House is closed, the own house is
-  the current one. Its age reads `now` only while the price is live: the own house's reference price, or a scan read less
-  than one hour ago (`LIVE_AGE_SEC = 3600`). Any other cell shows its age: minutes under an hour, hours under a day, else
-  days, from the exact `ageSec`. The other faction and the neutral house take that exact age from the houses file's
-  `asOfHour` (the hourly Blizzard export); only a row without the hour column falls back to whole days.
-- **Compact boxes.** The three metrics (`Histórico` / `Historical`, `Ventas/día` / `Sales/day`, `Ventas/h` / `Sales/h`)
-  are one row of three small boxes (36 px high). The neutral stats block is drawn in two cards with tight rows (1 px
-  between rows). The three house boxes are compact too (3 px padding, 1 px top line).
-- **Neutral mode.** While the open house is the neutral one (`SideChart.IsNeutralMode()`), the price chart, its period
-  picker and its legend are replaced by a stats block of nine rows in two cards:
-  - market figures: `Mínimo actual` (`lowest`), `Mediana 14 d` (`typical`), `Mediana 60 d` (`longTerm`), `Últimas 3 h`
-    (`recent`), `Ventas/día` (`salesPerDay`), `Subastas` (`listings`) and `Fecha del dato` (`asOfDay`, shown in the short
-    date format of the language). They come from the houses file (`PriceEngine.GetHouseStats`);
-  - the cut: `Neto tras 15%` (the neutral reference price, `GetHouseReference`, after the neutral cut) and `Equilibrio`
-    (`Money.BreakEven` of the own house's price at the neutral cut: the sale price that covers it).
-    A figure without a real value shows `--`. The English texts are the same rows in English.
-- Opening or closing the Auction House re-reads the mode and the row at once (`AUCTION_HOUSE_SHOW` and `AUCTION_HOUSE_CLOSED`).
+- **Current house.** While the Auction House is closed, the own house is the current one. Its age reads `now` only while the
+  price is live: the own house's reference price, or a scan read less than one hour ago (`LIVE_AGE_SEC = 3600`). Any other
+  cell shows its age: minutes under an hour, hours under a day, else days, from the exact `ageSec`. The other faction and
+  the neutral house take that exact age from the houses file's `asOfHour` (the hourly Blizzard export); only a row without
+  the hour column falls back to whole days.
+- **Neutral house.** There is no price history of the neutral house, so while it is open (`SideChart.IsNeutralMode()`) the
+  panel has no period picker, chart, marks, `Más barato` row or `Pedir historial`: the item, the rows of the neutral house
+  and the three house prices.
+- Opening or closing the Auction House re-reads the mode and the panel at once (`AUCTION_HOUSE_SHOW` and `AUCTION_HOUSE_CLOSED`).
 
 ## Sniper rules
 
@@ -1269,7 +1365,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 - The Sniper is independent of the Buy tab: no `Cantidad`, no multi-row highlight (guarded by a source test). Its lots only follow the saved mode for the confirmation: under Ask Mode each lot asks in the `Confirmar compra` modal; under Quick a single-auction lot is bought directly, unless it is over the safe-buy ceiling, and a commodity lot waits for the second click on `Confirmar` (see "Mode hierarchy").
 - The results grid ends with the Comprar button as its last scrolling column (at least 64 px and sized to its label, 6 px from the right edge while the columns fit), as in the Buy offer grid. Its header slot is empty.
 - Each group line carries a **Ver** button, the same size as Comprar (`OfferGrid.BuyLabels`, at least 64 x 18). It loads that item in the Buy tab through `Agio.UI.AHFrame.ShowBuyItem`, where every auction and quantity is readable; it never buys.
-- Every row is one atomic lot captured by `SniperEngine`. Its `Comprar` validates only that lot against the Sniper's own thresholds (`SniperEngine.CheckBuy`: the captured lot is intact, market %, minimum profit) and buys exactly that lot through the shared buy flow. The bridge then re-checks the live row: a commodity whose live unit price rose is rejected (`COMMODITY_PRICE_UPDATED`); a non-commodity whose live buyout changed or disappeared is aborted before `PlaceBid` is called (never converted into a bid).
+- Every row is one atomic lot captured by `SniperEngine`. Its `Comprar` validates only that lot against the Sniper's own thresholds (`SniperEngine.CheckBuy`: the captured lot is intact, market %, a profit after the house cut) and buys exactly that lot through the shared buy flow. The bridge then re-checks the live row: a commodity whose live unit price rose is rejected (`COMMODITY_PRICE_UPDATED`); a non-commodity whose live buyout changed or disappeared is aborted before `PlaceBid` is called (never converted into a bid).
 
 ### Sniper groups: expand, buy and prices
 
@@ -1289,9 +1385,43 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
 - `SniperEngine.Resume` continues from the last position (category, candidate cursor and pending key batch); it does not
   restart the browse phase. A manually paused scan stays paused when the Auction House closes.
 - Captured results are updated in place. A lot keeps its row identity (`auctionID`, else `searchIndex`, else its answer
-  position). An incomplete answer only updates/adds rows and marks old ones stale; it never removes them. `MAX_RESULTS`
-  is a soft cap: over it, only the oldest `stale` row is dropped, never an active row.
-- Sniper and Buy never read each other's answers: `Agio.AH.Query.SearchOwner` records the module of the last search,
+  position). `MAX_RESULTS` (200) is a hard cap on the list: it keeps the most profitable rows by estimated profit in copper
+  after the house cut (`estProfit`, from `Agio.Money.NetAfterCut`). Ties keep an active row over a `stale` one, a lower
+  unit price over a higher one, and then the smaller row key; on a full tie an existing row stays over a new one. A row
+  whose purchase is in flight (`BeginBuy` to `EndBuy`) is never dropped by the cap; when `BeginBuy` names no row, no
+  existing row is dropped while that purchase is open. A dropped row can come back in a later pass if it then belongs in
+  the top 200.
+- **Only lots that are really for sale (owner request, 2026-12-30).** The list holds a lot only while the latest live answer of
+  its item holds it. The Sniper always asks the Auction House itself: a price of a Full Scan, of Agio Sync, of the price
+  history or of another addon never adds, prices or keeps a row. Those sources only give the market reference that a live lot is
+  compared with (above).
+  - When a category's browse ends, every item that still has rows of that category is searched again, first and outside the
+    limit of candidates, also when the browse no longer returns it or its price is over the max %. Its rows are `stale` until
+    its answer comes.
+  - An answer with offers, complete or not, or a complete empty one, removes the rows of the item that it does not confirm. An
+    incomplete empty answer, or no answer in time, confirms nothing: the rows of the item are removed too. A category browse that
+    is never answered (`browse.watchdog`) removes the rows of that category too, so no row stays that the live Auction House has
+    not confirmed. A lot that is still for sale comes back in the next pass.
+  - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
+    adds or reprices a row. For a commodity, a row is kept only when the complete live answer still holds an offer of another
+    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer, or incomplete answer
+    that holds offers, for the item the Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes
+    rows that the answer confirmed.
+  - When a category browse is sent again (pause and resume, reopened Auction House, or retry), its extra-page count resets so
+    all pages of that browse are read.
+  - A purchase refused because the lot is gone (`OFFER_GONE`, confirmed by complete results) removes its row, marks the list
+    out of date, and shows exactly one toast with the existing `offer_gone` text on every path (commodity, item, Sniper, Buy
+    tab), never zero or two. When results are not complete and the live row cannot be confirmed (`ROW_UNCONFIRMED`), it marks
+    the list out of date, shows one `row_unconfirmed` toast, and the Sniper rechecks the item instead of treating it as gone.
+  - A stale quote (`STALE_QUOTE`, a confirmation whose live quote is no longer active) is not a gone offer: it marks the list
+    out of date, shows one `stale_quote` toast, and lets the Sniper search the item live again instead of dropping the row for
+    good.
+  - A purchase refused by the server with a game error (`GAME_ERROR`) removes the item's rows from being shown as buyable and
+    queues a live search of that item ahead of everything else. A lot already sold stays gone; a lot still for sale (for
+    example a refusal for not enough money) comes back when the live answer confirms it.
+  - Closing the Auction House empties the list, whatever the state of the scan. A category, subcategory or BiS class that leaves
+    the scan takes its rows with it at once.
+- Sniper and Buy never read each other's answers, except to remove the sold lots of the Sniper list (above): `Agio.AH.Query.SearchOwner` records the module of the last search,
   normalized for both `itemKey` tables and item IDs. The Sniper only reads `sniper` answers; Buy ignores `sniper` ones.
 - **Offer limit (`sniperMaxCrowdLots`).** Every item counts, whatever its kind. The count is the offers of other players that
   are under `sniperMaxPct` or within 5 percentage points of the item's best offer, the lots over `sniperMaxPct` included. Each
@@ -1314,8 +1444,7 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
      compete with it.
   4. **Resale price `R`** is the wall's price, or `M` when there is no level above the cheapest one. It never goes over `M`.
   5. **Normal supply.** When the cheapest level has at least 3 units and at least as many as the wall (or there is no wall), the
-     cheapest level is the real price now and the item is hidden. A complete new answer removes its rows; a partial answer keeps
-     the rows stale, as it does for any item.
+     cheapest level is the real price now and the item is hidden. A new answer removes its rows, as it does for any item.
   6. **Margin by price range.** A lot is listed (and bought) only when its price is at most `R * min(max %, allowed(M)) / 100`,
      it is under the max % of `M` as today, and `NetAfterCut(R)` minus its price is above zero. `allowed(M)` is linear between
      these points (copper, `M` in copper): 1s 10 %, 5s 30 %, 10s 50 %, 50s 60 %, 1g 70 %, 2500g 80 %; below 1s it is 10 %, and
@@ -1374,11 +1503,9 @@ menú.` It wraps to a second line at the narrowest window and is never cut. The 
   left out filters the next BiS cycle without deleting captured results. A category with subcategories and none of them
   scanned is skipped; when only some are scanned it scans the union of their filters; when all are scanned it scans the
   parent filters. A new subcategory is scanned by default.
-- The old `AgioDB.sniperConfig` fields (`maxPct`, `minProfit`, `maxCrowdLots`, `categories`, `bisClasses`, `subCategories`)
-  moved once into these preferences at the next login (a value that is already set wins); the table is then dropped. `minProfit` maps to no preference any more (the minimum profit filter is retired, #251), so it is not moved.
 - Changing a category, subcategory, BiS class, max % or offer limit (in the Sniper window) while the Sniper runs starts a **new scan** from the
   first queued category with the new selection (status `Nuevo escaneo...`). It cancels the request in flight and its parked
-  page, but it does not clear captured results: the new scan updates or retires them normally.
+  page, but it keeps the captured results of the categories still scanned: the new scan updates or retires them normally.
 - The Sniper tab breathes (`Motion.SetPulse`, ADD overlay with the skin accent, 1.8 s IN_OUT loop) while the engine is
   active, even from another tab. The Full Scan button breathes while the scanner runs and is not dimmed while scanning;
   its cooldown keeps the existing dimmed look. The pulse never changes the button alpha or its text.
@@ -1418,10 +1545,11 @@ The Buy tab has two mode tabs: `Categorías` (`Categories`, the default) and **`
   client for it. Ranking: units sold per day, descending, with no price filter (the list is literally the most traded items;
   the player hides the ones that are not wanted). Items without sales data are left out. At the neutral house the ranking
   uses the neutral house's own units sold per day (never regional sales) and keeps the best 1,000 entries. Each house has
-  its own cache (per provider data version) and its own warm-up job, never recomputed on every render. After login, the
-  post-login prewarm of the Auction House (`Agio.Prewarm`, one step per frame) builds the own-house ranking in the
-  background, a chunk of at most 300 items per frame, and then requests the item data (icon, name) of its first 50 rows.
-  Opening the Auction House warms the open house's ranking (including the neutral one), which does nothing while it is
+  its own cache (per provider data version) and its own warm-up job, never recomputed on every render. The own-house
+  ranking and the browse index are not built at login: the first opening of the Auction House or Browse Auction House
+  prepares them (with the history addon) in small steps per frame (`Agio.Prewarm.Run`), building the ranking in chunks
+  of at most 300 items per frame and then requesting the item data (icon, name) of its first 50 rows. Opening the
+  Auction House again warms the open house's ranking (including the neutral one), which does nothing while it is
   cached. Only when the ranking is still missing at the first read is it built at once, synchronously.
 - **Hiding:** each row has a discreet eye-off icon (`Agio.Kit.CreateIgnoreButton`, the `eyeoff` glyph of
   `UI/Theme/Icons.lua`) at its right edge that hides that item from the mode; its tooltip is `Ocultar de Más vendidos` /
@@ -1483,9 +1611,60 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   reaches them, ordered among themselves (a row already seen never moves). The prices are read once per item and kept until one
   changes (`ListPrices.Stored`), only for a category the player opens: nothing is read ahead, and the price history of the items is
   not kept in memory (`PriceEngine.GetListPrices`).
-- **Text search.** With the Auction House open, the text search shows the game's results, then, after them, the items Agio
-  knows by that name that the answer does not hold, with their last known price; opening one says it has no quote. They join
-  once the game's answer holds every result. Browse mode keeps its index search (see "Browse mode: Ver subasta").
+- **Text search.** With the Auction House open, a single search keeps one `Query.Browse` call: a text whose only non-empty
+  part after splitting on `;` and `,` is sent without stray separators, and a full item name containing a comma that matches
+  the start of a known name in the index is kept as one search and sent as typed. When the text has several searches (`;` or
+  `,`), the matcher takes up to 500 matching items from `BrowseIndex` (wide match, sliced), groups them into batches of 50
+  item keys (`Query.REFRESH_KEYS_PER_REQUEST`), and asks the game for their live quotes through the gate with
+  `Query.SearchItemKeys`, one batch at a time (never one request per item, never a burst). The next batch is asked when the
+  player nears the end of the list, or at once while the list is empty. Each live item appears once with its live quote. An
+  item is joined as a known item without a quote ("nobody sells it") only when its batch is **answered**. Matches beyond the
+  500-item cap are never listed as unsold. Which answer belongs to which batch is in "Several texts: the batches" below.
+  A single search ignores an answer that holds only items of a cancelled batch that still waits for its answer, when one of
+  them does not match its text. When all of them match, the quotes are taken and no item is listed as unsold. Any pending
+  index search and batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing.
+  Browse mode keeps its index search (see "Browse mode: Ver subasta").
+- **Several texts: the batches** (`SearchBatches`, the only owner of this state). The game does not say which question an answer
+  belongs to, and it may answer late, twice or never. Each batch is in one of four states:
+
+  | State | Meaning | Leaves it when |
+  | --- | --- | --- |
+  | not sent | No request of this batch reached the game | The game accepts its request: **sent** |
+  | sent | Its request went out and it waits, 6 s at most | It is proved: **answered**. The 6 s end: **lost** |
+  | lost | It waited and its own answer was not recognised | It is asked again: **sent**. A late answer proves it: **answered** |
+  | answered | What the game sells of this batch is known | Never |
+
+  - **Whose answer it is.** An answer with items of one batch only belongs to that batch, whichever batch is waiting. One with
+    an item of no batch, or of two, belongs to another question and is ignored. An answer with no item can only belong to the
+    batch that waits. An answer never ends the wait of another batch.
+  - **Quotes are always taken.** The items of an answer of a batch are listed at once, also when it comes late, after the job ended,
+    or over a row that said that nobody sells the item.
+  - **Proved.** A batch is answered when all its items came, or when its full answer lacks some of them and nothing else could
+    have sent it. Something else could when an earlier question that could give that answer still has none (it counts as possible
+    for 15 s, `BROWSE_LOST_SEC`), or when the answer is the same as the one before, which belonged to something else (the game may
+    repeat an event), or when it holds less than another answer of the same request. Then the batch goes on waiting. An answer
+    in doubt only for being equal is asked again 3.5 s later, and an equal answer to that new request proves it.
+  - **Open questions.** The core keeps which browse queries can still be answered (`Query.OpenBrowsesAtAnswer`, the ones that were
+    open when the answer came). A module closes its own query (`Query.CloseBrowse`) as soon as it has its answer or gives it up:
+    the Sniper (also on a pause, a stop or a new scan), the check of a clicked item, a price refresh and a batch. The Sniper and a
+    single search cannot tell their answers apart, so an answer closes their oldest open query, except when its items were asked
+    for by somebody else by their keys (`Query.CloseAnsweredBrowse`). An answer that comes after its module gave up is unknown.
+    A single search that another search replaced stays open for its 15 s. A query of another addon is an open question too, with a
+    negative number (`Api.OnBrowseSent`).
+  - **A late page.** More results of an answer (`AUCTION_HOUSE_BROWSE_RESULTS_ADDED`) prove a batch only when that batch waits and
+    asked for the rest of its answer. Otherwise they are a page of an earlier search: only their quotes are taken.
+  - **A partial answer** asks the game for the rest of the same batch, at once and before any other batch.
+  - **Tries.** A batch is asked 3 times at most. Only a request the game accepted is a try. A refused one (throttle, a purchase, a
+    price refresh) is sent again after 0.5 s four times and then every 5 s; after 30 refusals in a row the job ends.
+  - **Order.** A lost batch with no answer at all is asked again after 5 s, before the next one. After its last try the job goes on
+    to the next batch. A lost batch whose answers were not proved is asked again after the others, 9 s later at the earliest, when
+    the earlier questions cannot answer any more.
+  - **The end.** The job ends when no batch is left to ask, or after 6 requests in a row with no answer at all. Then the unsold
+    items of the answered batches are joined. The items of the other batches that got no quote are never listed as unsold: a `warn`
+    toast says how many they are, or, when the list is empty, the list says that the Auction House did not answer (from the first
+    batch with no answer on, while the job goes on). If late rows take that text away, the toast tells what is still missing.
+  - **Logs** (`ah`): `browse.multi.sent`, `.answered`, `.doubtful`, `.lost`, `.refused`, `.stale` and `.ended`, with the batch,
+    the try, the counts and the reason, never the text typed.
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.
@@ -1500,7 +1679,12 @@ with the offers table. It shows the refresh icon, the label and an `R` key badge
 subasta las ofertas de este objeto. Atajo: tecla R" (en: "Ask the auction house again for this item's offers. Shortcut: R
 key"). A click calls `Agio.AH.Refresh.RequestRefresh(Agio.Enums.RefreshSource.BUTTON)`, the same path as the `R` key, and
 reloads only the selected item's offers. The title bar has no `R` button. The button is hidden in browse mode and blinks in
-the skin's red while the offers are stale (`BuyView:SetOffersStale`).
+the skin's red while the offers are stale (`BuyView:SetOffersStale`). While the game is not taking requests (busy or
+throttled) for more than a brief moment (0.35 s, so short waits do not flicker), the button dims and the reason shows beside
+it (`La subasta está ocupada. Podrás actualizar en un momento.` / `The auction house is busy. You can refresh in a moment.`).
+Clicking the dimmed button neither loses nor repeats a request. It comes back by itself when the game is ready again, and if
+the game stays throttled for more than 8 s (`Gate.THROTTLE_STUCK_SECONDS`), the gate tries the waiting request once instead
+of waiting without end. Player searches keep their place ahead of background refreshes.
 
 The **header line** sits directly above the item list box (18 px high) and has the width of the rows: its right edge
 follows the rows' right edge, which is 9 px inside the box while the scrollbar is shown and 1 px inside it otherwise.
@@ -1518,8 +1702,10 @@ Its controls are the order button and the icon controls of the rows:
     The order button is right-aligned on the same edge.
   - **Icon** column: the hide icons of the rows (top sellers) and the Ocultos icon sit 3 px from the row's right edge,
     in a 16 px click area. The column has no header text.
-- **Order button.** One button (`Ordenar por`) shows the current order's name and a chevron-down, dim, 11 px. Its click opens
-  the order menu (see "Item list sorting"). It is the only sort control of the Buy header line.
+- **Order button.** One button (`Ordenar por`) shows the current order's name and, while an order is active, a single arrow
+  head without a shaft pointing up (ascending) or down (descending) that replaces the chevron; with the list's own order it
+  keeps the chevron-down, dim, 11 px. Its click opens the order menu (see "Item list sorting"). It is the only sort control
+  of the Buy header line.
 - **Hidden view of top sellers.** The header line holds `Ocultos ·` (left), `Volver` over the icon
   column (right), and the order button.
 - Every header label and button is a scalable text (`Theme.CreateText`) or a button sized to its label, and the header
@@ -1527,18 +1713,22 @@ Its controls are the order button and the icon controls of the rows:
 
 ## Item list sorting (Buy and Sell)
 
-The item lists of the **Buy** tab (categories, search results and top sellers) have one order menu in their header
-line. The bag list of the **Sell** tab has the `Precio` sort toggle. The Buy order menu and the quick buy list order picker
-save their last chosen order in the window layout (`windowLayout.ah.itemOrder` and `windowLayout.quickList.order`), so the
-selection survives closing the Auction House and reloading the client; an unknown stored value reads as Manual. The Sell
-sort toggle stays session-only. None of them writes a configuration preference.
+The item lists of the **Buy** tab (categories, search results and top sellers) and the bag list of the **Sell** tab each
+have one order menu in their header line. They save their last chosen order and direction in the window layout
+(`windowLayout.ah.itemOrder` / `itemOrderDir` for Buy, `windowLayout.ah.sellOrder` / `sellOrderDir` for Sell), so the
+selection survives closing the Auction House and reloading the client; an unknown stored order reads as Manual, and a
+saved order from an earlier version without a direction reads as ascending. The quick buy list keeps its own saved order
+(`windowLayout.quickList.order`), ascending only. None of them writes a configuration preference.
 
-- **Buy tab: order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
+- **Buy and Sell order menu.** The order button (`Ordenar por`, see "Buy tab: item list header line") opens a menu with the
   header `Ordenar por` and the entries `Nombre`, `Precio` and `% del mercado`, after the list's own order (the default) where it
-  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in the materials of a profession. The categories, in
-  Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
-  Each sorts ascending; there is no direction. One order is active at a time, and the button shows its name. The texts are
-  the `ahorder` strings, shared with the quick buy list, which has the same menu (`Agio.MODULES.ItemListSort.ORDERS`).
+  has one: `Ventas` (en: `Sales`) in `Más vendidos`, the ranking, and `Manual` in Sell and in the materials of a profession.
+  The categories, in Buy and in browse mode, have no such entry: with the default saved they are listed by `Nombre`.
+  Choosing an order always starts ascending; choosing the same order again turns it to descending, and once more to ascending.
+  An arrow head without a shaft shows the direction on the button (replacing the chevron) and on the active entry of the menu
+  (up for ascending, down for descending). The list's own order has no direction and keeps the chevron. One order is active at
+  a time, and the button shows its name. The texts are the `ahorder` strings, shared with the quick buy list, which has the
+  same menu (`Agio.MODULES.ItemListSort.ORDERS`).
 - **Sell tab: sort toggle.** `Precio` / `Price` (`Agio.UI.ItemSortToggles`) is small muted text in the header line of the
   bag list, like a column header: no frame and no button background. Its label is right-aligned and keeps its place; a dimmed
   dash shows while the list keeps its order, the sort arrow when active (`↑` ascending, `↓` descending). Each click cycles
@@ -1590,7 +1780,8 @@ sort toggle stays session-only. None of them writes a configuration preference.
 
 - **Comprar:** the left column (the search row, the mode tabs `Categorías | Más vendidos` and the item list); live offers + Flip bar in the center; docked `SideChartPanel` (with its compact period picker) on the right.
 - **Vender (2-click fast flow):** Sellable bag items on the left, each with the units its bags hold (`x<n>`, from `Agio.Inventory`, see below); compact single-row posting strip on top (`[Cant][Máx] [g][s][c] [2h/8h/24h] [Publicar]` + net micro-line); wide live competition table below with Flip bar and direct `Comprar` button; **normal click on a row copies its exact price with ZERO automatic undercut**; docked `SideChartPanel` on the right.
-  - **Posting row layout (`LayoutPostBar`).** Quantity, `Máx`/`Max`, unit price (`g`/`s`/`c`), duration (`2h`/`8h`/`24h`) and `Publicar`/`Post` stay on one line in that order, with the button right after the duration. At the default width and text size they keep the prototype sizes and 10 px gaps. When the column is narrower than the full row, room is given up in this order: gaps down to 6 px, the button's spare padding, the quantity and price field widths down to what their longest real values need (at least 4 digits for quantity, widened for the selected item's stock when larger; `Money.MAX_GOLD` for gold, `99` for silver and copper — no cut digits), and last the button's send icon. `Publicar` and `Confirmar` share the width of the wider label in every step so the button never moves or resizes when armed. Wrapping `Publicar` to a second line under quantity is only a last resort when even the minimum single line cannot fit (the narrowest columns: default window with widest bags, `271 px`; minimum window `900 px` with default bags, `277 px`; minimum window with widest bags, `269 px`). When wrapped, the button restores its default padding and send icon, and only the first line (without the button) is squeezed to fit the column. The layout re-runs on `SetColumnWidths`, `postBar` width changes (`OnSizeChanged`), font changes (`Theme.OnFontsChanged`), selected item or stock changes (`SyncPostQtyMax`), and `OnShow`.
+  - **"Tu precio" / "Your price" line (#264).** The line marking where the player's posting lands takes a thin slot of its own, exactly as tall as its tag (16 px at the default text size, growing to fit the tag text at larger text sizes), never a full offer row. The rule runs through the middle of the slot and the tag fills it with no extra space above or below. Rows keep their height; rows below the line shift down only by the slot height, and the visible count, scroll range and wheel account for that height so the last row is never cut and the list never scrolls past its end. The line takes no click and passes the wheel to the list. First, middle and last positions sit above the first row, between offers, or below the last row with no overlap against the header, rows or list edge. The 0.22 s slide on row click stays.
+  - **Posting row layout (`LayoutPostBar`).** Quantity, `Máx`/`Max`, unit price (`g`/`s`/`c`), duration (`2h`/`8h`/`24h`) and `Publicar`/`Post` stay on one line in that order, with the button right after the duration. At the default width and text size they keep the prototype sizes and 10 px gaps. When the column is narrower than the full row, room is given up in this order: gaps down to 6 px, the button's spare padding, the quantity and price field widths down to what their longest real values need (at least 4 digits for quantity, widened for the selected item's stock when larger; `Money.MAX_GOLD` for gold, `99` for silver and copper — no cut digits), and last the button itself, which goes through three forms (owner request, 2026-12-30): icon and text, text alone, icon alone. With the icon alone the button is square (30 px), its tooltip names the action (`Publicar`, or `Confirmar` while the second click is awaited; the reason of a disabled button follows it), and the awaited second click shows the check icon instead of the send icon, so the two steps are never confused. `Publicar` and `Confirmar` share the width of the wider label in every step so the button never moves or resizes when armed. Wrapping `Publicar` to a second line under quantity is only a last resort when even the line with the icon alone cannot fit (the narrowest columns: default window with widest bags, `271 px`; minimum window `900 px` with default bags, `277 px`; minimum window with widest bags, `269 px`). When wrapped, the button restores its default padding and send icon, and only the first line (without the button) is squeezed to fit the column. The layout re-runs on `SetColumnWidths`, `postBar` width changes (`OnSizeChanged`), font changes (`Theme.OnFontsChanged`), selected item or stock changes (`SyncPostQtyMax`), and `OnShow`.
 - **Mis Subastas** (My Auctions): owned auctions. The section title `Mis Subastas` (`My Auctions`) has the totals as a plain subtitle right under it: `En camino: <G S C> · En venta: <G S C>` (`In transit`, `Listed`). `En camino` sums the net gold of sold auctions (`saleStatus == 1`) after the 5 %/15 % cut; `En venta` sums the active listings. Each total explains itself in a tooltip and is not clickable. The filter bar below holds the `Todas | Activas | Vendidas` (All | Active | Sold) segmented filter, the counts `Activas: N · Vendidas: N · N undercut · N más barato · N sin escanear · N sin datos` as plain text (before a scan every active auction is `sin escanear`; when the line does not fit it becomes `N activas · N vendidas`, then hides) and the `Undercuts` button at the right. Columns: `OBJETO` (`ITEM`), `CANT.` (`QTY`), `UNITARIO` (`UNIT`), `TU PRECIO` (`YOUR PRICE`, the stack total), `TIEMPO` (`TIME`), `ESTADO` (`STATUS`). Sold rows show `Vendido` (`Sold`) in the positive token, Amounts keep their quality colour and remain legible (no native grey/disabled look) and hide the `Cancelar` action. Active rows show their scan state (see "Undercut scan" below) and `Cancelar`. When item key info is not ready yet (or returns `""`, `"..."`, or Unicode `"…"`), both browse (`ResolveItemDisplay`) and owned (`GetOwnedList`) rows fall back to the client's cached item name and quality (`Agio.ItemInfo.Name`, `Api.GetItemDisplay`, then `"Objeto #<id>"`). `AuctionsView` applies `Theme.FitText` inside `LayoutColumns()` with the resolved column width so names are never cut using a stale or zero width. `ITEM_KEY_ITEM_INFO_RECEIVED` and `GET_ITEM_INFO_RECEIVED` schedule a single deferred redraw per burst while the view is shown, do nothing while hidden, and send no auction house request.
 
 **Cancelling in Mis Subastas.** The `Cancelar` button of an active row (`Post.Cancel`, `AuctionPostService.lua`) asks first when
@@ -1688,6 +1879,14 @@ The owned counts of this window are read through `Agio.Inventory` only (`docs/sp
   (`Theme.OnFontsChanged`), of the strip's width (its `OnSizeChanged`) and of the gold text. The label is cut with `…` by
   `Theme.FitText` (whole UTF-8 characters and whole client escape sequences, see `Theme.FitText` in `docs/spec/01-CORE-API.md`) when the room is short; a bar with less than 60 px of room is hidden.
 - `Kit.CreateSegmented` follows this rule: its labels are registered Theme text, each button is auto-sized from `GetStringWidth`, and the whole control re-measures on every global font change.
+
+## Market marks (#216, #217, #224)
+
+- **Sniper slow label (#216):** a group row shows the core warning badge (`badge.warn`) `Lento` / `Slow` right after its lot
+  count when `PriceEngine.IsSlowSeller(salesPerDay)` is true (`0 < salesPerDay < 1`). With no sales data nothing is shown.
+- **Side chart (#217, #224):** the best time to buy and the player's own sales are rows of the side panel's block (see
+  "Side panel"). The side chart logs at `debug` level (`ah.sidechart`, `demand.resolved`) which source answered (without
+  player or item names).
 
 ## Open points (not confirmed in game)
 

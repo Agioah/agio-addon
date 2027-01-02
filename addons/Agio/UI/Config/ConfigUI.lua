@@ -256,6 +256,10 @@ function Page.Create(ctx)
 			}
 		end
 		b.Chips(CT("cfg_toast_show_label"), keys, chips, { enabledFn = toastsOn, hint = CT("cfg_toast_show_help"), kw = "cfg_kw_toasts" })
+		b.Toggle(CT("cfg_toast_fullscan"), "fullScanReadyNotice",
+			function() return Agio.Config.Get("fullScanReadyNotice") == true end,
+			function(v) Agio.Config.Set("fullScanReadyNotice", v) end,
+			{ enabledFn = toastsOn, hint = CT("cfg_toast_fullscan_help"), kw = "cfg_kw_toasts" })
 
 		-- Probar shows a test toast (greyed while the toasts are off, with the reason under the label).
 		-- Mover is on while the toasts can be dragged (Kit.IsToastAnchorUnlocked). On it is the accent button, as the

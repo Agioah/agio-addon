@@ -80,6 +80,7 @@ if Agio.Strings and Agio.Strings.Register then
 		sniper_stopped_by_user = { es = "Detenido por el usuario", en = "Stopped by the player" },
 		sniper_pause_group = { es = "Pausado (grupo expandido)", en = "Paused (group expanded)" },
 		sniper_stale_tag = { es = "[stale]", en = "[stale]" },
+		sniper_slow_tag = { es = "Lento", en = "Slow" },
 		sniper_seller_more = { es = "%s +%d", en = "%s +%d" },
 		sniper_sellers_one = { es = "1 vendedor", en = "1 seller" },
 		sniper_sellers_many = { es = "%d vendedores", en = "%d sellers" },
@@ -403,6 +404,9 @@ end
 ---@field _ico Texture
 ---@field _name FontString
 ---@field _tipHit Frame
+---@field _slowBadge Frame
+---@field _slowText FontString
+---@field _isSlow boolean
 ---@field _view Frame
 ---@field _pct FontString
 ---@field _price FontString
@@ -873,9 +877,25 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				row._name:SetPoint("LEFT", row._ico, "RIGHT", 6, 0)
 			end
 			row._name:SetJustifyH("LEFT")
-			row._nameRoom = math.max(40, nameW - (row._isChild and CHILD_INDENT or ICON_LEFT + ICON_SIZE + 6) - CELL_PAD)
+			local badgeW = 0
+			if not row._isChild and row._isSlow then
+				local tw = Theme.MeasureText(row._slowText, 0) or 0
+				badgeW = math.ceil(tw) + 12
+				row._slowBadge:SetSize(badgeW, 16)
+				row._slowText:SetText(Text("sniper_slow_tag"))
+				row._slowBadge:Show()
+			else
+				row._slowBadge:Hide()
+			end
+			local badgeReserve = badgeW > 0 and (badgeW + 6) or 0
+			row._nameRoom = math.max(40, nameW - (row._isChild and CHILD_INDENT or ICON_LEFT + ICON_SIZE + 6) - CELL_PAD - badgeReserve)
 			row._name:SetWidth(row._nameRoom)
 			FitRowName(row)
+			if badgeW > 0 then
+				row._slowBadge:ClearAllPoints()
+				local textW = math.min(row._nameRoom, math.ceil(row._name:GetStringWidth() or 0))
+				row._slowBadge:SetPoint("LEFT", row._name, "LEFT", textW + 6, 0)
+			end
 		end
 	end
 
@@ -1151,6 +1171,15 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 		row._name = Theme.CreateText(row, "cell", 12)
 		row._name:SetWordWrap(false)
 
+		row._slowBadge = CreateFrame("Frame", nil, row)
+		row._slowBadge:SetSize(44, 16)
+		Theme.Paint(row._slowBadge, "badge.warn")
+		row._slowText = Theme.CreateText(row._slowBadge, "small", "warn")
+		row._slowText:SetPoint("CENTER", row._slowBadge, "CENTER", 0, 0)
+		row._slowText:SetWordWrap(false)
+		row._slowText:SetText(Text("sniper_slow_tag"))
+		row._slowBadge:Hide()
+
 		row._tipHit = CreateFrame("Frame", nil, row)
 		row._tipHit:SetPoint("TOPLEFT", row._ico, "TOPLEFT", 0, 2)
 		row._tipHit:SetPoint("BOTTOMRIGHT", row._name, "BOTTOMRIGHT", 0, -2)
@@ -1348,6 +1377,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 
 				local r, gr, b = Theme.QualityColor(g.quality)
 				local countSuffix = string.format(" %s(%d)|r", Hex("muted"), #g.auctions)
+				local PE = Agio.PriceEngine
+				local perDay = (PE and type(PE.GetDemand) == "function") and PE.GetDemand(g.key or g.itemID) or nil
+				row._isSlow = PE ~= nil and type(PE.IsSlowSeller) == "function" and PE.IsSlowSeller(perDay) == true
 				row._nameRender = function() return (g.name or Text("sell_item_fallback", tostring(g.itemID))) .. countSuffix end
 				Agio.Theme.Text.SetComposed(row._name, row._nameRender)
 				FitRowName(row)
@@ -1373,6 +1405,8 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 				local g = entry.group
 				local a = entry.auction
 				row._isChild = true
+				row._isSlow = false
+				row._slowBadge:Hide()
 				row._group = g
 				row._tipHit:Hide()
 				row._arrow:Hide()
@@ -1428,9 +1462,9 @@ function SniperView.Create(parent, sideChart, executePurchase, aside)
 					if state == Agio.Enums.BuyButtonState.IN_FLIGHT then
 						return
 					end
-					Engine.BeginBuy()
-					executePurchase({ source = "sniper", item = g, offer = offer, onEnd = function(purchased)
-						Engine.EndBuy(a, purchased == true)
+					Engine.BeginBuy(a)
+					executePurchase({ source = "sniper", item = g, offer = offer, onEnd = function(purchased, reason)
+						Engine.EndBuy(a, purchased == true, reason)
 						RenderResults()
 					end })
 				end)

@@ -11,7 +11,7 @@ A value comes from exactly one of these sources:
   (`Agio/Core/HouseLatest.lua`). See "Auction House prices by house" below.
 - **External provider**: the files that the Agio Sync app writes into the addon folders (see "Where the Agio Sync tables
   are" below), read only through `Agio/Adapters/MarketProviderAdapter.lua`. Agio Sync always wins for an item it has a
-  price for. When it has none, the adapter falls back to the data of another desktop app and then to that
+  price for, unless a newer website download answers the house (see "Which source answers a house"). When it has none, the adapter falls back to the data of another desktop app and then to that
   app's price API (see "Desktop-app data (fallback)" below). Without any of them, the engine still works from
   local scans and stored history.
 
@@ -23,13 +23,14 @@ each folder hands its tables to the core through a registry:
 | Folder                            | Files                                                                  | When it is loaded                      |
 | --------------------------------- | ---------------------------------------------------------------------- | -------------------------------------- |
 | `Agio_Prices` (depends on `Agio`) | `pricebook_active.lua`, `pricebook_status.lua`, `pricebook_extras.lua` | with the core, every session           |
-| `Agio_History`                    | `pricebook_history.lua`                                                | at login (AH prewarm), then on demand (`Agio.HistoryStore.Ensure`) |
+| `Agio_History`                    | `pricebook_history.lua`                                                | on first AH or Browse open, then on demand (`Agio.HistoryStore.Ensure`) |
 | `Agio_Houses`                     | `pricebook_houses.lua`                                                 | on demand, see "Houses on demand"      |
 | `Agio_Realms`                     | `pricebook_realm_1.lua`..`pricebook_realm_3.lua`                       | on demand, see "Other realms on demand"|
 
 - Each folder has a publish file that runs after its Sync files in its TOC (`Agio_Prices/Publish.lua`,
-  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It calls `Agio.Pricebook.Set(kind, table)` with the tables
-  of its own namespace, and only the tables are published.
+  `Agio_Houses/Publish.lua`, `Agio_History/PricebookPublish.lua`, `Agio_Realms/Publish.lua`). It hands the tables of its own
+  namespace to `Agio.SavedPrices.Offer(folder, ns, fields)`, which publishes them at the `ADDON_LOADED` of the folder, when the
+  saved copy is there to compare with (see "Saved copy of the Agio Sync tables" below). Only tables are published.
 - `Agio/Core/Pricebook.lua` is the registry. `Agio.Pricebook.Get(kind)` returns the published table, or nil while its addon is
   not loaded. The kinds are `active`, `status`, `extras`, `history`, `houses` and `realms`. `Set` logs `pricebook.published` (the
   kind and, for the item tables, the row count) and fires `PRICEBOOK_PUBLISHED` with `{ kind }`; the market provider drops
@@ -58,9 +59,225 @@ rows of each house of the houses file (`ns.PricebookHouses`, file `Agio_Houses/p
 - `Cached(row, ncols)` keeps decoded rows, up to 2,000 per column count in two generations, so a tooltip or a refresh that
   reads the same item decodes it once. The cache is cleared at each publish of an Agio Sync table (`PRICEBOOK_PUBLISHED`).
 
-The market provider reads every row through these functions: the pricebook row of an item (`ReadPricebookItem`), the
-house row of another house or of the own house (`Bridge.GetHouseItemPrices`) and the newest hour of a table
-(`NewestHourOf`). The keys of the rows (the item ids) are read as before, whatever the form of the row.
+These two forms are the raw rows. The market provider does not call these functions itself: it reads every table through
+`Agio.PriceRows`, which uses them for the raw rows and knows the compact form (see "Compact form of the prices" below). The website
+download keeps this packed form and is read with `Agio.PackedRow`.
+
+## Saved copy of the Agio Sync tables (`Agio.SavedPrices`)
+
+CurseForge replaces the folders of the package, so an addon update leaves the files of Agio Sync empty until its next sync. The
+saved variables survive. `Agio/Core/SavedPrices.lua` keeps a copy of each table there, and everything about it is in that file.
+
+| Kind                         | Saved global      | Saved file (addon)   |
+| ---------------------------- | ----------------- | -------------------- |
+| `active`, `status`, `extras` | `AgioPricesCopy`  | `Agio_Prices`        |
+| `houses`                     | `AgioHousesCopy`  | `Agio_Houses`        |
+| `realms`                     | `AgioRealmsCopy`  | `Agio_Realms`        |
+| `history`                    | `AgioHistoryCopy` | `Agio_HistoryCopy`   |
+
+- **The player's own data is never in the same file.** A saved file is one Lua chunk: when it does not load, the client drops all of
+  it. So no copy goes in the saved file of `Agio`, `Agio_History`, `Agio_Farm` or `Agio_Accounting`. `Agio_HistoryCopy` is a
+  load-on-demand addon of the package that exists only to own the saved file of the history copy; it has no data and no behaviour.
+- **When.** Each kind is settled once, when its folder has loaded: at its `ADDON_LOADED`, or right after the load on demand that
+  asked for it, whichever comes first. The houses, the history and the realms read their copy only when they load today. A session
+  that does not load them does not touch their saved file. `Agio_HistoryCopy` is loaded by the settle of the history, and it makes no
+  difference which of the two addons loads first.
+- **Which one is published.** The file and the copy are compared by the date the table already carries: `as_of_date` for the
+  prices, the houses and the history, the last check (else the last sync) for the status, `updated_at` for the extras.
+  1. A table with data beats one that is missing, empty or broken.
+  2. The newest wins. The same date, or a date that cannot be compared, means the file.
+  3. A file and a copy of another series (region, ruleset and faction; region and ruleset for the houses) are not compared: the
+     file with data wins. A copy dated more than one day ahead of the clock never beats a file with data.
+  4. The houses are compared house by house, so the published book may take one house from each. A house or a history that the
+     price download preference turns off is not taken from the copy.
+- The published table keeps its own dates, so the player sees the real age of the prices. A copy gets the same checks as a file: one
+  of another region or ruleset is never read (see "Other realms on demand").
+- **The state of the Agio Sync app** is not known from a copy: a saved `running` is read as no state, so no text says that the app is
+  open. The date of the last sync is the saved one.
+- **One table in memory.** The saved global points to the published table, and the loser is released at once (a raw file of the same day
+  after the comparison of "Compact form of the prices"). No reader writes in a published table.
+- **What is not saved.** Before a table goes in the saved global, its constants are counted (each key, string and number). Lua 5.1
+  allows 2^18 in one chunk; the tables of one saved file may use 250,000 together. A table over it, or with a value that the
+  client cannot write back (a function, an infinite number), is published and not saved, with a warning. A table is saved whole or not at all.
+- `SavedPrices.KEEP_HISTORY` turns the history copy on. With `false`, `Agio_HistoryCopy` is never loaded and the history works as
+  it did without a copy; the folder can then leave the package.
+- An error while settling is logged, the file is published as it came, and the saved copy is left alone.
+- The update that brings the copy still empties the prices once: there is no copy yet.
+
+### The copy of the other realms
+
+- The copy keeps **the realm in use only**: the one of the character that made `Agio_Realms` load. The client writes a saved file from
+  memory, so keeping the realms not in use would keep them in memory until the logout (about 4.5 MB each for three houses, in the compact form). The realms left out
+  are logged (`pricebook.copy.left_out`, with their region and ruleset). They are still in the files, but after an addon update
+  they have no prices until the next sync.
+- The copy of one realm is replaced only by the data of another realm that the player really uses. A session on the realm of the
+  current files does not load `Agio_Realms` and leaves the saved file as it is. A character on a realm with no data in the file or in the
+  copy leaves the copy of the other realm in place, in the compact form (at most about 4.5 MB for three houses).
+- `SavedPrices.KEEP_OTHER_REALMS` (`false`) makes the copy keep every realm.
+
+### Logs of the copy
+
+`pricebook.published` carries the kind, the rows, the origin (`file`, `copy` or `mixed`), the date and the duration.
+`pricebook.copy.refused` (kind and reason) says why a copy was not used, `pricebook.copy.not_saved` why a table was not saved, and
+`pricebook.copy.left_out` which realms were left out. `pricebook.rows.refused` names compact rows that are broken or of an unknown form, `pricebook.pack.refused` a
+table that stays raw and why, `pricebook.pack.rows` each table that was packed or found equal to the copy, and `pricebook.pack.done` the time of a folder: the
+total, the frames and the longest frame.
+
+## Compact form of the prices (`Agio.PriceRows`)
+
+The rows of a house and the history exist in two forms. The **raw** form is the one Agio Sync has always written (one text or table per
+item). The **compact** form takes about a fifth of the memory. `Agio/Core/PriceRows.lua` is the only file of the addon that knows
+the compact form; every reader asks it for a row, a field, the list of items, the count or the points of an item, and gets the same answer
+from both forms. Its callers are the market provider (the row of an item, the units sold, the newest hour, the item lists, the history of an
+item), the pricebook registry (the counts) and `Agio.SavedPrices` (the checks, the packing and the comparison).
+
+- **Reading.** A row is found by a search of its block, then of its key in the block. Three bounded caches keep it as fast as the raw form: the
+  decoded rows (2,000 in two generations), the decoded headers of the blocks (256 in two generations, about 1 KB each) and the place of
+  the last row, for the scans in the order of the ids. A publish empties them.
+- **Three inputs, one answer.** The addon accepts the raw files, the compact files and its saved copy. Compact rows are used as they
+  are. Raw rows are packed by the addon.
+- **Raw files stay supported at least until 1.0.0** (owner decision, 2027-01-02). A player may never update Agio Sync, so everything here works with
+  raw files only, in both raw forms (table rows and packed strings): the prices, the other houses, the history, the realm files, and the saved copy made from them.
+- **Packing in the background.** It runs in `Agio.FrameJobs`, in steps of about 3 ms per frame, and stops in combat. Until it ends, the readers use the raw rows.
+  The change is one assignment (`items.data`, `data` of a house, or `items` of the history), so no reader sees half of it.
+- **The saved copy** is written with the packed table when the packing of its folder has ended. A logout or a reload before that
+  keeps the copy of before, whole.
+- **A raw file of the same day as the copy.** The date is only a day, and Agio Sync may write several times in one, so the date does not
+  prove that both are the same data. The rows are compared one by one in the same steps: when all are equal the raw rows are released and the
+  copy is used, with no packing; at the first difference the file is packed.
+- **What does not fit** (see "Limits" below) stays raw, with a warning in the log (`pricebook.pack.refused`). Never a rounded value.
+- **Broken or unknown compact rows**, in a file or in the copy, are refused as a whole with a log, and the other source is used.
+
+### Compact format 1: the contract with Agio Sync
+
+This section is enough to write the files. `tests/fixtures/compact_format.json` has inputs with their exact output, and
+`tests/fixtures/compact/` a small example of each file. The same input always gives the same bytes. The format changes only together
+with its number: `compact` in the files, `packed_format` in `Agio/manifest.json`.
+
+**When.** `Agio/manifest.json` has `"packed_format": 1` when the addon reads this format. Without the field, or with a number that
+Agio Sync does not know, Agio Sync writes the raw files. The folders, the file names and the `addon_format` of the status do not change.
+
+**Files.** Each file is the present one with one table replaced:
+
+| File                     | Replaced table                   | By         |
+| ------------------------ | -------------------------------- | ---------- |
+| `pricebook_active.lua`   | `items.data`                     | price rows |
+| `pricebook_houses.lua`   | `houses.<house>.data`, each one  | price rows |
+| `pricebook_realm_N.lua`  | `houses.<house>.data`, each one  | price rows |
+| `pricebook_history.lua`  | `items`                          | history    |
+
+Every other field stays as it is, `columns` and `no_value` included; `packed = true` is left out. A house with a value that does
+not fit is written raw, whole; the forms can be mixed in one file, house by house. The status and the extras have no compact form.
+
+```lua
+data = {
+  compact = 1,
+  count = 3,      -- all the rows, those of `base` and those of `variants`
+  columns = 8,    -- how many columns each row has: the length of the `columns` list of the table
+  base = { first = { 765 }, blocks = {
+    "...",
+  } },
+  variants = { first = { 21092120539 }, blocks = {
+    "...",
+  } },
+},
+```
+
+```lua
+items = {
+  compact = 1,
+  count = 2,
+  points = {
+    [765] = "...",
+    [774] = "...",
+  },
+},
+```
+
+Lua accepts any white space between the parts. Write one block or one item per line: a table constructor has no limit of items, a text
+has no limit of length, and one file stays far below the 2^18 constants that Lua 5.1 allows in one function. A section without rows
+has two empty tables.
+
+**Digits.** A digit is one character. There are 90, with the values 0 to 89, in this order: the ASCII characters from `!` (33) to `~` (126)
+without `"` (34), `\` (92), `` ` `` (96) and `|` (124). So `!` is 0, `#` is 1, `[` is 57, `]` is 58 and `~` is 89. No digit needs an escape in a Lua text
+between double quotes. A number "in *w* digits" is written in base 90, the most significant digit first, filled with `!` on the left; in 0 digits it is
+the empty text.
+
+**Rows and keys.** `base` has the rows of an item (key `765`), `variants` those of an item with a suffix (key `765:1204`). Each
+section is sorted, by id and then by suffix as a signed number, and cut in blocks of 64 rows; only the last block may have fewer. `first`
+has one whole number per block, the key of its first row: the id in `base`; `id * 2097152 + suffix + 1048576` in `variants`.
+
+**Block.** One text, the parts one after the other with nothing between them:
+
+1. The number of rows, in 2 digits.
+2. The length in characters of all the headers together, in 2 digits.
+3. The headers: the key columns first (the id; in `variants` the id and then the suffix), then the value columns in the order of `columns`.
+4. The keys, row by row: the id, followed in `variants` by the suffix, each in the width of its header.
+5. The values, column by column: for each column, the value of every row in the width of its header.
+
+**Column.** Each column of a block is written on its own, the key columns with the same rules:
+
+1. *Decimals* `d`: the most decimals that a value of the column needs in this block, without the zeros at its end (`3.50` needs 1), from 0 to 6. Every
+   value is multiplied by `10^d`, which gives a whole number.
+2. *Base*: the smallest of those whole numbers.
+3. *Written value*: `whole number - base + 1`. A missing value is 0.
+4. *Width*: 0 when no value is missing and all are equal, else the digits that the largest written value (`largest - base + 1`) needs. With width 0
+   nothing is written for the rows.
+5. *Header*: the width (1 digit), the number of digits of the base (1 digit), the form (1 digit), and the base without its sign. The form is `d`,
+   or `d + 7` when the base is negative. The base has as many digits as it needs, and at least 1.
+6. A column without any value in the block has the header `!!!` and nothing else.
+
+**Values.** An empty field, a `null` and a field that the row does not have are all a missing value. `0` is a value and is written as such.
+A row may have more fields than columns: they are left out.
+
+**Limits.** These rows do not fit, and their house is written raw: a key that is not `id` or `id:suffix` in plain decimal digits; an id outside 1 to 40,000,000;
+a suffix outside -1,048,575 to 1,048,575; a field that is not a number; a number with more than 6 decimals; a column where a whole number (step 1)
+or a written value (step 3) is 90^8 (4,304,672,100,000,000) or more, without its sign; no columns, or more than 40.
+
+**History.** The text of an item has its hourly points and then its daily points. The input is the present text, `<hourly>|<daily>`, with points
+`key,lowest,typical,listings`.
+
+1. *Points.* A point without exactly four fields or without a key is left out. A `lowest` or a `typical` that is not above 0 is a missing value;
+   a `listings` of 0 is a value. A point with the three missing is left out. The points of a list go by ascending key; Agio Sync never
+   writes a key twice in a list.
+2. *Free number.* A whole number from 0 up is written with the least significant part first, in base 45: while it is 45 or more, write the digit
+   `45 + (number modulo 45)` and divide it by 45 without the rest; then write the digit that is left (0 to 44).
+3. *Signed number.* `v` is the free number `2 * v` when it is 0 or more, and `-2 * v - 1` when it is negative.
+4. *List.* The number of points as a free number, then each point:
+   - the free number `(key - key of the point before) * 8 + flags`, with the flags 1 (no `lowest`), 2 (no `typical`) and 4 (no `listings`) added up;
+   - for `lowest`, `typical` and `listings`, in this order and only when it has a value, the signed number of its difference with the last
+     value of the same field in the list.
+   The key and the last values start at 0 in each list.
+5. An item whose text has no `|` is the empty text `""`. An item without points is `!!` (two empty lists).
+6. *Limits.* A key below 0, or a key or a value that is not a whole number or is 100,000,000,000,000 (10^14) or more without its sign, does not fit: the
+   whole history is written raw.
+
+## Which source answers a house
+
+Three sources can hold the prices of a house of the player's region and ruleset: the Agio Sync file, its saved copy and the website
+download (`Agio.WebPrices`). They compete with one rule, and one source answers each house (owner decision, 2026-12-31).
+
+- **The newest wins.** At the same date the order is: Agio Sync file, saved copy, website download.
+- **Same unit.** Two sources are compared by the UTC hour of their newest row when both have one; otherwise by the UTC day of both. So a
+  day without an hour never wins or loses against an hour of the same day: the order decides. A source without any date keeps its place
+  in the order.
+- **One place.** The file and the copy are compared when the table is published (see above). The market provider then compares the
+  result with the website download (`WebAnswers`, `OwnWebHouse` for the own house and `HistorySource` for the history) once per publish or resolved realm, not at each
+  price read. Every reader asks there: the prices, the units sold per day, the item lists, the dates, the statistics and the source.
+- **No mix.** An item that the winner does not have is not looked up in the losers. Another desktop app's data stays the fallback
+  for an item without a price.
+- **Exact variant reads (`exact = true`).** `PriceEngine.GetReference(itemKey, { exact = true })` (propagated through `GetPrice`,
+  `MarketProvider.GetItemPrices`, `GetHouseItemPrices` and `WebPrices.ReadItem`) answers only with the price of that exact
+  random-suffix variant (`i:<id>:<suffix>` or `i:<id>:-<suffix>`), or `nil`. It skips blended plain-item fallbacks, history
+  (keyed by bare item id), imports and desktop-app fallbacks. General reads (without `exact`) keep the blended fallback for
+  variants without their own row. For an item without a suffix, `exact` changes nothing. Disenchant uses `exact = true` so an
+  unpriced or valuable variant is never mistaken for the plain item.
+- **History.** It has its own winner by the same rule: the date of the history file (`as_of_date`) against the hour of the website
+  file. A source without history does not compete, so the winner of the prices never hides the history of another one.
+- **The player's own readings** keep the place they have over all of them (see "Prices").
+- The source label is that of the winner. A copy is Agio Sync data and has its label. Agio never changes, empties or copies the
+  website files.
+- Each choice between two sources is logged (`provider.source.chosen`, with the house and both dates).
 
 ## Website price files (`Agio.WebPrices`)
 
@@ -80,10 +297,9 @@ Each present file calls `Agio.WebPrices.Add(tbl)` once per house before login.
 - **Storage and decoding.** Nothing is written to `SavedVariables` and nothing is decoded until an item, house or history
   series is read.
 - **Precedence.**
-  1. **Agio Sync** always wins for any house it has.
-  2. **Website price files (`Agio.WebPrices`)** answer when Agio Sync has no data for that house. Against the other desktop
-     app's data, website price files take precedence when Agio Sync is absent for that house; the other desktop app's data
-     remains the fallback when neither Agio Sync nor a web file covers the item or house.
+  1. **Agio Sync, its saved copy and the website price files** compete house by house, and the newest answers (see "Which
+     source answers a house" above).
+  2. **Another desktop app's data** remains the fallback when the source of the house has no price for the item.
   3. **Player's own scan vs. web file:** per item, the newest of the own scan and the web file wins (`asOfHour` / `asOfDay`);
      two sources are never mixed in one item.
   4. Without `Agio_WebPrices`, nothing changes.
@@ -104,21 +320,22 @@ Agio Sync price (see "Which row answers an item" below).
   at the first read. The other faction's house of the same ruleset is kept and parsed the first time that house is read.
 - **Which blocks count.** The blocks of the character's house, whose scope is `<ruleset>-<faction>` (for example
   `Normal-Horde`): the item prices (`AUCTIONDB_NON_COMMODITY_DATA`), the scan statistics (`AUCTIONDB_NON_COMMODITY_SCAN_STAT`)
-  and the historical averages (`AUCTIONDB_NON_COMMODITY_HISTORICAL`). The blocks of the region (scope `Forever-<region>`,
-  for example `Forever-US`) are read for the region's commodity prices (`AUCTIONDB_COMMODITY_DATA`) and the region's units sold
-  (`AUCTIONDB_REGION_SALE`). The region's average blocks are not kept. The file has no neutral house.
+  and the historical averages (`AUCTIONDB_NON_COMMODITY_HISTORICAL`). Of the region (scope `Forever-<region>`, for example
+  `Forever-US`) only the units sold are read (`AUCTIONDB_REGION_SALE`). A region block never gives the price of a house, nor its
+  date: the region's commodity prices and averages are not kept (#230). The file has no neutral house.
 - **Fields.** `minBuyout` is the lowest, `marketValue` the typical (`marketValueRecent` when the file has no market value),
   `historical` the longTerm, `numAuctions` the listings. `regionSoldPerDay` is the units sold per day, stored by the app
   times 1000: the file route divides it by 1000. A value of 0 or less is no value. A row whose item is not a plain item id (an
   item level such as `i:<id>::i<level>`, or a variant such as `p:<id>:...`) is another item and is not read.
 - **Date.** Each block has the time it was downloaded (`downloadTime`, unix seconds). Every row read from these blocks is dated
-  with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks read
-  with a price, the region's sales block excluded. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows
-  of one house share one date.
-- **Price API route.** When the file has no lowest, typical or longTerm for the item, the public price API of the app's
-  addon is asked for its lowest, market and historical values. It runs only while that addon is loaded or when a price API that
-  is not Agio's own compatibility surface exists. Its demand
-  (`DBRegionSoldPerDay`) is the API's own value, never divided. Its rows carry no date.
+  with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks of
+  that house. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows of one house share one date.
+- **Limit.** Rows with no date, or older than 14 whole days, give no price (#230). The same limit applies to the other
+  faction's house. Such a house has no desktop-app data (`HasExternalHouse`). The units sold are no price: they have no limit.
+- **Price API.** The prices of the app's addon never enter here: they come only through `Agio.Imports` (see "Prices of other
+  auction addons"). The adapter asks the API only for the units sold per day (`DBRegionSoldPerDay`, never divided), when neither
+  Agio Sync nor the file has them. It runs only while that addon is loaded or when a price API that is not Agio's own
+  compatibility surface exists.
 
 ### Which row answers an item
 
@@ -133,11 +350,9 @@ Agio Sync price (see "Which row answers an item" below).
 
 ### Age of a desktop-app row
 
-- A desktop-app row with a date is aged by that date: `asOfHour` when it has one, else `asOfDay`. Its age is the `typicalAgeDays`
+- A desktop-app row with a price always has a date and is aged by it: `asOfHour` when it has one, else `asOfDay`. Its age is the `typicalAgeDays`
   and the `lowestAgeDays` of an item that comes from it, and the 3-day freshness rule of `GetPrice` applies to it, even when Agio
   Sync is present. The age of Agio Sync is not used for such an item.
-- A row with no date (the price API route) keeps the age of the Agio Sync sync (`PriceEngine.ProviderAgeDays`).
-  Without Agio Sync that age is unknown, and the row counts as fresh while it is the only source of the item.
 
 ## Houses on demand and the own house from the active pricebook
 
@@ -167,7 +382,8 @@ Agio Sync price (see "Which row answers an item" below).
   character's realm before use: prices or history of another realm are never shown as the character's own.
 - When the character's region and ruleset are known and the active or houses file belongs to another realm,
   `MarketProviderAdapter.lua` loads `Agio_Realms` once per session (`Agio.AddonsAdapter.Load("Agio_Realms")`).
-- `Agio_Realms/Publish.lua` keeps only the slot matching the character's region and ruleset and frees the other slots.
+- Only the slot matching the character's region and ruleset is published; the other slots are freed. The saved copy follows the
+  same rule (see "The copy of the other realms").
 - When a slot matches, the character's faction block acts as the own house and the other blocks act as the other houses
   through the existing readers (`GetItemPrices`, `GetHouseItemPrices`, `GetHouseItemIds`, `GetHouseAsOfDay`,
   `GetHouseAsOfHour`, `GetAllItemKeys`, `GetStats`, `HasActivePricebook`).
@@ -178,6 +394,56 @@ Agio Sync price (see "Which row answers an item" below).
 - Loads and misses are logged with `Agio.Log` (`pricebook.realms.load`, `pricebook.realms.no_match`,
   `pricebook.realms.load.failed`), including reason, duration, slot, region and ruleset, with no character name.
 
+## Prices of other auction addons (`Agio_Import`)
+
+Players who already use another auction addon have prices and a history saved. Agio reads them where it has none of its own.
+Only addons with more than 100,000 downloads and a version for Forever are read.
+
+- **Apart from the core.** The readers live in `Agio_Import`, a load-on-demand addon. The core has only `Agio.Imports`
+  (`Core/Imports.lua`): the list of supported addons, the detection and the registry of readers.
+- **Detection.** Once the character is known, the core checks whether a supported addon is installed and enabled. With at
+  least one, it loads `Agio_Import` by itself, once per session. With none, `Agio_Import` is not loaded. The player has nothing to
+  turn on. Only the readers of the addons found are registered.
+- **Read only, one item at a time.** A reader looks up the item it is asked for. It copies no table, keeps no saved data and
+  never writes to the other addon's data. Agio's own compatibility surface of another addon is never read as that addon.
+- **A reader that fails** (an error, or a saved format it does not know) is turned off for the session with one `warn` log
+  record. The rest of Agio goes on without it.
+
+| Addon (folder)            | What is read                                                                                                   | House                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days                        | each house by its name, neutral included    |
+| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                                                | the player's faction only (see below)       |
+| TradeSkillMaster (`TradeSkillMaster`) | lowest and market price, with the desktop-app date | own house only, through the adapter |
+
+- **AHDB** saves `AuctionDBForeverSaved.houses["<region>-forever-<ruleset> <House>"]`. Only the house of the character's region
+  and ruleset is read. A price of 0 is no price. An item with a random suffix has no imported price, because AHDB's plain item
+  mixes every suffix.
+- **Auctionator** saves by the player's faction even while the neutral house is open, so its price may come from the neutral
+  house. It answers for the own house only, and the row is marked `houseUncertain`. Its day starts at local midnight; the
+  point is dated with the UTC day of its middle.
+- **TradeSkillMaster**: Agio is compatible with price sources and feeds on their prices. It does not adapt itself to any of
+  them. Every source goes through the same reader interface and gives a price with its date and its house; no window, text or
+  option is made for one source, and what a source offers beyond that is not read. `Agio_Import/Readers/TradeSkillMaster.lua`
+  delegates to `Agio.MarketProvider` (the boundary guarded by `tests/source_guard.lua`) and returns only the own house's
+  `lowest` (`DBMinBuyout`) and `median` (`DBMarket`) with the real desktop-app date (`GetExternalDownloadTime`). Undated rows
+  return `nil`. This is the only way in for those prices, in `GetPrice` too (#230). Agio's own compatibility surface (`_isAgioBridge`) is never read as TradeSkillMaster. Source documentation:
+  TradeSkillMaster Support Articles for `DBMinBuyout`, `DBMarket` and `GetCustomPriceValue` (see `docs/third-party-notices.md`).
+
+### When an imported value is used
+
+- Agio's own readings, Agio Sync, the website files and the desktop-app data always go first. An imported value only fills a
+  field that none of them has: it never replaces a value and is never averaged with one.
+- `lowest` takes the imported lowest and `typical` the imported median. The median is never shown as a lowest. The field's source is
+  `"import"`, and `lowestFrom` or `typicalFrom` is the name of the addon.
+- An imported value older than 14 days is not used. An imported lowest is not used either when a Full Scan or a search of that
+  house, made after it, did not find the item.
+- With two addons, the lowest and the median are each taken from the addon with the newest day; on the same day, AHDB. An addon
+  with no median never hides the median of the other.
+- `GetMarketValue` returns an imported median only when `GetUsualPrice` has no value of the player's own scans, so the
+  Sniper keeps its reference. `HasMarketData` does not count imported prices.
+- `GetMarketStock` returns the imported quantity only when the player has no quantity of their own and no complete Full Scan.
+- **Charts.** The points of one addon (AHDB, else Auctionator) fill only the fields of a day, an hour or a 6-hour
+  bucket that have no reading. A filled point carries `lowestFrom` or `typicalFrom` with the name of the addon.
 ## Single entry point: `Agio.PriceEngine`
 
 Widgets and modules read prices only through `Agio.PriceEngine` (`Agio/Core/PriceEngine.lua`). They never call
@@ -200,6 +466,23 @@ provider; its single adapter-access function is `ProviderAdapter`.
   is an extra NPC buy price (a static DB price); the lower positive price wins.
 - `GetVendorInfo(itemKey) -> { sell, buy }`: NPC prices in copper (`sell` from `ItemCatalog` or `C_Item.GetItemInfo`); `0` means unknown.
 - `GetDemand(itemKey) -> salesPerDay|nil, source`: `source` is `"provider"` (when the pricebook has `salesPerDay`).
+- `IsSlowSeller(salesPerDay) -> boolean`: true only when `salesPerDay` is a positive number strictly below `1`
+  (`PriceEngine.SLOW_SALES_PER_DAY = 1`). `nil` or `0` is unknown, never slow (#216).
+- `GetBestTime(itemKey, nowDay, nowHour) -> table`: computes the cheapest and most expensive weekday and 6-hour window from
+  real stored prices only (`GetSeries` for `"90D"` and `"7D"`, handling both `History365` schema 4 and `pricebook_history`
+  formats). Daily points keep the weekday of their **stored UTC day key** (`1..7`, Sunday = 1) so daily comparisons never
+  shift across time zones; each weekday requires at least 2 distinct dates (`BEST_TIME_MIN_WEEKDAY_DATES = 2`) before it can
+  win. 6-hour buckets (`00–06`, `06–12`, `12–18`, `18–24`) use the **local clock** (`Agio.LocalTime`). Weekdays require at
+  least 14 distinct days of data (`BEST_TIME_MIN_DAYS = 14`); hours require at least 3 distinct local days
+  (`BEST_TIME_MIN_HOUR_DAYS = 3`). When the best and worst differ by less than 3 % of the average (`BEST_TIME_MIN_SPREAD_PCT
+  = 3`), `daysFlat` or `hoursFlat` is true and no recommendation is shown. Returns `{ hasDays, daysFlat, dayCount, minDays,
+  buyDay, buyDayPct, sellDay, sellDayPct, hasHours, hoursFlat, hourDayCount, minHourDays, buyBucket, buyBucketPct, sellBucket,
+  sellBucketPct }` (#217).
+- `GetOwnSalesPerDay(itemKey, nowSec) -> number|nil, integer`: the player's own units sold per day over the last 14 local days
+  (`OWN_SALES_DAYS = 14`), reading through the lazy reader registered by `Agio_Accounting` (`RegisterOwnSalesReader`; never
+  loading accounting at login or first open, #242). `AccountingLedger` has no per-sale unique id (mail deduplication happens
+  upstream in `acc.soldMails`), so every `kind == "sale"` row is counted (including two real sales of the same item, amount
+  and buyer in the same second). Returns `nil, count` below 3 sales (`OWN_SALES_MIN_COUNT = 3`) (#224).
 - `GetHousePrices(itemKey) -> { own, open, horde, alliance, neutral }`: the price of the item in each auction house. See
   "Auction House prices by house".
 - `GetHouseStats(itemKey, houseKey) -> table|nil`: the market figures of one house from the houses file.
@@ -231,7 +514,7 @@ provider; its single adapter-access function is `ProviderAdapter`.
   unpriced items.
 - `ProviderAgeDays()`: days since Agio Sync's last sync (`last_sync_unix` / `last_check_unix`, nil when unknown). A desktop-app
   row is not aged by it (see "Age of a desktop-app row").
-- `VendorVsAuction(itemKey, unitPrice, qty)`: NPC sale against an auction sale after the AH cut.
+- `VendorVsAuction(itemKey, unitPrice, qty, deposit)`: NPC sale against an auction sale after the AH cut and the deposit.
 
 ### `GetPrice` fields and provenance
 
@@ -239,7 +522,7 @@ provider; its single adapter-access function is `ProviderAdapter`.
   1. the own house's lowest of `GetHouseQuote` (the player's last reading of the own house, else its daily record, else its
      house row), when it comes from the provider or is at most 14 days old;
   2. the provider row (Agio Sync or the desktop-app data): exact at its `asOfHour`, else at the start of its `asOfDay`, else at
-     the Agio Sync sync time when the row has no date;
+     the Agio Sync sync time when an Agio Sync row has no date;
   3. the local daily record of the last 14 days, only while the own house is not known;
   4. `pricebook_history` (<= 14 days), its hourly samples first.
 - `typical` is the first of:
@@ -259,8 +542,7 @@ Provenance fields:
 - `demandSource`: `"provider"`, or nil.
 - `lowestAgeDays`: whole days since the lowest's own time (above; today = 0).
 - `typicalAgeDays`: whole days since the typical's own sample (today = 0). For an Agio Sync row it is the days since the Agio Sync
-  sync. For a desktop-app row it is the days since its own date (see "Age of a desktop-app row"), and the Agio Sync sync when the
-  row has no date.
+  sync. For a desktop-app row it is the days since its own date (see "Age of a desktop-app row").
 - `ageDays`: the age of the reference value, `typical` when it exists, otherwise `lowest`.
 - `quantity`, `listings`: units and listings counted by the latest local scan within 14 days (nil when none).
 - `source`: `"history_today"`, the provider's own source tag, `"history_14d"`, `"pricebook_history"`, `"vendor"` or `"none"`.
@@ -310,7 +592,7 @@ The houses are `horde` and `alliance` (the player's own faction house, the one o
   the houses file (`asOfHour` is nil in a file without that column). A field that is missing, or not above the file's `no_value` (0 by default), is nil. The result is nil
   when the file has no such item in that house, or when every field is nil.
 - **`GetHouseReference(itemKey, houseKey)`** is the `typical` of the houses file, else its `lowest` (copper). It never
-  reads a scan. The neutral figures of the Auction House side panel use it, never the stats fields.
+  reads a scan.
 
 ### House quote and houses availability (`Agio.PriceEngine`)
 
@@ -420,11 +702,13 @@ item is selected (owner decision, 2026-12-29, #201):
 
 ### History (`AgioHistoryStore`, addon `Agio_History`)
 
-- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is loaded at login: the Auction House
-  post-login prewarm calls it with the reason `prewarm` (`AHFrame.lua`, `history` step), so the history is in memory before the
-  player opens a window. Later calls return at once once it is loaded. The load is logged as `load.start` (info, with its
-  reason). The other reasons are `ah.open` (the Auction House window opens), `ah.browse`, `dashboard.open` (the Dashboard
-  opens) and `chart.series` (a price chart asks for a series).
+- The history is a load-on-demand addon, loaded by `Agio.HistoryStore.Ensure(reason)`. It is not loaded at login: the
+  first opening of the Auction House or Browse Auction House prepares it in small steps per frame (`Agio.Prewarm.Run`),
+  with the reason `ah.open` or `ah.browse`, so a player who never opens them pays nothing for it. Later calls return at
+  once once it is loaded. The load is logged as `load.start` (info, with its reason). The other reasons are
+  `dashboard.open` (the Dashboard opens), `chart.series` (an Auction House price chart asks for a series) and
+  `deals.chart` (the Deals aside chart asks for a series, deferred to the next frame and repainted on
+  `PRICE_HISTORY_CHANGED`).
 - **When the store is bound.** The client runs the addon's files, then sets the saved global `AgioHistoryStore` (a fresh table
   from the account's saved data, or nothing when the account has none), then fires `ADDON_LOADED` for `Agio_History`. The
   store is bound at that `ADDON_LOADED`, once per session, and `Load` runs right after the bind (it rebuilds the core latest
@@ -520,11 +804,11 @@ file. Its names are a contract with Agio Sync:
 - Presets (the Welcome's choices): `light` (7D, own, Blackwater off, other faction off), `recommended` (30D, own, Blackwater on)
   and `full` (90D, all, Blackwater on, other faction on). `light` is the default (`PriceDownload.Defaults`, the value of a fresh
   profile and of an invalid field).
-- Memory estimate (approximate, from the in-game memory report). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
-  `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 20 MB, Blackwater about 10 MB, the
-  other faction about 18 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each
-  part to whole MB for the windows ("Current prices ~30 MB · History ~1 MB"); a history above zero and below 1 MB reads "<1 MB".
-  The history costs about 0.15 KB per item plus about 13.5 bytes per point: `1D` has 24 points, `7D` 48, and a daily range 48 plus
+- Memory estimate (approximate: the rows of the in-game memory report, with the measured sizes of the compact form). `PriceDownload.EstimateParts(choice)` returns its two parts in MB:
+  `pricesMB`, the current prices of the houses the choice downloads (the own faction's about 1.4 MB, Blackwater about 0.7 MB, the
+  other faction about 1.4 MB), and `historyMB`, the price history. `EstimateMB` is their sum. `EstimateRoundedParts` rounds each
+  part to whole MB for the windows ("Current prices ~2 MB · History <1 MB"); a history above zero and below 1 MB reads "<1 MB".
+  The history costs about 0.06 KB per item plus about 4.8 bytes per point: `1D` has 24 points, `7D` 48, and a daily range 48 plus
   one per day (`all` is about 7,800 items with data, `own` 500 items).
 - The preference is edited in Configuration > Data (only while Agio Sync is present) and by the Welcome's price step; see
   `docs/spec/05-DASHBOARD-CONFIG-TOOLTIPS.md`. The addon writes the preference only; the download itself is done by Agio Sync,
@@ -543,30 +827,70 @@ file. Its names are a contract with Agio Sync:
 - Per item the scan keeps: the lowest unit price, the total units (sum of `count`) and the number of listings.
   Those facts are written to the day with `RecordScan`. The scan writes no market value.
 - While the neutral house is open, the scan is a reading of that house: it is routed to `Agio.HouseLatest` (see "Auction House prices by house").
-- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`).
+- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`). On `timeout`, the scanner records `unfinished = "timeout"` in memory for that house.
+- **Unfinished scan & Continue (per house, in memory)** (#231). Each auction house tracks whether its last Full Scan is unfinished (`"closed"` when the Auction House closed before completion, or `"timeout"` when no answer arrived in 120 s). The state lives in memory only:
+  - Closing and reopening the Auction House keeps it for that house; another house does not show it.
+  - After a page reading that did not finish, the state is `"pages"`.
+  - Only a complete Full Scan (including a list that finished arriving right before the window closed), a finished page reading, or a page reading that the player stops with the button clears it for that house. It is not kept after `/reload`.
+  - **The turn decides the button.** Continue is offered only while the 15-minute turn is spent: it is the last resort while a Full Scan cannot be asked for. With a free turn the button is Full Scan, after a cut scan and after a page reading that did not finish. The only exception is a scan with no answer (next line). A page reading that runs when the turn becomes free goes on, and the button is Stop until it ends.
+  - **A scan with no answer** offers Continue until 15 minutes after its request, then the button is Full Scan again. A silent server usually means that the turn is spent although Agio does not know it, so the cooldown does not start (`remainingCooldown` stays as it was) and no text says that the turn is spent. The request time is kept per house. A page reading that does not finish inside that time keeps it; a finished page reading, the player's Stop, a finished Full Scan or a later cut scan removes it. If Agio learns that the turn is spent (another addon's request), Continue also stays until that turn is free.
+  - The timeout notice mentions Continue exactly when the button has it: `FULL_SCAN_FINISHED` carries `offerPageScan`, read from the status at that moment.
+  - A late list clears nothing when it arrives: only the Full Scan that reads it to its end does. The page reading ends when that read starts.
+  - Continue starts the page-by-page fallback. Nothing starts automatically.
+- **Page-by-page fallback** (#231). The page scan is **only** the fallback for an unfinished Full Scan while the turn is spent, or probably is after no answer: offered with the **Continue** button, never started by itself, and never run after a Full Scan that worked. When started by the player's click (`StartPageScan`), the scanner sends normal browse requests through `Agio.AH.Query.Browse` and `Agio.AH.Query.RequestMoreBrowse` (`owner = "pagescan"`, yielding to player requests via `AuctionGate`) and reads `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `AUCTION_HOUSE_BROWSE_RESULTS_ADDED`:
+  - **1. Any other browse query ends it.** The reading owns the browse results only while nobody else sends a browse query. When another one goes out, of any kind (a search, a category, a scroll, the Sniper, a list refresh, another addon: `Api.OnBrowseSent`), the reading ends at once: it saves what it read, keeps Continue (while it is offered, see above) and says once that it stopped and how many items it saved. It never restarts by itself. Continue starts from page 1.
+  - **2. Everything else only pauses it.** An item search, a purchase, a posting, combat (`ShouldPauseFullScan`, #220), a waiting player request or the client's throttle hold the next page, and the reading goes on with the same page. It never takes the gate's waiting place. Its first query also waits until every browse query sent before it, of Agio or of another addon, is answered or lost (15 s, `Query.IsBrowseSettled`), so its first answer is its own. A query that its module gave up (a stopped Sniper) still counts, because its answer can come. A wait of 120 s in a row ends it.
+  - **3. Its answers are its own.** `Query.IsPageScanAnswer()` tells whether the browse results of the client are of the reading, also when they arrive after it ended. The Buy tab, the quick list and the Sniper leave those events alone: no list takes them, no item is marked as viewed, and the rows are not converted again. An answer equal to the one before, which was of somebody else, can be the same event sent twice: the reading ignores it once. Its question is closed when it has its answer, so it puts no batch of a search with several texts in doubt (`docs/spec/03`, "Several texts: the batches").
+  - **4. "Finished" means the last page.** Only an answer of its own query with `HasFullBrowseResults` finishes it. In every other case Continue stays for as long as it is offered (see above): closed, ended by another query, no answer, a wait too long.
+  - **5. One end, one notice.** `FULL_SCAN_FINISHED` is sent once per reading, with `pageScan = true`, the items it saved, its own duration and its own house. The event is not a Full Scan: other addons are not told.
+  - Each `BrowseResultInfo` row is keyed with `Api.KeyString(entry.itemKey)`. That key keeps the suffixes apart and joins the item levels, as a Full Scan does, so the lowest `minPrice` of each key in the reading is the one saved. `minPrice` is a unit price (never divided by `totalQuantity`).
+  - A page with no answer in 10 s, or that brought no new row, is asked for again up to 2 times in a row; then the reading ends as `failed`. A page whose rows have only bids is a page like any other.
+  - It never marks the house as fully scanned (`HouseLatest.MarkFullScan` / `UsualPrice.MarkScanDay`, #246).
+- **Stackable item comparison (QA only)** (#231). The claim that the game's replicate list misses auctions of stackable items is not proved and no prices are corrected yet. `Agio_QA` provides `Agio.QA.CompareStackable` (using an optional `AuctionScanner.SetDebugRowHook` that is `nil` in normal play) to compare the last Full Scan with a follow-up search across 10 stackable items and print both numbers per item.
+- **Another addon's request** (#212). A secure hook on `C_AuctionHouse.ReplicateItems` notes every request while the Auction House
+  is open; Agio's own is told apart by a flag raised around its call. From another addon's request until a list is read or
+  120 s pass, the status carries `otherAddon = true`; its list is read by the `external` source above. The 15 minutes count from that
+  request, also when its list never arrives. A request made while the 15 minutes already run does not move them. Logged as
+  `fullscan.other_addon.requested`.
+- **Account with limits** (#227). When `IsTrialAccount`, `IsVeteranTrialAccount` or `IsRestrictedAccount` is true our press is refused
+  at once with the reason `limited_account`: the server would not answer it.
+- **Giving way** (#220). The reading and the saving pause for 3 s after the player's own `search`, `browse`, `bid`, `commodity`, `post` or
+  `cancel` request (`Gate.OnRequestSent`), then go on by themselves. The background kinds (`refresh`, `owned`, `sniper`) do not pause them. After
+  15 s in a row of giving way the scan goes on anyway, until 3 s pass without a request: it always ends. What was read is kept.
 - Our press is refused before sending, with its reason, when a scan runs, the AH is closed, the Sniper is active, a
   purchase, bid, posting or cancel is in flight (busy), the client's message system is throttled, or the 15 minute
   cooldown runs. The refusals are logged as `fullscan.blocked` with the busy flag and the request that holds it, the
   throttle state, the Sniper state and the scan state.
-- Cooldown 15 minutes, started by every list read to its end (own or external). An external read is blocked while
+- Cooldown 15 minutes, started by every list read to its end (own or external) when no cooldown is already running, by another addon's request, and by an own request
+  cancelled because the Auction House closed (it counts from the moment of that request, #213). Reading another addon's list does not move a cooldown that its request already started. An external read is blocked while
   the AH is closed, busy, the sniper is active or in combat (paused and resumed); our press is blocked by the same
   guards plus the cooldown.
+- When another addon's list is discarded (`fullscan.external.dropped` or `fullscan.external.ignored`), the `otherAddon` state ends at once.
 - `FULL_SCAN_STATE` carries `{state, source, progress, total, remainingCooldown, startedAt, slow}`: `source` is the source of
   the running (or last) scan, `startedAt` is the `GetTime()` second of the start (nil while idle), `slow` is true while our own
   wait is past 30 s without an answer (see above). The writing phase
   counts the items saved in `progress` / `total`.
 - Every scan ends exactly once with the event `FULL_SCAN_FINISHED` (`Agio.Contracts.EVENTS.FULL_SCAN_FINISHED`), emitted
-  after the state is back to idle, with `{ outcome, items, durationSec, source }`:
-  - `done`: the items were written (`items` = distinct items updated). The cooldown starts.
+  after the state is back to idle, with `{ outcome, items, durationSec, source, remainingCooldown }`:
+  - `done`: the items were written (`items` = distinct items updated). The cooldown starts when none is already running (an external list keeps the request's cooldown).
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
-  - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
+  - `timeout`: no answer within 120 s (`items` = 0). No cooldown. `offerPageScan` tells whether the button offers Continue. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
+  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The scanner records the time of each replicate event of the scan; at the close, the list counts as finished only when at least two events came and the quiet time since the last one is at least 1.5 times the longest gap seen between events and never under 0.1 s (parts can come in neighbouring frames), or the settle time (0.5 s) when no gap was measured (events in the same frame). With one event, or less quiet time, it is partial. The cooldown counts from the request, and the cancel notice shows the real remaining time.
+- **Notice when the next one is ready** (`Agio.FullScanReady`, `Agio/Data/FullScanReady.lua`, #214). Every cooldown start stores its end in
+  `AgioDB.fullScanReadyAt` (account-wide, readable without the history addon). When that moment comes the stamp is cleared and,
+  with the preference `fullScanReadyNotice` on (off by default) and the Auction House closed, one `info` toast says so. In combat the notice
+  waits for the end of the combat. It is armed again at login, so it survives `/reload` and a change of character; a moment that passed
+  more than 15 minutes ago is cleared without a notice.
 - On `done`, the complete scan also writes the usual price of every item and the scan day of the house (see "Usual price per house").
 - On `done`, the scan's hourly samples are stored at once, the session's live minimums are dropped, and the Buy lists
   re-render from the stored latest prices without any list query; the selected item is searched once (see
   `03-AH-UI-AND-FLIP-RADAR.md`).
 - The scanner prints nothing: the Auction House window shows the notice of the event (see `03-AH-UI-AND-FLIP-RADAR.md`).
-- Logs: `fullscan.list.settled` (info, once per scan: the final size of the list and `replicateEvents`); `fullscan.external.ignored` (once per scan and reason, for an external list that is not read); `fullscan.external.pending`, `fullscan.external.started` and `fullscan.external.dropped` for an external list; `fullscan.done`, `fullscan.empty` and `fullscan.timeout` carry `replicateEvents`, the number of replicate events of the scan.
+- Logs: `fullscan.list.settled` (info, once per scan: the final size of the list and `replicateEvents`); `fullscan.external.ignored` (once per scan and reason, for an external list that is not read); `fullscan.external.pending`, `fullscan.external.started` and `fullscan.external.dropped` for an external list; `fullscan.done`, `fullscan.empty` and `fullscan.timeout` carry `replicateEvents`, the number of replicate events of the scan. `fullscan.done` also carries how long each part took (#228): `waitMs` (request to first event), `arriveMs` (first event to a settled list), `readMs`, `saveMs`, and `pausedMs`, the time paused inside the last two.
+- **Notice for other addons** (`Agio/Core/PriceNotice.lua`, #229). `HOUSE_PRICES_UPDATED` is also announced outside Agio as
+  `EventRegistry:TriggerEvent("Agio.PricesUpdated", house, source)`, with `house` `horde`, `alliance` or `neutral` and `source` `fullscan`, `browse` or
+  `search`. Readings of one house and source that come less than 1 s apart make one notice, sent 1 s after the last one. It carries no price.
 
 ## Daily passive provider snapshot (`AuctionScanner.StartPassiveScan`)
 
@@ -594,10 +918,17 @@ through the real replicate handler, the no-provider and no-seed cases (nothing e
 and a source guard that keeps the provider name to the adapter access.
 `tests/house_prices.lua` covers the other houses: the last known price (`HouseLatest`), the routing of their readings away from
 the history, the houses file (`GetHouseItemPrices`, the scope check) and the readers `GetHousePrices` and `GetHouseStats`.
+`tests/saved_prices.lua` covers the saved copy: the winner of each kind, an update, the limits, the realms, the load order and the
+memory. Its sessions run the client's load order with the files of the package and compare the player's own saved data byte for
+byte. `tests/house_source.lua` covers the choice between the file, the copy and the website download. `scripts/saved_copy_bench.lua`
+measures load time, memory, file size, packing and reading with synthetic data of a real size, and proves in stock Lua 5.1 that the saved files load.
+`tests/price_rows.lua` covers the compact form: the vectors of the contract, random tables against the raw readers, the values that do
+not fit, the broken rows and the history. `tests/memory_budget.lua` keeps three houses and the history under 10 MB.
 `tests/packed_rows.lua` covers the packed rows (`Core/PackedRow.lua`: the empty and missing fields, the decimals, `Field`, the
 bounded cache), the same reads from table rows and from packed rows, and the packed `houseLatest` round trip.
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
-faction's house, the item levels that are not read, the price API (demand not divided), the age of a desktop-app row in
+faction's house, the item levels that are not read, the region blocks and the rows without a date or older than 14 days that
+give no price, the price API (demand only, not divided), the age of a desktop-app row in
 `GetPrice` with and without Agio Sync, and the choice between an Agio Sync row and a desktop-app row.
 `tests/latest_prices_after_close.lua` covers the rule of the search answers ("Search answers" above): for each source of an
 open-house price (browse, a refresh run, an item search of the selected item or of another one, a commodity search, My Auctions,

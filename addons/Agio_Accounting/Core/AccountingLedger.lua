@@ -171,9 +171,18 @@ local function ArmIdleCheck(delay)
 		return
 	end
 	idleTimerArmed = true
+	local inside, fired = true, false
 	timer.After(delay, function()
+		fired = true
+		if inside then
+			return
+		end
 		IdleCheck()
 	end)
+	inside = false
+	if fired then
+		idleTimerArmed = false
+	end
 end
 
 -- Marks a read: the idle check runs from now on, while decoded days are held.

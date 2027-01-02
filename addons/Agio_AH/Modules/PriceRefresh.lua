@@ -239,6 +239,7 @@ end
 ---                                    Default Agio.AH.Query.RecordBrowseAbsent: their rows show no offers
 ---   browse() -> ledger|nil           optional: the ledger of the browse queries (Agio.AH.Query.BrowseLedger), read right after a
 ---                                    batch is sent and when an answer arrives. Default: the query service's ledger
+---   close(number)                    optional: that browse query has its answer or was given up (Query.CloseBrowse, the default)
 ---   settle()                         optional: the ledger's earlier queries are given up (Query.SettleBrowse, the default)
 ---   guard() -> reason|nil            why the run may not go on ("fullscan", "sniper"); nil when it may
 ---   waiting() -> boolean             a player request waits for the client: the run yields to it (optional)
@@ -274,6 +275,18 @@ function PriceRefresh.New(deps)
 	-- The StartWhenFree request waiting for the client: { seq, list, mode }. Nil when none waits.
 	local pending, pendingSeq = nil, 0
 
+	-- The batch in flight ends: its query is closed in the ledger, whether it has its answer or gives up.
+	local function EndFlight()
+		local mark = inFlight and inFlight.mark
+		inFlight = nil
+		if mark then
+			local close = deps.close or (Agio.AH and Agio.AH.Query and Agio.AH.Query.CloseBrowse)
+			if close then
+				close(mark.sent)
+			end
+		end
+	end
+
 	local function Elapsed(since)
 		return math.floor(math.max(0, deps.now() - since) * 10 + 0.5) / 10
 	end
@@ -292,7 +305,7 @@ function PriceRefresh.New(deps)
 		running = false
 		runningBy[owner] = nil
 		token = token + 1
-		inFlight = nil
+		EndFlight()
 		Agio.Log("info", LOG, reason == "done" and "refresh.done" or "refresh.stop",
 			reason == "done" and "Price refresh finished" or "Price refresh stopped", {
 				reason = reason, mode = mode, done = done, total = total, answered = answered, skipped = skipped,
@@ -349,7 +362,7 @@ function PriceRefresh.New(deps)
 		done = done + count
 		skipped = skipped + count
 		first = last + 1
-		inFlight = nil
+		EndFlight()
 		Progress()
 		Later(PriceRefresh.NEXT_STEP_SEC, Pump)
 	end
@@ -641,7 +654,7 @@ function PriceRefresh.New(deps)
 		done = done + count
 		answered = answered + count
 		first = batch.last + 1
-		inFlight = nil
+		EndFlight()
 		Agio.Log("info", LOG, "refresh.batch", "Refresh batch answered", {
 			first = batch.first, last = batch.last, items = #items, durationSec = Elapsed(batch.sentAt),
 		})

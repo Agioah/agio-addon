@@ -171,9 +171,101 @@ local browseAnswered = 0
 local lastBrowseClean = false
 local lastBrowseAt = nil
 local lastBrowseGap = nil -- the seconds between the last query sent and the one before it
+-- The numbers of the queries that may still be answered, oldest first (Query.OpenBrowses). The game does not say which question an
+-- answer belongs to, so with two open an answer closes none here: its owner closes its own once it has its answer or gives up
+-- (CloseBrowse, CloseAnsweredBrowse). One that nobody closes leaves after BROWSE_LOST_SEC.
+local openBrowses = {}
+local openBrowseAt = {} -- when each of them was sent, by number
+local otherBrowses = 0 -- the browse queries of other addons seen so far
+-- Every browse query, of Agio or of another addon, with no answer yet, and when the last one went out. Only answers and time lower
+-- it: a module that gives its question up does not, because the answer can still come (Query.IsBrowseSettled).
+local awaited = 0
+local lastAskedAt = nil
+-- The searches by item keys of the last BROWSE_LOST_SEC, open or not, oldest first: { number, at, keys }. They tell whose items an
+-- answer holds.
+local keySearches = {}
+-- The questions that were open when the last answer came: what its listeners close while they handle it does not change it.
+local openAtAnswer = {}
+-- What the last browse answer held, and whether the one before held the same: the client may send the event of an answer twice.
+-- false: unknown (more results of the same query, or an answer too long to compare).
+local lastBrowseContent = false ---@type string|false
+local lastBrowseRepeated = false
+local lastBrowseMore = false -- the last event brought more results of an answer (AUCTION_HOUSE_BROWSE_RESULTS_ADDED)
+local COMPARED_ENTRIES = 200
+
+--- The queries whose time is over get no answer any more.
+local function DropOldBrowses(now)
+	while openBrowses[1] and now - openBrowseAt[openBrowses[1]] >= BROWSE_LOST_SEC do
+		openBrowseAt[table.remove(openBrowses, 1)] = nil
+	end
+	while keySearches[1] and now - keySearches[1].at >= BROWSE_LOST_SEC do
+		table.remove(keySearches, 1)
+	end
+end
+
+--- True when a search by item keys asked for every item of the answer.
+local function AskedForAll(search, raw)
+	local asked = {}
+	for i = 1, #search.keys do
+		asked[search.keys[i].itemID or 0] = true
+	end
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		if not asked[type(key) == "table" and key.itemID or -1] then
+			return false
+		end
+	end
+	return true
+end
+
+--- True when the answer in the client can be the one of that query. A search by item keys names only the items it asked for, and
+--- an answer whose items a search by keys asked for is not the one of a search by text or category. An empty answer can be anyone's.
+local function CanAnswer(number)
+	local raw = Api.GetBrowseResults() or {}
+	if #raw == 0 then
+		return true
+	end
+	local others = false
+	for i = 1, #keySearches do
+		local search = keySearches[i]
+		if search.number == number then
+			return AskedForAll(search, raw)
+		end
+		others = others or AskedForAll(search, raw)
+	end
+	return not others
+end
+
+--- Keeps which questions could have sent the answer that comes now.
+local function NoteOpenAtAnswer()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	-- A new table: a listener may still hold the list of the answer before.
+	openAtAnswer = {}
+	for i = 1, #openBrowses do
+		openAtAnswer[i] = openBrowses[i]
+	end
+end
+
+--- Keeps a query as an open question under its number.
+local function Ask(number, now)
+	DropOldBrowses(now)
+	openBrowses[#openBrowses + 1], openBrowseAt[number] = number, now
+	if lastAskedAt and now - lastAskedAt >= BROWSE_LOST_SEC then
+		awaited = 0
+	end
+	awaited, lastAskedAt = awaited + 1, now
+end
+
+-- The page reading of the scanner (owner "pagescan"). It asks only when no earlier question is open (Query.IsBrowseSettled), so
+-- while its question is the oldest open one, the next answer is its own.
+local pageScanSent = nil ---@type number|nil the number of its last query
+local pageScanLast = false -- nobody asked anything after that query
+local pageScanResults = false -- the results the client holds now are of the reading
+local pageScanDoubted = false -- a repeat of somebody else's answer came while the reading waited for its own
 
 --- Counts a browse query that the client accepted.
-local function NoteBrowseSent()
+---@param itemKeys table[]|nil the item keys it asks for
+local function NoteBrowseSent(itemKeys)
 	local now = _G.GetTime and _G.GetTime() or 0
 	if browseAnswered < browseSent and lastBrowseAt and now - lastBrowseAt >= BROWSE_LOST_SEC then
 		Agio.Log("debug", "ah.query", "browse.lost", "Browse queries with no answer given up", { count = browseSent - browseAnswered })
@@ -183,20 +275,127 @@ local function NoteBrowseSent()
 	lastBrowseAt = now
 	lastBrowseClean = browseAnswered >= browseSent
 	browseSent = browseSent + 1
+	pageScanLast = false
+	Ask(browseSent, now)
+	if itemKeys then
+		keySearches[#keySearches + 1] = { number = browseSent, at = now, keys = itemKeys }
+	end
+end
+
+--- What the client's browse results hold, as one text; false when they are too many to compare.
+---@return string|false
+local function BrowseContent()
+	local raw = Api.GetBrowseResults()
+	if not raw or #raw > COMPARED_ENTRIES then
+		return false
+	end
+	local out = {}
+	for i = 1, #raw do
+		local key = raw[i].itemKey
+		out[i] = tostring(type(key) == "table" and key.itemID) .. ":" .. tostring(raw[i].minPrice) .. ":" .. tostring(raw[i].totalQuantity)
+	end
+	return table.concat(out, ",")
+end
+
+--- Whose the answer that just came is: `mine` true when it is of the page reading, `new` true when it answers its open question.
+---@return boolean mine, boolean new
+local function PageScanOwns()
+	local first = openBrowses[1]
+	if first == nil then
+		return pageScanLast, false
+	end
+	if first ~= pageScanSent then
+		return lastBrowseRepeated and pageScanResults, false
+	end
+	if not CanAnswer(first) then
+		return false, false
+	end
+	-- The same as the answer of somebody else before it: once it can be that event again, twice it is the answer.
+	if lastBrowseRepeated and not pageScanResults and not pageScanDoubted then
+		pageScanDoubted = true
+		return false, false
+	end
+	return true, true
 end
 
 --- Counts a browse answer event. A repeated event of an answer already counted adds nothing.
 local function OnBrowseAnswer()
 	browseAnswered = math.min(browseAnswered + 1, browseSent)
+	lastBrowseMore = false
+	local content = BrowseContent()
+	lastBrowseRepeated = content ~= false and content == lastBrowseContent
+	lastBrowseContent = content
+	if not lastBrowseRepeated then
+		awaited = math.max(0, awaited - 1)
+	end
+	NoteOpenAtAnswer()
+	local mine, new = PageScanOwns()
+	pageScanResults = mine
+	if new and pageScanSent then
+		pageScanDoubted = false
+		Query.CloseBrowse(pageScanSent)
+		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", true)
+	elseif not mine and #openBrowses == 1 and not lastBrowseRepeated and CanAnswer(openBrowses[1]) then
+		openBrowses, openBrowseAt = {}, {}
+	end
 end
 
---- The Auction House closed: no answer of an earlier query arrives any more.
+--- More results of the same query arrived: it is no repeat, and nothing is read for it.
+local function OnBrowseMore()
+	lastBrowseContent, lastBrowseRepeated, lastBrowseMore = false, false, true
+	NoteOpenAtAnswer()
+	if pageScanResults then
+		Agio.Events.Emit("AH_PAGE_SCAN_ANSWER", false)
+	end
+end
+
+--- True while the browse results the client holds are of the scanner's page reading, also after the reading ended: a browse
+--- event is then no answer to a list of the player. The views ask it at the top of their browse handlers.
+---@return boolean
+function Query.IsPageScanAnswer()
+	return pageScanResults
+end
+
+--- True when no answer of an earlier browse query, of Agio or of another addon, can arrive any more: all were answered or are lost.
+---@return boolean
+function Query.IsBrowseSettled()
+	local now = _G.GetTime and _G.GetTime() or 0
+	DropOldBrowses(now)
+	return #openBrowses == 0 and (awaited == 0 or now - lastAskedAt >= BROWSE_LOST_SEC)
+end
+
+--- The Auction House closed: no answer of an earlier query arrives any more. The results the client holds stay whose they were.
 local function OnBrowseHouseClosed()
 	browseAnswered = browseSent
+	pageScanSent, pageScanLast, pageScanDoubted = nil, false, false
+	openBrowses, openBrowseAt, keySearches, openAtAnswer = {}, {}, {}, {}
+	awaited = 0
+	lastBrowseContent, lastBrowseRepeated = false, false
 end
 
+-- A browse query of another addon is an open question too: its answer can come before or instead of one of ours. It has a negative
+-- number, so the count of Agio's own queries (Query.BrowseLedger) does not move.
+local function OnOtherBrowseSent(request, owner)
+	if owner ~= "other_addon" or request == "RequestMoreBrowseResults" then
+		return
+	end
+	local now = _G.GetTime and _G.GetTime() or 0
+	otherBrowses = otherBrowses + 1
+	pageScanLast = false
+	Ask(-otherBrowses, now)
+	Agio.Log("debug", LOG, "browse.other_addon", "Another addon sent a browse query", { request = request, open = #openBrowses })
+end
+
+local function WatchOtherBrowses()
+	Api.OnBrowseSent(OnOtherBrowseSent)
+end
+WatchOtherBrowses()
+
 if Agio.Events and Agio.Events.RegisterWoWEvent then
+	-- Again when the window opens: a client that had no Auction House functions at load has them now.
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_SHOW", WatchOtherBrowses)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowseAnswer)
+	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnBrowseMore)
 	Agio.Events.RegisterWoWEvent("AUCTION_HOUSE_CLOSED", OnBrowseHouseClosed)
 end
 
@@ -212,10 +411,68 @@ function Query.SettleBrowse()
 	browseAnswered = browseSent
 end
 
+--- The numbers of the browse queries that may still be answered (`sent` of the ledger when each went out; negative for a query of
+--- another addon), oldest first.
+---@return number[] the ledger's own list: read only
+function Query.OpenBrowses()
+	DropOldBrowses(_G.GetTime and _G.GetTime() or 0)
+	return openBrowses
+end
+
+--- The numbers of the queries that could have sent the browse answer that just came, oldest first: every listener of the event
+--- reads the same list, also after another one closed its question.
+---@return number[] read only
+function Query.OpenBrowsesAtAnswer()
+	return openAtAnswer
+end
+
+--- True when the browse answer that just came holds the same as the one before: it may be the same event, sent twice.
+---@return boolean
+function Query.IsBrowseRepeated()
+	return lastBrowseRepeated
+end
+
+--- True when the event that just came brought more results of an answer, not a new answer.
+---@return boolean
+function Query.IsBrowseMore()
+	return lastBrowseMore
+end
+
+--- That query gets no answer any more: its owner has the answer, or has given up.
+---@param number number
+---@return boolean closed false when it was not open
+function Query.CloseBrowse(number)
+	for i = 1, #openBrowses do
+		if openBrowses[i] == number then
+			table.remove(openBrowses, i)
+			openBrowseAt[number] = nil
+			return true
+		end
+	end
+	return false
+end
+
+--- An answer came for an owner that cannot tell which of its queries it answers: the oldest one it can be of is closed. An answer
+--- with the items that somebody else asked for by their keys closes none.
+---@param numbers number[] the owner's queries, oldest first; the ones that are no longer open are removed
+function Query.CloseAnsweredBrowse(numbers)
+	for i = #numbers, 1, -1 do
+		if not openBrowseAt[numbers[i]] then
+			table.remove(numbers, i)
+		end
+	end
+	for i = 1, #numbers do
+		if CanAnswer(numbers[i]) then
+			Query.CloseBrowse(table.remove(numbers, i))
+			return
+		end
+	end
+end
+
 ---@param queryText string|nil
 ---@param itemClassFilters table[]|nil
 ---@param implicitFilter number|nil
----@param owner string|nil "sniper" for the Sniper's category browses (they yield to a waiting player request); else a player browse
+---@param owner string|nil "sniper" or "pagescan" (yields to waiting player requests); else a player browse
 ---@param byName boolean|nil true to sort the answer by item name; else by price
 ---@return boolean ok
 ---@return TWPurchaseRefusal|nil refusal
@@ -223,7 +480,13 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 	if not Api.Has("SendBrowseQuery") then
 		return false
 	end
-	local gateOk, refusal = Gate.CanSend(owner == "sniper" and "sniper" or "browse")
+	local gateKind = "browse"
+	if owner == "sniper" then
+		gateKind = "sniper"
+	elseif owner == "pagescan" then
+		gateKind = "refresh"
+	end
+	local gateOk, refusal = Gate.CanSend(gateKind)
 	if not gateOk then
 		return false, refusal
 	end
@@ -238,11 +501,35 @@ function Query.Browse(queryText, itemClassFilters, implicitFilter, owner, byName
 		filters = filtersArr,
 		itemClassFilters = classFilters,
 	}
-	local ok = Api.SendBrowseQuery(query)
+	local ok = Api.SendBrowseQuery(query, owner)
 	if ok then
 		NoteBrowseSent()
+		if owner == "pagescan" then
+			pageScanSent, pageScanLast = browseSent, true
+		end
 	end
 	return ok
+end
+
+--- Requests the next page of the current browse results through the gate.
+---@param owner string|nil "sniper" or "pagescan" (yields to waiting player requests); else "browse"
+---@return boolean ok
+---@return TWPurchaseRefusal|nil refusal
+function Query.RequestMoreBrowse(owner)
+	if not Api.Has("RequestMoreBrowseResults") then
+		return false
+	end
+	local gateKind = "browse"
+	if owner == "sniper" then
+		gateKind = "sniper"
+	elseif owner == "pagescan" then
+		gateKind = "refresh"
+	end
+	local gateOk, refusal = Gate.CanSend(gateKind)
+	if not gateOk then
+		return false, refusal
+	end
+	return Api.RequestMoreBrowseResults(owner) == true, nil
 end
 
 --- Item keys one price refresh batch carries: the limit of one SearchForItemKeys request.
@@ -307,7 +594,7 @@ function Query.SearchItemKeys(itemKeys)
 	end
 	local ok = Api.SearchForItemKeys(itemKeys, { { sortOrder = Api.SortOrderBuyout(), reverseSort = false } })
 	if ok then
-		NoteBrowseSent()
+		NoteBrowseSent(itemKeys)
 	end
 	return ok
 end
@@ -320,7 +607,7 @@ Query.OWNED_RETRY_SECONDS = 0.5
 --- Seconds a pending owned list request may wait before it is given up.
 Query.OWNED_RETRY_TIMEOUT_SECONDS = 15
 
-local ownedPending = nil -- { reason, since, attempts }
+local ownedPending = nil -- { reason, since, attempts, background }
 local ownedTimerArmed = false
 local SendOwned
 
@@ -347,7 +634,8 @@ local function ArmOwnedRetry()
 			return
 		end
 		-- The gate is asked (and logs its refusal) only once the client looks ready and no purchase holds the throttle.
-		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() then
+		-- A background request also lets every waiting request go first.
+		if Gate.IsBusy() or Gate.IsPurchaseHeld() or not Gate.IsReadyToSend() or (p.background and Gate.HasWaitingUser()) then
 			ArmOwnedRetry()
 			return
 		end
@@ -387,13 +675,25 @@ SendOwned = function(reason, pending)
 end
 
 ---@param reason string|nil why the list is asked for (logged)
+---@param opts table|nil { background = true }: a request nobody asked for; it never goes out at once and waits behind the player
 ---@return boolean ok  true when the request went out now; false when it is unavailable, refused or waits
-function Query.QueryOwned(reason)
+function Query.QueryOwned(reason, opts)
 	if not Api.Has("QueryOwnedAuctions") then
 		Agio.Log("warn", LOG, "owned.query.unavailable", "Owned auctions cannot be requested: the client has no QueryOwnedAuctions", {
 			reason = reason,
 		})
 		return false
+	end
+	if opts and opts.background then
+		-- A request already waiting brings the same list.
+		if not ownedPending then
+			ownedPending = { reason = reason, since = Clock(), attempts = 0, background = true }
+			ArmOwnedRetry()
+		end
+		return false
+	end
+	if ownedPending then
+		ownedPending.background = nil
 	end
 	return SendOwned(reason, ownedPending)
 end
@@ -402,6 +702,12 @@ end
 ---@return boolean
 function Query.IsOwnedPending()
 	return ownedPending ~= nil
+end
+
+--- Offline tests: forgets a waiting owned list request and its timer.
+function Query.ResetOwnedForTests()
+	ownedPending = nil
+	ownedTimerArmed = false
 end
 
 if Agio.Events and Agio.Events.On then
@@ -553,8 +859,9 @@ end
 ---@param entry table
 ---@param prices table<string, number>
 ---@param recorded string[]
+---@param alertEntries table[]|nil collected only when price alerts are active
 ---@return TWBrowseItem|nil
-local function BrowseItemOf(entry, prices, recorded)
+local function BrowseItemOf(entry, prices, recorded, alertEntries)
 	local key = entry.itemKey
 	if type(key) ~= "table" or not key.itemID then
 		return nil
@@ -564,6 +871,18 @@ local function BrowseItemOf(entry, prices, recorded)
 	local minPrice = tonumber(entry.minPrice) or 0
 	if minPrice > 0 then
 		prices[keyStr] = minPrice
+		if alertEntries and Agio.MODULES.BuyAlerts.Wants(key.itemID) then
+			-- false is another variant; nil is a base level not known yet: neither is judged.
+			if Agio.ItemKey.IsBaseVariant(key) then
+				local isOwner = not Api.IsSecret(entry.containsOwnerItem) and entry.containsOwnerItem == true
+				alertEntries[#alertEntries + 1] = {
+					id = key.itemID,
+					itemKey = key,
+					minPrice = minPrice,
+					isOwner = isOwner,
+				}
+			end
+		end
 	end
 
 	-- Another house open (the neutral one): its browse keeps only the last known price (Core/HouseLatest.lua); the
@@ -601,15 +920,30 @@ local function BrowseItemOf(entry, prices, recorded)
 	return (Agio.Contracts and Agio.Contracts.MakeItem) and Agio.Contracts.MakeItem(rawItem) or rawItem
 end
 
+local function ActiveAlerts()
+	local alerts = Agio.MODULES and Agio.MODULES.BuyAlerts
+	if alerts and type(alerts.HasAlerts) == "function" and alerts.HasAlerts() then
+		return alerts
+	end
+	return nil
+end
+
 --- Ends a browse answer: one HouseLatest notice for the readings the house stored, and one price event for the open windows.
 ---@param prices table<string, number>
 ---@param recorded string[]
-local function FinishBrowseItems(prices, recorded)
+---@param alertEntries table[]|nil
+local function FinishBrowseItems(prices, recorded, alertEntries)
 	if #recorded > 0 and Agio.HouseLatest then
 		Agio.HouseLatest.Notify(Agio.AH.GetOpenHouseKey(), recorded, "browse")
 	end
 	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
 	Agio.PriceFeed.Publish(prices, "browse")
+	if alertEntries and #alertEntries > 0 then
+		local alerts = ActiveAlerts()
+		if alerts and type(alerts.CheckBrowse) == "function" then
+			alerts.CheckBrowse(alertEntries)
+		end
+	end
 end
 
 ---@return TWBrowseItem[]
@@ -623,13 +957,14 @@ function Query.GetBrowseItems()
 	local recorded = {}
 	-- The live price of every item with stock, for the open windows (Agio.PriceFeed).
 	local prices = {}
+	local alertEntries = ActiveAlerts() and {} or nil
 	for i = 1, #raw do
-		local item = BrowseItemOf(raw[i], prices, recorded)
+		local item = BrowseItemOf(raw[i], prices, recorded, alertEntries)
 		if item then
 			out[#out + 1] = item
 		end
 	end
-	FinishBrowseItems(prices, recorded)
+	FinishBrowseItems(prices, recorded, alertEntries)
 	return out
 end
 
@@ -645,7 +980,8 @@ function Query.BeginBrowseAnswer(from)
 		return nil
 	end
 	local pos = math.max(0, math.min(#raw, math.floor(tonumber(from) or 0)))
-	return { raw = raw, pos = pos, items = {}, prices = {}, recorded = {}, full = Api.HasFullBrowseResults() == true }
+	local alertEntries = ActiveAlerts() and {} or nil
+	return { raw = raw, pos = pos, items = {}, prices = {}, recorded = {}, alertEntries = alertEntries, full = Api.HasFullBrowseResults() == true }
 end
 
 --- Converts the next entries of a session: at most `maxEntries` of them and about `maxMs` milliseconds per call.
@@ -659,7 +995,7 @@ function Query.StepBrowseAnswer(session, maxEntries, maxMs)
 	local n = 0
 	while session.pos < #raw do
 		session.pos = session.pos + 1
-		local item = BrowseItemOf(raw[session.pos], session.prices, session.recorded)
+		local item = BrowseItemOf(raw[session.pos], session.prices, session.recorded, session.alertEntries)
 		if item then
 			session.items[#session.items + 1] = item
 		end
@@ -675,7 +1011,7 @@ end
 ---@param session table
 ---@return TWBrowseItem[] items
 function Query.EndBrowseAnswer(session)
-	FinishBrowseItems(session.prices, session.recorded)
+	FinishBrowseItems(session.prices, session.recorded, session.alertEntries)
 	return session.items
 end
 
@@ -967,6 +1303,62 @@ local function StorePrice(keyStr, copper)
 	Agio.History365.RecordLiveMin(keyStr, copper)
 end
 
+--- Cheapest unit price offered by another player for the exact base item (no variant suffix/level).
+--- Skips the player's own auctions and other variants. Returns 0 when none is found.
+---@param itemKey table|nil
+---@param itemID number|nil
+---@return number copper
+local function CheapestNonOwnerOfAnswer(itemKey, itemID)
+	if itemID then
+		if not Api.CanReadCommodityResults() then
+			return 0
+		end
+		local n = SafeNum(Api.GetNumCommoditySearchResults(itemID)) or 0
+		for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+			local r = Api.GetCommoditySearchResultInfo(itemID, i)
+			if r then
+				local unit = SafeNum(r.unitPrice) or 0
+				if unit > 0 then
+					local qty = SafeNum(r.quantity) or 0
+					local owned = SafeNum(r.numOwnerItems) or 0
+					local isOwner = SafeBool(r.containsOwnerItem)
+					local hasOther = (not isOwner) or (qty > owned and owned > 0)
+					if hasOther then
+						return unit
+					end
+				end
+			end
+		end
+		return 0
+	end
+	if type(itemKey) ~= "table" or not Api.CanReadItemResults() then
+		return 0
+	end
+	if not Agio.ItemKey.IsBaseVariant(itemKey) then
+		return 0
+	end
+	local n = SafeNum(Api.GetNumItemSearchResults(itemKey)) or 0
+	local maxStack = MaxStackFor(itemKey.itemID)
+	for i = 1, math.min(n, CHEAPEST_MAX_ROWS) do
+		local r = Api.GetItemSearchResultInfo(itemKey, i)
+		if r and not SafeBool(r.containsOwnerItem) then
+			local rowKey = r.itemKey
+			local sameVariant = (type(rowKey) ~= "table") or Agio.ItemKey.IsBaseVariant(rowKey) == true
+			if sameVariant then
+				local buyout = SafeNum(r.buyoutAmount) or SafeNum(r.buyoutPrice) or 0
+				if buyout > 0 then
+					if tonumber(maxStack) == 1 then
+						return buyout
+					end
+					local qty = SafeNum(r.quantity) or 1
+					return math.floor(buyout / math.max(1, qty))
+				end
+			end
+		end
+	end
+	return 0
+end
+
 --- The central recorder of the item search answers. It runs once per answer, from the event of the answer, whichever window asked
 --- for it and whichever item is selected: `keyStr` and `itemKey` (or `itemID` for a commodity) name the event's own item. An answer
 --- with no priced offer stores nothing here: an absence is recorded only by the caller that knows the empty answer is the item's
@@ -984,6 +1376,16 @@ local function RecordItemAnswer(keyStr, itemKey, itemID)
 	StorePrice(keyStr, copper)
 	-- The open windows that use the item are told once the stores hold the reading.
 	Agio.PriceFeed.Publish({ [keyStr] = copper }, "search")
+	local alerts = ActiveAlerts()
+	if alerts and type(alerts.CheckSearch) == "function" then
+		local id = itemID or (itemKey and tonumber(itemKey.itemID))
+		if id and id > 0 and alerts.Wants(id) then
+			local otherCopper = CheapestNonOwnerOfAnswer(itemKey, itemID)
+			if otherCopper > 0 then
+				alerts.CheckSearch(id, otherCopper, false)
+			end
+		end
+	end
 	Agio.Log("debug", LOG, "search.answer.stored", "Cheapest unit price of a search answer stored", {
 		key = keyStr, copper = copper, commodity = itemID ~= nil,
 	})
@@ -1088,14 +1490,16 @@ if Agio.Events and Agio.Events.RegisterWoWEvent then
 end
 
 --- Reads the live auction row behind an offer at click time. Legacy first (`GetAuctionItemInfo("list", index)`), then
---- the 16001 search result, then a scan by auctionID. Returns nil when the row cannot be proven to still exist: a
---- purchase is never sent blind.
+--- the 16001 search result, then a scan by auctionID. Returns `row, true` when proven to still exist; returns `nil, true`
+--- when results are complete and the row is gone; returns `nil, false` when results are incomplete or unavailable and the
+--- row could not be confirmed. A purchase is never sent blind.
 ---@param offer table|nil
 ---@param itemKey any
 ---@return { auctionID: number|nil, itemID: number|nil, quantity: number|nil, buyoutAmount: number|nil }|nil row
+---@return boolean complete
 function Query.GetLiveAuctionRow(offer, itemKey)
 	if type(offer) ~= "table" then
-		return nil
+		return nil, false
 	end
 	local index = tonumber(offer.searchIndex)
 	local itemID = tonumber(offer.itemID)
@@ -1113,12 +1517,12 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 		-- The legacy index is a browse-list index: only trust it when the row proves it is the same item.
 		-- Without a matching item id we fall through to the search-result row.
 		if row and row.buyoutAmount and row.buyoutAmount > 0 and itemID and row.itemID == itemID then
-			return { auctionID = nil, itemID = row.itemID, quantity = row.quantity, buyoutAmount = row.buyoutAmount }
+			return { auctionID = nil, itemID = row.itemID, quantity = row.quantity, buyoutAmount = row.buyoutAmount }, true
 		end
 	end
 
 	if not Api.IsAvailable() then
-		return nil
+		return nil, false
 	end
 	local function ToLiveRow(r, rid)
 		return {
@@ -1136,20 +1540,23 @@ function Query.GetLiveAuctionRow(offer, itemKey)
 			-- A rotated index returns another auction: never verify against it, fall through to the scan by
 			-- auctionID so a genuine row elsewhere is still found.
 			if rid == nil or rid == tonumber(offer.auctionID) then
-				return ToLiveRow(r, rid)
+				return ToLiveRow(r, rid), true
 			end
 		end
 	end
 	if Api.CanReadItemResults() and type(key) == "table" and tonumber(offer.auctionID) then
 		local n = tonumber(Api.GetNumItemSearchResults(key)) or 0
-		for i = 1, math.min(n, 80) do
+		for i = 1, n do
 			local r = Api.GetItemSearchResultInfo(key, i)
 			if r and (not Api.IsSecret(r.auctionID)) and tonumber(r.auctionID) == tonumber(offer.auctionID) then
-				return ToLiveRow(r, tonumber(r.auctionID))
+				return ToLiveRow(r, tonumber(r.auctionID)), true
 			end
 		end
 	end
-	return nil
+	local complete = type(key) == "table"
+		and type(Api.HasFullItemSearchResults) == "function"
+		and Api.HasFullItemSearchResults(key) == true
+	return nil, complete
 end
 
 -- ---------------------------------------------------------------------------

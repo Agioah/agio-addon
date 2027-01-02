@@ -19,6 +19,8 @@
 ---@field AuctionatorBridge unknown
 ---@field AuctionMail AgioAuctionMail
 ---@field AuctionScanner AgioAuctionScanner
+---@field FullScanReady AgioFullScanReady
+---@field PriceNotice AgioPriceNotice
 ---@field CalcAHFee function
 ---@field CalcAHNet function
 ---@field Characters AgioCharacters
@@ -55,6 +57,7 @@
 ---@field HistoryStore AgioHistoryStore
 ---@field HistoryWanted AgioHistoryWanted
 ---@field HouseLatest AgioHouseLatest
+---@field Imports table|nil
 ---@field UsualPrice AgioUsualPrice
 ---@field Inventory AgioInventory
 ---@field InventoryCapture unknown
@@ -81,7 +84,11 @@
 ---@field lua unknown
 ---@field MarketProvider AgioMarketProvider
 ---@field PackedRow AgioPackedRow
+---@field PriceRows AgioPriceRows
 ---@field Pricebook AgioPricebook
+---@field SavedPrices AgioSavedPrices
+---@field PriceDates AgioPriceDates
+---@field FrameJobs AgioFrameJobs
 ---@field WebPrices AgioWebPrices
 ---@field moduleRegistry AgioModuleRegistry
 ---@field ErrorReport AgioErrorReport
@@ -242,6 +249,7 @@ Agio = nil
 ---@field SetBrowse fun(on: boolean): boolean
 
 ---@class AgioAHPostLedger
+---@field DropHeldCancel function
 ---@field DropHeldPost function
 ---@field GetKnownDeposit function
 ---@field HoldCancel function
@@ -261,9 +269,11 @@ Agio = nil
 ---@class AgioDealsModel
 ---@field Availability function
 ---@field DEFAULT_SORT unknown
+---@field DEPOSIT_HOURS integer
 ---@field DirectionReady function
 ---@field Directions function
 ---@field EnabledDirections function
+---@field EstimateDeposit fun(row: table|nil, destHouse: string|nil): number|nil
 ---@field Filter function
 ---@field OpenDirection function
 ---@field OpenKind function
@@ -287,8 +297,19 @@ Agio = nil
 ---@field COOLDOWN_SEC unknown
 ---@field GetFullScanStatus function
 ---@field StartFullScan function
+---@field StartPageScan function
+---@field StopPageScan function
+---@field SetDebugRowHook function
+---@field SetOfferPageScanForTests function
 ---@field StartPassiveScan unknown
 ---@field TIMEOUT_SEC unknown
+
+---@class AgioFullScanReady
+---@field Arm fun(readyAt: number)
+---@field ResetForTests function
+
+---@class AgioPriceNotice
+---@field ResetForTests function
 
 ---@class AgioCharacters
 ---@field AccountingKey function
@@ -452,6 +473,7 @@ Agio = nil
 ---@field goldDaily table
 ---@field goldMoves table
 ---@field houseFullScan table
+---@field fullScanReadyAt number|nil
 ---@field houseLatest table
 ---@field inventory AgioDbInventory
 ---@field items table
@@ -824,7 +846,9 @@ Agio = nil
 ---@class AgioItemKey
 ---@field GenericLabel function
 ---@field GetName function
+---@field IsBaseVariant fun(key: table): boolean|nil
 ---@field IsPlaceholderName function
+---@field LinkSuffix fun(link: string|nil): number|nil
 ---@field Normalize function
 ---@field NormalizeAccounting function
 ---@field NumberLabel function
@@ -975,6 +999,7 @@ Agio = nil
 ---@field MAX_GOLD unknown
 ---@field MAX_SUBUNIT unknown
 ---@field NetAfterCut function
+---@field PostingNet fun(unitPrice: number, qty?: number, cutPct?: number): number, number
 ---@field PlayerCopper function
 ---@field ReadTypedAmount function
 ---@field ToParts function
@@ -1046,6 +1071,23 @@ Agio = nil
 ---@class AgioPrewarm
 ---@field Run function
 
+---@class AgioPriceRows
+---@field Pack fun(data: table, columns: integer, step: fun()): table|nil, string|nil
+---@field PackHistory fun(items: table, step: fun()): table|nil, string|nil
+---@field Get fun(rows: table, id: number, suffix: number|nil, columns: integer): table|nil
+---@field Field fun(rows: table, id: number, pos: integer): number|string|nil
+---@field Largest fun(rows: table, pos: integer): number|nil
+---@field ItemIds fun(rows: table): integer[]
+---@field Count fun(rows: any): integer
+---@field HasAny fun(rows: any): boolean
+---@field IsPacked fun(rows: any): boolean
+---@field Points fun(items: table, id: number|nil): table|nil
+---@field DecodeHistory fun(text: any): table|nil
+---@field Check fun(rows: any, columns: integer|nil): boolean, string|nil
+---@field Same fun(raw: table, packed: table, columns: integer|nil, step: fun()): boolean
+---@field Clear fun()
+---@field DebugTable fun(): table
+
 ---@class AgioPackedRow
 ---@field Cached fun(row: any, ncols: integer|nil): table|nil
 ---@field Clear fun()
@@ -1055,8 +1097,29 @@ Agio = nil
 
 ---@class AgioPricebook
 ---@field Get fun(kind: string): table|nil
+---@field Origin fun(kind: string): string|nil
 ---@field ResetForTests fun()
----@field Set fun(kind: string, tbl: any): boolean
+---@field Set fun(kind: string, tbl: any, info: { origin: string|nil, date: string|number|nil, ms: number|nil }|nil): boolean
+
+---@class AgioSavedPrices
+---@field KEEP_HISTORY boolean
+---@field KEEP_OTHER_REALMS boolean
+---@field MAX_CONSTANTS integer
+---@field Offer fun(folder: string, ns: table, fields: table<string, string>)
+---@field Settle fun(folder: string): boolean
+---@field ResetForTests fun()
+
+---@class AgioPriceDates
+---@field DayOfIso fun(text: any): number|nil
+---@field IsNewer fun(a: AgioPriceDate, b: AgioPriceDate): boolean
+
+---@class AgioFrameJobQueue
+---@field Pace fun()
+---@field Start fun(name: string, body: fun(), onDone: (fun(stats: AgioFrameJobStats))|nil, valid: (fun(): boolean)|nil, onAbort: fun()|nil)
+---@field Reset fun()
+
+---@class AgioFrameJobs
+---@field New fun(opts: { log: string, budgetMs: number, pauseInCombat: boolean|nil }): AgioFrameJobQueue
 
 ---@class AgioWebPrices
 ---@field SCHEMA string
@@ -1066,7 +1129,7 @@ Agio = nil
 ---@field GetHouse fun(faction: string|nil): table|nil
 ---@field HasHouse fun(faction: string|nil): boolean
 ---@field HasAnyHouse fun(): boolean
----@field ReadItem fun(faction: string|nil, itemKey: string|number|table): table|nil
+---@field ReadItem fun(faction: string|nil, itemKey: string|number|table, exact?: boolean|nil): table|nil
 ---@field ReadSalesPerDay fun(faction: string|nil, itemId: integer|string): number|nil
 ---@field GetItemIds fun(faction: string|nil): integer[]
 ---@field GetAsOfHour fun(faction: string|nil): number|nil
@@ -1093,6 +1156,17 @@ Agio = nil
 ---@field HasBisSyncList fun(): boolean
 ---@field GetCostValue function
 ---@field GetDemand function
+---@field IsSlowSeller fun(salesPerDay: number|nil): boolean
+---@field SLOW_SALES_PER_DAY number
+---@field BEST_TIME_MIN_DAYS integer
+---@field BEST_TIME_MIN_HOUR_DAYS integer
+---@field BEST_TIME_MIN_WEEKDAY_DATES integer
+---@field BEST_TIME_MIN_SPREAD_PCT number
+---@field GetBestTime fun(itemKey: string|number|table, nowDay: number|nil, nowHour: number|nil): table
+---@field OWN_SALES_DAYS integer
+---@field OWN_SALES_MIN_COUNT integer
+---@field RegisterOwnSalesReader fun(reader: (fun(fromDay: integer, toDay: integer): table[]|nil)|nil)
+---@field GetOwnSalesPerDay fun(itemKey: string|number|table, nowSec: number|nil): number|nil, integer
 ---@field GetHouseItemKeys function
 ---@field GetHousePrices function
 ---@field GetHouseQuote function
@@ -1181,6 +1255,11 @@ Agio = nil
 ---@field Step function
 ---@field Teardown function
 ---@field Text function
+---@field CompareStackable function
+---@field RunStackableCheck function
+---@field STACKABLE_ITEMS table
+---@field StartStackableCapture function
+---@field StopStackableCapture function
 ---@field Window unknown
 
 ---@class AgioQAFlatColours
@@ -1190,6 +1269,7 @@ Agio = nil
 
 ---@class AgioQAPrototype
 ---@field CanScale fun(): boolean
+---@field Copy fun(v: any): any
 ---@field Enter fun(swap: fun(owner: table, key: string, value: any)): integer
 ---@field Fit fun(frame: table)
 ---@field Restore fun()
@@ -1233,6 +1313,7 @@ Agio = nil
 ---@field Create function
 ---@field Fit function
 ---@field FitButton function
+---@field FontOffset fun(): number
 ---@field Measure function
 ---@field OnFontsChanged function
 ---@field Refresh function
@@ -1308,6 +1389,7 @@ Agio = nil
 ---@field T fun(namespace: string, key: string, ...: unknown): string
 
 ---@class AgioSync
+---@field StatusTime fun(status: table): number
 ---@field IsPresent function
 ---@field OnFeatureChange function
 ---@field State function
@@ -1319,6 +1401,7 @@ Agio = nil
 ---@field AccentKey fun(): string
 ---@field ActiveKey fun(): string
 ---@field Button table
+---@field Cards table the card of a choice (Theme/Components/Cards.lua)
 ---@field Choice table
 ---@field Color fun(tex: Texture, key: string, r?: number|table, g?: number, b?: number, a?: number)
 ---@field Column table
