@@ -345,10 +345,61 @@ function Api.SortOrderBuyout()
 	return (_G.Enum and _G.Enum.AuctionHouseSortOrder and _G.Enum.AuctionHouseSortOrder.Buyout) or 4
 end
 
+-- Every request that replaces or extends the client's browse results. The page reading of the scanner owns those results only
+-- until another one goes out (Api.OnBrowseSent).
+local BROWSE_REQUESTS = { "SendBrowseQuery", "SearchForItemKeys", "RequestMoreBrowseResults" }
+local browseListeners = {}
+local browseHookedOn = nil -- the C_AuctionHouse table that carries the hooks
+local browseSending = false -- true while Agio itself sends one: the hooks report the requests of others only
+
+local function NotifyBrowseSent(name, owner)
+	for i = 1, #browseListeners do
+		Agio.SafeCall(LOG, "browse.sent.listener", browseListeners[i], name, owner)
+	end
+end
+
+local function SendBrowse(name, ctx, owner, ...)
+	browseSending = true
+	local ok = Call(name, ctx, ...)
+	browseSending = false
+	if ok then
+		NotifyBrowseSent(name, owner or "agio")
+	end
+	return ok
+end
+
+--- Calls fn(request, owner) after every browse request the client took. `owner` is the one its sender gave, "agio" when it gave
+--- none, and "other_addon" for a request that Agio did not send (secure hooks, installed once).
+---@param fn fun(request: string, owner: string)
+function Api.OnBrowseSent(fn)
+	local known = false
+	for i = 1, #browseListeners do
+		known = known or browseListeners[i] == fn
+	end
+	if not known then
+		browseListeners[#browseListeners + 1] = fn
+	end
+	if browseHookedOn == _G.C_AuctionHouse or type(_G.hooksecurefunc) ~= "function" then
+		return
+	end
+	browseHookedOn = _G.C_AuctionHouse
+	for i = 1, #BROWSE_REQUESTS do
+		local name = BROWSE_REQUESTS[i]
+		if Api.Has(name) then
+			_G.hooksecurefunc(_G.C_AuctionHouse, name, function()
+				if not browseSending then
+					NotifyBrowseSent(name, "other_addon")
+				end
+			end)
+		end
+	end
+end
+
 ---@param query AuctionHouseBrowseQuery
+---@param owner string|nil who sends it (Api.OnBrowseSent)
 ---@return boolean ok
-function Api.SendBrowseQuery(query)
-	return (Call("SendBrowseQuery", "browse", query))
+function Api.SendBrowseQuery(query, owner)
+	return SendBrowse("SendBrowseQuery", "browse", owner, query)
 end
 
 ---@param itemKey table
@@ -363,7 +414,7 @@ end
 ---@param sorts table[]
 ---@return boolean ok
 function Api.SearchForItemKeys(itemKeys, sorts)
-	return (Call("SearchForItemKeys", "searchItemKeys", itemKeys, sorts))
+	return SendBrowse("SearchForItemKeys", "searchItemKeys", nil, itemKeys, sorts)
 end
 
 ---@return BrowseResultInfo[]|nil
@@ -506,9 +557,10 @@ function Api.HasSearchResults(itemKey)
 	return nil
 end
 
+---@param owner string|nil who sends it (Api.OnBrowseSent)
 ---@return boolean ok
-function Api.RequestMoreBrowseResults()
-	return (Call("RequestMoreBrowseResults", "browse.more"))
+function Api.RequestMoreBrowseResults(owner)
+	return SendBrowse("RequestMoreBrowseResults", "browse.more", owner)
 end
 
 -- Full Scan (replicate): the whole auction list in one download.

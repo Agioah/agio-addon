@@ -215,6 +215,8 @@ if Agio.Strings and Agio.Strings.Register then
 		t_toast_cancel_blocked = { es = "Aviso: cancelación bloqueada", en = "Toast: cancel blocked" },
 		t_toast_stale_quote = { es = "Aviso: cotización no válida", en = "Toast: stale quote" },
 		t_toast_row_unconfirmed = { es = "Aviso: oferta sin confirmar", en = "Toast: unconfirmed offer" },
+		t_toast_search_unanswered_one = { es = "Aviso: búsqueda con un objeto sin respuesta", en = "Toast: search with one item unanswered" },
+		t_toast_search_unanswered_many = { es = "Aviso: búsqueda con objetos sin respuesta", en = "Toast: search with items unanswered" },
 		toast_info_text = { es = "Aviso de ejemplo: información.", en = "Sample toast: information." },
 		toast_success_text = { es = "Aviso de ejemplo: éxito.", en = "Sample toast: success." },
 		toast_warn_text = { es = "Aviso de ejemplo: advertencia.", en = "Sample toast: warning." },
@@ -295,5 +297,25 @@ if Agio.Strings and Agio.Strings.Register then
 		t_disenchant_bags_full = { es = "Desencantar: bolsas llenas", en = "Disenchant: bags full" },
 		t_disenchant_loot_open = { es = "Desencantar: botín abierto", en = "Disenchant: loot open" },
 		t_disenchant_casting = { es = "Desencantar: lanzando hechizo", en = "Disenchant: cast in progress" },
+		t_fullscan_continue_closed = {
+			es = "Full Scan: Continuar tras cierre de la subasta",
+			en = "Full Scan: Continue after Auction House closed",
+		},
+		t_fullscan_continue_timeout = {
+			es = "Full Scan: Continuar tras falta de respuesta, con el turno gastado",
+			en = "Full Scan: Continue after no answer, with the turn spent",
+		},
+		t_fullscan_timeout_free_turn = {
+			es = "Full Scan: sin respuesta y con el turno libre",
+			en = "Full Scan: no answer, with the turn free",
+		},
+		t_fullscan_continue_pages = {
+			es = "Full Scan: Continuar tras una lectura por páginas incompleta",
+			en = "Full Scan: Continue after an incomplete page scan",
+		},
+		t_fullscan_page_reading = {
+			es = "Full Scan: leyendo por páginas",
+			en = "Full Scan: reading by pages",
+		},
 	})
 end

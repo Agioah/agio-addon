@@ -54,8 +54,8 @@ local debugGetInfo = debug and debug.getinfo
 
 -- AGIO_TEST_EXTRA (comma-separated full paths) also loads test files kept outside the repository.
 -- AGIO_TEST_PART=<i>/<n> runs one part of the suite (tests/shards.lua); AGIO_TEST_SLOW_LIST=<file> writes the list of slow
--- tests that shares them out. Read here: the sandbox seals os and io later.
-local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), extra = os.getenv("AGIO_TEST_EXTRA") or "", skipped = 0 }
+-- tests that shares them out. AGIO_ORDER_SEEDS=<first>-<last> plays other orders in tests/search_integration.lua. Read here: the sandbox seals os and io later.
+local Parts = { shards = assert(loadfile("../tests/shards.lua"))(), liveFrames = assert(loadfile("../tests/live_frames.lua"))(), listFile = os.getenv("AGIO_TEST_SLOW_LIST"), extra = os.getenv("AGIO_TEST_EXTRA") or "", orderSeeds = os.getenv("AGIO_ORDER_SEEDS"), skipped = 0 }
 do
 	local part, count = (os.getenv("AGIO_TEST_PART") or ""):match("^(%d+)/(%d+)$")
 	if part then
@@ -456,6 +456,7 @@ assert(loadfile("Agio_AH/Modules/SearchTiming.lua"))()
 assert(loadfile("Agio_AH/Modules/TopSellers.lua"))()
 assert(loadfile("Agio_AH/Modules/BrowseIndex.lua"))()
 assert(loadfile("Agio_AH/Modules/KnownBrowse.lua"))()
+assert(loadfile("Agio_AH/Modules/SearchBatches.lua"))()
 assert(loadfile("Agio_Professions/Data/RecipeItems.lua"))()
 assert(loadfile("Agio_Professions/Data/EnchantTargets.lua"))()
 assert(loadfile("Agio_Professions/Modules/CraftProfit.lua"))()
@@ -582,6 +583,7 @@ assert(loadfile("../tests/quick_buy_list_dock.lua"))()(Test, AssertEq, AssertTru
 assert(loadfile("../tests/quick_buy_suggest_resize.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/font_glyphs.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadfile("../tests/quick_buy_list_fixes.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadfile("../tests/page_reading.lua"))()(Test, AssertEq, AssertTrue)
 Agio.UI.AHFrame.OpenBrowse = realOpenBrowse
 -- Loaded before Sandbox.Seal(): the guards read the addon sources with io.
 assert(loadfile("../tests/ah_buy_modes.lua"))()(Test, AssertEq, AssertTrue)
@@ -5010,7 +5012,7 @@ end
 assert(loadFile("../tests/web_prices.lua"))()(Test, AssertEq, AssertTrue, loadFile)
 assert(loadFile("../tests/market_marks.lua"))()(Test, AssertEq, AssertTrue)
 assert(loadFile("../tests/ah_quick_search.lua"))()(Test, AssertEq, AssertTrue, loadFile)
-assert(loadFile("../tests/search_integration.lua"))()(Test, AssertEq, AssertTrue)
+assert(loadFile("../tests/search_integration.lua"))()(Test, AssertEq, AssertTrue, Parts.orderSeeds)
 assert(loadFile("../tests/buy_alerts_visit.lua"))()(Test, AssertEq, AssertTrue)
 -- The references are resolved against the core as it loads: no history store left by a test.
 _G.AgioHistoryStore = nil

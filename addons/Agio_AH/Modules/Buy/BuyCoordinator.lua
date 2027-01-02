@@ -406,8 +406,14 @@ local function ConfirmQuote(q, feedback)
 		-- The list on screen is out of date (R blinks) before the player is told the quote is stale.
 		Agio.AH.Buy.MarkListStale(Refusal.STALE_QUOTE)
 		ShowRefusal(Refusal.STALE_QUOTE)
-		-- The row's click ends here (nothing bought), so its attempt is never left open. STALE_QUOTE lets the Sniper
-		-- recheck the item live instead of dropping the row as permanently gone.
+		-- End any attempts still waiting for this stale quote, or notify the quote's opener directly
+		-- when Reset/CancelPendingCommodity already drained attemptEnds with CANCELLED.
+		if attemptEnds[q.key] then
+			EndAttempt(q.key, false, Refusal.STALE_QUOTE)
+		elseif q.onEnd then
+			EndClick(q.onEnd, false, Refusal.STALE_QUOTE)
+		end
+		-- The row's click ends here (nothing bought), so its attempt is never left open.
 		EndClick(onEnd, false, Refusal.STALE_QUOTE)
 		return
 	end
@@ -600,6 +606,7 @@ local function RequestCommodity(item, offer, radar, onDone, qty, onEnd, mode, as
 			local q = {
 				kind = "commodity", key = key, item = item, offer = offer, qty = qty, total = totalPrice, startedAt = startedAt,
 				prompt = decision.prompt, warning = decision.warning, mode = mode, savedMode = SavedMode(), onDone = onDone,
+				onEnd = onEnd,
 			}
 			quote = q
 			Agio.Log("info", LOG, "quote.ready", "Commodity quote ready, waiting for the confirmation", {

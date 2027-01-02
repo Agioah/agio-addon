@@ -1021,7 +1021,7 @@ end
 -- Optional external desktop-app fallback (TradeSkillMaster_AppHelper / TSM_API)
 -- ---------------------------------------------------------------------------
 -- Agio Sync always wins when it has a price for an item. When Sync lacks an item, this adapter reads the data of
--- TradeSkillMaster_AppHelper, then the TSM_API surface. The AppHelper file loads before the login and carries every house
+-- TradeSkillMaster_AppHelper; the prices of the TSM_API surface enter only through Agio.Imports (#230). The AppHelper file loads before the login and carries every house
 -- of the region, so its blocks wait in extBlocks until the character's house is known; only that house is parsed. The blocks
 -- of the other faction's house wait until that house is asked for. The file has no neutral house.
 
@@ -1051,14 +1051,8 @@ local EXT_REALM_TAGS = {
 	AUCTIONDB_NON_COMMODITY_HISTORICAL = true,
 }
 
--- Prices of a region-wide house, named after the region ("Forever-US").
-local EXT_COMMODITY_TAGS = {
-	AUCTIONDB_COMMODITY_DATA = true,
-	AUCTIONDB_COMMODITY_SCAN_STAT = true,
-	AUCTIONDB_COMMODITY_HISTORICAL = true,
-}
-
--- Demand of the region. The blocks with the region's average prices are not read: they are not the price of any house.
+-- Demand of the region ("Forever-US"). The region's commodity prices and averages are not read: they are not the price of any
+-- house, nor its date.
 local EXT_REGION_TAGS = {
 	AUCTIONDB_REGION_SALE = true,
 }
@@ -1160,7 +1154,7 @@ local function EnsureExternal()
 			local count, downloadTime = ParseBlock(block.data, extRows)
 			rows = rows + count
 			used = used + 1
-			if count > 0 and not EXT_REGION_TAGS[block.tag] then
+			if count > 0 and isHouse then
 				extDownloadTime = math.max(extDownloadTime, downloadTime)
 			end
 		elseif isHouse and otherScope ~= nil and Fold(block.scope) == otherScope then
@@ -1188,7 +1182,7 @@ end
 ---@return boolean kept
 function Bridge.IngestExternalAppData(tag, scope, data)
 	if type(scope) ~= "string" or type(data) ~= "string"
-		or not (EXT_REALM_TAGS[tag] or EXT_COMMODITY_TAGS[tag] or EXT_REGION_TAGS[tag]) then
+		or not (EXT_REALM_TAGS[tag] or EXT_REGION_TAGS[tag]) then
 		return false
 	end
 	extBlocks[#extBlocks + 1] = { tag = tag, scope = scope, data = data }
@@ -1244,8 +1238,18 @@ local function HasExternalApi()
 	return type(root) == "table" and not root._isAgioBridge
 end
 
+-- Whether prices downloaded at that time still count: they have a date, and it is at most 14 whole days old (the limit of
+-- PriceEngine for every price that is not Agio Sync's).
+local EXT_MAX_AGE_DAYS = 14
+---@param downloadTime number
+---@return boolean
+local function IsExternalFresh(downloadTime)
+	local now = type(_G.time) == "function" and _G.time() or 0
+	return downloadTime > 0 and now - downloadTime < (EXT_MAX_AGE_DAYS + 1) * 86400
+end
+
 -- The row of one item of the file, in the shape of GetItemPrices. fromApp marks it: its age is the age of the file, so the
--- history dates it with that and not with today.
+-- history dates it with that and not with today. Prices with no date or too old are left out; the demand is no price.
 ---@param entry table|nil
 ---@param downloadTime number
 ---@return table|nil
@@ -1253,7 +1257,10 @@ local function ExternalRow(entry, downloadTime)
 	if not entry then
 		return nil
 	end
-	local priced = downloadTime > 0 and (entry.lowest or entry.typical or entry.recent or entry.longTerm)
+	if not IsExternalFresh(downloadTime) then
+		return entry.salesPerDay and { salesPerDay = entry.salesPerDay, source = "provider", fromApp = true } or nil
+	end
+	local priced = entry.lowest or entry.typical or entry.recent or entry.longTerm
 	return {
 		lowest = entry.lowest,
 		typical = entry.typical or entry.recent,
@@ -1327,55 +1334,52 @@ function Bridge.GetExternalItemKeys()
 	return out
 end
 
-local function ReadExternalApiItem(key)
-	if not HasExternalApi() then
-		return nil
-	end
-	local root = _G[EXT_SURFACE_NAME]
-	if type(root) ~= "table" or type(root.GetCustomPriceValue) ~= "function" then
-		return nil
-	end
+-- Asks the other addon's price API for some of its values of one item: one call per source. nil when the addon is not there.
+---@param key string
+---@param sources string[]
+---@return table<string, number>|nil
+local function ReadExternalApi(key, sources)
+	local root = HasExternalApi() and _G[EXT_SURFACE_NAME] or nil
 	local id = ParseExtItemID(key)
-	if not id then
+	if type(root) ~= "table" or type(root.GetCustomPriceValue) ~= "function" or not id then
 		return nil
 	end
-	local itemStr = "i:" .. tostring(id)
-	local function Query(src)
-		local ok, val = Agio.SafeCall("provider", "external.price", root.GetCustomPriceValue, src, itemStr)
-		if ok and type(val) == "number" and val > 0 then
-			return val
+	local out = {}
+	for i = 1, #sources do
+		local ok, value = Agio.SafeCall("provider", "external.price", root.GetCustomPriceValue, sources[i], "i:" .. tostring(id))
+		if ok and type(value) == "number" and value > 0 then
+			out[sources[i]] = value
 		end
-		return nil
 	end
-	local lowest = PositiveCopper(Query("DBMinBuyout"))
-	local typical = PositiveCopper(Query("DBMarket"))
-	local longTerm = PositiveCopper(Query("DBHistorical"))
-	local sold = Query("DBRegionSoldPerDay")
-	if not (lowest or typical or longTerm or sold) then
-		return nil
-	end
-	return {
-		lowest = lowest,
-		typical = typical,
-		longTerm = longTerm,
-		salesPerDay = sold,
-		source = "provider",
-		fromApp = true,
-	}
+	return out
 end
 
-local function ReadExternalItem(key)
+local EXT_PRICE_SOURCES = { "DBMinBuyout", "DBMarket" }
+local EXT_DEMAND_SOURCES = { "DBRegionSoldPerDay" }
+
+--- The other addon's prices of the character's house, for its reader in Agio_Import, which dates them. No other code reads them.
+---@param key string
+---@return table|nil { lowest, median }
+function Bridge.ReadExternalApiItem(key)
+	local values = ReadExternalApi(key, EXT_PRICE_SOURCES)
+	if not values or next(values) == nil then
+		return nil
+	end
+	return { lowest = PositiveCopper(values.DBMinBuyout), median = PositiveCopper(values.DBMarket) }
+end
+
+-- The row of the file, completed with the region's demand of the other addon when nobody else has one (`sold`: Agio Sync's).
+---@param key string
+---@param sold number|nil
+---@return table|nil
+local function ReadExternalItem(key, sold)
 	local row = ReadExternalAppItem(key)
-	if row and (row.lowest or row.typical or row.longTerm) then
+	if sold or (row and (row.lowest or row.typical or row.longTerm or row.salesPerDay)) then
 		return row
 	end
-	-- The file has no price of this house for the item (at most the region's demand): the other addon may have one.
-	local api = ReadExternalApiItem(key)
-	if not api then
-		return row and row.salesPerDay and row or nil
-	end
-	api.salesPerDay = api.salesPerDay or (row and row.salesPerDay) or nil
-	return api
+	local values = ReadExternalApi(key, EXT_DEMAND_SOURCES)
+	local demand = values and values.DBRegionSoldPerDay or nil
+	return demand and { salesPerDay = demand, source = "provider", fromApp = true } or row
 end
 
 --- Installs the TSM_API compatibility surface unless TradeSkillMaster is already loaded.
@@ -1660,7 +1664,7 @@ function Bridge.GetItemPrices(itemKey)
 		if HasPrice(web) then
 			return web
 		end
-		local app = ReadExternalItem(key)
+		local app = ReadExternalItem(key, web and web.salesPerDay)
 		if HasPrice(app) then
 			return MergeItemPrices(nil, app)
 		end
@@ -1671,7 +1675,7 @@ function Bridge.GetItemPrices(itemKey)
 		row.source = "provider"
 		return row
 	end
-	local app = ReadExternalItem(key)
+	local app = ReadExternalItem(key, row and row.salesPerDay)
 	if HasPrice(app) then
 		return MergeItemPrices(row, app)
 	end
@@ -1995,15 +1999,16 @@ function Bridge.HasWebHouse(houseKey)
 	return Agio.WebPrices ~= nil and Agio.WebPrices.HasHouse(houseKey) == true
 end
 
--- The desktop-app rows of a house with a price (the region's sales alone are no price), nil when the data does not have it.
+-- The desktop-app rows of a house, nil when the data does not have it, has no date or is too old.
 ---@param houseKey string
 ---@return table<string, table>|nil
 local function ExternalHouseRows(houseKey)
 	if IsOwnHouse(houseKey) then
 		EnsureExternal()
-		return extDownloadTime > 0 and extRows or nil
+		return IsExternalFresh(extDownloadTime) and extRows or nil
 	end
-	return (OtherHouseRows(houseKey))
+	local rows, downloadTime = OtherHouseRows(houseKey)
+	return IsExternalFresh(downloadTime) and rows or nil
 end
 
 --- Whether the desktop-app data has prices of a house.

@@ -14,6 +14,7 @@ local IMPORT_ADDON = "Agio_Import"
 Imports.SUPPORTED = {
 	{ key = "ahdb", folder = "AuctionDB", name = "AHDB" },
 	{ key = "auctionator", folder = "Auctionator", name = "Auctionator" },
+	{ key = "tradeskillmaster", folder = "TradeSkillMaster", name = "TradeSkillMaster" },
 }
 
 local BY_KEY = {}

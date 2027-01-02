@@ -307,9 +307,10 @@ end
 
 -- Units sold per day of an item: the provider's salesPerDay. nil when the provider has no value. The source is "provider".
 ---@param key string
+---@param row table|nil the provider's row of the item, when the caller has read it
 ---@return table|nil { salesPerDay, soldPerHour, source }
-local function DemandRecord(key)
-	local provider = ReadProvider(key)
+local function DemandRecord(key, row)
+	local provider = row or ReadProvider(key)
 	local sold = provider and Positive(provider.salesPerDay)
 	if sold then
 		return { salesPerDay = sold, soldPerHour = sold / 24, source = "provider" }
@@ -363,8 +364,7 @@ function PriceEngine.ProviderAgeDays()
 end
 
 -- Age in whole days of the provider row of an item (nil when unknown). A desktop-app row (fromApp) with a date is aged by
--- that date: asOfHour, else asOfDay. Any other row, and a desktop-app row with no date (the price API), is aged by the Agio
--- Sync sync (ProviderAgeDays).
+-- that date: asOfHour, else asOfDay. Any other row is aged by the Agio Sync sync (ProviderAgeDays).
 ---@param provider table|nil
 ---@param today number
 ---@return number|nil
@@ -627,7 +627,7 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 		longTerm, longTermSource = provider.longTerm, "provider"
 	end
 
-	local demand = DemandRecord(key)
+	local demand = provider and DemandRecord(key, provider) or nil
 	local salesPerDay = (demand and demand.salesPerDay) or (provider and provider.salesPerDay) or nil
 
 	-- Full-scan facts of the latest stored day: units and listings seen, real counts (no market is derived from them).

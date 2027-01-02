@@ -1909,7 +1909,9 @@ Toast("toast_success", "t_toast_success", "success", "toast_success_text")
 Toast("toast_warn", "t_toast_warn", "warn", "toast_warn_text")
 Toast("toast_error", "t_toast_error", "error", "toast_error_text")
 
-local function RefusalToast(id, name, key, kind)
+-- `namespace`: where the text is registered (the refusals by default); `...` are the values of its placeholders.
+local function RefusalToast(id, name, key, kind, namespace, ...)
+	local values = { ... }
 	Add(id, name, function(ctx)
 		if not Need(ctx, "Agio", Agio.Kit and Agio.Kit.Notify and Agio.Strings and Agio.Strings.T) then
 			return
@@ -1921,7 +1923,7 @@ local function RefusalToast(id, name, key, kind)
 		if type(Agio.Kit.ClearToasts) == "function" then
 			Agio.Kit.ClearToasts()
 		end
-		Agio.Kit.Notify(Agio.Strings.T("ahnotice", key), kind, 5)
+		Agio.Kit.Notify(Agio.Strings.T(namespace or "ahnotice", key, unpack(values)), kind, 5)
 		if type(Agio.Kit.GetVisibleToastFrame) == "function" then
 			ctx.subject(Agio.Kit.GetVisibleToastFrame())
 		end
@@ -1932,6 +1934,8 @@ RefusalToast("toast_post_blocked", "t_toast_post_blocked", "post_blocked", "erro
 RefusalToast("toast_cancel_blocked", "t_toast_cancel_blocked", "cancel_blocked", "error")
 RefusalToast("toast_stale_quote", "t_toast_stale_quote", "stale_quote", "warn")
 RefusalToast("toast_row_unconfirmed", "t_toast_row_unconfirmed", "row_unconfirmed", "warn")
+RefusalToast("toast_search_unanswered_one", "t_toast_search_unanswered_one", "search_unanswered_one", "warn", "ah")
+RefusalToast("toast_search_unanswered_many", "t_toast_search_unanswered_many", "search_unanswered_many", "warn", "ah", 50)
 
 -- The price alert toast (#222) as BuyAlerts words it: one item, or many found by one scan.
 local function AlertToast(id, name, hits)
@@ -2898,4 +2902,58 @@ end)
 
 Add("deals_deposit_unknown", "t_deals_deposit_unknown", function(ctx)
 	DealsMarkScene(ctx, "horde", 6, 47500, true)
+end)
+
+-- `ended` is the FULL_SCAN_FINISHED payload whose notice the scene shows, or nil. The turn is spent unless `freeTurn` is true.
+local function FullScanStateScene(ctx, mode, ended, freeTurn)
+	local scanner = Agio.AuctionScanner
+	local f = AHWindow(ctx)
+	if not f or not Need(ctx, "Agio", scanner and scanner.SetOfferPageScanForTests) then
+		return
+	end
+	local house = (Agio.AH and Agio.AH.GetOpenHouseKey and Agio.AH.GetOpenHouseKey()) or "horde"
+	local savedOpen = Agio.AH and Agio.AH.GetOpenHouseKey
+	if Agio.AH then
+		Agio.AH.GetOpenHouseKey = function() return house end
+	end
+	if Agio.History365 and type(Agio.History365.EnsureDB) == "function" then
+		local db = Agio.History365.EnsureDB()
+		if type(db.meta) ~= "table" then
+			db.meta = {}
+		end
+		ctx.swap(db.meta, "lastFullScanAt", freeTurn and 0 or (_G.time and _G.time() or 0) - 60)
+	end
+	scanner.SetOfferPageScanForTests(mode, house)
+	if ended and Agio.Kit and type(Agio.Kit.Notify) == "function" and Agio.UI and Agio.UI.FullScanStatus then
+		local msg, kind = Agio.UI.FullScanStatus.FinishNotice(ended)
+		if msg then
+			Agio.Kit.Notify(msg, kind)
+		end
+	end
+	ctx.onClose(function()
+		scanner.SetOfferPageScanForTests(false, house)
+		if Agio.AH then
+			Agio.AH.GetOpenHouseKey = savedOpen
+		end
+	end)
+end
+
+Add("fullscan_continue_closed", "t_fullscan_continue_closed", function(ctx)
+	FullScanStateScene(ctx, "closed")
+end)
+
+Add("fullscan_continue_timeout", "t_fullscan_continue_timeout", function(ctx)
+	FullScanStateScene(ctx, "timeout")
+end)
+
+Add("fullscan_timeout_free_turn", "t_fullscan_timeout_free_turn", function(ctx)
+	FullScanStateScene(ctx, "timeout", { outcome = "timeout" }, true)
+end)
+
+Add("fullscan_continue_pages", "t_fullscan_continue_pages", function(ctx)
+	FullScanStateScene(ctx, "pages", { outcome = "cancelled", pageScan = true, items = 300 })
+end)
+
+Add("fullscan_page_reading", "t_fullscan_page_reading", function(ctx)
+	FullScanStateScene(ctx, "reading")
 end)

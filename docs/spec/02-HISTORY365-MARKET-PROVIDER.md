@@ -314,21 +314,22 @@ Agio Sync price (see "Which row answers an item" below).
   at the first read. The other faction's house of the same ruleset is kept and parsed the first time that house is read.
 - **Which blocks count.** The blocks of the character's house, whose scope is `<ruleset>-<faction>` (for example
   `Normal-Horde`): the item prices (`AUCTIONDB_NON_COMMODITY_DATA`), the scan statistics (`AUCTIONDB_NON_COMMODITY_SCAN_STAT`)
-  and the historical averages (`AUCTIONDB_NON_COMMODITY_HISTORICAL`). The blocks of the region (scope `Forever-<region>`,
-  for example `Forever-US`) are read for the region's commodity prices (`AUCTIONDB_COMMODITY_DATA`) and the region's units sold
-  (`AUCTIONDB_REGION_SALE`). The region's average blocks are not kept. The file has no neutral house.
+  and the historical averages (`AUCTIONDB_NON_COMMODITY_HISTORICAL`). Of the region (scope `Forever-<region>`, for example
+  `Forever-US`) only the units sold are read (`AUCTIONDB_REGION_SALE`). A region block never gives the price of a house, nor its
+  date: the region's commodity prices and averages are not kept (#230). The file has no neutral house.
 - **Fields.** `minBuyout` is the lowest, `marketValue` the typical (`marketValueRecent` when the file has no market value),
   `historical` the longTerm, `numAuctions` the listings. `regionSoldPerDay` is the units sold per day, stored by the app
   times 1000: the file route divides it by 1000. A value of 0 or less is no value. A row whose item is not a plain item id (an
   item level such as `i:<id>::i<level>`, or a variant such as `p:<id>:...`) is another item and is not read.
 - **Date.** Each block has the time it was downloaded (`downloadTime`, unix seconds). Every row read from these blocks is dated
-  with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks read
-  with a price, the region's sales block excluded. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows
-  of one house share one date.
-- **Price API route.** When the file has no lowest, typical or longTerm for the item, the public price API of the app's
-  addon is asked for its lowest, market and historical values. It runs only while that addon is loaded or when a price API that
-  is not Agio's own compatibility surface exists. Its demand
-  (`DBRegionSoldPerDay`) is the API's own value, never divided. Its rows carry no date.
+  with the download time of the character's house (`GetExternalDownloadTime`): the newest `downloadTime` among the blocks of
+  that house. `asOfHour` is that time in UTC hours and `asOfDay` the UTC day. So the rows of one house share one date.
+- **Limit.** Rows with no date, or older than 14 whole days, give no price (#230). The same limit applies to the other
+  faction's house. Such a house has no desktop-app data (`HasExternalHouse`). The units sold are no price: they have no limit.
+- **Price API.** The prices of the app's addon never enter here: they come only through `Agio.Imports` (see "Prices of other
+  auction addons"). The adapter asks the API only for the units sold per day (`DBRegionSoldPerDay`, never divided), when neither
+  Agio Sync nor the file has them. It runs only while that addon is loaded or when a price API that is not Agio's own
+  compatibility surface exists.
 
 ### Which row answers an item
 
@@ -343,11 +344,9 @@ Agio Sync price (see "Which row answers an item" below).
 
 ### Age of a desktop-app row
 
-- A desktop-app row with a date is aged by that date: `asOfHour` when it has one, else `asOfDay`. Its age is the `typicalAgeDays`
+- A desktop-app row with a price always has a date and is aged by it: `asOfHour` when it has one, else `asOfDay`. Its age is the `typicalAgeDays`
   and the `lowestAgeDays` of an item that comes from it, and the 3-day freshness rule of `GetPrice` applies to it, even when Agio
   Sync is present. The age of Agio Sync is not used for such an item.
-- A row with no date (the price API route) keeps the age of the Agio Sync sync (`PriceEngine.ProviderAgeDays`).
-  Without Agio Sync that age is unknown, and the row counts as fresh while it is the only source of the item.
 
 ## Houses on demand and the own house from the active pricebook
 
@@ -404,10 +403,11 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 - **A reader that fails** (an error, or a saved format it does not know) is turned off for the session with one `warn` log
   record. The rest of Agio goes on without it.
 
-| Addon (folder)            | What is read                                                                              | House                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------- |
-| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days   | each house by its name, neutral included    |
-| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                           | the player's faction only (see below)       |
+| Addon (folder)            | What is read                                                                                                   | House                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| AHDB (`AuctionDB`)        | lowest, median and quantity: scans of up to 7 days, then one point per day for 180 days                        | each house by its name, neutral included    |
+| Auctionator (`Auctionator`) | last lowest; the lowest and the quantity of each day it keeps                                                | the player's faction only (see below)       |
+| TradeSkillMaster (`TradeSkillMaster`) | lowest and market price, with the desktop-app date | own house only, through the adapter |
 
 - **AHDB** saves `AuctionDBForeverSaved.houses["<region>-forever-<ruleset> <House>"]`. Only the house of the character's region
   and ruleset is read. A price of 0 is no price. An item with a random suffix has no imported price, because AHDB's plain item
@@ -415,6 +415,13 @@ Only addons with more than 100,000 downloads and a version for Forever are read.
 - **Auctionator** saves by the player's faction even while the neutral house is open, so its price may come from the neutral
   house. It answers for the own house only, and the row is marked `houseUncertain`. Its day starts at local midnight; the
   point is dated with the UTC day of its middle.
+- **TradeSkillMaster**: Agio is compatible with price sources and feeds on their prices. It does not adapt itself to any of
+  them. Every source goes through the same reader interface and gives a price with its date and its house; no window, text or
+  option is made for one source, and what a source offers beyond that is not read. `Agio_Import/Readers/TradeSkillMaster.lua`
+  delegates to `Agio.MarketProvider` (the boundary guarded by `tests/source_guard.lua`) and returns only the own house's
+  `lowest` (`DBMinBuyout`) and `median` (`DBMarket`) with the real desktop-app date (`GetExternalDownloadTime`). Undated rows
+  return `nil`. This is the only way in for those prices, in `GetPrice` too (#230). Agio's own compatibility surface (`_isAgioBridge`) is never read as TradeSkillMaster. Source documentation:
+  TradeSkillMaster Support Articles for `DBMinBuyout`, `DBMarket` and `GetCustomPriceValue` (see `docs/third-party-notices.md`).
 
 ### When an imported value is used
 
@@ -509,7 +516,7 @@ provider; its single adapter-access function is `ProviderAdapter`.
   1. the own house's lowest of `GetHouseQuote` (the player's last reading of the own house, else its daily record, else its
      house row), when it comes from the provider or is at most 14 days old;
   2. the provider row (Agio Sync or the desktop-app data): exact at its `asOfHour`, else at the start of its `asOfDay`, else at
-     the Agio Sync sync time when the row has no date;
+     the Agio Sync sync time when an Agio Sync row has no date;
   3. the local daily record of the last 14 days, only while the own house is not known;
   4. `pricebook_history` (<= 14 days), its hourly samples first.
 - `typical` is the first of:
@@ -529,8 +536,7 @@ Provenance fields:
 - `demandSource`: `"provider"`, or nil.
 - `lowestAgeDays`: whole days since the lowest's own time (above; today = 0).
 - `typicalAgeDays`: whole days since the typical's own sample (today = 0). For an Agio Sync row it is the days since the Agio Sync
-  sync. For a desktop-app row it is the days since its own date (see "Age of a desktop-app row"), and the Agio Sync sync when the
-  row has no date.
+  sync. For a desktop-app row it is the days since its own date (see "Age of a desktop-app row").
 - `ageDays`: the age of the reference value, `typical` when it exists, otherwise `lowest`.
 - `quantity`, `listings`: units and listings counted by the latest local scan within 14 days (nil when none).
 - `source`: `"history_today"`, the provider's own source tag, `"history_14d"`, `"pricebook_history"`, `"vendor"` or `"none"`.
@@ -815,7 +821,25 @@ file. Its names are a contract with Agio Sync:
 - Per item the scan keeps: the lowest unit price, the total units (sum of `count`) and the number of listings.
   Those facts are written to the day with `RecordScan`. The scan writes no market value.
 - While the neutral house is open, the scan is a reading of that house: it is routed to `Agio.HouseLatest` (see "Auction House prices by house").
-- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`).
+- If our own press gets no readable list within 120 s, the scan first checks whether the replicated data is already readable: if so it processes it (`fullscan.recovered`). Otherwise it ends as `empty` when the server answered during the wait with a readable list of 0 items (`fullscan.empty`), and as `timeout` when it did not answer (`fullscan.timeout`). On `timeout`, the scanner records `unfinished = "timeout"` in memory for that house.
+- **Unfinished scan & Continue (per house, in memory)** (#231). Each auction house tracks whether its last Full Scan is unfinished (`"closed"` when the Auction House closed before completion, or `"timeout"` when no answer arrived in 120 s). The state lives in memory only:
+  - Closing and reopening the Auction House keeps it for that house; another house does not show it.
+  - After a page reading that did not finish, the state is `"pages"`.
+  - Only a complete Full Scan (including a list that finished arriving right before the window closed), a finished page reading, or a page reading that the player stops with the button clears it for that house. It is not kept after `/reload`.
+  - **The turn decides the button.** Continue is offered only while the 15-minute turn is spent: it is the last resort while a Full Scan cannot be asked for. With a free turn the button is always Full Scan, after a cut scan, after a scan with no answer and after a page reading that did not finish. A page reading that runs when the turn becomes free goes on, and the button is Stop until it ends.
+  - A scan with no answer does not spend the turn, so its button is Full Scan at once and its notice never mentions Continue. Continue shows for it only if the turn is spent later, by another addon's request.
+  - A late list clears nothing when it arrives: only the Full Scan that reads it to its end does. The page reading ends when that read starts.
+  - Continue starts the page-by-page fallback. Nothing starts automatically.
+- **Page-by-page fallback** (#231). The page scan is **only** the fallback for an unfinished Full Scan while the turn is spent: offered with the **Continue** button, never started by itself, and never run after a Full Scan that worked. When started by the player's click (`StartPageScan`), the scanner sends normal browse requests through `Agio.AH.Query.Browse` and `Agio.AH.Query.RequestMoreBrowse` (`owner = "pagescan"`, yielding to player requests via `AuctionGate`) and reads `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `AUCTION_HOUSE_BROWSE_RESULTS_ADDED`:
+  - **1. Any other browse query ends it.** The reading owns the browse results only while nobody else sends a browse query. When another one goes out, of any kind (a search, a category, a scroll, the Sniper, a list refresh, another addon: `Api.OnBrowseSent`), the reading ends at once: it saves what it read, keeps Continue (while the turn is spent) and says once that it stopped and how many items it saved. It never restarts by itself. Continue starts from page 1.
+  - **2. Everything else only pauses it.** An item search, a purchase, a posting, combat (`ShouldPauseFullScan`, #220), a waiting player request or the client's throttle hold the next page, and the reading goes on with the same page. It never takes the gate's waiting place. Its first query also waits until every browse query sent before it, of Agio or of another addon, is answered or lost (15 s, `Query.IsBrowseSettled`), so its first answer is its own. A query that its module gave up (a stopped Sniper) still counts, because its answer can come. A wait of 120 s in a row ends it.
+  - **3. Its answers are its own.** `Query.IsPageScanAnswer()` tells whether the browse results of the client are of the reading, also when they arrive after it ended. The Buy tab, the quick list and the Sniper leave those events alone: no list takes them, no item is marked as viewed, and the rows are not converted again. An answer equal to the one before, which was of somebody else, can be the same event sent twice: the reading ignores it once. Its question is closed when it has its answer, so it puts no batch of a search with several texts in doubt (`docs/spec/03`, "Several texts: the batches").
+  - **4. "Finished" means the last page.** Only an answer of its own query with `HasFullBrowseResults` finishes it. In every other case Continue stays while the turn is spent: closed, ended by another query, no answer, a wait too long.
+  - **5. One end, one notice.** `FULL_SCAN_FINISHED` is sent once per reading, with `pageScan = true`, the items it saved, its own duration and its own house. The event is not a Full Scan: other addons are not told.
+  - Each `BrowseResultInfo` row is keyed with `Api.KeyString(entry.itemKey)`. That key keeps the suffixes apart and joins the item levels, as a Full Scan does, so the lowest `minPrice` of each key in the reading is the one saved. `minPrice` is a unit price (never divided by `totalQuantity`).
+  - A page with no answer in 10 s, or that brought no new row, is asked for again up to 2 times in a row; then the reading ends as `failed`. A page whose rows have only bids is a page like any other.
+  - It never marks the house as fully scanned (`HouseLatest.MarkFullScan` / `UsualPrice.MarkScanDay`, #246).
+- **Stackable item comparison (QA only)** (#231). The claim that the game's replicate list misses auctions of stackable items is not proved and no prices are corrected yet. `Agio_QA` provides `Agio.QA.CompareStackable` (using an optional `AuctionScanner.SetDebugRowHook` that is `nil` in normal play) to compare the last Full Scan with a follow-up search across 10 stackable items and print both numbers per item.
 - **Another addon's request** (#212). A secure hook on `C_AuctionHouse.ReplicateItems` notes every request while the Auction House
   is open; Agio's own is told apart by a flag raised around its call. From another addon's request until a list is read or
   120 s pass, the status carries `otherAddon = true`; its list is read by the `external` source above. The 15 minutes count from that
@@ -845,7 +869,7 @@ file. Its names are a contract with Agio Sync:
   - `empty`: the server returned 0 items (`items` = 0), also when the wait ends after a readable empty answer. The cooldown starts.
   - `timeout`: no answer within 120 s (`items` = 0). No cooldown. Only our own press can time out.
   - `failed`: `ReplicateItems` was refused, or the replicated data is not readable (`items` = 0). No cooldown.
-  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The scanner records the time of each replicate event of the scan; at the close, the list counts as finished only when at least two events came and the quiet time since the last one is at least 1.5 times the longest gap seen between events. With one event, or less quiet time, it is partial. The cooldown counts from the request, and the cancel notice shows the real remaining time.
+  - `cancelled`: the Auction House closed before the list arrived (`items` = 0), or while the list was still arriving (the prices read are kept, the scan is not marked complete and `items` = distinct items written). The scanner records the time of each replicate event of the scan; at the close, the list counts as finished only when at least two events came and the quiet time since the last one is at least 1.5 times the longest gap seen between events and never under 0.1 s (parts can come in neighbouring frames), or the settle time (0.5 s) when no gap was measured (events in the same frame). With one event, or less quiet time, it is partial. The cooldown counts from the request, and the cancel notice shows the real remaining time.
 - **Notice when the next one is ready** (`Agio.FullScanReady`, `Agio/Data/FullScanReady.lua`, #214). Every cooldown start stores its end in
   `AgioDB.fullScanReadyAt` (account-wide, readable without the history addon). When that moment comes the stamp is cleared and,
   with the preference `fullScanReadyNotice` on (off by default) and the Auction House closed, one `info` toast says so. In combat the notice
@@ -896,7 +920,8 @@ not fit, the broken rows and the history. `tests/memory_budget.lua` keeps three 
 `tests/packed_rows.lua` covers the packed rows (`Core/PackedRow.lua`: the empty and missing fields, the decimals, `Field`, the
 bounded cache), the same reads from table rows and from packed rows, and the packed `houseLatest` round trip.
 `tests/external_provider_fallback.lua` covers the desktop-app data: the character's house and region blocks, the other
-faction's house, the item levels that are not read, the price API (demand not divided), the age of a desktop-app row in
+faction's house, the item levels that are not read, the region blocks and the rows without a date or older than 14 days that
+give no price, the price API (demand only, not divided), the age of a desktop-app row in
 `GetPrice` with and without Agio Sync, and the choice between an Agio Sync row and a desktop-app row.
 `tests/latest_prices_after_close.lua` covers the rule of the search answers ("Search answers" above): for each source of an
 open-house price (browse, a refresh run, an item search of the selected item or of another one, a commodity search, My Auctions,

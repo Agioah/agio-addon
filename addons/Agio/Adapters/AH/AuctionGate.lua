@@ -215,7 +215,9 @@ local function Verdict(kind)
 	if purchaseHold and QUERY_KINDS[kind] then
 		return Refusal.BUSY
 	end
-	if userPark and not userPark.automatic and YIELDING_KINDS[kind] then
+	-- While the parked request itself is sent again (resuming), it never yields to itself: a search with several texts sends a
+	-- "refresh" query.
+	if userPark and not userPark.automatic and YIELDING_KINDS[kind] and not resuming then
 		return Refusal.BUSY
 	end
 	if not PURCHASE_KINDS[kind] and not stuckRetryActive and not Gate.IsReadyToSend() then

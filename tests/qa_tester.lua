@@ -1165,4 +1165,26 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(Agio.db.shoppingListPresets, presets, "and what the player deleted")
 		end
 	end)
+
+	Test("QA stackable compare (#231): returns 10 items with exact diffs and formatted table", function()
+		AssertEq(#QA.STACKABLE_ITEMS, 10, "default list has 10 stackable items")
+		local full = {
+			[2589] = { min = 120, totalQty = 50, listings = 4 },
+			[10620] = { min = 800, totalQty = 10, listings = 2 },
+		}
+		local search = {
+			[2589] = { min = 100, totalQty = 120, listings = 9 },
+			[10620] = { min = 800, totalQty = 10, listings = 2 },
+		}
+		local rows, report = QA.CompareStackable(search, full)
+		AssertEq(#rows, 10, "10 comparison rows")
+		AssertEq(rows[1].itemID, 2589, "first item is Linen Cloth")
+		AssertEq(rows[1].diffMin, -20, "diffMin is search - full")
+		AssertEq(rows[1].diffQty, 70, "diffQty is search - full")
+		AssertEq(rows[8].itemID, 10620, "Thorium Ore row")
+		AssertEq(rows[8].diffMin, 0, "equal price gives 0 diff")
+		AssertTrue(report:find("Linen Cloth", 1, true) ~= nil, "report lists item name")
+		AssertTrue(report:find("+70", 1, true) ~= nil, "report shows signed qty diff")
+		AssertTrue(report:find("-20", 1, true) ~= nil, "report shows signed min diff")
+	end)
 end

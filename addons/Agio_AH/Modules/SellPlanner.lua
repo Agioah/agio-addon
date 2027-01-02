@@ -124,44 +124,6 @@ function SellPlanner.MarkedLast(list)
 	return out
 end
 
---- The row an automatic selection lands on, from its first choice `index` (see NextSellIndex). That row when it is not
---- marked; otherwise the next unmarked row after it, else the nearest unmarked row before it. A marked row is returned
---- only when every row is marked. nil for an empty list or a nil index.
----@param list table[]
----@param index number|nil
----@return integer|nil
-function SellPlanner.SkipNpcMarked(list, index)
-	local n = #list
-	if n == 0 or index == nil then
-		return nil
-	end
-	local at = math.min(math.max(1, math.floor(tonumber(index) or 1)), n)
-	if not list[at].bagLocked and not SellPlanner.NpcMarked(list[at]) then
-		return at
-	end
-	for i = at + 1, n do
-		if not list[i].bagLocked and not SellPlanner.NpcMarked(list[i]) then
-			return i
-		end
-	end
-	for i = at - 1, 1, -1 do
-		if not list[i].bagLocked and not SellPlanner.NpcMarked(list[i]) then
-			return i
-		end
-	end
-	for i = at, n do
-		if not list[i].bagLocked then
-			return i
-		end
-	end
-	for i = at - 1, 1, -1 do
-		if not list[i].bagLocked then
-			return i
-		end
-	end
-	return nil
-end
-
 --- Maximum number of cheapest offers of the item's variant considered for the far-below median (#221).
 SellPlanner.FAR_BELOW_SAMPLE = 5
 --- Minimum number of offers of the item's variant required to flag a far-below offer or step Sell up (#221).

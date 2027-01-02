@@ -49,6 +49,10 @@ return function(ctx)
 		assert(LoadFile("Agio_Import/Readers/Auctionator.lua"))()
 	end
 
+	local function LoadTsmReader()
+		assert(LoadFile("Agio_Import/Readers/TradeSkillMaster.lua"))()
+	end
+
 	-- Runs body with isolated globals, fixed clock, US Normal Horde character, clean stores, and full restore on exit.
 	local function WithEnv(opts, body)
 		opts = opts or {}
@@ -56,6 +60,7 @@ return function(ctx)
 			time = _G.time,
 			AuctionDBForeverSaved = rawget(_G, "AuctionDBForeverSaved"),
 			Auctionator = rawget(_G, "Auctionator"),
+			TSM_API = rawget(_G, "TSM_API"),
 			AgioDB = rawget(_G, "AgioDB"),
 		}
 		local savedGetInstalled = Agio.AddonsAdapter.IsInstalled
@@ -84,6 +89,7 @@ return function(ctx)
 			_G.time = function() return opts.now or NOW end
 			_G.AuctionDBForeverSaved = opts.ahdb
 			_G.Auctionator = opts.auctionator
+			_G.TSM_API = opts.tsmApi
 			Agio.ClearLog()
 			Imports.ResetForTests()
 
@@ -130,6 +136,7 @@ return function(ctx)
 		_G.time = savedGlobals.time
 		_G.AuctionDBForeverSaved = savedGlobals.AuctionDBForeverSaved
 		_G.Auctionator = savedGlobals.Auctionator
+		_G.TSM_API = savedGlobals.TSM_API
 		_G.AgioDB = savedGlobals.AgioDB
 		Agio.AddonsAdapter.IsInstalled = savedGetInstalled
 		Agio.AddonsAdapter.IsEnabled = savedGetEnabled
@@ -717,6 +724,183 @@ return function(ctx)
 			AssertEq(s30d[3].lowest, 100, "TODAY rollup min lowest")
 			AssertEq(s30d[3].lowestFrom, "AHDB", "lowestFrom set on TODAY")
 			AssertEq(s30d[3].typicalFrom, "AHDB", "typicalFrom set on TODAY")
+		end)
+	end)
+
+	Test("Import (#230): TradeSkillMaster returns dated own-house lowest/median only, ignores bridge, respects age/absence/AHDB/call cap", function()
+		local savedDlTime = Agio.MarketProvider.GetExternalDownloadTime
+		local tsmValues = {
+			DBMinBuyout = 1000,
+			DBMarket = 1500,
+			DBHistorical = 1400,
+			DBRegionSoldPerDay = 12.5,
+		}
+		-- 1. Agio bridge surface is ignored
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				_isAgioBridge = true,
+				GetCustomPriceValue = function(src) return tsmValues[src] end,
+			},
+		}, function()
+			LoadTsmReader()
+			AssertEq(Imports.Get("horde", "i:9001"), nil, "TSM bridge must be ignored")
+		end)
+
+		-- 2. Real TSM_API surface with a valid desktop-app date
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					if itemStr == "i:9001" then
+						return tsmValues[src]
+					end
+					return nil
+				end,
+			},
+		}, function()
+			Agio.MarketProvider.GetExternalDownloadTime = function() return NOW - 3600 end
+			LoadTsmReader()
+			AssertEq(Imports.Get("neutral", "i:9001"), nil, "TSM answers own house only")
+			local row = Imports.Get("horde", "i:9001")
+			AssertTrue(row ~= nil, "TSM house row returned")
+			AssertEq(row.lowest, 1000, "DBMinBuyout -> lowest")
+			AssertEq(row.lowestFrom, "TradeSkillMaster", "lowestFrom is TradeSkillMaster")
+			AssertEq(row.median, 1500, "DBMarket -> median")
+			AssertEq(row.medianFrom, "TradeSkillMaster", "medianFrom is TradeSkillMaster")
+			-- Later Full Scan without the item suppresses the imported lowest (B2)
+			Agio.HouseLatest.GetAbsentAt = function(h, k)
+				if h == "horde" and k == "i:9001" then return NOW - 60 end
+				return nil
+			end
+			local qAbs = PE.GetHouseQuote("i:9001", "horde")
+			AssertEq(qAbs and qAbs.lowest, nil, "later Full Scan absence suppresses TSM lowest")
+			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
+		end)
+
+		-- 2b. B2: 20 days old data gives no house quote lowest; no date gives no house quote and lets AHDB of yesterday win
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					if itemStr == "i:9002" then return tsmValues[src] end
+					return nil
+				end,
+			},
+		}, function()
+			Agio.MarketProvider.GetExternalDownloadTime = function() return NOW - 20 * 86400 end
+			LoadTsmReader()
+			local qOld = PE.GetHouseQuote("i:9002", "horde")
+			AssertEq(qOld and qOld.lowest, nil, "20-day-old TSM data must not produce a house quote lowest")
+			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
+		end)
+
+		WithEnv({
+			installed = { AuctionDB = true, TradeSkillMaster = true, Agio_Import = true },
+			enabled = { AuctionDB = true, TradeSkillMaster = true, Agio_Import = true },
+			ahdb = {
+				houses = {
+					["na-forever-pve Horde"] = {
+						items = {
+							[9003] = string.format("%d,700,800,40", NOW - 86400),
+						},
+					},
+				},
+			},
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					if itemStr == "i:9003" then return tsmValues[src] end
+					return nil
+				end,
+			},
+		}, function()
+			Agio.MarketProvider.GetExternalDownloadTime = function() return 0 end
+			LoadAhdbReader()
+			LoadTsmReader()
+			AssertEq(Imports.Get("horde", "i:9003").lowest, 700, "AHDB of yesterday wins over undated TSM")
+			AssertEq(Imports.Get("horde", "i:9003").quantity, 40, "AHDB quantity preserved")
+			AssertEq(Imports.Get("horde", "i:9003").lowestFrom, "AHDB", "source is AHDB")
+			Agio.MarketProvider.GetExternalDownloadTime = savedDlTime
+		end)
+	end)
+
+	-- The real adapter answers here (WithEnv replaces its readers): the app's file dates the house, the addon's API has the item.
+	-- body(calls): the API calls so far, as "source item".
+	local function WithRealAdapter(downloadTime, body)
+		local Bridge = Agio.MarketProvider
+		local real = {}
+		for _, name in ipairs({ "GetItemPrices", "GetHouseItemPrices" }) do
+			real[name] = Bridge[name]
+		end
+		local savedCurrent, savedLoaded = Agio.Characters.GetCurrent, _G.IsAddOnLoaded
+		local savedRules, savedAddOns, savedCVar = _G.C_GameRules, _G.C_AddOns, _G.GetCVar
+		local calls = {}
+		WithEnv({
+			installed = { TradeSkillMaster = true, Agio_Import = true },
+			enabled = { TradeSkillMaster = true, Agio_Import = true },
+			tsmApi = {
+				GetCustomPriceValue = function(src, itemStr)
+					calls[#calls + 1] = src .. " " .. itemStr
+					return ({ DBMinBuyout = 1000, DBMarket = 1500, DBHistorical = 1400, DBRegionSoldPerDay = 12.5 })[src]
+				end,
+			},
+		}, function()
+			for name, fn in pairs(real) do
+				Bridge[name] = fn
+			end
+			_G.C_GameRules, _G.C_AddOns = nil, nil
+			_G.IsAddOnLoaded = function() return false end
+			_G.GetCVar = function(name) return name == "Portal" and "US" or nil end
+			Agio.Characters.GetCurrent = function() return { faction = "Horde", realm = "Normal" } end
+			Bridge.ResetForTests()
+			local ok, err = pcall(function()
+				if downloadTime then
+					Bridge.IngestExternalAppData("AUCTIONDB_NON_COMMODITY_DATA", "Normal-Horde", "return {downloadTime=" .. downloadTime
+						.. ",fields={\"itemString\",\"minBuyout\"},data={{9100,6U}}}") -- 222 in base 32
+				end
+				LoadTsmReader()
+				body(calls)
+			end)
+			Agio.Characters.GetCurrent, _G.IsAddOnLoaded, _G.GetCVar = savedCurrent, savedLoaded, savedCVar
+			_G.C_GameRules, _G.C_AddOns = savedRules, savedAddOns
+			Bridge.ResetForTests()
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end
+
+	Test("Import (#230): the main price takes the other addon's price only with a date of at most 14 days", function()
+		for _, case in ipairs({
+			{ name = "no date" }, { name = "20 days", days = 20 }, { name = "1 day", days = 1, lowest = 1000, typical = 1500, file = 222 },
+		}) do
+			WithRealAdapter(case.days and NOW - case.days * 86400, function()
+				local pe = PE.GetPrice("i:9101", TODAY)
+				AssertEq(pe.lowest, case.lowest, case.name .. ": the lowest")
+				AssertEq(pe.typical, case.typical, case.name .. ": the market value")
+				AssertEq(pe.lowestAgeDays, case.lowest and case.days or nil, case.name .. ": the age")
+				AssertEq(pe.lowestFrom, case.lowest and "TradeSkillMaster" or nil, case.name .. ": through the reader of every source")
+				AssertEq(pe.longTerm, nil, case.name .. ": nothing else of the addon")
+				local quote = PE.GetHouseQuote("i:9101", "horde")
+				AssertEq(quote and quote.lowest, case.lowest, case.name .. ": the quote of the house says the same")
+				AssertEq(PE.GetPrice("i:9100", TODAY).lowest, case.file, case.name .. ": the item of the app's file")
+			end)
+		end
+	end)
+
+	Test("Import (#230): one price asks the other addon 3 times, and once when its prices have no date", function()
+		WithRealAdapter(NOW - 3600, function(calls)
+			AssertEq(PE.GetPrice("i:9101", TODAY).lowest, 1000, "the price of the addon")
+			table.sort(calls)
+			AssertEq(table.concat(calls, ", "), "DBMarket i:9101, DBMinBuyout i:9101, DBRegionSoldPerDay i:9101",
+				"the lowest, the market value and the demand, each once")
+		end)
+		WithRealAdapter(nil, function(calls)
+			PE.GetPrice("i:9101", TODAY)
+			AssertEq(table.concat(calls, ", "), "DBRegionSoldPerDay i:9101", "with no date only the demand is asked for")
 		end)
 	end)
 end

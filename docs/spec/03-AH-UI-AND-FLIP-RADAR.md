@@ -616,16 +616,16 @@ quantity rule, the unit selector and the price checks are the same in both.
   auction house request is sent per row. An item without a known price is not marked.
 - **Red tag.** A marked row shows the red tag `NPC` (en: `NPC`) in the skin's red token, between its name and its held
   count. Unmarked rows show no tag.
-- **Order.** A marked item keeps its place in the list: the sort toggles order every row, marked or not, as the prototype's
-  bag list does (`Polvo ilusorio` with its tag stays where the sort puts it). The mark adds the tag only.
+- **Order.** Marked items go last in the list, after every unmarked one, in any order of the menu and in either direction. The
+  marked ones keep that order among themselves. Only the items locked in the bags come after them.
 - **Selection.** An automatic selection never lands on a marked item while an unmarked one is left: the first draw, a
-  selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting
-  (`SellPlanner.SkipNpcMarked`). A marked item is selected only by a click on its row, or when only marked items remain.
+  selected item that sold out (the next row, or the nearest unmarked row before it) and the selection after a posting. A
+  marked item is selected only by a click on its row, or when only marked items remain.
   A stack still in the bags keeps its own row.
 - **Still postable.** A marked item can be selected and posted like any other row. Its Publicar click follows the warning
   below: the first click arms `Confirmar`, the second one posts.
 - **Logs.** Each list build writes one `debug` line, `sell.npc_marked` (`ah.sell`), with `marked` and `total`.
-- Pure rules: `SellPlanner.NpcMarked`, `SellPlanner.SkipNpcMarked`. Covered offline by
+- Pure rules: `SellPlanner.NpcMarked`. Covered offline by
   `tests/ah_sell_npc_mark.lua`.
 
 ## Sell tab: publishing when the NPC pays more
@@ -874,7 +874,7 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   (`Full Scan terminado: N objetos actualizados en Xs`), `empty` is `info` (`... el servidor no devolvió subastas`),
   `timeout` is `warn` (`Full Scan sin respuesta en 120 s. Inténtalo más tarde.`) and `failed` is `error`
   (`No se pudo iniciar el Full Scan`). `cancelled` is `warn` (`Full Scan cancelado. Quizá debas esperar %d min para otro.`, en: `Full
-  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. All these texts are in the `fullscan` namespace, es and en.
+  Scan cancelled. You may have to wait %d min for another.`) and the button shows that wait. One button serves all states: `Full Scan` normally, `Continuar` (en: `Continue`) while the last Full Scan of the open house is unfinished (closed before completion, no answer in 120 s, or a page reading that did not reach the end) and its turn is spent, and `Detener` (en: `Stop`) while reading by pages. `Continuar` never runs by itself: the click reads by pages. When the turn is free the button is always a normal `Full Scan`, which asks for the full list again; a page reading that runs at that moment goes on with `Detener`. Its tooltip explains in one line what is missing and what `Continuar` will do, followed by the remaining wait of the turn. The page reading ends with one toast: `Lectura por páginas terminada: %d objetos actualizados en %ds` when it read the last page, or `Lectura por páginas detenida. Se guardaron %d objetos (incompleta).` when the Auction House closed, the player stopped it or another search went out. Except after the player's own stop, the button offers `Continuar` again while the turn is spent and its tooltip says `La lectura por páginas no llegó al final. Continuar empezará desde la primera página.` (en: `The page scan did not reach the end. Continue will start from the first page.`). A refused press of `Continuar` shows the same toasts as a refused Full Scan. When the open house is unknown there is no `Continuar`. No notice mentions `Continuar`. A list that finished arriving before the window closed is complete and shows no `Continuar`. If the page scan gets no answer after bounded retries, it stops with `warn` (`Lectura por páginas detenida: el servidor no respondió. Se guardaron %d objetos (incompleta).`). All these texts are in the `fullscan` namespace, es and en.
 - After a `done` scan, the Buy lists refresh without any list query: the session's live minimums are dropped, `Más vendidos`
   and Categorías re-render with the latest stored price and % Mkt, and the selected item's offers are searched once (the
   player's request). The hourly samples of the scan were already stored at that point.
@@ -992,7 +992,8 @@ su historial de precios` / `Select an item to see its price history` (`chart_pic
   is hidden (its answer or its parked request) is searched again on the next show.
 - A selection made while the tab is hidden (the first row, the row at the position of a removed item, the selection after a
   posting) sends nothing; the next show searches it.
-- A search the client refuses (throttled or busy) is parked in the gate's one slot and sent on readiness. Leaving the tab
+- A search the client refuses (throttled or busy) is parked in the gate's one slot and sent on readiness, also a search with
+  several texts: its batch gives way to other waiting requests, never to itself. Leaving the tab
   drops the parked search (see "Navigation versus purchases"); the next show asks again.
 - Every selection logs `sell.select` (`ah.sell`, info): `trigger` (`click` for a row click, `auto` otherwise), `cause`
   (`select`, `auto`, `bag`, `post` or `show`), `itemID`, `search` (`sent`, `parked`, `skipped` or `failed`) and `reason`
@@ -1403,8 +1404,9 @@ under its label when both do not fit.
     not confirmed. A lot that is still for sale comes back in the next pass.
   - A complete answer that another view asked for (`Ver`, the Buy tab) removes the rows whose lot it does not hold. It never
     adds or reprices a row. For a commodity, a row is kept only when the complete live answer still holds an offer of another
-    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer for the item the
-    Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes rows that the answer confirmed.
+    player at that exact price; a cheaper offer of somebody else does not confirm it. Any complete answer, or incomplete answer
+    that holds offers, for the item the Sniper is waiting for ends that wait, whoever asked for it, so its watchdog never removes
+    rows that the answer confirmed.
   - When a category browse is sent again (pause and resume, reopened Auction House, or retry), its extra-page count resets so
     all pages of that browse are read.
   - A purchase refused because the lot is gone (`OFFER_GONE`, confirmed by complete results) removes its row, marks the list
@@ -1614,17 +1616,55 @@ it, so a fallback without sales data or in browse mode never overwrites it (D16)
   the start of a known name in the index is kept as one search and sent as typed. When the text has several searches (`;` or
   `,`), the matcher takes up to 500 matching items from `BrowseIndex` (wide match, sliced), groups them into batches of 50
   item keys (`Query.REFRESH_KEYS_PER_REQUEST`), and asks the game for their live quotes through the gate with
-  `Query.SearchItemKeys` as pages of the same job (never one request per item, never a burst). Each new batch replaces the
-  client's browse results, so reading starts from entry `0` for every new batch. A partial batch answer (`session.full ==
-  false`) asks for more results of that same batch before advancing to the next batch. Empty batches do not stop the job while
-  later batches remain. Each live item appears once with its live quote. Only items belonging to batches answered in full and
-  not returned with a live quote are joined as known items without a quote; items from unanswered, refused, unfinished
-  partial, or unasked batches, and matches beyond the 500-item cap, are never listed as unsold.
-  A late answer of an earlier text is ignored: a batch takes only answers whose items are all its own, and a single search
-  ignores an answer that holds only items of a cancelled, unanswered batch when one of them does not match its text. When all of
-  them match, the quotes are taken and no item is listed as unsold. Any pending index search and
-  batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing. Browse mode keeps
-  its index search (see "Browse mode: Ver subasta").
+  `Query.SearchItemKeys`, one batch at a time (never one request per item, never a burst). The next batch is asked when the
+  player nears the end of the list, or at once while the list is empty. Each live item appears once with its live quote. An
+  item is joined as a known item without a quote ("nobody sells it") only when its batch is **answered**. Matches beyond the
+  500-item cap are never listed as unsold. Which answer belongs to which batch is in "Several texts: the batches" below.
+  A single search ignores an answer that holds only items of a cancelled batch that still waits for its answer, when one of
+  them does not match its text. When all of them match, the quotes are taken and no item is listed as unsold. Any pending
+  index search and batch job ends on answer, refusal, timeout, another category, another text, or the Auction House closing.
+  Browse mode keeps its index search (see "Browse mode: Ver subasta").
+- **Several texts: the batches** (`SearchBatches`, the only owner of this state). The game does not say which question an answer
+  belongs to, and it may answer late, twice or never. Each batch is in one of four states:
+
+  | State | Meaning | Leaves it when |
+  | --- | --- | --- |
+  | not sent | No request of this batch reached the game | The game accepts its request: **sent** |
+  | sent | Its request went out and it waits, 6 s at most | It is proved: **answered**. The 6 s end: **lost** |
+  | lost | It waited and its own answer was not recognised | It is asked again: **sent**. A late answer proves it: **answered** |
+  | answered | What the game sells of this batch is known | Never |
+
+  - **Whose answer it is.** An answer with items of one batch only belongs to that batch, whichever batch is waiting. One with
+    an item of no batch, or of two, belongs to another question and is ignored. An answer with no item can only belong to the
+    batch that waits. An answer never ends the wait of another batch.
+  - **Quotes are always taken.** The items of an answer of a batch are listed at once, also when it comes late, after the job ended,
+    or over a row that said that nobody sells the item.
+  - **Proved.** A batch is answered when all its items came, or when its full answer lacks some of them and nothing else could
+    have sent it. Something else could when an earlier question that could give that answer still has none (it counts as possible
+    for 15 s, `BROWSE_LOST_SEC`), or when the answer is the same as the one before, which belonged to something else (the game may
+    repeat an event), or when it holds less than another answer of the same request. Then the batch goes on waiting. An answer
+    in doubt only for being equal is asked again 3.5 s later, and an equal answer to that new request proves it.
+  - **Open questions.** The core keeps which browse queries can still be answered (`Query.OpenBrowsesAtAnswer`, the ones that were
+    open when the answer came). A module closes its own query (`Query.CloseBrowse`) as soon as it has its answer or gives it up:
+    the Sniper (also on a pause, a stop or a new scan), the check of a clicked item, a price refresh and a batch. The Sniper and a
+    single search cannot tell their answers apart, so an answer closes their oldest open query, except when its items were asked
+    for by somebody else by their keys (`Query.CloseAnsweredBrowse`). An answer that comes after its module gave up is unknown.
+    A single search that another search replaced stays open for its 15 s. A query of another addon is an open question too, with a
+    negative number (`Api.OnBrowseSent`).
+  - **A late page.** More results of an answer (`AUCTION_HOUSE_BROWSE_RESULTS_ADDED`) prove a batch only when that batch waits and
+    asked for the rest of its answer. Otherwise they are a page of an earlier search: only their quotes are taken.
+  - **A partial answer** asks the game for the rest of the same batch, at once and before any other batch.
+  - **Tries.** A batch is asked 3 times at most. Only a request the game accepted is a try. A refused one (throttle, a purchase, a
+    price refresh) is sent again after 0.5 s four times and then every 5 s; after 30 refusals in a row the job ends.
+  - **Order.** A lost batch with no answer at all is asked again after 5 s, before the next one. After its last try the job goes on
+    to the next batch. A lost batch whose answers were not proved is asked again after the others, 9 s later at the earliest, when
+    the earlier questions cannot answer any more.
+  - **The end.** The job ends when no batch is left to ask, or after 6 requests in a row with no answer at all. Then the unsold
+    items of the answered batches are joined. The items of the other batches that got no quote are never listed as unsold: a `warn`
+    toast says how many they are, or, when the list is empty, the list says that the Auction House did not answer (from the first
+    batch with no answer on, while the job goes on). If late rows take that text away, the toast tells what is still missing.
+  - **Logs** (`ah`): `browse.multi.sent`, `.answered`, `.doubtful`, `.lost`, `.refused`, `.stale` and `.ended`, with the batch,
+    the try, the counts and the reason, never the text typed.
 - **Click on the open category.** A click on the category already on screen, listed or loading, reads nothing again and keeps the
   list, its scroll and its selection (a class still opens or closes its rows). It is read again when another category is picked
   first, after a text search, or when its query got no answer. `Actualizar` refreshes its prices.

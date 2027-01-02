@@ -4118,7 +4118,7 @@ local function Build()
 		eventsRegistered = true
 		if Agio.Events and Agio.Events.RegisterWoWEvent then
 			local function OnBrowse()
-				if not built then
+				if not built or Agio.AH.Query.IsPageScanAnswer() then
 					return
 				end
 				local items = Agio.AH.Query.GetBrowseItems()

@@ -9,6 +9,8 @@ What changed for players in each version. The section of a version is also its t
 - Agio reads the prices that AHDB and Auctionator have already saved, by itself, when one of them is installed. They only fill
   what Agio does not know yet: a price read by Agio or by Agio Sync always wins when it is newer. They also fill the empty
   days of the price chart (#100).
+- The prices of TradeSkillMaster are read in the same way, with their real date (#230). Prices with no date, older than 14 days or
+  of the whole region are no longer shown as the price of your house (#230).
 - The reading is a separate module, Agio_Import. Without a compatible addon it is not loaded and takes no memory.
 - Other addons are told once when Agio has new prices, so they can refresh without asking all the time (#229).
 - The side panel of the Auction House shows only what helps to decide: the item, the period, the chart, three coloured marks,
@@ -43,6 +45,11 @@ What changed for players in each version. The section of a version is also its t
 - On a trial account it says at once that a Full Scan does not work, instead of waiting two minutes (#227).
 - If the Auction House closes while the list is still arriving, the prices already read are kept, but the scan is no longer
   counted as complete (#246).
+- When the last Full Scan did not finish and you still have to wait for the next one, the button says **Continue**: it reads the
+  auctions page by page with normal searches. It only starts with your click, gives way while you act and can be stopped. It
+  does not count as a complete Full Scan. As soon as a Full Scan can be asked for, the button is **Full Scan** again (#231).
+- The reading by pages ends as soon as you search or browse something else: it keeps what it read, says how many items it saved,
+  and **Continue** starts it again from the first page while you wait for the next Full Scan. Your searches never fill with its items (#231).
 
 ### Sniper
 
@@ -101,7 +108,8 @@ What changed for players in each version. The section of a version is also its t
 - A comma now separates several searches, as the semicolon does: "linen, copper" finds both. A full item name that has a comma
   still finds that item first (#251).
 - Buy: with several searches, every item for sale is listed with its current price, and an item is only shown as not for sale
-  when the Auction House has answered for it (#258).
+  when the Auction House has answered for it. If the house does not answer for some items, Agio asks again and, in the end, says
+  how many are missing (#258).
 - Mail rules, and the actions that take or send mail, keep the exact search, so they never move an item by a loose match.
 
 ### Mail
