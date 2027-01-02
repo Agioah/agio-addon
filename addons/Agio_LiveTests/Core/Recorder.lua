@@ -147,13 +147,60 @@ local function AddNumField(parts, key, val)
 	end
 end
 
+local function AddLocationItemID(parts, itemLocation)
+	if itemLocation == nil then
+		return
+	end
+	local cItem = _G.C_Item
+	if type(cItem) == "table" and type(cItem.GetItemID) == "function" then
+		local ok, id = xpcall(function()
+			return cItem.GetItemID(itemLocation)
+		end, Safety.Traceback)
+		if ok then
+			AddNumField(parts, "itemID", id)
+		else
+			LogError("read.C_Item.GetItemID", id)
+		end
+	end
+end
+
+local function FlushKeyInfo()
+	if not active or not active.pendingKeyInfo then
+		return
+	end
+	local p = active.pendingKeyInfo
+	active.pendingKeyInfo = nil
+	local line
+	if p.count == 1 then
+		line = string.format("%.3f EVT ITEM_KEY_ITEM_INFO_RECEIVED count=1", p.firstAt)
+	else
+		line = string.format("%.3f EVT ITEM_KEY_ITEM_INFO_RECEIVED count=%d first=%.3f last=%.3f", p.lastAt, p.count, p.firstAt, p.lastAt)
+	end
+	active.lines[#active.lines + 1] = line
+end
+
 local function AppendRaw(tag, text)
 	if not active then
 		return
 	end
+	FlushKeyInfo()
 	local elapsed = math.max(0, Now() - active.startedAt)
 	local line = string.format("%.3f %s %s", elapsed, tag, text)
 	active.lines[#active.lines + 1] = line
+end
+
+local function RecordKeyInfo()
+	if not active or active.stopping then
+		return
+	end
+	local elapsed = math.max(0, Now() - active.startedAt)
+	local p = active.pendingKeyInfo
+	if p then
+		p.count = p.count + 1
+		p.lastAt = elapsed
+	else
+		active.pendingKeyInfo = { firstAt = elapsed, lastAt = elapsed, count = 1 }
+	end
 end
 
 local function RecordLine(tag, text)
@@ -208,6 +255,39 @@ local HOOK_SPECS = {
 		end,
 	},
 	{
+		name = "SendSellSearchQuery",
+		format = function(itemKey, sorts)
+			local parts = { "SendSellSearchQuery" }
+			FormatItemKeyFields(parts, itemKey)
+			CountField(parts, "sorts", sorts)
+			return table.concat(parts, " ")
+		end,
+	},
+	{
+		name = "RequestMoreItemSearchResults",
+		format = function(itemKey)
+			local parts = { "RequestMoreItemSearchResults" }
+			FormatItemKeyFields(parts, itemKey)
+			return table.concat(parts, " ")
+		end,
+	},
+	{
+		name = "RequestMoreCommoditySearchResults",
+		format = function(itemID)
+			local parts = { "RequestMoreCommoditySearchResults" }
+			AddNumField(parts, "itemID", itemID)
+			return table.concat(parts, " ")
+		end,
+	},
+	{
+		name = "SearchForFavorites",
+		format = function(sorts)
+			local parts = { "SearchForFavorites" }
+			CountField(parts, "sorts", sorts)
+			return table.concat(parts, " ")
+		end,
+	},
+	{
 		name = "ReplicateItems",
 		format = function()
 			return "ReplicateItems"
@@ -218,6 +298,15 @@ local HOOK_SPECS = {
 		format = function(sorts)
 			local parts = { "QueryOwnedAuctions" }
 			CountField(parts, "sorts", sorts)
+			return table.concat(parts, " ")
+		end,
+	},
+	{
+		name = "QueryBids",
+		format = function(sorts, auctionIDs)
+			local parts = { "QueryBids" }
+			CountField(parts, "sorts", sorts)
+			CountField(parts, "ids", auctionIDs)
 			return table.concat(parts, " ")
 		end,
 	},
@@ -256,8 +345,9 @@ local HOOK_SPECS = {
 	},
 	{
 		name = "PostCommodity",
-		format = function(_, duration, quantity, unitPrice)
+		format = function(itemLocation, duration, quantity, unitPrice)
 			local parts = { "PostCommodity" }
+			AddLocationItemID(parts, itemLocation)
 			AddNumField(parts, "duration", duration)
 			AddNumField(parts, "qty", quantity)
 			AddNumField(parts, "price", unitPrice)
@@ -266,8 +356,9 @@ local HOOK_SPECS = {
 	},
 	{
 		name = "ConfirmPostCommodity",
-		format = function(_, duration, quantity, unitPrice)
+		format = function(itemLocation, duration, quantity, unitPrice)
 			local parts = { "ConfirmPostCommodity" }
+			AddLocationItemID(parts, itemLocation)
 			AddNumField(parts, "duration", duration)
 			AddNumField(parts, "qty", quantity)
 			AddNumField(parts, "price", unitPrice)
@@ -276,8 +367,9 @@ local HOOK_SPECS = {
 	},
 	{
 		name = "PostItem",
-		format = function(_, duration, quantity, bid, buyout)
+		format = function(itemLocation, duration, quantity, bid, buyout)
 			local parts = { "PostItem" }
+			AddLocationItemID(parts, itemLocation)
 			AddNumField(parts, "duration", duration)
 			AddNumField(parts, "qty", quantity)
 			AddNumField(parts, "bid", bid)
@@ -287,8 +379,9 @@ local HOOK_SPECS = {
 	},
 	{
 		name = "ConfirmPostItem",
-		format = function(_, duration, quantity, bid, buyout)
+		format = function(itemLocation, duration, quantity, bid, buyout)
 			local parts = { "ConfirmPostItem" }
+			AddLocationItemID(parts, itemLocation)
 			AddNumField(parts, "duration", duration)
 			AddNumField(parts, "qty", quantity)
 			AddNumField(parts, "bid", bid)
@@ -366,7 +459,7 @@ local function FormatEvent(event, arg1, arg2)
 	elseif event == "COMMODITY_PRICE_UPDATED" then
 		AddNumField(parts, "unitPrice", arg1)
 		AddNumField(parts, "totalPrice", arg2)
-	elseif event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_CANCELED" then
+	elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" or event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_CANCELED" then
 		AddNumField(parts, "auctionID", arg1)
 	end
 	return table.concat(parts, " ")
@@ -437,6 +530,10 @@ local function OnEvent(_, event, arg1, arg2)
 	end
 	if event == "PLAYER_LOGOUT" then
 		Recorder.Stop("logout", false)
+		return
+	end
+	if event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
+		RecordKeyInfo()
 		return
 	end
 	local okFmt, line = xpcall(function()
@@ -608,11 +705,15 @@ function Recorder.HandleCommand(subArg)
 		return msg
 	end
 	if sub == "report" then
+		local rec = Store.GetLatestRecording()
+		if not rec then
+			return Strings.T("rec_none")
+		end
 		local text = Recorder.FormatReport()
 		if LT.ReportWindow and type(LT.ReportWindow.Show) == "function" then
 			LT.ReportWindow.Show(text)
 		end
-		return text
+		return Strings.T("rec_report_opened", #rec.lines)
 	end
 	return Strings.T("rec_usage")
 end

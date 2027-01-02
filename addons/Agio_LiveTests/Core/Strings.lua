@@ -60,6 +60,14 @@ local TABLE = {
 		es = "Uso: /ag qa record | stop | report",
 		en = "Usage: /ag qa record | stop | report",
 	},
+	rec_report_opened = {
+		es = "Grabacion abierta en la ventana (%d lineas).",
+		en = "Recording opened in the report window (%d lines).",
+	},
+	report_opened = {
+		es = "Reporte abierto en la ventana.",
+		en = "Report opened in the report window.",
+	},
 	cost_free = {
 		es = "gratis",
 		en = "free",

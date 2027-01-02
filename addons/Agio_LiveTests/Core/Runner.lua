@@ -211,11 +211,12 @@ function Runner.RunOne(chk, ctx, beforeFp)
 	end
 	if not out then
 		if not ok then
+			local shortErr = Safety.ShortError(res)
 			local agio = _G.Agio
 			if agio and agio.Log then
-				agio.Log("error", "live_tests", "check.error", "A live check raised an error", { check = chk.name, error = tostring(res) })
+				agio.Log("error", "live_tests", "check.error", "A live check raised an error", { check = chk.name, error = shortErr })
 			end
-			out = Failed(chk, "Error: " .. tostring(res))
+			out = Failed(chk, "Error: " .. shortErr)
 		else
 			out = type(res) == "table" and Decorate(chk, res) or Failed(chk, "Invalid check return")
 		end
@@ -368,13 +369,14 @@ local function Deliver(open, fn, ...)
 		return fn(first, second)
 	end, Safety.Traceback)
 	if not ok then
+		local shortErr = Safety.ShortError(res)
 		if _G.Agio and _G.Agio.Log then
-			_G.Agio.Log("error", "live_tests", "wait.error", "A waiting check raised an error", { check = open.chk.name, error = tostring(res) })
+			_G.Agio.Log("error", "live_tests", "wait.error", "A waiting check raised an error", { check = open.chk.name, error = shortErr })
 		end
 		if open.wait.cancel then
 			open.wait.cancel()
 		end
-		res = { status = "fail", reason = "Error: " .. tostring(res) }
+		res = { status = "fail", reason = "Error: " .. shortErr }
 	end
 	if res and activeRun and activeRun.open == open then
 		Settle(res)
@@ -545,11 +547,16 @@ function Runner.HandleCommand(rawArg)
 		return Strings.T("na_version")
 	end
 	if lower == "report" then
+		local run = Store.GetLatestRun()
+		if not run then
+			return Strings.T("no_runs")
+		end
 		local text = Runner.FormatReport()
 		if LT.ReportWindow and type(LT.ReportWindow.Show) == "function" then
 			LT.ReportWindow.Show(text)
+			return Strings.T("report_opened")
 		end
-		return text
+		return Strings.T("report_opened")
 	end
 	if lower == "all" then
 		local out = Runner.RunChecks(Registry.ShortChecks())

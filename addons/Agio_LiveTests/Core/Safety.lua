@@ -151,6 +151,48 @@ local function Traceback(err)
 end
 Safety.Traceback = Traceback
 
+--- Strips stack tracebacks and directory paths from an error value, keeping only the basename, line and message.
+---@param err any
+---@return string
+function Safety.ShortError(err)
+	local text = tostring(err or "")
+	local first = text:match("^([^\r\n]+)") or text
+	local short = first:match("^.-([^/\\:]+:%d+:.*)$")
+	if short then
+		return short
+	end
+	return first
+end
+
+-- Temporarily guards BuyListsTransfer's session undo stack so checks running on a copied Agio.db
+-- (e.g. PrebuiltLists.Import calling PreserveInUndo) never alter the player's undo history.
+local function GuardUndo(agio)
+	local transfer = agio and agio.MODULES and agio.MODULES.BuyListsTransfer
+	if type(transfer) ~= "table" then
+		return function() end
+	end
+	local savedPreserve = transfer.PreserveInUndo
+	local savedCommit = transfer.Commit
+	local savedRecord = transfer.Record
+	local savedClear = transfer.ClearUndo
+	transfer.PreserveInUndo = function()
+		return 0
+	end
+	transfer.Commit = function()
+		return false
+	end
+	transfer.Record = function()
+		return false
+	end
+	transfer.ClearUndo = function() end
+	return function()
+		transfer.PreserveInUndo = savedPreserve
+		transfer.Commit = savedCommit
+		transfer.Record = savedRecord
+		transfer.ClearUndo = savedClear
+	end
+end
+
 -- Before the real data returns: no question of the settings window may stay open over it, and the window is closed.
 local function LeaveWindow(agio)
 	local probe = LT.ConfigProbe
@@ -187,6 +229,7 @@ function Safety.WithCopiedDB(fn, beforeFp)
 	local original = agio.db
 	local copy = Safety.DeepCopy(original)
 	agio.db = copy
+	local restoreUndo = GuardUndo(agio)
 
 	local ok, res = xpcall(function()
 		return fn(copy)
@@ -194,7 +237,8 @@ function Safety.WithCopiedDB(fn, beforeFp)
 
 	local asked, left = LeaveWindow(agio)
 
-	-- Always restore the original table reference.
+	-- Always restore the original table reference and the session undo handlers.
+	restoreUndo()
 	agio.db = original
 	if agio.Events and type(agio.Events.Emit) == "function" then
 		agio.Events.Emit("AH_LISTS_CHANGED")
