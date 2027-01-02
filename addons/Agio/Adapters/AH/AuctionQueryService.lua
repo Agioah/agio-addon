@@ -256,6 +256,13 @@ local function Ask(number, now)
 	awaited, lastAskedAt = awaited + 1, now
 end
 
+-- The page reading of the scanner (owner "pagescan"). It asks only when no earlier question is open (Query.IsBrowseSettled), so
+-- while its question is the oldest open one, the next answer is its own.
+local pageScanSent = nil ---@type number|nil the number of its last query
+local pageScanLast = false -- nobody asked anything after that query
+local pageScanResults = false -- the results the client holds now are of the reading
+local pageScanDoubted = false -- a repeat of somebody else's answer came while the reading waited for its own
+
 --- Counts a browse query that the client accepted.
 ---@param itemKeys table[]|nil the item keys it asks for
 local function NoteBrowseSent(itemKeys)
@@ -289,13 +296,6 @@ local function BrowseContent()
 	end
 	return table.concat(out, ",")
 end
-
--- The page reading of the scanner (owner "pagescan"). It asks only when no earlier question is open (Query.IsBrowseSettled), so
--- while its question is the oldest open one, the next answer is its own.
-local pageScanSent = nil ---@type number|nil the number of its last query
-local pageScanLast = false -- nobody asked anything after that query
-local pageScanResults = false -- the results the client holds now are of the reading
-local pageScanDoubted = false -- a repeat of somebody else's answer came while the reading waited for its own
 
 --- Whose the answer that just came is: `mine` true when it is of the page reading, `new` true when it answers its open question.
 ---@return boolean mine, boolean new
