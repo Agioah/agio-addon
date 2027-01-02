@@ -230,7 +230,7 @@ return function(Test, AssertEq, AssertTrue)
 		-- Old commands (all, report, record, stop) answer as unknown code with the two forms.
 		for _, oldCmd in ipairs({ "all", "report", "record", "stop" }) do
 			local out = ns.Runner.HandleCommand(oldCmd)
-			AssertTrue(out:find("/ag qa", 1, true) ~= nil and (out:find("<code>", 1, true) ~= nil or out:find("<codigo>", 1, true) ~= nil),
+			AssertTrue(out:find("/ag qa", 1, true) ~= nil and (out:find("<code>", 1, true) ~= nil or out:find("<código>", 1, true) ~= nil),
 				"removed command " .. oldCmd .. " reports unknown code with the two forms")
 		end
 		restore()
