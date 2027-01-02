@@ -1051,6 +1051,11 @@ function Scanner.StartFullScan()
 		return false, "replicate_failed"
 	end
 
+	-- A new Full Scan is in flight: any earlier unfinished state of this house no longer describes it (#231).
+	if scanHouse then
+		SetUnfinished(scanHouse, nil)
+	end
+
 	-- The client accepted the request: the list comes with REPLICATE_ITEM_LIST_UPDATE, also when another addon's
 	-- request (or the server's cooldown) answers it instead. The wait below covers both.
 	Agio.Log("info", "scanner", "fullscan.started", "Requested C_AuctionHouse.ReplicateItems", { source = "own", house = scanHouse }, nil, fullOp)
