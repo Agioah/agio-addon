@@ -1725,18 +1725,50 @@ return function(Test, AssertEq, AssertTrue)
 		end)
 	end)
 
-	Test("ST10 A parked search that outlives the park timeout is lost with park_timeout; parked and its reason are kept", function()
+	Test("ST10 A parked search stuck throttled past 8 s tries once: when refused, lost with park_timeout; parked and reason kept", function()
 		WithSearchFixture(false, function(fx)
+			local origSearch = Agio.AH.Query.SearchItem
+			local first = true
+			local attempts = 0
+			Agio.AH.Query.SearchItem = function(itemKey, ...)
+				if first then
+					first = false
+					-- First call runs through the real gate so it parks as throttled.
+					return origSearch(itemKey, ...)
+				end
+				attempts = attempts + 1
+				-- Simulate the single stuck retry still being refused by the client.
+				return false, Agio.Enums.PurchaseRefusal.THROTTLED
+			end
 			fx.Select(2589)
 			Advance(Agio.AH.Gate.PARK_TIMEOUT_SECONDS + 1)
 			AssertEq(RunTimer(Agio.AH.Gate.PARK_POLL_SECONDS), true, "the safety poll runs")
+			Agio.AH.Query.SearchItem = origSearch
+			AssertEq(attempts, 1, "tried once at 8 s even when click was first observer (#219)")
 			local lost = Events("search.timing.lost")
 			AssertEq(#lost, 1, "one lost line")
 			AssertEq(lost[1].data.reason, "park_timeout", "the reason")
 			AssertEq(lost[1].data.parked, true, "it was parked")
 			AssertEq(lost[1].data.parkReason, "throttled", "the park reason")
 			AssertEq(lost[1].data.sent, false, "never sent")
-			AssertEq(#client.sent, 0, "no query was sent")
+			AssertEq(#client.sent, 0, "no query was accepted")
+		end)
+	end)
+
+	Test("ST10b A parked search stuck throttled past 8 s tries once: when accepted and answered, sent once and drawn", function()
+		WithSearchFixture(false, function(fx)
+			fx.Select(2589)
+			Advance(Agio.AH.Gate.PARK_TIMEOUT_SECONDS + 1)
+			AssertEq(RunTimer(Agio.AH.Gate.PARK_POLL_SECONDS), true, "the safety poll runs")
+			AssertEq(#client.sent, 1, "tried and sent once at 8 s (#219)")
+			Advance(0.2)
+			fx.ShowOffers()
+			local rows = Events("search.timing")
+			AssertEq(#rows, 1, "one timing record when answered")
+			AssertEq(rows[1].data.parked, true, "it was parked")
+			AssertEq(rows[1].data.reason, "throttled", "the park reason")
+			AssertEq(Count("search.timing.lost"), 0, "no lost line when answered")
+			AssertEq(#client.sent, 1, "never sent a second time")
 		end)
 	end)
 
