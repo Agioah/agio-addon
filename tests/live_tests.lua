@@ -1634,10 +1634,10 @@ return function(Test, AssertEq, AssertTrue)
 		local browseRaw = opts.browseRaw or { { itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 } }
 		local browseItems = opts.browseItems or { { key = "i:2589", itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 } }
 		local hasFull = opts.hasFull ~= false
-		local offers = opts.offers or { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } }
-		local clientOffers = opts.clientOffers or offers
-		local ownedList = opts.ownedList or { { auctionID = 1 } }
-		local clientOwned = opts.clientOwned or ownedList
+		local offers = opts.offers or { { unitPrice = 100, qty = 5, isMine = false }, { unitPrice = 150, qty = 3, isMine = true } }
+		local clientOffers = opts.clientOffers or { { unitPrice = 100, quantity = 5, containsOwnerItem = false }, { unitPrice = 150, quantity = 3, containsOwnerItem = true } }
+		local ownedList = opts.ownedList or { { id = 1, itemId = 2589, qty = 5, unitPrice = 100, totalPrice = 500 } }
+		local clientOwned = opts.clientOwned or { { auctionID = 1, itemKey = { itemID = 2589 }, quantity = 5, buyoutAmount = 100, status = 0 } }
 		local ownedCount = opts.ownedCount or #clientOwned
 		local busy = opts.busy == true
 		local bagItems = opts.bagItems ~= nil and opts.bagItems or { { itemID = 2589, isBound = false, isLocked = false } }
@@ -1749,6 +1749,9 @@ return function(Test, AssertEq, AssertTrue)
 					RequestRefresh = function()
 						if Throttled() then return false end
 						sent[#sent + 1] = "refresh"
+						if not opts.refreshSendsNothing then
+							ledgerSent = ledgerSent + 1
+						end
 						return true
 					end,
 				},
@@ -1776,7 +1779,8 @@ return function(Test, AssertEq, AssertTrue)
 						return list[1] and list[1].unitPrice or nil
 					end,
 					OpeningPrice = function(list)
-						if opts.brokenSuggested then return 999999 end
+						if opts.brokenSuggested then return 1 end
+						if opts.suggestedPrice ~= nil then return opts.suggestedPrice end
 						return list[1] and list[1].unitPrice or nil
 					end,
 				},
@@ -1834,48 +1838,74 @@ return function(Test, AssertEq, AssertTrue)
 			return res, activeAfter
 		end
 
-		-- F1: busy client for 0.2 s waits and succeeds instead of failing.
-		AssertEq(RunFlow("flow-search-text", { busyFor = 0.2 }, function(e)
-			e.advance(0.25)
-			e.pump(0.25)
-			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-		end).status, "pass", "flow-search-text waits when client is busy (F1)")
+		-- F1: busy client for 0.2s, 1s and 3s waits and succeeds instead of failing.
+		for _, delay in ipairs({ 0.2, 1.0, 3.0 }) do
+			AssertEq(RunFlow("flow-search-text", { busyFor = delay }, function(e)
+				e.advance(delay + 0.1)
+				e.pump(delay + 0.1)
+				e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			end).status, "pass", "flow-search-text waits when client is busy for " .. tostring(delay) .. "s")
+		end
 
 		AssertEq(RunFlow("flow-multi-search", nil, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "pass", "flow-multi-search passes")
+		-- Round 3 #6: repeated page 1 event is ignored before page 2 arrives.
 		AssertEq(RunFlow("flow-category-pages", { hasFull = false }, function(e)
 			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- repeated page 1 event ignored
 			e.setBrowse(
 				{ { itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 }, { itemKey = { itemID = 2589, itemLevel = 20, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 } },
 				{ { key = "i:2589", itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 }, { key = "i:2589:20", itemKey = { itemID = 2589, itemLevel = 20, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 } },
 				true
 			)
 			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
-		end).status, "pass", "flow-category-pages allows two levels of same itemID (F3)")
+		end).status, "pass", "flow-category-pages allows two levels and ignores repeated page 1")
 
-		-- F3: 120 offers capped at 80, wrong item event ignored.
+		-- F3: 120 offers capped at 80, wrong item event ignored, real fields (unitPrice, qty, isMine).
 		local offers80 = {}
 		local client120 = {}
 		for i = 1, 120 do
-			client120[i] = { unitPrice = 100 + i, quantity = 1 }
-			if i <= 80 then offers80[i] = { unitPrice = 100 + i, quantity = 1 } end
+			client120[i] = { unitPrice = 100 + i, quantity = 1, containsOwnerItem = (i == 2) }
+			if i <= 80 then offers80[i] = { unitPrice = 100 + i, qty = 1, isMine = (i == 2) } end
 		end
 		AssertEq(RunFlow("flow-offers-order", { offers = offers80, clientOffers = client120 }, function(e)
-			e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 9999) -- wrong item ignored
+			e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 9999)
 			e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
-		end).status, "pass", "flow-offers-order ignores wrong item and caps at 80 (F3)")
+		end).status, "pass", "flow-offers-order ignores wrong item, checks qty/isMine and caps at 80")
 
-		-- F3: refresh accepts OWNED_AUCTIONS_UPDATED.
-		AssertEq(RunFlow("flow-refresh", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-refresh accepts OWNED_AUCTIONS_UPDATED (F3)")
-		AssertEq(RunFlow("flow-sell-read", nil, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "pass", "flow-sell-read passes")
+		-- F3: refresh accepts OWNED_AUCTIONS_UPDATED; returns N/A when nothing to refresh.
+		AssertEq(RunFlow("flow-refresh", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-refresh accepts OWNED_AUCTIONS_UPDATED")
+		AssertEq(RunFlow("flow-refresh", { refreshSendsNothing = true }).status, "na", "flow-refresh returns N/A when nothing to refresh")
+
+		-- Round 3 #5: sell-read validates rule #221 when first offer is far below median (1c vs median 100c).
+		AssertEq(RunFlow("flow-sell-read", {
+			clientOffers = {
+				{ unitPrice = 1, quantity = 1 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+			},
+			offers = {
+				{ unitPrice = 1, qty = 1 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+			},
+			suggestedPrice = 100,
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "pass", "flow-sell-read matches rule #221 (skips 1c far-below offer)")
+
 		AssertEq(RunFlow("flow-sell-read", { bagItems = {} }).status, "na", "flow-sell-read returns N/A when no sellable bag item")
-		AssertEq(RunFlow("flow-my-auctions", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-my-auctions passes")
+		AssertEq(RunFlow("flow-my-auctions", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-my-auctions passes with real id/qty/price fields")
 
-		-- F4: Sniper that was active before is restarted after.
-		local sRes, activeAfter = RunFlow("flow-sniper", { sniperStartActive = true }, function(e)
-			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		-- Round 3 #2: Sniper waits for busy client on follow-up search and restarts if previously active.
+		local sRes, activeAfter = RunFlow("flow-sniper", { sniperStartActive = true, busyFor = 1.0 }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- sniper answer while client busy
+			e.advance(1.1)
+			e.pump(1.1) -- retries follow-up search once client ready
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- follow-up answer
 		end)
-		AssertEq(sRes.status, "pass", "flow-sniper passes")
+		AssertEq(sRes.status, "pass", "flow-sniper waits for busy client on follow-up search")
 		AssertTrue(activeAfter == true, "flow-sniper restarts previously active Sniper (F4)")
 		AssertEq(RunFlow("flow-cleanup").status, "pass", "flow-cleanup passes")
 	end)
@@ -1912,20 +1942,55 @@ return function(Test, AssertEq, AssertTrue)
 			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
 		end).status, "fail", "no more rows fails")
 		AssertEq(RunFlow("flow-offers-order", {
-			clientOffers = { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
-			offers = { { unitPrice = 700, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
+			clientOffers = { { unitPrice = 100, quantity = 5, containsOwnerItem = false }, { unitPrice = 150, quantity = 3, containsOwnerItem = true } },
+			offers = { { unitPrice = 700, qty = 5, isMine = false }, { unitPrice = 150, qty = 3, isMine = true } },
 		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong price fails")
 		AssertEq(RunFlow("flow-offers-order", {
-			clientOffers = { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
-			offers = { { unitPrice = 100, quantity = 99 }, { unitPrice = 150, quantity = 3 } },
+			clientOffers = { { unitPrice = 100, quantity = 5, containsOwnerItem = false }, { unitPrice = 150, quantity = 3, containsOwnerItem = true } },
+			offers = { { unitPrice = 100, qty = 99, isMine = false }, { unitPrice = 150, qty = 3, isMine = true } },
 		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong qty fails")
+		AssertEq(RunFlow("flow-offers-order", {
+			clientOffers = { { unitPrice = 100, quantity = 5, containsOwnerItem = false }, { unitPrice = 150, quantity = 3, containsOwnerItem = true } },
+			offers = { { unitPrice = 100, isMine = false }, { unitPrice = 150, qty = 3, isMine = true } },
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "missing qty fails (never skipped)")
+		AssertEq(RunFlow("flow-offers-order", {
+			clientOffers = { { unitPrice = 100, quantity = 5, containsOwnerItem = false }, { unitPrice = 150, quantity = 3, containsOwnerItem = true } },
+			offers = { { unitPrice = 100, qty = 5, isMine = true }, { unitPrice = 150, qty = 3, isMine = true } },
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong isMine fails")
 		AssertEq(RunFlow("flow-offers-order", { commOfferCount = 10 }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong offer count fails")
 		AssertEq(RunFlow("flow-offers-order", { brokenSort = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "broken sort fails")
 		AssertEq(RunFlow("flow-refresh", { purchaseHeld = true }).status, "na", "refresh skips while purchase held (F4)")
 		AssertEq(RunFlow("flow-refresh", { busy = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "na", "refresh skips while busy (F4)")
 		AssertEq(RunFlow("flow-sell-read", { brokenCheapest = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong cheapest price fails")
-		AssertEq(RunFlow("flow-sell-read", { brokenSuggested = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "suggested above cheapest fails")
-		AssertEq(RunFlow("flow-my-auctions", { ownedList = { { auctionID = 999 } }, clientOwned = { { auctionID = 1 } } }, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned auctionID fails")
+		AssertEq(RunFlow("flow-sell-read", {
+			clientOffers = {
+				{ unitPrice = 1, quantity = 1 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+				{ unitPrice = 100, quantity = 5 },
+			},
+			offers = {
+				{ unitPrice = 1, qty = 1 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+				{ unitPrice = 100, qty = 5 },
+			},
+			brokenSuggested = true,
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "suggested 1c fails against rule #221")
+		AssertEq(RunFlow("flow-my-auctions", {
+			ownedList = { { id = 999, qty = 5, unitPrice = 100, totalPrice = 500 } },
+			clientOwned = { { auctionID = 1, quantity = 5, buyoutAmount = 100 } },
+		}, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned id fails")
+		AssertEq(RunFlow("flow-my-auctions", {
+			ownedList = { { id = 1, qty = 99, unitPrice = 100, totalPrice = 500 } },
+			clientOwned = { { auctionID = 1, quantity = 5, buyoutAmount = 100 } },
+		}, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned qty fails")
+		AssertEq(RunFlow("flow-my-auctions", {
+			ownedList = { { id = 1, qty = 5, unitPrice = 999, totalPrice = 4995 } },
+			clientOwned = { { auctionID = 1, quantity = 5, buyoutAmount = 100 } },
+		}, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned price fails")
 		AssertEq(RunFlow("flow-sniper", { sniperNeverAsks = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "sniper never asked fails")
 		AssertEq(RunFlow("flow-cleanup", { waitingUser = true }).status, "fail", "leftover waiting request fails")
 		AssertEq(RunFlow("flow-search-text", nil, function(e) e.fire("AUCTION_HOUSE_CLOSED") end).status, "stopped", "AH close stops cleanly")
