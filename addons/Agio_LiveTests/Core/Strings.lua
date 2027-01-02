@@ -21,8 +21,52 @@ local TABLE = {
 		en = "Groups:",
 	},
 	list_usage = {
-		es = "Uso: /ag qa | all (pruebas cortas) | <codigo|nombre|nombre:codigo> [...] | stop | report",
-		en = "Usage: /ag qa | all (short checks) | <code|name|name:code> [...] | stop | report",
+		es = "Uso: /ag qa | all (pruebas cortas) | <codigo|nombre|nombre:codigo> [...] | stop | report | record [stop|report]",
+		en = "Usage: /ag qa | all (short checks) | <code|name|name:code> [...] | stop | report | record [stop|report]",
+	},
+	rec_line = {
+		es = "record [stop|report] - Graba el trafico de la Casa de Subastas (max 3000 lineas, 30 min).",
+		en = "record [stop|report] - Records Auction House traffic (max 3000 lines, 30 min).",
+	},
+	rec_started = {
+		es = "Grabacion iniciada. Usa /ag qa record stop para terminar.",
+		en = "Recording started. Use /ag qa record stop to finish.",
+	},
+	rec_already_running = {
+		es = "Ya hay una grabacion en curso. Usa /ag qa record stop para terminarla.",
+		en = "A recording is already running. Use /ag qa record stop to stop it.",
+	},
+	rec_not_running = {
+		es = "No hay ninguna grabacion activa.",
+		en = "No active recording to stop.",
+	},
+	rec_stopped = {
+		es = "Grabacion detenida y guardada (%d lineas).",
+		en = "Recording stopped and saved (%d lines).",
+	},
+	rec_stopped_max_lines = {
+		es = "Grabacion detenida al llegar al maximo (%d lineas).",
+		en = "Recording stopped at maximum length (%d lines).",
+	},
+	rec_stopped_timeout = {
+		es = "Grabacion detenida tras 30 minutos (%d lineas).",
+		en = "Recording stopped after 30 minutes (%d lines).",
+	},
+	rec_none = {
+		es = "No hay grabaciones guardadas todavia.",
+		en = "No saved recordings yet.",
+	},
+	rec_usage = {
+		es = "Uso: /ag qa record | stop | report",
+		en = "Usage: /ag qa record | stop | report",
+	},
+	rec_report_opened = {
+		es = "Grabacion abierta en la ventana (%d lineas).",
+		en = "Recording opened in the report window (%d lines).",
+	},
+	report_opened = {
+		es = "Reporte abierto en la ventana.",
+		en = "Report opened in the report window.",
 	},
 	cost_free = {
 		es = "gratis",

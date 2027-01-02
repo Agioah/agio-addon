@@ -136,9 +136,18 @@ return function(Test, AssertEq, AssertTrue)
 		}
 		for _, path in ipairs(LT_FILES) do
 			local text = ReadText(path)
+			local isRecorder = path == LT_DIR .. "/Core/Recorder.lua"
 			for _, fnName in ipairs(forbidden) do
-				AssertTrue(text:find("%f[%w_]" .. fnName .. "%f[^%w_]") == nil,
-					path .. " must not reference forbidden client function " .. fnName)
+				if isRecorder then
+					-- Recorder only registers passive hooksecurefunc names; it must never call them.
+					AssertTrue(text:find("%f[%w_]" .. fnName .. "%s*%(") == nil,
+						path .. " must not call forbidden client function " .. fnName)
+					AssertTrue(text:find("%." .. fnName .. "%f[^%w_]") == nil,
+						path .. " must not access forbidden client function directly: " .. fnName)
+				else
+					AssertTrue(text:find("%f[%w_]" .. fnName .. "%f[^%w_]") == nil,
+						path .. " must not reference forbidden client function " .. fnName)
+				end
 			end
 			for _, pat in ipairs(forbiddenLua) do
 				AssertTrue(text:find(pat) == nil,
@@ -1018,6 +1027,528 @@ return function(Test, AssertEq, AssertTrue)
 		AssertEq(Case({ { itemKey = { itemID = 1 } } }).status, "pass", "answers with items")
 		AssertEq(Case({}).status, "fail", "answers with no item")
 		AssertEq(Case(nil).status, "fail", "no answer at all")
+	end)
+
+	-- ---------------------------------------------------------------------------
+	-- 9. Auction House traffic recorder (/ag qa record, #263)
+	-- ---------------------------------------------------------------------------
+
+	local function MakeRecorderEnv(opts)
+		opts = opts or {}
+		local clock = 100.0
+		local sentCalls = {}
+		local toasts = {}
+		local logs = {}
+		local frames = {}
+		local hooks = {}
+		local missingFns = opts.missingFns or {}
+		local missingEvents = opts.missingEvents or {}
+
+		local savedCreate = _G.CreateFrame
+		local savedGetTime = _G.GetTime
+		local savedHook = _G.hooksecurefunc
+		local savedAH = _G.C_AuctionHouse
+		local savedCItem = _G.C_Item
+
+		local function MakeStubFrame()
+			local f = {
+				__events = {},
+				__scripts = {},
+			}
+			function f:RegisterEvent(ev)
+				if missingEvents[ev] then
+					error("Unknown event: " .. tostring(ev))
+				end
+				self.__events[ev] = true
+			end
+			function f:UnregisterAllEvents()
+				self.__events = {}
+			end
+			function f:SetScript(name, fn)
+				self.__scripts[name] = fn
+			end
+			function f:GetScript(name)
+				return self.__scripts[name]
+			end
+			function f:SetSize() end
+			function f:SetPoint() end
+			function f:SetFrameStrata() end
+			function f:EnableMouse() end
+			function f:CreateFontString()
+				return { SetPoint = function() end, SetText = function() end }
+			end
+			function f:SetMultiLine() end
+			function f:SetAutoFocus() end
+			function f:SetText(t) self.__text = t end
+			function f:GetText() return self.__text end
+			function f:Show() self.__shown = true end
+			function f:Hide() self.__shown = false end
+			function f:SetFocus() end
+			function f:HighlightText() end
+			frames[#frames + 1] = f
+			return f
+		end
+
+		local ah = {}
+		local requestFns = {
+			"SendBrowseQuery", "RequestMoreBrowseResults", "SearchForItemKeys", "SendSearchQuery",
+			"SendSellSearchQuery", "RequestMoreItemSearchResults", "RequestMoreCommoditySearchResults",
+			"SearchForFavorites", "QueryBids",
+			"ReplicateItems", "QueryOwnedAuctions",
+			"StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase",
+			"PlaceBid", "PostCommodity", "ConfirmPostCommodity", "PostItem", "ConfirmPostItem", "CancelAuction",
+		}
+		for _, fnName in ipairs(requestFns) do
+			if not missingFns[fnName] then
+				ah[fnName] = function(...)
+					sentCalls[#sentCalls + 1] = fnName
+					if opts.onCall then
+						opts.onCall(fnName, ...)
+					end
+				end
+			end
+		end
+		ah.GetBrowseResults = function()
+			return opts.browseResults or { { itemKey = { itemID = 100 }, seller = "SecretSellerName" }, { itemKey = { itemID = 101 } } }
+		end
+		ah.HasFullBrowseResults = function()
+			return opts.hasFullBrowse == true
+		end
+		ah.GetNumCommoditySearchResults = function()
+			if opts.readError then error("read boom") end
+			return 7
+		end
+		ah.HasFullCommoditySearchResults = function()
+			return true
+		end
+		ah.GetNumItemSearchResults = function()
+			return 4
+		end
+		ah.HasFullItemSearchResults = function()
+			return false
+		end
+		ah.GetNumReplicateItems = function()
+			return 1234
+		end
+		ah.GetNumOwnedAuctions = function()
+			return 3
+		end
+
+		_G.C_AuctionHouse = ah
+		_G.C_Item = {
+			GetItemID = function(loc)
+				if type(loc) == "table" then
+					return loc.itemID
+				end
+				return nil
+			end,
+		}
+		_G.GetTime = function() return clock end
+		_G.CreateFrame = MakeStubFrame
+		_G.hooksecurefunc = function(tbl, name, fn)
+			if type(tbl) ~= "table" or type(tbl[name]) ~= "function" then
+				error("cannot hook " .. tostring(name))
+			end
+			local prev = tbl[name]
+			hooks[name] = (hooks[name] or 0) + 1
+			tbl[name] = function(...)
+				prev(...)
+				fn(...)
+			end
+		end
+
+		local agio = {
+			VERSION = "0.19.0",
+			db = {},
+			RegisterSlashCommand = function() return true end,
+			Kit = {
+				Notify = function(text, kind)
+					toasts[#toasts + 1] = { text = text, kind = kind }
+				end,
+			},
+			Log = function(level, mod, ev, msg, data)
+				logs[#logs + 1] = { level = level, mod = mod, ev = ev, msg = msg, data = data }
+			end,
+		}
+		local ns, restoreLT = LoadLiveTests(agio, agio.db)
+
+		local env = {
+			ns = ns,
+			ah = ah,
+			agio = agio,
+			sentCalls = sentCalls,
+			toasts = toasts,
+			logs = logs,
+			hooks = hooks,
+			frames = frames,
+			advance = function(s) clock = clock + s end,
+			fire = function(ev, ...)
+				for i = 1, #frames do
+					local f = frames[i]
+					local onEv = f.__scripts.OnEvent
+					if onEv and f.__events[ev] then
+						onEv(f, ev, ...)
+					end
+				end
+			end,
+			tick = function()
+				for i = 1, #frames do
+					local onUp = frames[i].__scripts.OnUpdate
+					if onUp then
+						onUp(frames[i], 0.1)
+					end
+				end
+			end,
+			restore = function()
+				ns.Recorder.ResetForTests()
+				restoreLT()
+				_G.CreateFrame = savedCreate
+				_G.GetTime = savedGetTime
+				_G.hooksecurefunc = savedHook
+				_G.C_AuctionHouse = savedAH
+				_G.C_Item = savedCItem
+			end,
+		}
+		return env
+	end
+
+	Test("live_tests: /ag qa lists record, starts with toast, refuses double start, stops with count and opens report", function()
+		local env = MakeRecorderEnv()
+		local help = env.ns.Runner.HandleCommand("")
+		AssertTrue(help:find("record", 1, true) ~= nil, "/ag qa lists record")
+
+		-- No hooks installed at login (before first record).
+		AssertEq(env.hooks.SendBrowseQuery, nil, "no hook installed before first record")
+
+		-- /ag qa record starts and sends no request of its own.
+		local startOut = env.ns.Runner.HandleCommand("record")
+		AssertTrue(env.ns.Recorder.IsRecording(), "recording is active")
+		AssertEq(#env.toasts, 1, "start shows one toast")
+		AssertTrue(startOut:lower():find("record", 1, true) ~= nil or startOut:lower():find("grab", 1, true) ~= nil, "start output explains it started")
+		AssertEq(#env.sentCalls, 0, "starting recorder sends no AH request")
+
+		-- Second /ag qa record while running says so and does not restart.
+		local secondOut = env.ns.Runner.HandleCommand("record")
+		AssertTrue(secondOut:lower():find("already", 1, true) ~= nil or secondOut:lower():find("curso", 1, true) ~= nil, "second record warns already running")
+		AssertEq(#env.toasts, 1, "no second start toast")
+
+		-- /ag qa stop keeps its meaning (does not stop recording).
+		env.ns.Runner.HandleCommand("stop")
+		AssertTrue(env.ns.Recorder.IsRecording(), "/ag qa stop does not stop recorder")
+
+		-- Request + event order and timestamps with ms precision; outside-Agio call captured directly.
+		env.advance(0.125)
+		env.ah.SendBrowseQuery({ searchString = "MyTypedSecretQuery", sorts = { {} }, filters = {}, itemClassFilters = { {} } })
+		env.advance(0.250)
+		env.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		env.advance(0.500)
+		env.ah.SendSearchQuery({ itemID = 42, itemLevel = 60, itemSuffix = 5 }, { {} })
+		env.advance(0.100)
+		env.fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 42, itemLevel = 60, itemSuffix = 5 })
+
+		-- Manual stop says how many lines it has.
+		local stopOut = env.ns.Runner.HandleCommand("record stop")
+		AssertTrue(not env.ns.Recorder.IsRecording(), "recording stopped")
+		local rec = env.ns.Store.GetLatestRecording()
+		AssertTrue(rec ~= nil, "recording saved")
+		AssertEq(rec.reason, "manual", "manual stop reason")
+		AssertTrue(stopOut:find(tostring(#rec.lines), 1, true) ~= nil, "stop message reports line count")
+
+		local joined = table.concat(rec.lines, "\n")
+		AssertTrue(joined:find("0.125 REQ SendBrowseQuery textLen=18 sorts=1 filters=0 classFilters=1", 1, true) ~= nil, "browse request line with textLen and ms")
+		AssertTrue(joined:find("0.375 EVT AUCTION_HOUSE_BROWSE_RESULTS_UPDATED count=2 full=false", 1, true) ~= nil, "browse answer count and full flag")
+		AssertTrue(joined:find("0.875 REQ SendSearchQuery itemID=42 itemLevel=60 itemSuffix=5", 1, true) ~= nil, "item search request fields")
+		AssertTrue(joined:find("0.975 EVT ITEM_SEARCH_RESULTS_UPDATED itemID=42 itemLevel=60 itemSuffix=5 count=4 full=false", 1, true) ~= nil, "item search event fields")
+		AssertTrue(joined:find("MyTypedSecretQuery", 1, true) == nil, "typed search text never saved")
+		AssertTrue(joined:find("SecretSellerName", 1, true) == nil, "seller name never saved")
+		AssertTrue(joined:find("END reason=manual", 1, true) ~= nil, "end reason recorded")
+
+		-- No lines added while stopped: verify on the NEXT recording too (10.4).
+		local beforeCount = #rec.lines
+		env.ah.SendBrowseQuery({ searchString = "ignored" })
+		env.fire("AUCTION_HOUSE_SHOW")
+		AssertEq(#rec.lines, beforeCount, "no line recorded while stopped")
+
+		-- Second recording never produces double lines and does not re-hook.
+		AssertEq(env.hooks.SendBrowseQuery, 1, "SendBrowseQuery hooked once")
+		env.ns.Runner.HandleCommand("record")
+		env.ah.RequestMoreBrowseResults()
+		env.ns.Runner.HandleCommand("record stop")
+		AssertEq(env.hooks.SendBrowseQuery, 1, "still hooked once after second recording")
+		local rec2 = env.ns.Store.GetLatestRecording()
+		local moreHits = 0
+		local ignoredHits = 0
+		for i = 1, #rec2.lines do
+			if rec2.lines[i]:find("REQ RequestMoreBrowseResults", 1, true) then
+				moreHits = moreHits + 1
+			end
+			if rec2.lines[i]:find("AUCTION_HOUSE_SHOW", 1, true) or rec2.lines[i]:find("SendBrowseQuery", 1, true) then
+				ignoredHits = ignoredHits + 1
+			end
+		end
+		AssertEq(moreHits, 1, "no double lines on second recording")
+		AssertEq(ignoredHits, 0, "events/requests sent while stopped never leak into next recording")
+
+		-- /ag qa record report opens the window with the full recording and returns a short chat line (10.3).
+		local shownText = nil
+		local realShow = env.ns.ReportWindow.Show
+		env.ns.ReportWindow.Show = function(txt)
+			shownText = txt
+		end
+		local reportOut = env.ns.Runner.HandleCommand("record report")
+		env.ns.ReportWindow.Show = realShow
+		AssertTrue(shownText ~= nil and shownText:find("RequestMoreBrowseResults", 1, true) ~= nil, "report window contains latest recording")
+		AssertTrue(#reportOut < 120, "record report chat line is short")
+		AssertTrue(reportOut:find("RequestMoreBrowseResults", 1, true) == nil, "record report does not dump recording to chat")
+		env.restore()
+	end)
+
+	Test("live_tests: recorder automatic ends (max lines, 30 min timeout, logout)", function()
+		-- 1. Max lines (3000)
+		local env1 = MakeRecorderEnv()
+		env1.ns.Runner.HandleCommand("record")
+		for _ = 1, 3005 do
+			if env1.ns.Recorder.IsRecording() then
+				env1.ah.RequestMoreBrowseResults()
+			end
+		end
+		AssertTrue(not env1.ns.Recorder.IsRecording(), "stopped automatically at max lines")
+		local r1 = env1.ns.Store.GetLatestRecording()
+		AssertEq(#r1.lines, 3000, "capped at exactly 3000 lines")
+		AssertTrue(r1.lines[3000]:find("END reason=max_lines", 1, true) ~= nil, "last line says max_lines")
+		AssertEq(#env1.toasts, 2, "start + max_lines toast emitted")
+		env1.restore()
+
+		-- 2. 30-minute timeout (1800s)
+		local env2 = MakeRecorderEnv()
+		env2.ns.Runner.HandleCommand("record")
+		env2.advance(1799)
+		env2.tick()
+		AssertTrue(env2.ns.Recorder.IsRecording(), "still recording before 30 min")
+		env2.advance(2)
+		env2.tick()
+		AssertTrue(not env2.ns.Recorder.IsRecording(), "stopped automatically at 30 min")
+		local r2 = env2.ns.Store.GetLatestRecording()
+		AssertTrue(r2.lines[#r2.lines]:find("END reason=timeout", 1, true) ~= nil, "last line says timeout")
+		AssertEq(#env2.toasts, 2, "start + timeout toast emitted")
+		env2.restore()
+
+		-- 3. PLAYER_LOGOUT
+		local env3 = MakeRecorderEnv()
+		env3.ns.Runner.HandleCommand("record")
+		env3.fire("AUCTION_HOUSE_SHOW")
+		env3.fire("PLAYER_LOGOUT")
+		AssertTrue(not env3.ns.Recorder.IsRecording(), "stopped automatically on logout")
+		local r3 = env3.ns.Store.GetLatestRecording()
+		AssertTrue(r3.lines[#r3.lines]:find("END reason=logout", 1, true) ~= nil, "last line says logout")
+		env3.restore()
+	end)
+
+	Test("live_tests: recorder handles missing API/event and errors inside hooks/events without stopping", function()
+		local env = MakeRecorderEnv({
+			missingFns = { ReplicateItems = true },
+			missingEvents = { AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED = true },
+			readError = true,
+			onCall = function() end,
+		})
+		env.ns.Runner.HandleCommand("record")
+		-- Error inside event read does not propagate and recording goes on.
+		env.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 55)
+		env.ah.RequestMoreBrowseResults()
+		env.ns.Runner.HandleCommand("record stop")
+
+		local rec = env.ns.Store.GetLatestRecording()
+		local joined = table.concat(rec.lines, "\n")
+		AssertTrue(joined:find("N/A ReplicateItems not available in this version", 1, true) ~= nil, "missing function reported")
+		AssertTrue(joined:find("N/A AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED not available in this version", 1, true) ~= nil, "missing event reported")
+		AssertTrue(joined:find("EVT COMMODITY_SEARCH_RESULTS_UPDATED itemID=55", 1, true) ~= nil, "event recorded even when read errored")
+		AssertTrue(joined:find("REQ RequestMoreBrowseResults", 1, true) ~= nil, "recording continued after error")
+		AssertTrue(#env.logs >= 1, "error logged via Agio.Log")
+		env.restore()
+	end)
+
+	Test("live_tests: recorder keeps last 3 recordings under 2 MB total", function()
+		local env = MakeRecorderEnv()
+		for i = 1, 5 do
+			env.ns.Runner.HandleCommand("record")
+			for _ = 1, 2998 do
+				if env.ns.Recorder.IsRecording() then
+					env.ah.SendSearchQuery({ itemID = i * 1000, itemLevel = 60, itemSuffix = 12 }, { {} })
+				end
+			end
+			if env.ns.Recorder.IsRecording() then
+				env.ns.Runner.HandleCommand("record stop")
+			end
+		end
+		local recs = env.ns.Store.GetRecordings()
+		AssertEq(#recs, 3, "retains only last 3 recordings")
+		local totalBytes = 0
+		for i = 1, #recs do
+			totalBytes = totalBytes + #recs[i].date + #recs[i].agioVersion + #recs[i].clientBuild + #recs[i].reason
+			for j = 1, #recs[i].lines do
+				totalBytes = totalBytes + #recs[i].lines[j] + 4 -- quoting/comma overhead
+			end
+		end
+		AssertTrue(totalBytes < 2 * 1024 * 1024, "total size under 2 MB: " .. tostring(totalBytes) .. " bytes")
+		env.restore()
+	end)
+
+	Test("live_tests: recorder captures 10.1 requests, 10.2 item/auction IDs, PlaceBid, post arg order and collapses key info", function()
+		local env = MakeRecorderEnv()
+		env.ns.Runner.HandleCommand("record")
+
+		-- 10.1 missing requests
+		env.ah.SendSellSearchQuery({ itemID = 10, itemLevel = 60, itemSuffix = 2 }, { {} })
+		env.ah.RequestMoreItemSearchResults({ itemID = 11, itemLevel = 55 })
+		env.ah.RequestMoreCommoditySearchResults(12)
+		env.ah.SearchForFavorites({ {}, {} })
+		env.ah.QueryBids({ {} }, { 101, 102 })
+
+		-- 10.4 PlaceBid hook
+		env.ah.PlaceBid(777, 888)
+
+		-- 10.2 post itemID + exact arg order (qty vs price) + event auctionIDs
+		local locComm = { itemID = 2592 }
+		local locItem = { itemID = 19019 }
+		env.ah.PostCommodity(locComm, 2, 5, 1234)
+		env.ah.ConfirmPostCommodity(locComm, 2, 5, 1234)
+		env.ah.PostItem(locItem, 3, 1, 500, 999)
+		env.ah.ConfirmPostItem(locItem, 3, 1, 500, 999)
+		env.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 444)
+		env.fire("AUCTION_HOUSE_AUCTION_CREATED", 555)
+		env.fire("AUCTION_CANCELED", 666)
+
+		-- Consecutive ITEM_KEY_ITEM_INFO_RECEIVED collapse into 1 line with count, first and last.
+		env.advance(1.000)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 1)
+		env.advance(0.100)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 2)
+		env.advance(0.100)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 3)
+		env.advance(0.100)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 4)
+		env.advance(0.100)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 5)
+		env.advance(0.200)
+		env.fire("AUCTION_HOUSE_CLOSED")
+		env.advance(0.500)
+		env.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 6)
+
+		env.ns.Runner.HandleCommand("record stop")
+		local rec = env.ns.Store.GetLatestRecording()
+		local joined = table.concat(rec.lines, "\n")
+
+		AssertTrue(joined:find("REQ SendSellSearchQuery itemID=10 itemLevel=60 itemSuffix=2 sorts=1", 1, true) ~= nil, "SendSellSearchQuery recorded")
+		AssertTrue(joined:find("REQ RequestMoreItemSearchResults itemID=11 itemLevel=55", 1, true) ~= nil, "RequestMoreItemSearchResults recorded")
+		AssertTrue(joined:find("REQ RequestMoreCommoditySearchResults itemID=12", 1, true) ~= nil, "RequestMoreCommoditySearchResults recorded")
+		AssertTrue(joined:find("REQ SearchForFavorites sorts=2", 1, true) ~= nil, "SearchForFavorites recorded")
+		AssertTrue(joined:find("REQ QueryBids sorts=1 ids=2", 1, true) ~= nil, "QueryBids recorded")
+		AssertTrue(joined:find("REQ PlaceBid auctionID=777 price=888", 1, true) ~= nil, "PlaceBid recorded")
+		AssertTrue(joined:find("REQ PostCommodity itemID=2592 duration=2 qty=5 price=1234", 1, true) ~= nil, "PostCommodity itemID/qty/price")
+		AssertTrue(joined:find("REQ ConfirmPostCommodity itemID=2592 duration=2 qty=5 price=1234", 1, true) ~= nil, "ConfirmPostCommodity itemID/qty/price")
+		AssertTrue(joined:find("REQ PostItem itemID=19019 duration=3 qty=1 bid=500 buyout=999", 1, true) ~= nil, "PostItem itemID/qty/bid/buyout")
+		AssertTrue(joined:find("REQ ConfirmPostItem itemID=19019 duration=3 qty=1 bid=500 buyout=999", 1, true) ~= nil, "ConfirmPostItem itemID/qty/bid/buyout")
+		AssertTrue(joined:find("EVT AUCTION_HOUSE_PURCHASE_COMPLETED auctionID=444", 1, true) ~= nil, "PURCHASE_COMPLETED auctionID")
+		AssertTrue(joined:find("EVT AUCTION_HOUSE_AUCTION_CREATED auctionID=555", 1, true) ~= nil, "AUCTION_CREATED auctionID")
+		AssertTrue(joined:find("EVT AUCTION_CANCELED auctionID=666", 1, true) ~= nil, "AUCTION_CANCELED auctionID")
+		AssertTrue(joined:find("EVT ITEM_KEY_ITEM_INFO_RECEIVED count=5 first=1.000 last=1.400", 1, true) ~= nil, "5 consecutive key info collapsed")
+		AssertTrue(joined:find("EVT ITEM_KEY_ITEM_INFO_RECEIVED count=1", 1, true) ~= nil, "trailing key info flushed before END")
+		env.restore()
+	end)
+
+	Test("live_tests: recorder catches errors inside hook and event formatters (10.4)", function()
+		local env = MakeRecorderEnv()
+		env.ns.Runner.HandleCommand("record")
+
+		local badQuery = setmetatable({}, {
+			__index = function() error("hook format boom") end,
+		})
+		local badKey = setmetatable({}, {
+			__index = function() error("event format boom") end,
+		})
+
+		env.ah.SendBrowseQuery(badQuery)
+		env.fire("ITEM_SEARCH_RESULTS_UPDATED", badKey)
+		env.ah.RequestMoreBrowseResults()
+		env.ns.Runner.HandleCommand("record stop")
+
+		local rec = env.ns.Store.GetLatestRecording()
+		local joined = table.concat(rec.lines, "\n")
+		AssertTrue(joined:find("ERR SendBrowseQuery error", 1, true) ~= nil, "hook formatter error caught and logged")
+		AssertTrue(joined:find("ERR ITEM_SEARCH_RESULTS_UPDATED error", 1, true) ~= nil, "event formatter error caught and logged")
+		AssertTrue(joined:find("REQ RequestMoreBrowseResults", 1, true) ~= nil, "recording continued after format errors")
+		AssertTrue(#env.logs >= 2, "both format errors logged")
+		env.restore()
+	end)
+
+	Test("live_tests: /ag qa report returns a short line and opens window (10.3)", function()
+		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
+		ns.Store.SaveRun({
+			fingerprintOk = true,
+			results = { { name = "lists-untouched", code = "abcdef", revision = 1, status = "pass", reason = "ok", numbers = {} } },
+		})
+		local shown = nil
+		ns.ReportWindow.Show = function(txt) shown = txt end
+		local out = ns.Runner.HandleCommand("report")
+		AssertTrue(shown ~= nil and shown:find("lists-untouched", 1, true) ~= nil, "report window opened with full text")
+		AssertTrue(#out < 120, "chat line is short")
+		AssertTrue(out:find("lists-untouched", 1, true) == nil, "full report not printed to chat")
+		restore()
+	end)
+
+	Test("live_tests: saved check errors drop stack traceback and directory paths (7.2)", function()
+		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
+		local short = ns.Safety.ShortError("C:\\Example\\AddOns\\Agio_LiveTests\\Checks\\Lists.lua:42: boom\nstack traceback:\n\tfoo.lua:10: in function 'bar'")
+		AssertEq(short, "Lists.lua:42: boom", "keeps basename, line and message")
+		AssertTrue(short:find("stack traceback", 1, true) == nil, "no stack traceback")
+		AssertTrue(short:find("Example", 1, true) == nil, "no directory path")
+
+		ns.Registry.RegisterCheck({
+			name = "boom-check",
+			revision = 1,
+			digest = "boom",
+			group = "demo",
+			descKey = "demo",
+			usesDBCopy = false,
+			run = function()
+				error("exploded")
+			end,
+		})
+		local _, saved = ns.Runner.RunChecks(ns.Registry.Resolve("boom-check"))
+		local reason = saved.results[1].reason
+		AssertTrue(reason:find("exploded", 1, true) ~= nil, "error message preserved")
+		AssertTrue(reason:find("stack traceback", 1, true) == nil, "saved result has no stack traceback")
+		AssertTrue(reason:find("worktrees", 1, true) == nil, "saved result has no directory paths")
+		restore()
+	end)
+
+	Test("live_tests: Undo after /ag qa lists restores player lists without test lists (7.1)", function()
+		WithWindow(function(env)
+			local Transfer = env.Agio.MODULES.BuyListsTransfer
+			local Model = env.Agio.MODULES.BuyLists
+			if not Transfer then
+				return
+			end
+			Transfer.ClearUndo()
+			local listsBefore = env.ns.Safety.DeepCopy(env.db.shoppingLists)
+			local presetsBefore = env.ns.Safety.DeepCopy(env.db.shoppingListPresets)
+
+			-- Record an edit in the session undo stack before running /ag qa lists.
+			Transfer.Record("edit before qa")
+			local own = env.db.shoppingLists[2]
+			Model.AddItem(own, 2592)
+
+			local realPreserve = Transfer.PreserveInUndo
+			env.ns.Runner.RunChecks(env.ns.Registry.Resolve("lists"))
+			AssertTrue(Transfer.PreserveInUndo == realPreserve, "PreserveInUndo restored after check")
+
+			-- Undo must bring back the exact lists of before (no test ready-made lists added or reset).
+			local undone = Transfer.Undo()
+			AssertTrue(undone == true, "Undo succeeded")
+			AssertTrue(env.ns.Safety.DeepEqual(env.db.shoppingLists, listsBefore), "player lists match exactly after Undo")
+			AssertTrue(env.ns.Safety.DeepEqual(env.db.shoppingListPresets, presetsBefore), "player presets match exactly after Undo")
+			Transfer.ClearUndo()
+		end)
 	end)
 
 end

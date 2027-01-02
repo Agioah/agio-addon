@@ -169,6 +169,8 @@ end
 local Sandbox = assert(loadfile("../scripts/wow_sandbox.lua"))()
 local ioOpen, ioPopen, osExit, loadFile = io.open, io.popen, os.exit, loadfile -- kept for the harness itself; game code never sees them
 Sandbox.InstallClock()
+-- The profiler clock of the machine as it runs, before AGIO_TEST_JUMP changes it: a test that limits real time reads this one.
+_G.__realDebugprofilestop = _G.debugprofilestop
 -- AGIO_TEST_JUMP=1 stands in for a busy PC (issue #265): each read of the profiler clock jumps 50 ms, so every slice limited by
 -- time is cut at its first check, and GetTime starts far ahead and jumps too. The suite must pass with it as without it
 -- (mise run test:jump, a job of CI).

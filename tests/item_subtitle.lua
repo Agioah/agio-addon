@@ -97,4 +97,58 @@ return function(Test, AssertEq, AssertTrue)
 			AssertTrue(requested[9999] == true, "uncached item is requested")
 		end)
 	end)
+
+	Test("ItemInfo.SubtitleInfo (#241): parses CONTAINER_SLOTS in all 10 languages with positional args and plurals", function()
+		local infoMap = {
+			[2010] = { "Bag", "link", 2, 50, 0, "Container", "Bag", 1, "INVTYPE_BAG", 1339, 1000, 1, 0, 2 },
+		}
+		local cases = {
+			{ lang = "en", fmt = "%d Slot %s", line = "16 Slot Bag", want = 16 },
+			{ lang = "es", fmt = "%2$s de %1$d casillas", line = "Bolsa de 16 casillas", want = 16 },
+			{ lang = "de", fmt = "%1$d-Platz-%2$s", line = "16-Platz-Tasche", want = 16 },
+			{ lang = "de-space", fmt = "%1$d Platz %2$s", line = "16 Platz Tasche", want = 16 },
+			{ lang = "fr", fmt = "%2$s %1$d emplacements", line = "Sac 16 emplacements", want = 16 },
+			{ lang = "it", fmt = "%2$s da %1$d |4scomparto:scomparti;", line = "Borsa da 16 scomparti", want = 16 },
+			{ lang = "it-one", fmt = "%2$s da %1$d |4scomparto:scomparti;", line = "Borsa da 1 scomparto", want = 1 },
+			{ lang = "pt", fmt = "%2$s de %1$d |4espaço:espaços;", line = "Bolsa de 16 espaços", want = 16 },
+			{ lang = "ru", fmt = "%2$s (%1$d |4ячейка:ячейки:ячеек;)", line = "Сумка (16 ячеек)", want = 16 },
+			{ lang = "ru-one", fmt = "%2$s (%1$d |4ячейка:ячейки:ячеек;)", line = "Сумка (1 ячейка)", want = 1 },
+			{ lang = "ko", fmt = "%1$d칸 %2$s", line = "16칸 가방", want = 16 },
+			{ lang = "zhCN", fmt = "%1$d格%2$s", line = "16格背包", want = 16 },
+			{ lang = "zhTW", fmt = "%1$d格%2$s", line = "16格背包", want = 16 },
+		}
+		for i = 1, #cases do
+			local c = cases[i]
+			local tipMap = {
+				[2010] = { lines = { { leftText = "Bag" }, { leftText = c.line } } },
+			}
+			WithClient(infoMap, tipMap, c.fmt, function()
+				local bag = ItemInfo.SubtitleInfo(2010)
+				AssertEq(bag and bag.kind, "bag", c.lang .. ": bag kind")
+				AssertEq(bag and bag.slots, c.want, c.lang .. ": bag slots")
+			end)
+		end
+	end)
+
+	Test("ItemInfo.SubtitleInfo (#241): malformed CONTAINER_SLOTS returns nil without raising", function()
+		local infoMap = {
+			[2011] = { "Bag", "link", 2, 50, 0, "Container", "Bag", 1, "INVTYPE_BAG", 1339, 1000, 1, 0, 2 },
+		}
+		local badFormats = {
+			"%99$q broken",
+			"No placeholders here",
+			"%%d literal percent",
+			"(unclosed %d Slot %s",
+		}
+		for i = 1, #badFormats do
+			local tipMap = {
+				[2011] = { lines = { { leftText = "Bag" }, { leftText = "16 Slot Bag" } } },
+			}
+			WithClient(infoMap, tipMap, badFormats[i], function()
+				local ok, result = pcall(ItemInfo.SubtitleInfo, 2011)
+				AssertTrue(ok, "no error for format " .. badFormats[i] .. ": " .. tostring(result))
+				AssertEq(result, nil, "nil for unreadable format " .. badFormats[i])
+			end)
+		end
+	end)
 end

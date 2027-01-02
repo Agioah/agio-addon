@@ -596,15 +596,34 @@ local CLASS_ARMOR = 4
 
 local function ContainerSlotPattern()
 	local globalFmt = rawget(_G, "CONTAINER_SLOTS")
-	if type(globalFmt) == "string" and globalFmt ~= "" then
-		local pat = globalFmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
-		pat = pat:gsub("%%d", "(%%d+)")
-		pat = pat:gsub("%%s", ".+")
-		if pat ~= globalFmt then
-			return pat
-		end
+	if type(globalFmt) ~= "string" or globalFmt == "" then
+		return nil
 	end
-	return nil
+	-- Escape every Lua pattern magic character including '%' first so positional tokens (%1$d, %2$s)
+	-- and stray '%' characters can never become invalid capture back-references.
+	local pat = globalFmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$%%])", "%%%1")
+	-- Literal escaped percent ('%%') becomes a sentinel so it is not treated as a format token.
+	local pctSentinel = "\1PCT\1"
+	pat = pat:gsub("%%%%%%%%", pctSentinel)
+	-- Replace WoW plural sequences (|4one:many; or Slavic |4one:two:many;) with a non-greedy match.
+	pat = pat:gsub("|4[^;]-;", ".-")
+	-- Convert positional or plain %d / %s specifiers; only %d captures the slot count.
+	local digitCount = 0
+	pat = pat:gsub("%%%%(%d*)%%%$d", function()
+		digitCount = digitCount + 1
+		return "(%d+)"
+	end)
+	pat = pat:gsub("%%%%d", function()
+		digitCount = digitCount + 1
+		return "(%d+)"
+	end)
+	pat = pat:gsub("%%%%%d*%%%$s", ".+")
+	pat = pat:gsub("%%%%s", ".+")
+	pat = pat:gsub(pctSentinel, "%%%%")
+	if digitCount ~= 1 then
+		return nil
+	end
+	return "^" .. pat .. "$"
 end
 
 --- Reads real container slot count from an explicit field on `source` or from C_TooltipInfo.GetItemByID.
@@ -628,11 +647,17 @@ local function ReadContainerSlots(source, id)
 		return nil
 	end
 	local pat = ContainerSlotPattern()
+	if not pat then
+		return nil
+	end
 	for i = 1, #tipData.lines do
 		local line = tipData.lines[i]
 		local text = type(line) == "table" and line.leftText or nil
 		if type(text) == "string" and not IsSecret(text) and text ~= "" then
-			local matched = pat and text:match(pat)
+			local matchOk, matched = Agio.SafeCall("iteminfo", "container.slots.match", string.match, text, pat)
+			if not matchOk then
+				return nil
+			end
 			if matched then
 				local n = tonumber(matched)
 				if n and n > 0 then

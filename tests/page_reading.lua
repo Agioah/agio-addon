@@ -1190,4 +1190,70 @@ return function(Test, AssertEq, AssertTrue)
 	Test("Page reading (#231, #258): 80 orders with the Sniper, several texts, other addons and repeated answers keep them too", function()
 		PlayOrders(80, true)
 	end)
+
+	Test("Page reading (#231): after a finished reading, a repeated category answer and a late search keep all their rows", function()
+		-- Case 1: category with >100 rows (250) and a repeated answer event after a finished reading.
+		InHouse({ delay = 0.4 }, function(s)
+			s.Continue()
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+			AssertEq(rawget(_G, "pageScanLast"), nil, "no global pageScanLast after a reading")
+			s.Category()
+			s.Wait(0.5)
+			AssertEq(#s.root:GetBrowseItems(), 100, "first page of the category")
+			s.Repeat()
+			s.Scroll(10)
+			AssertEq(#s.root:GetBrowseItems(), 250, "the category gets all 250 rows after a repeated event")
+		end)
+		-- Case 2: a search whose answer arrives after 15 s (BROWSE_LOST_SEC) after a finished reading.
+		InHouse({ delay = 16 }, function(s)
+			s.Continue()
+			s.ReadToTheEnd()
+			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
+			AssertEq(rawget(_G, "pageScanLast"), nil, "no global pageScanLast after a reading")
+			s.Search("cloth")
+			s.Wait(20)
+			AssertEq(#s.root:GetBrowseItems(), 3, "the late search keeps its 3 rows")
+		end)
+	end)
+
+	Test("Page reading (#231): an empty Full Scan after a cut scan clears the unfinished closed state", function()
+		InHouse({ delay = 0.4 }, function(s)
+			Scanner.ResetForTests()
+			s.FreeTurn()
+			s.replicate = 0
+			local realCanRead, realReplicate = Api.CanReadReplicated, Api.ReplicateItems
+			Api.CanReadReplicated = function() return true end
+			Api.ReplicateItems = function() return true end
+			local ok, err = pcall(function()
+				-- First scan is cut when the Auction House closes before the list arrives.
+				AssertEq(Scanner.StartFullScan(), true, "first Full Scan starts")
+				s.Wait(1)
+				s.Close()
+				s.Open()
+				local stCut = Scanner.GetFullScanStatus()
+				AssertEq(stCut.unfinished, "closed", "first scan leaves unfinished=closed")
+				AssertEq(stCut.offerPageScan, true, "Continue is offered while the turn is spent")
+				AssertEq(s.Label(), "Continue", "button says Continue")
+
+				-- Turn becomes free; a new Full Scan is sent and answered with an empty readable list (0 rows).
+				s.FreeTurn()
+				s.ended, s.toasts = {}, {}
+				AssertEq(Scanner.StartFullScan(), true, "second Full Scan starts")
+				Agio.Events.FireWoWEventForTests("REPLICATE_ITEM_LIST_UPDATE")
+				s.Wait(121)
+
+				AssertEq(s.ended[1] and s.ended[1].outcome, "empty", "second scan finishes as empty")
+				local stEmpty = Scanner.GetFullScanStatus()
+				AssertEq(stEmpty.unfinished, nil, "empty Full Scan clears the earlier closed state")
+				AssertEq(stEmpty.offerPageScan, false, "Continue is not offered after an empty scan")
+				AssertEq(s.Label(), "Full Scan", "button shows Full Scan, not Continue")
+				AssertEq(FullScanStatus.TooltipText(stEmpty):find("closed", 1, true), nil, "tooltip does not blame closing the house")
+			end)
+			Api.CanReadReplicated, Api.ReplicateItems = realCanRead, realReplicate
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
 end

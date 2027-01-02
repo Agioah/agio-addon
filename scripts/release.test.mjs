@@ -55,3 +55,23 @@ test("this repository can be released: version, project and notes, and every mod
     assert.equal(tocField(toc, "Version"), release.version, module.name);
   }
 });
+
+test("the changelog names no issue or pull request: each line explains itself to a player", () => {
+  const log = readFileSync(
+    new URL("../docs/CHANGELOG.md", import.meta.url),
+    "utf8",
+  );
+  // "#" and up to five digits is an issue or a pull request, and so is a link to /issues/ or /pull/. A hex colour
+  // such as #1a2b3c is not matched (its digits are followed by letters), nor is one of six digits.
+  const reference = /(?<![\w&])#\d{1,5}(?!\w)|\/(?:issues|pull)\//;
+  const lines = log
+    .split(/\r?\n/)
+    .map((line, i) => ({ number: i + 1, text: line.trim() }))
+    .filter(({ text }) => reference.test(text))
+    .map(({ number, text }) => `line ${number}: ${text}`);
+  assert.equal(
+    lines.length,
+    0,
+    `docs/CHANGELOG.md names an issue or a pull request:\n${lines.join("\n")}`,
+  );
+});

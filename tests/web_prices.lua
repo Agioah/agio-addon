@@ -442,15 +442,30 @@ return function(Test, AssertEq, AssertTrue, _loadFile)
 		)
 		collectgarbage("collect")
 		local memBefore = collectgarbage("count")
-		local t0 = (_G.debugprofilestop and _G.debugprofilestop()) or ((_G.GetTime and _G.GetTime() * 1000) or 0)
-		local chunk, err = loadstring(src)
-		AssertTrue(chunk ~= nil, "loadstring compiles: " .. tostring(err))
-		WithScope("US", "Normal", "Horde", function()
-			chunk()
-			local pe = Agio.PriceEngine.GetPrice("i:10001")
-			AssertEq(pe.lowest, 1000, "lazy read works after loadstring")
+		-- The limit reads the machine's clock (run.lua keeps it, also with AGIO_TEST_JUMP). The addon's slices read
+		-- debugprofilestop: it stands still during this test, as in the other slice tests (ah_browse, top_sellers), because
+		-- the offline run has no C_Timer and would run every slice inside this call. Jumped reads would add 50 ms each (#265).
+		local wallClock = _G.__realDebugprofilestop or _G.debugprofilestop
+		AssertTrue(wallClock ~= nil, "the machine's clock is available for the limit")
+		local realClock = _G.debugprofilestop
+		_G.debugprofilestop = function()
+			return 0
+		end
+		local t0 = wallClock()
+		local ok, err = pcall(function()
+			local chunk, loadErr = loadstring(src)
+			AssertTrue(chunk ~= nil, "loadstring compiles: " .. tostring(loadErr))
+			WithScope("US", "Normal", "Horde", function()
+				chunk()
+				local pe = Agio.PriceEngine.GetPrice("i:10001")
+				AssertEq(pe.lowest, 1000, "lazy read works after loadstring")
+			end)
 		end)
-		local t1 = (_G.debugprofilestop and _G.debugprofilestop()) or ((_G.GetTime and _G.GetTime() * 1000) or 0)
+		local t1 = wallClock()
+		_G.debugprofilestop = realClock
+		if not ok then
+			error(err, 0)
+		end
 		local elapsedMs = t1 - t0
 		local memDeltaKB = collectgarbage("count") - memBefore
 		print(string.format("BENCH web_prices loadstring 5000x30d: %d bytes, %.2f ms, %.1f KB delta", #src, elapsedMs, memDeltaKB))

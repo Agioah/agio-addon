@@ -4166,4 +4166,146 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(quick:find("Agio.MODULES.ItemListSort.ORDERS", 1, true) ~= nil, "the quick buy list uses the same orders")
 		AssertEq(quick:find('T("order_', 1, true), nil, "the quick buy list reads the shared order texts")
 	end)
+
+	Test("BuyFlipBar (#219): dims after 0.35 s under continuous throttle polling and brightens on ready", Undoable(function()
+		local prevTimer = _G.C_Timer
+		local prevTime = _G.GetTime
+		local prevReady = Agio.AH.Api.IsMessageSystemReady
+		local now = 100
+		local timers = {}
+		local ready = false
+		_G.GetTime = function() return now end
+		_G.C_Timer = {
+			After = function(sec, cb)
+				timers[#timers + 1] = { at = now + sec, cb = cb, done = false }
+			end,
+		}
+		Agio.AH.Api.IsMessageSystemReady = function() return ready end
+		Agio.AH.Gate.ResetForTests()
+		Agio.AH.Gate.SetStateForTests(true, false)
+		OnUndo(function()
+			_G.C_Timer = prevTimer
+			_G.GetTime = prevTime
+			Agio.AH.Api.IsMessageSystemReady = prevReady
+			Agio.AH.Gate.ResetForTests()
+		end)
+		local function Advance(sec)
+			local target = now + sec
+			while true do
+				local nextIdx, nextAt = nil, nil
+				for i = 1, #timers do
+					local t = timers[i]
+					if not t.done and t.at <= target and (nextAt == nil or t.at < nextAt) then
+						nextIdx, nextAt = i, t.at
+					end
+				end
+				if not nextIdx then break end
+				now = nextAt
+				timers[nextIdx].done = true
+				timers[nextIdx].cb()
+			end
+			now = target
+		end
+		local center = Agio.Theme and CreateFrame("Frame")
+		local hint = CreateFrame("Frame", nil, center)
+		hint:SetShown(true)
+		local bar = Agio.UI.BuyFlipBar.Create(center, hint)
+		local onShow = hint:GetScript("OnShow")
+		if onShow then onShow(hint) end
+		Advance(0.20)
+		AssertEq(bar.IsDimmed(), false, "stays bright before 0.35 s")
+		Advance(0.30)
+		AssertEq(bar.IsDimmed(), true, "dims after 0.35 s even while SyncBusy polls every 0.25 s")
+		Advance(2.0)
+		AssertEq(bar.IsDimmed(), true, "stays dimmed while throttle continues")
+		ready = true
+		Agio.Events.Emit("AH_THROTTLE_READY")
+		AssertEq(bar.IsDimmed(), false, "brightens when the auction house is ready again")
+		local onHide = hint:GetScript("OnHide")
+		if onHide then onHide(hint) end
+	end))
+
+	Test("Far-below (#221): Sell tooltip keeps user price text when player edited price, and Buy excludes other variants", Undoable(function()
+		local prevPlace = Agio.UI.OfferGrid.PlacePriceWarning
+		local prevVariant = Agio.AH.Query.VariantOf
+		local prevOffers = Agio.AH.Query.GetSearchOffers
+		local prevScan = Agio.AH.Post.ScanSellableBags
+		local prevFind = Agio.AH.Post.FindSellableBag
+		local prevPost = Agio.AH.Post.PostFromBag
+		local calls = {}
+		Agio.UI.OfferGrid.PlacePriceWarning = function(row, cell, show, tipTitle, tipBody)
+			calls[#calls + 1] = { show = show, title = tipTitle, body = tipBody }
+			return prevPlace(row, cell, show, tipTitle, tipBody)
+		end
+		OnUndo(function()
+			Agio.UI.OfferGrid.PlacePriceWarning = prevPlace
+			Agio.AH.Query.VariantOf = prevVariant
+			Agio.AH.Query.GetSearchOffers = prevOffers
+			Agio.AH.Post.ScanSellableBags = prevScan
+			Agio.AH.Post.FindSellableBag = prevFind
+			Agio.AH.Post.PostFromBag = prevPost
+		end)
+		local item = {
+			key = "i:9100", id = 9100, name = "Test Cloak", maxStack = 1, bagQty = 1, quality = 2, icon = 134400,
+			bag = 0, slot = 1, isCommodity = false,
+			itemKey = { itemID = 9100, itemLevel = 20, itemSuffix = 0 },
+			offers = {
+				{ id = 1, unitPrice = 1000, price = 1000, qty = 1, variant = "5:12", hasBuyout = true },
+				{ id = 2, unitPrice = 2000, price = 2000, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 3, unitPrice = 10000, price = 10000, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 4, unitPrice = 10500, price = 10500, qty = 1, variant = "20:0", hasBuyout = true },
+				{ id = 5, unitPrice = 11000, price = 11000, qty = 1, variant = "20:0", hasBuyout = true },
+			},
+		}
+		-- 1.4: verify BuyView does NOT flag offer #1 (variant 5:12) but DOES flag offer #2 (variant 20:0).
+		calls = {}
+		local buyRoot = BuildView(function(parent, side, onBuy)
+			return Agio.UI.BuyView.Create(parent, side, onBuy)
+		end)
+		buyRoot:SelectItemForTests(item)
+		local flagged = {}
+		for i = 1, #calls do
+			if calls[i].show ~= nil then
+				flagged[#flagged + 1] = calls[i].show
+			end
+		end
+		AssertTrue(#flagged >= 2, "BuyView rendered price warning checks for offers")
+		AssertEq(flagged[1], false, "other variant (5:12) does not get the far-below triangle")
+		AssertEq(flagged[2], true, "own variant bait offer (20:0) gets the far-below triangle")
+
+		-- 1.5: verify SellView tooltip when price is auto-stepped vs edited by player.
+		Agio.AH.Post.ScanSellableBags = function() return { item } end
+		Agio.AH.Post.FindSellableBag = function() return item end
+		Agio.AH.Query.GetSearchOffers = function() return item.offers, false end
+		local sellRoot = BuildView(function(parent, side, onBuy)
+			return Agio.UI.SellView.Create(parent, side, onBuy)
+		end)
+		calls = {}
+		sellRoot:SelectItemForTests(item)
+		local autoBody = nil
+		for i = 1, #calls do
+			if calls[i].show and calls[i].body then
+				autoBody = calls[i].body
+			end
+		end
+		local expectedAuto = string.format(Agio.Strings.T("ah", "price_far_below_sell"), Agio.Money.FormatCompact(10000))
+		AssertEq(autoBody, expectedAuto, "auto-stepped tooltip names the stepped price")
+		-- Now simulate player typing another price in the Sell price input.
+		local priceInput = sellRoot:PriceBoxForTests()
+		local goldBox = priceInput and priceInput.gold or nil
+		AssertTrue(goldBox ~= nil, "SellView price input exposes gold box")
+		local onText = goldBox:GetScript("OnTextChanged")
+		AssertTrue(onText ~= nil, "gold box has OnTextChanged hook")
+		calls = {}
+		goldBox:SetText("12")
+		onText(goldBox, true)
+		local keptBody = nil
+		for i = 1, #calls do
+			if calls[i].show and calls[i].body then
+				keptBody = calls[i].body
+			end
+		end
+		AssertTrue(keptBody == Agio.Strings.T("ah", "price_far_below_sell_kept"),
+			"player-edited tooltip says price was kept, got: " .. tostring(keptBody))
+	end))
 end
