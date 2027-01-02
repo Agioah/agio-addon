@@ -777,7 +777,7 @@ function SideChart.Create(parent)
 	end
 
 	-- The same three houses as compact rows in one block, for a panel where a card cannot show its whole price. Built the
-	-- first time it is needed. The age stands on the row when it fits, and in the row's tooltip when it does not.
+	-- first time it is needed. The ages stand on the rows when all of them fit, else each is in its row's tooltip.
 	local houseList = nil
 	local function HouseList()
 		if houseList then
@@ -1021,13 +1021,15 @@ function SideChart.Create(parent)
 		return true
 	end
 
-	-- Lays the houses out as compact rows at width w: dot, name and price, with the age before the price when it fits. A
+	-- Lays the houses out as compact rows at width w: dot, name and price, with the ages before the prices when all of them fit. A
 	-- price that does not fit beside the name takes a second line, so it is never cut. Returns the height of the block.
 	local function LayoutHouseList(w)
 		local list = HouseList()
 		local innerW = math.max(1, w - 2 * LAYOUT.STAT_PAD_X)
 		local nameX = LAYOUT.HOUSE_DOT + LAYOUT.HOUSE_NAME_GAP
 		local y = LAYOUT.STAT_PAD_Y
+		-- One rule for the block's ages: all the rows that have one show it, or none does.
+		local showAges = true
 		for i = 1, #HOUSES do
 			local house = HOUSES[i]
 			local cell, row = houseCells[house], list.rows[house]
@@ -1043,10 +1045,10 @@ function SideChart.Create(parent)
 			row.age:SetWidth(ageW)
 			local line = math.max(LAYOUT.STAT_LINE, row.label:GetStringHeight() or 0, row.value:GetStringHeight() or 0)
 			row.stacked = nameX + nameW + LAYOUT.HOUSE_ROW_GAP + valueW > innerW
-			local ageFits = cell.ageText ~= "" and not row.stacked
-				and nameX + nameW + ageW + valueW + 2 * LAYOUT.HOUSE_ROW_GAP <= innerW
-			row.ageInTip = cell.ageText ~= "" and not ageFits
-			row.age:SetShown(ageFits)
+			if cell.ageText ~= ""
+				and (row.stacked or nameX + nameW + ageW + valueW + 2 * LAYOUT.HOUSE_ROW_GAP > innerW) then
+				showAges = false
+			end
 			local h = (row.stacked and 2 or 1) * line + 2 * LAYOUT.ROW_PAD
 			local nameMid = LAYOUT.ROW_PAD + line / 2
 			local valueMid = row.stacked and (nameMid + line) or nameMid
@@ -1066,6 +1068,12 @@ function SideChart.Create(parent)
 			row.rule:SetPoint("TOPRIGHT", row.frame, "BOTTOMRIGHT", 0, 0)
 			row.rule:SetShown(i < #HOUSES)
 			y = y + h + LAYOUT.CARD_ROW_GAP
+		end
+		for i = 1, #HOUSES do
+			local house = HOUSES[i]
+			local row, hasAge = list.rows[house], houseCells[house].ageText ~= ""
+			row.ageInTip = hasAge and not showAges
+			row.age:SetShown(hasAge and showAges)
 		end
 		local blockH = math.max(1, math.floor(y - LAYOUT.CARD_ROW_GAP + LAYOUT.STAT_PAD_Y + 0.5))
 		list.block:ClearAllPoints()
