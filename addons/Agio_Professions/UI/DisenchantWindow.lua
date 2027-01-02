@@ -1533,6 +1533,24 @@ if Agio.Events and Agio.Events.On then
 			Invalidate("bag_lock")
 		end
 	end)
+	local function OnPriceEvent(name)
+		if isOpen and not dataOverride then
+			Invalidate(name)
+		end
+	end
+	local events = Agio.Contracts and Agio.Contracts.EVENTS
+	if events then
+		for _, name in ipairs({ events.FULL_SCAN_FINISHED, events.HOUSE_PRICES_UPDATED, events.PRICEBOOK_PUBLISHED }) do
+			if name then
+				Agio.Events.On(name, function()
+					OnPriceEvent(name)
+				end)
+			end
+		end
+	end
+	Agio.Events.On("PRICE_HISTORY_CHANGED", function()
+		OnPriceEvent("PRICE_HISTORY_CHANGED")
+	end)
 end
 
 return DisenchantWindow

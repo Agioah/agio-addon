@@ -23,20 +23,32 @@ return function(Test, AssertEq, AssertTrue)
 		local prevItemInfo = Agio.ItemInfo
 		local openHouse = nil
 		local called = nil
+		local keyInfo = {}
 		Agio.ItemInfo = {
 			MaxStack = function(id)
-				return id == 70001 and 20 or 1
+				return id == 70002 and 1 or 20
 			end,
 		}
 		Agio.AH = {
 			GetOpenHouseKey = function()
 				return openHouse
 			end,
+			Api = {
+				MakeItemKey = function(id, lvl, suf)
+					return { itemID = id, itemLevel = lvl or 0, itemSuffix = suf or 0 }
+				end,
+				GetItemKeyInfo = function(key)
+					return keyInfo[key.itemID]
+				end,
+			},
 			Post = {
 				CalculateDeposit = function(loc, isComm, itemID, dur, qty)
 					called = { loc = loc, isComm = isComm, itemID = itemID, dur = dur, qty = qty }
 					if isComm then
 						return 47500, true
+					end
+					if itemID == 70003 then
+						return 1200, true
 					end
 					return 100, false
 				end,
@@ -53,16 +65,34 @@ return function(Test, AssertEq, AssertTrue)
 			AssertEq(DealsModel.EstimateDeposit({ id = 70001 }, "neutral"), nil, "other house open returns nil")
 			AssertEq(called, nil, "CalculateDeposit not called for another house")
 
-			-- Destination house is open (neutral) -> deposit returned
 			openHouse = "neutral"
+			-- 1) Stackable commodity (client says isCommodity = true)
+			keyInfo[70001] = { isCommodity = true }
 			local commDep = DealsModel.EstimateDeposit({ id = 70001 }, "neutral")
-			AssertEq(commDep, 47500, "commodity deposit returned when destination is open")
+			AssertEq(commDep, 47500, "commodity deposit returned when client reports isCommodity = true")
 			AssertTrue(called ~= nil and called.isComm == true and called.dur == 8 and called.qty == 1, "called CalculateDeposit(nil, true, id, 8, 1)")
 
-			-- Non-commodity unknown deposit -> nil
+			-- 2) Stackable non-commodity (maxStack == 20, client says isCommodity = false)
+			called = nil
+			keyInfo[70003] = { isCommodity = false }
+			local stackNonCommDep = DealsModel.EstimateDeposit({ id = 70003 }, "neutral")
+			AssertEq(stackNonCommDep, 1200, "stackable non-commodity deposit uses isCommodity = false")
+			AssertTrue(called ~= nil and called.isComm == false and called.dur == 8 and called.qty == 1, "stackable non-commodity passed false")
+
+			-- 3) Unknown (client returns nil) -> nil, then known -> returns deposit
+			called = nil
+			keyInfo[70004] = nil
+			AssertEq(DealsModel.EstimateDeposit({ id = 70004 }, "neutral"), nil, "unknown commodity status returns nil")
+			AssertEq(called, nil, "CalculateDeposit not called while commodity status is unknown")
+			keyInfo[70004] = { isCommodity = true }
+			AssertEq(DealsModel.EstimateDeposit({ id = 70004 }, "neutral"), 47500, "returns deposit once client knows isCommodity")
+			AssertTrue(called ~= nil and called.isComm == true, "passed true once known")
+
+			-- Non-stackable item (maxStack == 1) is known not to be a commodity -> asks CalculateDeposit(nil, false, id, 8, 1)
+			called = nil
 			local gearDep = DealsModel.EstimateDeposit({ id = 70002 }, "neutral")
 			AssertEq(gearDep, nil, "unknown deposit returns nil")
-			AssertTrue(called.isComm == false, "non-commodity passed false")
+			AssertTrue(called ~= nil and called.isComm == false and called.dur == 8 and called.qty == 1, "non-commodity passed false")
 
 			AssertEq(DealsModel.EstimateDeposit(nil, "neutral"), nil, "nil row returns nil")
 		end)

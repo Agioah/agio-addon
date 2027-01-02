@@ -24,13 +24,18 @@ local function SyncCore()
 end
 
 ---@param itemKey string
+---@param exact boolean|nil  when true, a variant returns only its own row
 ---@return table|nil { lowest, typical, longTerm, salesPerDay, source }
-local function ReadProvider(itemKey)
+local function ReadProvider(itemKey, exact)
 	local adapter = ProviderAdapter()
 	if not adapter or type(adapter.GetItemPrices) ~= "function" then
 		return nil
 	end
-	return adapter.GetItemPrices(itemKey)
+	return adapter.GetItemPrices(itemKey, exact)
+end
+
+local function HasSuffix(key)
+	return type(key) == "string" and key:match("^i:%d+:%-?%d+$") ~= nil
 end
 
 -- The decoded pricebook history of an item ({ hourly, daily }, ascending by key), or nil. Read through the adapter only.
@@ -513,12 +518,14 @@ local GetHouseQuoteInternal -- defined below, with the house quotes
 ---@param itemKey string|number|table
 ---@param nowDay number|nil
 ---@param noHistory boolean|nil
+---@param exact boolean|nil  when true, a variant reads only its own exact price (no blended row, history, or import fallback)
 ---@return table
-function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
+function PriceEngine.GetPrice(itemKey, nowDay, noHistory, exact)
 	local key = NormalizeKey(itemKey)
 	if not key then
 		return { source = "none" }
 	end
+	local exactVariant = exact == true and HasSuffix(key)
 	local itemId = ExtractItemId(key)
 
 	-- The latest stored day of the item (the core keeps it, so no history addon is needed): today's entry when it is today's
@@ -535,7 +542,7 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 			recentEntry = latest
 		end
 	end
-	local provider = ReadProvider(key)
+	local provider = ReadProvider(key, exact)
 	local providerAge = ProviderRowAgeDays(provider, today)
 	local recentAge = nil
 	if recentEntry then
@@ -543,7 +550,7 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 	end
 	local vendorSell, vendorBuy = VendorPrices(itemId)
 	local history = nil
-	if not noHistory then
+	if not noHistory and not exactVariant then
 		history = ReadHistory(key)
 	end
 	local histLowest = HistoryNewest(history, "lowest", today)
@@ -552,7 +559,7 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 	-- The lowest: the newest of its candidates (see the header). The own house is the player's faction house only.
 	local ownHouse = Agio.AH.PlayerHouseKey()
 	local importCache = {}
-	local quote = ownHouse and GetHouseQuoteInternal(key, ownHouse, importCache) or nil
+	local quote = ownHouse and GetHouseQuoteInternal(key, ownHouse, importCache, exact) or nil
 	local cands = {}
 	if quote and quote.lowest ~= nil and quote.lowestSource ~= "import"
 		and (quote.lowestSource == "provider" or (quote.lowestAgeDays or 0) <= LOCAL_MAX_AGE_DAYS) then
@@ -583,7 +590,7 @@ function PriceEngine.GetPrice(itemKey, nowDay, noHistory)
 	end
 	local best = NewestOf(cands)
 	local lowestFrom = nil
-	if not best then
+	if not best and not exactVariant then
 		-- Reuse the import read made inside GetHouseQuote when it already ran, so GetPrice reads imports at most once.
 		local imported = importCache.read and importCache.row or (not importCache.read and ReadImport(ownHouse, key) or nil)
 		local absentAt = quote and quote.absentAt or nil
@@ -751,10 +758,11 @@ end
 -- age in days. nil when the house has neither.
 ---@param itemKey string|number|table
 ---@param houseKey string
+---@param exact boolean|nil
 ---@return table|nil
-local function HousePriceEntry(itemKey, houseKey)
-	local quote = PriceEngine.GetHouseQuote(itemKey, houseKey)
-	local stats = PriceEngine.GetHouseStats(itemKey, houseKey)
+local function HousePriceEntry(itemKey, houseKey, exact)
+	local quote = exact and GetHouseQuoteInternal(itemKey, houseKey, nil, true) or PriceEngine.GetHouseQuote(itemKey, houseKey)
+	local stats = PriceEngine.GetHouseStats(itemKey, houseKey, exact)
 	local typical = stats and stats.typical or nil
 	local typicalSource = typical ~= nil and "provider" or nil
 	local typicalAgeDays = nil
@@ -784,6 +792,7 @@ end
 --- opts.house: the house whose prices are read ("horde" | "alliance" | "neutral"). Another house than the player's own is read
 --- from its quote and its houses-file row (the same rules and tags); the own house, or no house, is the faction's GetPrice.
 --- opts.noHistory: the price history is not read (the rows of a list of the open house, read by the hundred).
+--- opts.exact: for a random-suffix variant, return only that variant's own price or nil (never a blended row, history, or import fallback).
 ---@param itemKey string|number|table
 ---@param opts table|nil
 ---@return number|nil copper
@@ -791,11 +800,12 @@ end
 ---@return string|nil tag  "typical" or "lowest"
 function PriceEngine.GetReference(itemKey, opts)
 	local o = opts or {}
+	local exact = o.exact == true
 	local pe = nil
 	if o.house ~= nil and o.house ~= Agio.AH.PlayerHouseKey() then
-		pe = HousePriceEntry(itemKey, o.house)
+		pe = HousePriceEntry(itemKey, o.house, exact)
 	else
-		pe = PriceEngine.GetPrice(itemKey, o.nowDay, o.noHistory == true)
+		pe = PriceEngine.GetPrice(itemKey, o.nowDay, o.noHistory == true, exact)
 	end
 	local copper, age, tag = PickReference(pe, o.market == true)
 	if copper and o.maxAgeDays ~= nil and age ~= nil and age > o.maxAgeDays then
@@ -1023,14 +1033,15 @@ end
 --- in that house, or when every figure is 0.
 ---@param itemKey string|number|table
 ---@param houseKey string  "horde" | "alliance" | "neutral"
+---@param exact boolean|nil
 ---@return table|nil
-function PriceEngine.GetHouseStats(itemKey, houseKey)
+function PriceEngine.GetHouseStats(itemKey, houseKey, exact)
 	local key = NormalizeKey(itemKey)
 	local adapter = ProviderAdapter()
 	if not key or not adapter or type(adapter.GetHouseItemPrices) ~= "function" then
 		return nil
 	end
-	local stats = adapter.GetHouseItemPrices(houseKey, key)
+	local stats = adapter.GetHouseItemPrices(houseKey, key, exact)
 	if not stats then
 		return nil
 	end
@@ -1240,8 +1251,9 @@ end
 ---@param itemKey string|number|table
 ---@param houseKey string  "horde" | "alliance" | "neutral"
 ---@param importOut table|nil optional { read = true, row = table|nil } cache filled when ReadImport runs
+---@param exact boolean|nil  when true, a variant reads only its own exact price (no blended or import fallback)
 ---@return table|nil  { house, lowest, lowestSource, lowestAt, lowestAgeSec, lowestAgeDays, lowestStale, typical, typicalAt, typicalAgeSec, typicalAgeDays, salesPerDay, listings, asOfDay, fileDay, activeListings, fullScanAt, absentAt, noListings }
-function GetHouseQuoteInternal(itemKey, houseKey, importOut)
+function GetHouseQuoteInternal(itemKey, houseKey, importOut, exact)
 	if not QUOTE_HOUSES[houseKey] then
 		return nil
 	end
@@ -1249,6 +1261,7 @@ function GetHouseQuoteInternal(itemKey, houseKey, importOut)
 	if not key then
 		return nil
 	end
+	local exactVariant = exact == true and HasSuffix(key)
 	local today = TodayKey()
 	local AH = Agio.AH
 	local own = nil
@@ -1260,7 +1273,7 @@ function GetHouseQuoteInternal(itemKey, houseKey, importOut)
 	if adapter and type(adapter.GetHouseAsOfDay) == "function" then
 		fileDay = adapter.GetHouseAsOfDay(houseKey)
 	end
-	local stats = PriceEngine.GetHouseStats(key, houseKey)
+	local stats = PriceEngine.GetHouseStats(key, houseKey, exact)
 	-- A file lowest that is not a positive price is no lowest (a row of 0 or less is not a listing).
 	local fileLowest = stats and Positive(stats.lowest) or nil
 	local asOfDay = stats and stats.asOfDay or nil
@@ -1342,7 +1355,7 @@ function GetHouseQuoteInternal(itemKey, houseKey, importOut)
 
 	local imported = nil
 	local lowestFrom, typicalFrom = nil, nil
-	if lowest == nil or not (stats and stats.typical) then
+	if not exactVariant and (lowest == nil or not (stats and stats.typical)) then
 		imported = ReadImport(houseKey, key)
 		if importOut then
 			importOut.read = true

@@ -995,17 +995,34 @@ local function CheckSection(section, columns)
 		return nil
 	end
 	local rows = 0
+	local prevFirst = nil
 	for i = 1, #section.blocks do
 		local s = section.blocks[i]
-		if type(s) ~= "string" or #s < 5 or type(section.first[i]) ~= "number" then
+		local first = section.first[i]
+		if type(s) ~= "string" or #s < 5 or type(first) ~= "number" or first ~= first or floor(first) ~= first then
 			return nil
 		end
+		if prevFirst ~= nil and first <= prevFirst then
+			return nil
+		end
+		prevFirst = first
+		for k = 1, #s do
+			if not DIGIT[byte(s, k)] then
+				return nil
+			end
+		end
 		local n, h, width = Num(s, 1, 2), 5, 0
+		if n < 1 or n > BLOCK_ROWS then
+			return nil
+		end
 		local stop = 5 + Num(s, 3, 2)
 		for _ = 1, columns do
-			local w, bw = byte(s, h, h + 1)
-			w, bw = DIGIT[w], DIGIT[bw]
-			if not bw or h >= stop then
+			if h + 3 > stop then
+				return nil
+			end
+			local w, bw, form = byte(s, h, h + 2)
+			w, bw, form = DIGIT[w], DIGIT[bw], DIGIT[form]
+			if not w or not bw or not form or w > MAX_WIDTH or bw > MAX_WIDTH or form > 2 * MAX_DECIMALS + 1 or h + 3 + bw > stop then
 				return nil
 			end
 			width = width + w

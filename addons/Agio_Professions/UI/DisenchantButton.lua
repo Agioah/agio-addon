@@ -39,15 +39,16 @@ end
 
 ---@param btn DisenchantSecureButton
 ---@param target DisenchantRow|nil
+---@param force boolean|nil clear attributes even when `_armed` already matches
 ---@return boolean ok
 ---@return string|nil reason
-local function SetAttrs(btn, target)
+local function SetAttrs(btn, target, force)
 	if InCombat() then
 		Log("warn", "button.combat_refused", "Refused protected attribute change in combat")
 		return false, "in_combat"
 	end
 	local place = target and (tostring(target.bag) .. ":" .. tostring(target.slot)) or nil
-	if btn._armed == place then
+	if not force and btn._armed == place then
 		return true, nil
 	end
 	local ok = Agio.SafeCall(LOG, "button.set_attribute", function()
@@ -106,6 +107,8 @@ function DisenchantButton.Create(parent, opts)
 		local target = self._target
 		if self._disabled or not target or not self._armed then
 			Log("debug", "button.click_off", "Click ignored: the button is off")
+			SetAttrs(self, nil, true)
+			self._armed = nil
 			return
 		end
 		local called, ok, reason = Agio.SafeCall(LOG, "button.verify", opts.onVerify, target)

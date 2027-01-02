@@ -151,7 +151,7 @@ local function SuffixOf(raw)
 		return math.floor(tonumber(raw.itemSuffix) or 0)
 	end
 	if type(raw) == "string" then
-		local _, suffix = raw:match("^i:(%d+):(%d+)")
+		local _, suffix = raw:match("^i:(%d+):(%-?%d+)")
 		return math.floor(tonumber(suffix) or 0)
 	end
 	return 0

@@ -385,6 +385,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 	local lastHeights = {} ---@type number[]
 	local lastLayoutW, lastLayoutVis = nil, nil
 	local sizingDirty = false
+	local measuredSig = nil -- the texts and labels the widths were measured for
 
 	local function ClearMeasureCaches()
 		nameWidthCache = {}
@@ -686,7 +687,7 @@ function RecipesTable.Create(listPanel, frame, deps)
 		profit = function(r) return ProfitText(r) end,
 		mkt = function(r) return MarketPctText(r) end,
 	}
-	local measuredSig = nil -- the texts and labels the widths were measured for
+	-- measuredSig is declared above ClearMeasureCaches so font, skin and language changes clear it.
 
 	--- The width of each shown column: its widest text over every recipe row of the list (not only the visible ones) and
 	--- its header label. Measured again only when a text or a label changes, so a column does not move while the list scrolls.

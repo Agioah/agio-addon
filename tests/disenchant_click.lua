@@ -1409,4 +1409,53 @@ return function(Test, AssertEq, AssertTrue)
 		AssertTrue(hits > 100, "the walk disenchants items too: " .. hits .. " of " .. clicks .. " clicks")
 		AssertEq(#sim.blocked, 0, "the client refused a call: " .. tostring(sim.blocked[1]))
 	end)
+
+	Case("a burst of price events clears the button at once and refreshes the window once", function()
+		Put(1, A, "g-a", "Item A")
+		Put(2, B, "g-b", "Item B")
+		OpenSeen()
+		AssertEq(NextName(), "Item A", "Item A starts as next")
+		AssertEq(Btn().__attrs.type, "spell", "button is armed on Item A")
+
+		-- Item A becomes worth more at AH than its materials.
+		sim.price[A] = 60000
+		local readsBefore = sim.reads
+		local ev = Agio.Contracts.EVENTS
+		Agio.Events.Emit(ev.FULL_SCAN_FINISHED)
+		Agio.Events.Emit(ev.HOUSE_PRICES_UPDATED)
+		Agio.Events.Emit(ev.PRICEBOOK_PUBLISHED)
+		Agio.Events.Emit("PRICE_HISTORY_CHANGED")
+
+		AssertEq(Btn().__attrs.type, nil, "button is cleared immediately on price event")
+		Advance(0)
+		AssertEq(sim.reads - readsBefore, sim.slots, "burst triggers only one bag scan and refresh")
+		AssertEq(NextName(), "Item B", "Item A is excluded after price update and Item B is next")
+		AssertEq(W().GetPlan().excluded.ahHigher, 1, "Item A counted as ahHigher")
+		Advance(1.1)
+		AssertEq(Click(), "disenchant Item B", "click disenchants the updated next item (Item B)")
+	end)
+
+	Case("a disabled button clears leftover secure attributes before the click runs, never in combat", function()
+		Put(1, A, "g-a", "Item A")
+		OpenSeen()
+		AssertEq(Btn().__attrs.type, "spell", "button armed on Item A")
+
+		-- Simulate stale attributes left behind while button state is disabled and unarmed.
+		local b = Btn()
+		b._disabled = true
+		b._armed = nil
+		b._target = nil
+		AssertEq(Click(), nil, "disabled button performs no action even with leftover attributes")
+		AssertEq(b.__attrs.type, nil, "leftover type attribute cleared")
+		AssertEq(b.__attrs["target-slot"], nil, "leftover target-slot attribute cleared")
+
+		-- In combat, PreClick must not attempt to change protected attributes.
+		sim.lockdown = true
+		b._disabled = true
+		b._armed = nil
+		b._target = nil
+		b.__attrs.type = "spell"
+		if b.__scripts.PreClick then b.__scripts.PreClick(b, "LeftButton", false) end
+		AssertEq(#sim.blocked, 0, "no protected attribute change attempted in combat")
+	end)
 end

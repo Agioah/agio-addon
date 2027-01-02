@@ -278,8 +278,9 @@ end
 --- Reads and lazily decodes one item row from `faction`'s web house table.
 ---@param faction string|nil
 ---@param itemKey string|number|table
+---@param exact boolean|nil  when true, a variant without its own row returns nil instead of the plain item
 ---@return table|nil
-function WebPrices.ReadItem(faction, itemKey)
+function WebPrices.ReadItem(faction, itemKey, exact)
 	local tbl = WebPrices.GetHouse(faction)
 	if not tbl then
 		return nil
@@ -287,7 +288,7 @@ function WebPrices.ReadItem(faction, itemKey)
 	local items = tbl.items
 	local idStr, suffixStr
 	if type(itemKey) == "string" then
-		idStr, suffixStr = itemKey:match("^i:(%d+):(%d+)")
+		idStr, suffixStr = itemKey:match("^i:(%d+):(%-?%d+)")
 		if not idStr then
 			idStr = itemKey:match("^i:(%d+)")
 		end
@@ -299,10 +300,18 @@ function WebPrices.ReadItem(faction, itemKey)
 	end
 	local raw = nil
 	local suffix = tonumber(suffixStr)
-	if suffix and suffix > 0 then
+	if suffix and suffix ~= 0 then
 		raw = items[idStr .. ":" .. tostring(math.floor(suffix))]
+		if exact == true then
+			if raw == nil then
+				return nil
+			end
+		else
+			raw = raw or items[tonumber(idStr)] or items[idStr]
+		end
+	else
+		raw = items[tonumber(idStr)] or items[idStr]
 	end
-	raw = raw or items[tonumber(idStr)] or items[idStr]
 	if raw == nil then
 		return nil
 	end

@@ -266,6 +266,12 @@ download (`Agio.WebPrices`). They compete with one rule, and one source answers 
   price read. Every reader asks there: the prices, the units sold per day, the item lists, the dates, the statistics and the source.
 - **No mix.** An item that the winner does not have is not looked up in the losers. Another desktop app's data stays the fallback
   for an item without a price.
+- **Exact variant reads (`exact = true`).** `PriceEngine.GetReference(itemKey, { exact = true })` (propagated through `GetPrice`,
+  `MarketProvider.GetItemPrices`, `GetHouseItemPrices` and `WebPrices.ReadItem`) answers only with the price of that exact
+  random-suffix variant (`i:<id>:<suffix>` or `i:<id>:-<suffix>`), or `nil`. It skips blended plain-item fallbacks, history
+  (keyed by bare item id), imports and desktop-app fallbacks. General reads (without `exact`) keep the blended fallback for
+  variants without their own row. For an item without a suffix, `exact` changes nothing. Disenchant uses `exact = true` so an
+  unpriced or valuable variant is never mistaken for the plain item.
 - **History.** It has its own winner by the same rule: the date of the history file (`as_of_date`) against the hour of the website
   file. A source without history does not compete, so the winner of the prices never hides the history of another one.
 - **The player's own readings** keep the place they have over all of them (see "Prices").
