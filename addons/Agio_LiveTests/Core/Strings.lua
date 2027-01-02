@@ -13,19 +13,19 @@ local TABLE = {
 		en = " | /ag qa (live checks)",
 	},
 	qa_unknown = {
-		es = "Codigo desconocido '%s'. Usa: /ag qa (iniciar o terminar y ver todo) o /ag qa <codigo>.",
+		es = "Código desconocido '%s'. Usa: /ag qa (iniciar o terminar y ver todo) o /ag qa <código>.",
 		en = "Unknown code '%s'. Use: /ag qa (start or finish and see everything) or /ag qa <code>.",
 	},
 	qa_recording = {
-		es = "Grabando el trafico de la Casa de Subastas.",
+		es = "Grabando el tráfico de la Casa de Subastas.",
 		en = "Recording Auction House traffic.",
 	},
 	qa_already_recording = {
-		es = "Ya hay una grabacion en curso.",
+		es = "Ya hay una grabación en curso.",
 		en = "A recording is already running.",
 	},
 	qa_record_failed = {
-		es = "No se pudo iniciar la grabacion: %s.",
+		es = "No se pudo iniciar la grabación: %s.",
 		en = "Could not start the recording: %s.",
 	},
 	qa_finish_hint = {
@@ -33,7 +33,7 @@ local TABLE = {
 		en = "Type /ag qa again to finish and see everything.",
 	},
 	qa_session_done = {
-		es = "Sesion terminada: reporte abierto en la ventana.",
+		es = "Sesión terminada: informe abierto en la ventana.",
 		en = "Session finished: report opened in the window.",
 	},
 	qa_wait_active = {
@@ -45,7 +45,7 @@ local TABLE = {
 		en = "Open the Auction House and type /ag qa to include the flows.",
 	},
 	flow_ah_closed = {
-		es = "La Casa de Subastas se cerro.",
+		es = "La Casa de Subastas se cerró.",
 		en = "The Auction House closed.",
 	},
 	flow_waiting = {
@@ -61,7 +61,7 @@ local TABLE = {
 		en = "Read-only live Auction House flows.",
 	},
 	desc_flow_search_text = {
-		es = "Busca un objeto comun por texto y compara filas con el cliente.",
+		es = "Busca un objeto común por texto y compara filas con el cliente.",
 		en = "Searches a common item by text and compares rows with the client.",
 	},
 	desc_flow_multi_search = {
@@ -69,15 +69,15 @@ local TABLE = {
 		en = "Searches several items by key and verifies none is missing.",
 	},
 	desc_flow_category_pages = {
-		es = "Navega una categoria y pide otra pagina sin perder ni duplicar.",
+		es = "Navega una categoría y pide otra página sin perder ni duplicar.",
 		en = "Browses a category and loads another page with no lost or doubled keys.",
 	},
 	desc_flow_offers_order = {
-		es = "Compara ofertas con el cliente y verifica inversion de orden.",
+		es = "Compara ofertas con el cliente y verifica inversión de orden.",
 		en = "Compares offers with the client and checks sort reversal.",
 	},
 	desc_flow_refresh = {
-		es = "Refresca y verifica respuesta nueva y boton libre.",
+		es = "Refresca y verifica respuesta nueva y botón libre.",
 		en = "Refreshes and verifies a new answer and free button.",
 	},
 	desc_flow_sell_read = {
@@ -85,15 +85,15 @@ local TABLE = {
 		en = "Reads a bag item and compares the suggested price (read-only).",
 	},
 	desc_flow_my_auctions = {
-		es = "Compara Mis Subastas con el numero del cliente.",
+		es = "Compara Mis Subastas con el número del cliente.",
 		en = "Compares My Auctions with the client count.",
 	},
 	desc_flow_sniper = {
-		es = "Corre Sniper hasta 30 s, lo detiene y prueba una busqueda despues.",
+		es = "Corre Sniper hasta 30 s, lo detiene y prueba una búsqueda después.",
 		en = "Runs Sniper up to 30 s, stops it, and checks a follow-up search.",
 	},
 	desc_flow_cleanup = {
-		es = "Verifica que no quede ninguna peticion ni espera abierta.",
+		es = "Verifica que no quede ninguna petición ni espera abierta.",
 		en = "Verifies no request or wait is left open.",
 	},
 	cost_free = {
@@ -105,23 +105,23 @@ local TABLE = {
 		en = "Full Scan turn (15 min)",
 	},
 	rec_stopped = {
-		es = "Grabacion detenida y guardada (%d lineas).",
+		es = "Grabación detenida y guardada (%d líneas).",
 		en = "Recording stopped and saved (%d lines).",
 	},
 	rec_stopped_max_lines = {
-		es = "Grabacion detenida al llegar al maximo (%d lineas).",
+		es = "Grabación detenida al llegar al máximo (%d líneas).",
 		en = "Recording stopped at maximum length (%d lines).",
 	},
 	rec_stopped_timeout = {
-		es = "Grabacion detenida tras 30 minutos (%d lineas).",
+		es = "Grabación detenida tras 30 minutos (%d líneas).",
 		en = "Recording stopped after 30 minutes (%d lines).",
 	},
 	rec_none = {
-		es = "No hay grabacion en esta sesion.",
+		es = "No hay grabación en esta sesión.",
 		en = "No recording in this session.",
 	},
 	mismatch_target = {
-		es = "El nombre y el codigo no coinciden: '%s' (actual: %s). No se ejecuto nada.",
+		es = "El nombre y el código no coinciden: '%s' (actual: %s). No se ejecutó nada.",
 		en = "Name and code do not match: '%s' (current: %s). Nothing ran.",
 	},
 	old_code_hint = {
@@ -133,11 +133,11 @@ local TABLE = {
 		en = "Checks cannot run in combat.",
 	},
 	combat_stopped = {
-		es = "Combate detectado: la ejecucion se detuvo y los datos fueron restaurados.",
+		es = "Combate detectado: la ejecución se detuvo y los datos fueron restaurados.",
 		en = "Combat started: run stopped and data restored.",
 	},
 	confirm_scan = {
-		es = "Esta prueba usa el turno de 15 minutos del Full Scan. Repite /ag qa %s en los proximos 30 s para empezar.",
+		es = "Esta prueba usa el turno de 15 minutos del Full Scan. Repite /ag qa %s en los próximos 30 s para empezar.",
 		en = "This check uses up the 15-minute Full Scan turn. Repeat /ag qa %s within 30 s to start.",
 	},
 	open_ah_again = {
@@ -305,7 +305,7 @@ local TABLE = {
 		en = "%d answers were lost: the comparison is incomplete.",
 	},
 	fingerprint_fail = {
-		es = "SEGURIDAD: la huella de AgioDB cambio durante la ejecucion.",
+		es = "SEGURIDAD: la huella de AgioDB cambió durante la ejecución.",
 		en = "SAFETY: AgioDB fingerprint changed during the run.",
 	},
 	total_line = {
@@ -313,19 +313,19 @@ local TABLE = {
 		en = "Total: %d pass, %d fail, %d n/a, %d skipped (fingerprint: %s).",
 	},
 	na_version = {
-		es = "no disponible en esta version",
+		es = "no disponible en esta versión",
 		en = "not available in this version",
 	},
 	no_runs = {
-		es = "No hay ejecuciones guardadas todavia.",
+		es = "No hay ejecuciones guardadas todavía.",
 		en = "No saved runs yet.",
 	},
 	report_title = {
-		es = "Agio Live Tests - Reporte",
+		es = "Agio Live Tests - Informe",
 		en = "Agio Live Tests - Report",
 	},
 	report_hint = {
-		es = "Pulsa Ctrl+C para copiar el reporte.",
+		es = "Pulsa Ctrl+C para copiar el informe.",
 		en = "Press Ctrl+C to copy the report.",
 	},
 	report_close = {
@@ -338,15 +338,15 @@ local TABLE = {
 	status_skipped = { es = "OMITIDO", en = "SKIPPED" },
 	status_stopped = { es = "DETENIDO", en = "STOPPED" },
 	desc_lists_untouched = {
-		es = "Carga una lista predefinida sin cambios desde Configuracion; sin pregunta y sin cambios.",
+		es = "Carga una lista predefinida sin cambios desde Configuración; sin pregunta y sin cambios.",
 		en = "Loads an untouched ready-made list via Configuration; no question and list stays equal.",
 	},
 	desc_lists_changed = {
-		es = "Una lista con item agregado, una intacta y una faltante; solo nombra la cambiada y cancelar no cambia nada.",
+		es = "Una lista con objeto agregado, una intacta y una faltante; solo nombra la cambiada y cancelar no cambia nada.",
 		en = "One changed list, one untouched, one missing; question names only the changed one and cancel keeps all.",
 	},
 	desc_config_memory = {
-		es = "Abre y cierra Configuracion (Subastas) 10 veces y mide memoria y cuadro mas largo.",
+		es = "Abre y cierra Configuración (Subastas) 10 veces y mide memoria y cuadro más largo.",
 		en = "Opens and closes Configuration (Auction House) 10 times; measures memory growth and longest frame.",
 	},
 	desc_scan_waiting = {
@@ -358,7 +358,7 @@ local TABLE = {
 		en = "Closes AH when first rows arrive; verifies not marked complete and previous complete date kept.",
 	},
 	desc_browse_speed = {
-		es = "Compara una busqueda general paginada frente a busquedas por categoria; gratis, sin Full Scan ni compras. Dura hasta 10 min y solo corre con su nombre o código.",
+		es = "Compara una búsqueda general paginada frente a búsquedas por categoría; gratis, sin Full Scan ni compras. Dura hasta 10 min y solo corre con su nombre o código.",
 		en = "Compares one empty paginated browse against top-level categories; free, no Full Scan or purchases. Takes up to 10 min and runs only by its own name or code.",
 	},
 	desc_group_lists = {

@@ -177,7 +177,7 @@ return function(Test, AssertEq, AssertTrue)
 			["flow-refresh"] = { rev = 1, digest = "flow-refresh-v1:refresh-answer-gate-free" },
 			["flow-sell-read"] = { rev = 1, digest = "flow-sell-read-v1:bag-item-cheapest-unit" },
 			["flow-my-auctions"] = { rev = 1, digest = "flow-my-auctions-v1:owned-match-client" },
-			["flow-sniper"] = { rev = 1, digest = "flow-sniper-v1:sniper-30s-stop-followup" },
+			["flow-sniper"] = { rev = 1, digest = "flow-sniper-v1:sniper-30sec-stop-followup" },
 			["flow-cleanup"] = { rev = 1, digest = "flow-cleanup-v1:no-request-or-wait-open" },
 		}
 		local ns, restore = LoadLiveTests({ RegisterSlashCommand = function() return true end }, {})
@@ -230,7 +230,7 @@ return function(Test, AssertEq, AssertTrue)
 		-- Old commands (all, report, record, stop) answer as unknown code with the two forms.
 		for _, oldCmd in ipairs({ "all", "report", "record", "stop" }) do
 			local out = ns.Runner.HandleCommand(oldCmd)
-			AssertTrue(out:find("/ag qa", 1, true) ~= nil and (out:find("<code>", 1, true) ~= nil or out:find("<codigo>", 1, true) ~= nil),
+			AssertTrue(out:find("/ag qa", 1, true) ~= nil and (out:find("<code>", 1, true) ~= nil or out:find("<código>", 1, true) ~= nil),
 				"removed command " .. oldCmd .. " reports unknown code with the two forms")
 		end
 		restore()
@@ -1620,21 +1620,25 @@ return function(Test, AssertEq, AssertTrue)
 
 	local function MakeFlowEnv(opts)
 		opts = opts or {}
-		local savedCreate, savedGetTime = _G.CreateFrame, _G.GetTime
+		local savedCreate, savedGetTime, savedCAH = _G.CreateFrame, _G.GetTime, _G.C_AuctionHouse
 		Stub.Reset()
 		_G.CreateFrame = Stub.NewFrame
 		local clock = 0
 		_G.GetTime = function() return clock end
 		local frames = RecordFrames()
 		local sent = {}
-		local sniperActive = false
+		local ledgerSent = 0
+		local sniperActive = opts.sniperStartActive == true
 		local ahOpen = opts.ahOpen ~= false
-		local browseRaw = opts.browseRaw or { { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 } }
-		local browseItems = opts.browseItems or { { key = "i:2589", itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 } }
+		local busyUntil = opts.busyFor or 0
+		local browseRaw = opts.browseRaw or { { itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 } }
+		local browseItems = opts.browseItems or { { key = "i:2589", itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 } }
 		local hasFull = opts.hasFull ~= false
 		local offers = opts.offers or { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } }
+		local clientOffers = opts.clientOffers or offers
 		local ownedList = opts.ownedList or { { auctionID = 1 } }
-		local ownedCount = opts.ownedCount or 1
+		local clientOwned = opts.clientOwned or ownedList
+		local ownedCount = opts.ownedCount or #clientOwned
 		local busy = opts.busy == true
 		local bagItems = opts.bagItems ~= nil and opts.bagItems or { { itemID = 2589, isBound = false, isLocked = false } }
 
@@ -1644,11 +1648,34 @@ return function(Test, AssertEq, AssertTrue)
 			end
 		end
 
+		local function Throttled()
+			return clock < busyUntil
+		end
+
+		_G.C_AuctionHouse = {
+			GetBrowseResults = function() return browseRaw end,
+			HasFullBrowseResults = function() return hasFull end,
+			GetNumCommoditySearchResults = function() return opts.commOfferCount or #clientOffers end,
+			GetCommoditySearchResultInfo = function(_, idx) return clientOffers[idx] end,
+			GetNumOwnedAuctions = function() return ownedCount end,
+			GetOwnedAuctionInfo = function(idx) return clientOwned[idx] end,
+		}
+
 		local agio = {
 			VERSION = "0.19.0",
-			db = {},
+			db = { uiLanguage = "en", ahQtyUnit = "units", sniperMaxPct = 80, sniperMaxCrowdLots = 5 },
 			RegisterSlashCommand = function() return true end,
 			ItemInfo = { Name = function(id) return id == 2589 and "Linen Cloth" or "Copper Ore" end },
+			Inventory = {
+				GetCount = function(key)
+					for i = 1, #bagItems do
+						if "i:" .. tostring(bagItems[i].itemID) == key then
+							return 1
+						end
+					end
+					return 0
+				end,
+			},
 			Kit = { Notify = function() end },
 			Log = function() end,
 			AH = {
@@ -1663,8 +1690,10 @@ return function(Test, AssertEq, AssertTrue)
 					KeyString = function(k) return type(k) == "table" and ("i:" .. tostring(k.itemID or 0)) or ("i:" .. tostring(k or 0)) end,
 					GetBrowseResults = function() return browseRaw end,
 					HasFullBrowseResults = function() return hasFull end,
-					GetNumCommoditySearchResults = function() return opts.commOfferCount or #offers end,
+					GetNumCommoditySearchResults = function() return opts.commOfferCount or #clientOffers end,
+					GetCommoditySearchResultInfo = function(_, idx) return clientOffers[idx] end,
 					GetNumOwnedAuctions = function() return ownedCount end,
+					GetOwnedAuctionInfo = function(idx) return clientOwned[idx] end,
 					CanReadBags = function() return true end,
 					LastBagIndex = function() return 0 end,
 					GetContainerNumSlots = function() return #bagItems end,
@@ -1681,35 +1710,44 @@ return function(Test, AssertEq, AssertTrue)
 				},
 				Query = {
 					Browse = function(text)
+						if Throttled() then return false, "throttled" end
 						sent[#sent + 1] = "browse:" .. tostring(text or "")
+						ledgerSent = ledgerSent + 1
 						return true
 					end,
 					SearchItemKeys = function(keys)
+						if Throttled() then return false, "throttled" end
 						sent[#sent + 1] = "keys:" .. tostring(#keys)
+						ledgerSent = ledgerSent + 1
 						return true
 					end,
 					GetCategories = function()
 						return { { name = "Trade", filters = { { classID = 7 } } } }
 					end,
 					RequestMoreBrowse = function()
+						if Throttled() then return false, "throttled" end
 						sent[#sent + 1] = "more"
 						return true
 					end,
 					SearchItem = function(key)
+						if Throttled() then return false, "throttled" end
 						sent[#sent + 1] = "item:" .. tostring(key.itemID)
+						ledgerSent = ledgerSent + 1
 						return true
 					end,
 					GetBrowseItems = function() return browseItems end,
 					GetSearchOffers = function() return offers end,
 					QueryOwned = function()
+						if Throttled() then return false end
 						sent[#sent + 1] = "owned"
 						return true
 					end,
 					GetOwnedList = function() return ownedList end,
-					BrowseLedger = function() return { answered = 1, sent = 1 } end,
+					BrowseLedger = function() return { answered = 1, sent = ledgerSent } end,
 				},
 				Refresh = {
 					RequestRefresh = function()
+						if Throttled() then return false end
 						sent[#sent + 1] = "refresh"
 						return true
 					end,
@@ -1721,16 +1759,39 @@ return function(Test, AssertEq, AssertTrue)
 						if opts.brokenSort then return picked, "asc" end
 						return picked, (curKey == picked and curDir == "asc") and "desc" or "asc"
 					end,
+					SortByOrder = function(list, _, valOf, desc)
+						local copy = {}
+						for i = 1, #list do copy[i] = list[i] end
+						table.sort(copy, function(a, b)
+							local va, vb = valOf(a), valOf(b)
+							if desc then return va > vb end
+							return va < vb
+						end)
+						return copy
+					end,
 				},
 				SellPlanner = {
 					CheapestUnit = function(list)
 						if opts.brokenCheapest then return 999999 end
 						return list[1] and list[1].unitPrice or nil
 					end,
+					OpeningPrice = function(list)
+						if opts.brokenSuggested then return 999999 end
+						return list[1] and list[1].unitPrice or nil
+					end,
 				},
 				SniperEngine = {
-					Start = function() sniperActive = true end,
-					Stop = function() sniperActive = false end,
+					Start = function()
+						sniperActive = true
+						if not opts.sniperNeverAsks then
+							ledgerSent = ledgerSent + 1
+						end
+					end,
+					Stop = function()
+						if not opts.sniperNeverStops then
+							sniperActive = false
+						end
+					end,
 					IsActive = function() return sniperActive end,
 				},
 			},
@@ -1742,6 +1803,7 @@ return function(Test, AssertEq, AssertTrue)
 			agio = agio,
 			sent = sent,
 			frames = frames,
+			isSniperActive = function() return sniperActive end,
 			setBrowse = function(raw, items, full)
 				browseRaw = raw
 				if items then browseItems = items end
@@ -1753,13 +1815,13 @@ return function(Test, AssertEq, AssertTrue)
 			restore = function()
 				ns.Runner.ResetForTests()
 				restoreLT()
-				_G.CreateFrame, _G.GetTime = savedCreate, savedGetTime
+				_G.CreateFrame, _G.GetTime, _G.C_AuctionHouse = savedCreate, savedGetTime, savedCAH
 				Stub.Reset()
 			end,
 		}
 	end
 
-	Test("live_tests: all 9 live flows pass via /ag qa <code> and never call buy/post/cancel/bid/scan", function()
+	Test("live_tests: all 9 live flows pass via /ag qa <code> (including busy client F1) and never call forbidden APIs", function()
 		local function RunFlow(name, opts, drive)
 			local env = MakeFlowEnv(opts)
 			local code = env.ns.Registry.Resolve(name)[1].code
@@ -1767,34 +1829,58 @@ return function(Test, AssertEq, AssertTrue)
 			if drive then drive(env) end
 			local run = env.ns.Store.GetLatestRun()
 			local res = run and run.results[1]
+			local activeAfter = env.isSniperActive()
 			env.restore()
-			return res
+			return res, activeAfter
 		end
 
-		AssertEq(RunFlow("flow-search-text", nil, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "pass", "flow-search-text passes")
+		-- F1: busy client for 0.2 s waits and succeeds instead of failing.
+		AssertEq(RunFlow("flow-search-text", { busyFor = 0.2 }, function(e)
+			e.advance(0.25)
+			e.pump(0.25)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		end).status, "pass", "flow-search-text waits when client is busy (F1)")
+
 		AssertEq(RunFlow("flow-multi-search", nil, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "pass", "flow-multi-search passes")
 		AssertEq(RunFlow("flow-category-pages", { hasFull = false }, function(e)
 			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 			e.setBrowse(
-				{ { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 }, { itemKey = { itemID = 2770 }, minPrice = 200, totalQuantity = 3 } },
-				nil,
+				{ { itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 }, { itemKey = { itemID = 2589, itemLevel = 20, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 } },
+				{ { key = "i:2589", itemKey = { itemID = 2589, itemLevel = 0, itemSuffix = 0 }, minPrice = 100, totalQuantity = 5 }, { key = "i:2589:20", itemKey = { itemID = 2589, itemLevel = 20, itemSuffix = 0 }, minPrice = 200, totalQuantity = 3 } },
 				true
 			)
 			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
-		end).status, "pass", "flow-category-pages passes")
-		AssertEq(RunFlow("flow-offers-order", nil, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "pass", "flow-offers-order passes")
-		AssertEq(RunFlow("flow-refresh", nil, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "pass", "flow-refresh passes")
+		end).status, "pass", "flow-category-pages allows two levels of same itemID (F3)")
+
+		-- F3: 120 offers capped at 80, wrong item event ignored.
+		local offers80 = {}
+		local client120 = {}
+		for i = 1, 120 do
+			client120[i] = { unitPrice = 100 + i, quantity = 1 }
+			if i <= 80 then offers80[i] = { unitPrice = 100 + i, quantity = 1 } end
+		end
+		AssertEq(RunFlow("flow-offers-order", { offers = offers80, clientOffers = client120 }, function(e)
+			e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 9999) -- wrong item ignored
+			e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+		end).status, "pass", "flow-offers-order ignores wrong item and caps at 80 (F3)")
+
+		-- F3: refresh accepts OWNED_AUCTIONS_UPDATED.
+		AssertEq(RunFlow("flow-refresh", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-refresh accepts OWNED_AUCTIONS_UPDATED (F3)")
 		AssertEq(RunFlow("flow-sell-read", nil, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "pass", "flow-sell-read passes")
 		AssertEq(RunFlow("flow-sell-read", { bagItems = {} }).status, "na", "flow-sell-read returns N/A when no sellable bag item")
 		AssertEq(RunFlow("flow-my-auctions", nil, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "pass", "flow-my-auctions passes")
-		AssertEq(RunFlow("flow-sniper", nil, function(e)
-			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- sniper answer
-			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- follow-up search answer
-		end).status, "pass", "flow-sniper passes")
+
+		-- F4: Sniper that was active before is restarted after.
+		local sRes, activeAfter = RunFlow("flow-sniper", { sniperStartActive = true }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+		end)
+		AssertEq(sRes.status, "pass", "flow-sniper passes")
+		AssertTrue(activeAfter == true, "flow-sniper restarts previously active Sniper (F4)")
 		AssertEq(RunFlow("flow-cleanup").status, "pass", "flow-cleanup passes")
 	end)
 
-	Test("live_tests: each flow fails when the behavior it checks is broken and AH closed stops cleanly", function()
+	Test("live_tests: every F2/F4/F5/F6 defect fails its check", function()
 		local function RunFlow(name, opts, drive)
 			local env = MakeFlowEnv(opts)
 			local code = env.ns.Registry.Resolve(name)[1].code
@@ -1806,14 +1892,52 @@ return function(Test, AssertEq, AssertTrue)
 			return res
 		end
 
-		AssertEq(RunFlow("flow-search-text", { browseItems = {} }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "search mismatch fails")
-		AssertEq(RunFlow("flow-multi-search", { browseItems = {} }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "multi missing item fails")
+		AssertEq(RunFlow("flow-multi-search", { browseRaw = {}, browseItems = {} }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "na", "multi 0 rows is N/A, never pass")
+		AssertEq(RunFlow("flow-multi-search", { browseItems = {} }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "multi missing row fails")
+		AssertEq(RunFlow("flow-category-pages", { browseItems = {} }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "category Agio empty fails")
+		AssertEq(RunFlow("flow-category-pages", { hasFull = false }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			e.setBrowse({ { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 }, { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 } },
+				{ { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 }, { itemKey = { itemID = 2589 }, minPrice = 100, totalQuantity = 5 } }, true)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+		end).status, "fail", "doubled full key fails")
+		AssertEq(RunFlow("flow-category-pages", { hasFull = false }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			e.setBrowse({ { itemKey = { itemID = 2770 }, minPrice = 200, totalQuantity = 3 } },
+				{ { itemKey = { itemID = 2770 }, minPrice = 200, totalQuantity = 3 } }, true)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+		end).status, "fail", "lost key fails")
+		AssertEq(RunFlow("flow-category-pages", { hasFull = false }, function(e)
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+			e.fire("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+		end).status, "fail", "no more rows fails")
+		AssertEq(RunFlow("flow-offers-order", {
+			clientOffers = { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
+			offers = { { unitPrice = 700, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong price fails")
+		AssertEq(RunFlow("flow-offers-order", {
+			clientOffers = { { unitPrice = 100, quantity = 5 }, { unitPrice = 150, quantity = 3 } },
+			offers = { { unitPrice = 100, quantity = 99 }, { unitPrice = 150, quantity = 3 } },
+		}, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong qty fails")
+		AssertEq(RunFlow("flow-offers-order", { commOfferCount = 10 }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong offer count fails")
 		AssertEq(RunFlow("flow-offers-order", { brokenSort = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "broken sort fails")
-		AssertEq(RunFlow("flow-refresh", { busy = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "busy gate after refresh fails")
+		AssertEq(RunFlow("flow-refresh", { purchaseHeld = true }).status, "na", "refresh skips while purchase held (F4)")
+		AssertEq(RunFlow("flow-refresh", { busy = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "na", "refresh skips while busy (F4)")
 		AssertEq(RunFlow("flow-sell-read", { brokenCheapest = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "wrong cheapest price fails")
-		AssertEq(RunFlow("flow-my-auctions", { ownedCount = 5 }, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "owned count mismatch fails")
+		AssertEq(RunFlow("flow-sell-read", { brokenSuggested = true }, function(e) e.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589) end).status, "fail", "suggested above cheapest fails")
+		AssertEq(RunFlow("flow-my-auctions", { ownedList = { { auctionID = 999 } }, clientOwned = { { auctionID = 1 } } }, function(e) e.fire("OWNED_AUCTIONS_UPDATED") end).status, "fail", "wrong owned auctionID fails")
+		AssertEq(RunFlow("flow-sniper", { sniperNeverAsks = true }, function(e) e.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end).status, "fail", "sniper never asked fails")
 		AssertEq(RunFlow("flow-cleanup", { waitingUser = true }).status, "fail", "leftover waiting request fails")
 		AssertEq(RunFlow("flow-search-text", nil, function(e) e.fire("AUCTION_HOUSE_CLOSED") end).status, "stopped", "AH close stops cleanly")
+
+		-- F5: finishing while a flow waits records unfinished flows as "not run".
+		local env = MakeFlowEnv({ ahOpen = true })
+		local shown = nil
+		env.ns.ReportWindow.Show = function(txt) shown = txt end
+		env.ns.Runner.HandleCommand("") -- starts recorder + flows (waits on flow-search-text)
+		env.ns.Runner.HandleCommand("") -- finishes early
+		AssertTrue(shown ~= nil and shown:find("not run", 1, true) ~= nil, "unfinished flows listed as not run (F5)")
+		env.restore()
 
 		-- With AH closed, bare /ag qa skips flows and tells the player to open the AH.
 		local closedEnv = MakeFlowEnv({ ahOpen = false })

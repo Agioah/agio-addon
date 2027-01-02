@@ -73,19 +73,23 @@ end
 local function LogError(context, err)
 	local agio = _G.Agio
 	if agio and type(agio.Log) == "function" then
-		pcall(agio.Log, "error", "live_tests", "recorder.error", "Recorder error caught", {
+		local okLog, logErr = pcall(agio.Log, "error", "live_tests", "recorder.error", "Recorder error caught", {
 			context = context,
 			error = tostring(err),
 		})
+		if not okLog then
+			return logErr
+		end
 	end
+	return nil
 end
 
 local function NotifyToast(text, kind)
 	local agio = _G.Agio
 	if agio and agio.Kit and type(agio.Kit.Notify) == "function" then
 		local ok, err = pcall(agio.Kit.Notify, text, kind or "info", TOAST_SEC)
-		if not ok then
-			LogError("notify", err)
+		if not ok and agio.Log then
+			agio.Log("warn", "live_tests", "recorder.notify.error", "Toast failed", { error = tostring(err) })
 		end
 	end
 end
@@ -159,8 +163,8 @@ local function AddLocationItemID(parts, itemLocation)
 		end, Safety.Traceback)
 		if ok then
 			AddNumField(parts, "itemID", id)
-		else
-			LogError("read.C_Item.GetItemID", id)
+		elseif _G.Agio and type(_G.Agio.Log) == "function" then
+			_G.Agio.Log("error", "live_tests", "recorder.error", "GetItemID failed", { error = tostring(id) })
 		end
 	end
 end
@@ -510,7 +514,9 @@ local function EnsureHooks()
 						return spec.format(a1, a2, a3, a4, a5)
 					end, Safety.Traceback)
 					if not okFmt then
-						LogError("hook." .. name, line)
+						if _G.Agio and type(_G.Agio.Log) == "function" then
+							_G.Agio.Log("error", "live_tests", "recorder.error", "Hook format error", { context = name, error = tostring(line) })
+						end
 						RecordLine("ERR", name .. " error")
 						return
 					end
@@ -519,7 +525,9 @@ local function EnsureHooks()
 			end, Safety.Traceback)
 			if not okHook then
 				hookedNames[name] = nil
-				LogError("install." .. name, errHook)
+				if _G.Agio and type(_G.Agio.Log) == "function" then
+					_G.Agio.Log("error", "live_tests", "recorder.error", "Hook install error", { context = name, error = tostring(errHook) })
+				end
 				RecordLine("N/A", name .. " " .. NOT_AVAILABLE)
 			end
 		end
@@ -542,7 +550,9 @@ local function OnEvent(_, event, arg1, arg2)
 		return FormatEvent(event, arg1, arg2)
 	end, Safety.Traceback)
 	if not okFmt then
-		LogError("event." .. tostring(event), line)
+		if _G.Agio and type(_G.Agio.Log) == "function" then
+			_G.Agio.Log("error", "live_tests", "recorder.error", "Event format error", { context = tostring(event), error = tostring(line) })
+		end
 		RecordLine("ERR", tostring(event) .. " error")
 		return
 	end
@@ -582,8 +592,8 @@ local function AttachEvents()
 		return
 	end
 	local okLogout, errLogout = pcall(f.RegisterEvent, f, "PLAYER_LOGOUT")
-	if not okLogout then
-		LogError("register.PLAYER_LOGOUT", errLogout)
+	if not okLogout and _G.Agio and type(_G.Agio.Log) == "function" then
+		_G.Agio.Log("error", "live_tests", "recorder.error", "RegisterEvent failed", { context = "PLAYER_LOGOUT", error = tostring(errLogout) })
 	end
 	for i = 1, #EVENTS do
 		local ev = EVENTS[i]

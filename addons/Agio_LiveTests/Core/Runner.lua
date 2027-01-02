@@ -278,14 +278,49 @@ function Runner.Stop(reason)
 		_G.Agio.db = activeRun.savedOriginalDB
 		activeRun.savedOriginalDB = nil
 	end
-	activeRun.results[#activeRun.results + 1] = {
-		name = "run",
-		code = "000000",
-		revision = 1,
-		status = "stopped",
-		reason = tostring(reason or "stop"),
-		numbers = {},
-	}
+	local stopReason = tostring(reason or "stop")
+	if open and open.chk and open.chk.isFlow then
+		local notRun = {
+			name = open.chk.name,
+			code = open.chk.code,
+			revision = open.chk.revision or 1,
+			status = "stopped",
+			reason = "not run (" .. stopReason .. ")",
+			numbers = {},
+		}
+		activeRun.results[#activeRun.results + 1] = notRun
+		if session then
+			session.results[#session.results + 1] = notRun
+			session.seenCodes[notRun.code] = true
+		end
+		for i = activeRun.index + 1, #activeRun.queue do
+			local c = activeRun.queue[i]
+			if c and c.isFlow then
+				local entry = {
+					name = c.name,
+					code = c.code,
+					revision = c.revision or 1,
+					status = "stopped",
+					reason = "not run (" .. stopReason .. ")",
+					numbers = {},
+				}
+				activeRun.results[#activeRun.results + 1] = entry
+				if session then
+					session.results[#session.results + 1] = entry
+					session.seenCodes[entry.code] = true
+				end
+			end
+		end
+	else
+		activeRun.results[#activeRun.results + 1] = {
+			name = "run",
+			code = "000000",
+			revision = 1,
+			status = "stopped",
+			reason = stopReason,
+			numbers = {},
+		}
+	end
 	Runner.FinishActive()
 	return true
 end
@@ -571,6 +606,28 @@ local function StartSession()
 		end
 	end
 	local lines = {}
+	local recLine = nil
+	-- Start the recorder BEFORE the first flow request (F5).
+	local rec = LT.Recorder
+	if rec and type(rec.Start) == "function" then
+		local ok, started = xpcall(function()
+			local s, msg = rec.Start({ emitToast = false })
+			return { ok = s, msg = msg }
+		end, Safety.Traceback)
+		if not ok then
+			local shortErr = Safety.ShortError(started)
+			if _G.Agio and _G.Agio.Log then
+				_G.Agio.Log("error", "live_tests", "recorder.start.error", "Recorder failed to start", { error = shortErr })
+			end
+			recLine = Colour("warn", Strings.T("qa_record_failed", shortErr))
+		elseif type(started) == "table" and started.ok then
+			recLine = Colour("title", tostring(started.msg))
+		else
+			recLine = Colour("warn", Strings.T("qa_record_failed", tostring(type(started) == "table" and started.msg or started)))
+		end
+	else
+		recLine = Colour("warn", Strings.T("na_version"))
+	end
 	local checkOut = Runner.RunChecks(queue)
 	if checkOut and checkOut ~= "" then
 		lines[#lines + 1] = checkOut
@@ -578,25 +635,7 @@ local function StartSession()
 	if not ahOpen then
 		lines[#lines + 1] = Colour("dim", Strings.T("qa_open_ah_flows"))
 	end
-	local rec = LT.Recorder
-	if rec and type(rec.Start) == "function" then
-		local ok, started, recMsg = xpcall(function()
-			return rec.Start({ emitToast = false })
-		end, Safety.Traceback)
-		if not ok then
-			local shortErr = Safety.ShortError(started)
-			if _G.Agio and _G.Agio.Log then
-				_G.Agio.Log("error", "live_tests", "recorder.start.error", "Recorder failed to start", { error = shortErr })
-			end
-			lines[#lines + 1] = Colour("warn", Strings.T("qa_record_failed", shortErr))
-		elseif started then
-			lines[#lines + 1] = Colour("title", recMsg)
-		else
-			lines[#lines + 1] = Colour("warn", Strings.T("qa_record_failed", tostring(recMsg)))
-		end
-	else
-		lines[#lines + 1] = Colour("warn", Strings.T("na_version"))
-	end
+	lines[#lines + 1] = recLine
 	lines[#lines + 1] = Colour("dim", Strings.T("qa_finish_hint"))
 	return table.concat(lines, "\n")
 end
