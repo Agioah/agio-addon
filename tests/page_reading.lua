@@ -411,7 +411,7 @@ return function(Test, AssertEq, AssertTrue)
 			Events.On, Events.RegisterWoWEvent = realOn, realRegister
 			s.root = assert(built and view, view)
 			s.root:SelectModeForTests("categories")
-			Scanner.SetOfferPageScanForTests("timeout", "horde")
+			Scanner.SetOfferPageScanForTests("closed", "horde")
 			if opts.names then
 				Agio.PriceEngine.GetKnownItemKeys = function()
 					local keys = {}
@@ -721,6 +721,38 @@ return function(Test, AssertEq, AssertTrue)
 			s.ReadToTheEnd()
 			AssertEnd(s, "done", HOUSE_ITEMS, "Full Scan")
 		end)
+	end)
+
+	Test("Page reading (#231): after a Full Scan with no answer an unfinished end keeps Continue until 15 min after that request", function()
+		local ends = {
+			{ name = "another search", outcome = "cancelled", run = function(s) s.Search("cloth") s.Wait(2) end, label = "Continue" },
+			{ name = "the close", outcome = "cancelled", run = function(s) s.Close() s.Wait(1) s.Open() end, label = "Continue" },
+			{ name = "no answer", outcome = "failed", run = function(s) s.lose = 99 s.ReadToTheEnd() end, label = "Continue" },
+			{ name = "Stop", outcome = "cancelled", run = function() Scanner.StopPageScan() end, label = "Full Scan" },
+			{ name = "the last page", outcome = "done", run = function(s) s.ReadToTheEnd() end, label = "Full Scan" },
+			{ name = "the close, when the time is over", outcome = "cancelled", late = true, run = function(s) s.Close() s.Wait(1) s.Open() end, label = "Full Scan" },
+		}
+		for _, case in ipairs(ends) do
+			InHouse({}, function(s)
+				Scanner.ResetForTests()
+				s.FreeTurn()
+				local asked = s.now
+				AssertEq(Scanner.StartFullScan(), true, case.name .. ": a Full Scan starts")
+				s.Wait(121)
+				AssertEq(s.Label(), "Continue", case.name .. ": no answer")
+				if case.late then
+					s.Wait(asked + 899 - s.now)
+				end
+				s.ended, s.toasts = {}, {}
+				s.Continue()
+				s.Wait(case.late and 1.5 or 0.7)
+				AssertEq(s.Label(), "Stop", case.name .. ": it reads")
+				case.run(s)
+				AssertEnd(s, case.outcome, s.Savings(), case.label)
+				s.Wait(math.max(0, asked + 901 - s.now))
+				AssertEq(s.Label(), "Full Scan", case.name .. ": 15 min after the request")
+			end)
+		end
 	end)
 
 	Test("Page reading (#231): the lowest price of an item with several levels is the one saved, and bids are no price", function()
@@ -1085,7 +1117,7 @@ return function(Test, AssertEq, AssertTrue)
 						s.SpendTurn()
 						free = false
 						if s.Label() ~= "Continue" then
-							Scanner.SetOfferPageScanForTests("timeout", "horde")
+							Scanner.SetOfferPageScanForTests("closed", "horde")
 						end
 						s.ended, s.toasts, s.saved, stopped, s.startIndex = {}, {}, {}, false, #s.sent
 						AssertEq(s.Continue(), true, "Continue starts")

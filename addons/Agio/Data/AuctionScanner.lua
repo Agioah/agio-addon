@@ -87,6 +87,9 @@ local PAGE_WAIT_MAX_SEC = FULL_SCAN_TIMEOUT_SEC
 -- Why Continue is offered, per house and in memory only: "closed" | "timeout" (the Full Scan) | "pages" (a page reading that did
 -- not reach the end) | nil.
 local unfinishedByHouse = {}
+-- When the Full Scan that got no answer was asked for, per house (unix seconds). Its turn is probably spent, but Agio does not
+-- know it: Continue is offered until FULL_SCAN_COOLDOWN_SEC after it. A page reading that did not finish keeps it.
+local unansweredAtByHouse = {}
 local pageScanState = "idle" -- "idle" | "running" | "paused"
 local pageScanHouse = nil
 local pageScanStartMs = 0
@@ -248,6 +251,26 @@ local function RemainingCooldown(nowSec)
 	return rem > 0 and math.ceil(rem) or 0
 end
 
+-- Notes why the last scan of a house is unfinished, or nil when nothing is left to continue.
+---@param house string
+---@param why "closed"|"timeout"|"pages"|nil
+---@param askedSec number|nil with "timeout": when the Full Scan with no answer was asked for
+local function SetUnfinished(house, why, askedSec)
+	unfinishedByHouse[house] = why
+	if why ~= "pages" then
+		unansweredAtByHouse[house] = why == "timeout" and askedSec or nil
+	end
+end
+
+-- True during the FULL_SCAN_COOLDOWN_SEC that follow a Full Scan of that house with no answer.
+---@param house string
+---@param nowSec number|nil
+---@return boolean
+local function UnansweredLately(house, nowSec)
+	local asked = unansweredAtByHouse[house]
+	return asked ~= nil and (nowSec or NowSec()) - asked < FULL_SCAN_COOLDOWN_SEC
+end
+
 -- Starts the Full Scan cooldown at `atSec` (unix seconds) and arms the ready notice for when it ends.
 ---@param atSec number|nil
 ---@return number stamp
@@ -303,8 +326,10 @@ function Scanner.GetFullScanStatus(nowSec)
 		otherAddon = fullState == "idle" and otherRequestedMs ~= nil and (NowMs() - otherRequestedMs) < OTHER_ADDON_MAX_SEC * 1000,
 		-- Unfinished scan state for the open house ("closed" | "timeout" | "pages" | nil).
 		unfinished = unfinished,
-		-- True when the open house offers Continue: the last resort while the turn is spent. A free turn always offers Full Scan.
-		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil and rem > 0,
+		-- True when the open house offers Continue: the last resort while the turn is spent, or probably is, after a Full Scan with
+		-- no answer. Any other free turn offers Full Scan.
+		offerPageScan = fullState == "idle" and pageScanState == "idle" and unfinished ~= nil
+			and (rem > 0 or UnansweredLately(house, nowSec)),
 		pageScan = pageScanState,
 		pageProgress = pageScanPage,
 		pageTotal = pageScanTotalPages,
@@ -623,11 +648,7 @@ local function WriteAccumulatedChunked(byItem, todayKey, nowSec)
 		fullOp = nil
 		fullPartial = false
 		if house then
-			if partial then
-				unfinishedByHouse[house] = "closed"
-			else
-				unfinishedByHouse[house] = nil
-			end
+			SetUnfinished(house, partial and "closed" or nil)
 		end
 		EmitFullScanState(stampDone)
 		if partial then
@@ -1032,6 +1053,7 @@ function Scanner.StartFullScan()
 					-- The server answered with an empty list during the wait: the scan ends as empty, once, and starts the
 					-- cooldown as every empty answer does. Without such an answer it ends as a timeout.
 					local emptied = ownEmptyReported
+					local askedSec = ownRequestSec
 					fullState = "idle"
 					fullOp = nil
 					ownRequestSec = nil
@@ -1045,11 +1067,13 @@ function Scanner.StartFullScan()
 						EmitFullScanFinished("empty", 0)
 					else
 						if scanHouse then
-							unfinishedByHouse[scanHouse] = "timeout"
+							SetUnfinished(scanHouse, "timeout", askedSec)
 						end
-						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
+						-- The notice speaks of Continue exactly when the button has it.
+						local offer = Scanner.GetFullScanStatus().offerPageScan
+						Agio.Log("warn", "scanner", "fullscan.timeout", "No REPLICATE_ITEM_LIST_UPDATE before the timeout", { timeoutSec = FULL_SCAN_TIMEOUT_SEC, attempts = ownEmptyAttempts, replicateEvents = replicateEvents, offerPageScan = offer }, FULL_SCAN_TIMEOUT_SEC * 1000, waitOp)
 						EmitFullScanState()
-						EmitFullScanFinished("timeout", 0)
+						EmitFullScanFinished("timeout", 0, { offerPageScan = offer })
 					end
 				end
 			end)
@@ -1110,7 +1134,7 @@ local function OnAuctionHouseClosed()
 	fullSlow = false
 	local stamp = StartCooldown(reqSec)
 	if scanHouse then
-		unfinishedByHouse[scanHouse] = "closed"
+		SetUnfinished(scanHouse, "closed")
 	end
 	Agio.Log("info", "scanner", "fullscan.cancelled", "Full Scan cancelled: the Auction House closed before the server's list arrived", {
 		reason = "ah_closed",
@@ -1373,7 +1397,7 @@ function Scanner.ResetForTests()
 	fullSlow = false
 	ownListSettling = false
 	fullPartial = false
-	unfinishedByHouse = {}
+	unfinishedByHouse, unansweredAtByHouse = {}, {}
 	ResetPageScanState()
 	debugRowHook = nil
 	passiveRunning = false
@@ -1631,7 +1655,7 @@ FinishPageScan = function(outcome, reason, info)
 	ResetPageScanState()
 	if house then
 		local finished = outcome == "done" or outcome == "empty" or reason == "player_stop"
-		unfinishedByHouse[house] = not finished and "pages" or nil
+		SetUnfinished(house, not finished and "pages" or nil)
 	end
 	if house and itemsSaved > 0 and Agio.HouseLatest then
 		Agio.HouseLatest.Notify(house, nil, "pagescan")
@@ -1840,7 +1864,7 @@ function Scanner.SetOfferPageScanForTests(on, houseOverride)
 	local house = houseOverride or OpenHouseNow()
 	if on == "reading" then
 		if house then
-			unfinishedByHouse[house] = nil
+			SetUnfinished(house, nil)
 		end
 		pageScanState = "running"
 		pageScanPage = 2
@@ -1852,12 +1876,12 @@ function Scanner.SetOfferPageScanForTests(on, houseOverride)
 	if not house then
 		return
 	end
-	if on == "closed" or on == "timeout" or on == "pages" then
-		unfinishedByHouse[house] = on
-	elseif on == true then
-		unfinishedByHouse[house] = "timeout"
+	if on == "closed" or on == "pages" then
+		SetUnfinished(house, on)
+	elseif on == "timeout" or on == true then
+		SetUnfinished(house, "timeout", NowSec() - FULL_SCAN_TIMEOUT_SEC)
 	else
-		unfinishedByHouse[house] = nil
+		SetUnfinished(house, nil)
 	end
 	EmitFullScanState()
 end

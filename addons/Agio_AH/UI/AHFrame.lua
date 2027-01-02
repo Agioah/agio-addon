@@ -1229,8 +1229,8 @@ local function BuildFrame()
 		end
 		return FullScanStatus.TooltipText(status, block, LastScanLabel())
 	end
-	-- The cooldown ends without an event, so while the window is shown and the cooldown runs, it re-reads the status every
-	-- second (a sync supersedes the tick it armed before; a hidden window arms none, and OnShow syncs again).
+	-- The cooldown and the offer of Continue end without an event, so while the window is shown and one of them lasts, it re-reads
+	-- the status every second (a sync supersedes the tick it armed before; a hidden window arms none, and OnShow syncs again).
 	local cooldownTick = 0
 	local function SyncFullScanButton(st)
 		local status = st or (Agio.AuctionScanner and Agio.AuctionScanner.GetFullScanStatus and Agio.AuctionScanner.GetFullScanStatus())
@@ -1263,7 +1263,8 @@ local function BuildFrame()
 		RenderBar()
 		cooldownTick = cooldownTick + 1
 		local timer = _G.C_Timer
-		if status and ((status.remainingCooldown or 0) > 0 or status.otherAddon == true) and f:IsShown() and timer and timer.After then
+		local mayChange = status and ((status.remainingCooldown or 0) > 0 or status.otherAddon == true or status.offerPageScan == true)
+		if mayChange and f:IsShown() and timer and timer.After then
 			local mine = cooldownTick
 			timer.After(1, function()
 				if mine == cooldownTick and f:IsShown() then
@@ -1329,7 +1330,7 @@ local function BuildFrame()
 			Agio.Kit.Notify(FullScanText("start_sniper"), "warn")
 			return
 		end
-		-- Continue reads by pages. It is offered only while the turn is spent: with a free turn the press below asks for the full list.
+		-- Continue reads by pages. While it is not offered, the press below asks for the full list.
 		if liveStatus and liveStatus.offerPageScan == true then
 			local started, pageReason = Agio.AuctionScanner.StartPageScan()
 			if not started then
