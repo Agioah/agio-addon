@@ -135,12 +135,19 @@ local function ItemIcon(itemID, fallback)
 	return 134400
 end
 
-local function MarketPrice(itemID)
+local function MarketPrice(itemID, link)
 	local engine = Agio.PriceEngine
 	if not (engine and type(engine.GetReference) == "function") then
 		return nil
 	end
-	local price = engine.GetReference("i:" .. tostring(itemID), { market = true })
+	local key = "i:" .. tostring(itemID)
+	if link ~= nil and Agio.ItemKey and type(Agio.ItemKey.LinkSuffix) == "function" then
+		local suffix = Agio.ItemKey.LinkSuffix(link)
+		if suffix and suffix ~= 0 then
+			key = key .. ":" .. tostring(suffix)
+		end
+	end
+	local price = engine.GetReference(key, { market = true })
 	if type(price) == "number" and price > 0 then
 		return price
 	end
@@ -425,7 +432,7 @@ function Planner.BuildPlan(bagItems, opts)
 				else
 					local desc = de and type(de.Describe) == "function" and de.Describe(itemID) or nil
 					local deValue = desc and type(desc.value) == "number" and desc.value > 0 and desc.value or nil
-					local ahValue = MarketPrice(itemID)
+					local ahValue = MarketPrice(itemID, entry.link)
 					if not deValue then
 						excluded.noValue = excluded.noValue + 1
 					elseif not ahValue then

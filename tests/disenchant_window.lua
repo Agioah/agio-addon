@@ -282,4 +282,46 @@ return function(Test, AssertEq, AssertTrue)
 		Window.ResetForTests()
 		AssertTrue(not Window.IsOpen(), "starts closed")
 	end)
+
+	Test("disenchant window: random-suffix variant uses its own price and never falls back to the plain item", function()
+		WithMocks({
+			deValue = {
+				[800010] = 50000, -- 5g in materials
+				[800011] = 50000, -- 5g in materials
+				[800012] = 50000, -- 5g in materials
+			},
+		}, function()
+			local origRef = Agio.PriceEngine.GetReference
+			local prices = {
+				["i:800010"] = 10000,      -- plain: 1g
+				["i:800010:1204"] = 5000000, -- variant: 500g (must NOT be disenchanted)
+				["i:800011"] = 10000,      -- plain: 1g
+				-- i:800011:1205 has NO price (must NOT fall back to plain 1g)
+				["i:800012"] = 10000,      -- plain: 1g
+				["i:800012:1206"] = 20000, -- variant: 2g (gain +3g, must use 2g not 1g)
+			}
+			Agio.PriceEngine.GetReference = function(key)
+				return prices[key]
+			end
+			local ok, err = pcall(function()
+				local bags = {
+					Item({ slot = 1, itemID = 800010, itemGUID = "GS1", link = "|Hitem:800010:0:0:0:0:0:1204:0|h[Valuable Variant]|h", name = "Valuable Variant" }),
+					Item({ slot = 2, itemID = 800011, itemGUID = "GS2", link = "|Hitem:800011:0:0:0:0:0:1205:0|h[Unpriced Variant]|h", name = "Unpriced Variant" }),
+					Item({ slot = 3, itemID = 800012, itemGUID = "GS3", link = "|Hitem:800012:0:0:0:0:0:1206:0|h[Cheap Variant]|h", name = "Cheap Variant" }),
+				}
+				local plan = Planner.BuildPlan(bags, { state = ReadyState() })
+				AssertEq(plan.excluded.ahHigher, 1, "valuable variant excluded because AH > DE")
+				AssertEq(plan.excluded.noPrice, 1, "unpriced variant excluded without plain fallback")
+				AssertEq(#plan.items, 1, "only cheap variant remains")
+				AssertEq(plan.items[1].itemID, 800012, "cheap variant is listed")
+				AssertEq(plan.items[1].ahValue, 20000, "uses variant AH price (2g), not plain (1g)")
+				AssertEq(plan.items[1].diff, 30000, "diff uses variant AH price (5g - 2g = 3g)")
+				AssertTrue(plan.canDisenchant and plan.target and plan.target.itemID == 800012, "only cheap variant is targeted")
+			end)
+			Agio.PriceEngine.GetReference = origRef
+			if not ok then
+				error(err, 0)
+			end
+		end)
+	end)
 end
