@@ -908,7 +908,7 @@ local function RenderSession()
 	ui.sessionSep:SetShown(fit > 0)
 	ui.sessionHdr:SetShown(fit > 0)
 	local lines = {}
-	if fit > 0 then
+	if summary and fit > 0 then
 		local items = summary.items
 		local whole = #items + 1 <= fit and #items or fit - 2
 		if whole < 1 and #items > 0 then
